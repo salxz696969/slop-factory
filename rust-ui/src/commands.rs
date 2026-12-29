@@ -173,7 +173,7 @@ pub const ACTIONS: &[Action] = &[
         "Stop the reply",
         CIRCLE_STOP,
         "agent cancel interrupt end",
-        &[("escape", "!terminalFocus && composerEmpty")],
+        &[("ctrl+.", "!terminalFocus && !previewFocus && composerEmpty && !otherFieldFocus")],
     ),
     action("thread.delete", Open, "Delete thread...", TRASH_2, "remove clear", &[]),
     action(
@@ -274,7 +274,7 @@ pub const ACTIONS: &[Action] = &[
         "web page show hide view",
         &[("ctrl+shift+j", ""), ("alt+shift+2", "")],
     ),
-    action("layout.files", Views, "Files", FILES, "tree show hide view", &[("alt+shift+3", "")]),
+    action("layout.files", Views, "Files", FOLDER, "tree show hide view", &[("alt+shift+3", "")]),
     action(
         "diff.toggle",
         Views,
@@ -282,6 +282,14 @@ pub const ACTIONS: &[Action] = &[
         FILE_DIFF,
         "diff git review show hide view",
         &[("ctrl+d", "!terminalFocus && !fileEditorFocus"), ("alt+shift+4", "")],
+    ),
+    action(
+        "repo.toggle",
+        Views,
+        "Repo",
+        GIT_BRANCH,
+        "git github gitlab gitea forgejo kanban board pr issues ci settings view",
+        &[("alt+shift+5", "")],
     ),
     action("side.toggle", Views, "Side chat", MESSAGES_SQUARE, "beside question btw show hide", &[]),
     action(
@@ -445,6 +453,7 @@ pub const ACTIONS: &[Action] = &[
         &[],
     ),
     action("tab.new", Projects, "New tab", PLUS, "project choose open", &[("ctrl+t", "!previewFocus")]),
+    action("tab.duplicate", Projects, "Duplicate tab", COPY, "project copy tab", &[]),
     action("project.next", Projects, "Next project tab", ARROW_RIGHT, "switch", &[("ctrl+arrowright", NOT_WRITING)]),
     action(
         "project.previous",
@@ -577,7 +586,7 @@ pub const FIXED: [(&str, &str, &str); 14] = [
     ("Copy, cut, paste, select all", "Ctrl+C, X, V, A", "in text"),
     ("Save a comment on a changed line", "Ctrl+Enter", "in the comment"),
     ("Add the folder that is shown", "Ctrl+Enter", "in the list of folders"),
-    ("Open a view with its letter", "B, F, D, S", "in the empty panel beside the chat"),
+    ("Open a view with its letter", "B, F, D, G, S", "in the empty panel beside the chat"),
     ("Move an account up or down", "Alt+Up, Alt+Down", "in the list of accounts"),
 ];
 
@@ -669,6 +678,10 @@ impl App {
                 let shown = self.viewers.tabs.contains(&View::Changes);
                 no(!self.has_git() && !shown, "The project has no Git repository")
             }
+            "repo.toggle" => {
+                let shown = self.viewers.tabs.contains(&View::Repo);
+                no(!self.has_repo_remote() && !shown, "The repository has no remote URL")
+            }
             "layout.files" | "filePicker.toggle" | "projectSearch.toggle" => {
                 no(self.view_folder().is_empty(), "No project is open")
             }
@@ -677,9 +690,14 @@ impl App {
             "rightPanel.toggleMaximized" => views(),
             "rightPanel.close" => views().filter(|_| self.column().is_none()),
             "layout.chatWider" | "layout.chatNarrower" => views().filter(|_| self.column().is_none()),
-            "view.reopenClosed" => {
-                no(self.viewers.closed.is_empty() && self.browser.closed.is_empty(), "Nothing was closed")
-            }
+            "view.reopenClosed" => no(
+                self.viewers.closed.is_empty()
+                    && self.browser.closed.is_empty()
+                    && self.closed_tabs.is_empty()
+                    && !self.has_closed_windows,
+                "Nothing was closed",
+            ),
+            "tab.duplicate" => no(self.stored.active.is_none(), "Home cannot be duplicated"),
             "terminal.toggle" => None,
             _ if command.starts_with("thread.") => missing,
             _ if command.starts_with("preview.") && command != "preview.toggle" => page(),

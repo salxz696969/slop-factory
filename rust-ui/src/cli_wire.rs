@@ -15,6 +15,7 @@ pub enum Action {
     State,
     Windows,
     Window { command: String },
+    NewWindow,
     Commands,
     Run { command: String },
     OpenProject { path: String },

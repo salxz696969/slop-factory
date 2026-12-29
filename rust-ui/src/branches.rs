@@ -224,6 +224,14 @@ impl App {
         if !has_branches {
             return;
         }
+        if self.reveals_keys() {
+            crate::bar::key_tag(
+                ui,
+                pos2(response.rect.center().x, response.rect.bottom() + 4.0),
+                0.5,
+                &self.shortcuts.label("composer.workspace"),
+            );
+        }
         let response = response.on_hover_text(self.with_keys("Choose workspace", "composer.workspace"));
         self.open_menu(&response, "workspace");
         egui::Popup::menu(&response).align(egui::RectAlign::BOTTOM_START).show(|ui| {
@@ -265,6 +273,14 @@ impl App {
         }
         let width = xs(MUTED).lay(ui.painter(), &words, room).size().x + 34.0;
         let (response, _) = quiet_button(ui, end - width, top, icons::GIT_BRANCH, &words, "branch", room);
+        if self.reveals_keys() {
+            crate::bar::key_tag(
+                ui,
+                pos2(response.rect.center().x, response.rect.bottom() + 4.0),
+                0.5,
+                &self.shortcuts.label("composer.branch"),
+            );
+        }
         let response = response.on_hover_text(self.with_keys("Choose branch", "composer.branch"));
         self.open_menu(&response, "branch");
         egui::Popup::menu(&response)

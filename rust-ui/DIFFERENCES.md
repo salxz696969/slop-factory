@@ -67,7 +67,7 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 
 ### S5. Waiting messages do not go on after a stop
 
-- **Steps:** send a long message, add two with Ctrl+Enter, press Escape to stop, then Enter in the empty box.
+- **Steps:** send a long message, add two with Ctrl+Enter, press Ctrl+. to stop, then Enter in the empty box.
 - **Today:** the round button becomes Play. Enter or a click goes on with the queue ("Resumed thread"), and both messages are answered.
 - **Rust:** the button is a gray arrow, and Enter does nothing. The messages wait until "Send now" is clicked at each one.
 - **Where:** `composer.rs`, the round button and Enter with an empty box, when the queue is held.

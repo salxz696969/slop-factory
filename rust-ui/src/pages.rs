@@ -62,22 +62,44 @@ fn list_of(answer: Result<Value, String>, name: &str) -> Result<Vec<Value>, Stri
 }
 
 /// Words of which one is on. Gives the place of another one that was chosen.
-pub fn segments(ui: &Ui, right: f32, top: f32, names: &[&str], on: usize, hints: &[String]) -> Option<usize> {
+pub fn segments(
+    ui: &Ui,
+    right: f32,
+    top: f32,
+    names: &[&str],
+    on: usize,
+    hints: &[String],
+    keys: &[String],
+) -> Option<usize> {
     let painter = ui.painter();
     let words: Vec<_> = names.iter().map(|name| sm(TEXT).weight(500.0).lay(painter, name, 200.0)).collect();
-    let width: f32 = words.iter().map(|words| words.size().x + 24.0).sum::<f32>() + 2.0;
+    let extra = |i: usize| {
+        keys.get(i).map_or(0.0, |s| {
+            let w = crate::bar::keys_width(painter, s);
+            if w > 0.0 { w + 8.0 } else { 0.0 }
+        })
+    };
+    let tabs = !keys.is_empty() && ui.clip_rect().width() > 540.0;
+    let width: f32 = (if tabs { (0..names.len()).map(extra).sum::<f32>() } else { 0.0 })
+        + words.iter().map(|words| words.size().x + 24.0).sum::<f32>()
+        + 2.0;
     let whole = Rect::from_min_size(pos2(right - width, top), vec2(width, 28.0));
     theme::fill(painter, whole, 8.0, theme::POPUP_CONTROL);
     let mut left = whole.left() + 2.0;
     let mut chosen = None;
     for (place, words) in words.into_iter().enumerate() {
-        let rect = Rect::from_min_size(pos2(left, top + 2.0), vec2(words.size().x + 22.0, 24.0));
+        let w = words.size().x + 22.0 + if tabs { extra(place) } else { 0.0 };
+        let rect = Rect::from_min_size(pos2(left, top + 2.0), vec2(w, 24.0));
         if place == on {
             theme::fill(painter, rect, 6.0, theme::POPUP_ACTIVE);
         }
         let response = ui.interact(rect, ui.scope_id().with((names[place], place)), Sense::click());
-        let color = if place == on || response.hovered() { TEXT } else { MUTED };
+        let lit = place == on || response.hovered();
+        let color = if lit { TEXT } else { MUTED };
         painter.galley_with_override_text_color(rect.min + vec2(11.0, 2.0), words, color);
+        if tabs && let Some(key) = keys.get(place) {
+            crate::bar::keys(painter, rect.right() - 8.0, rect.center().y, w, key, lit);
+        }
         let hint = hints.get(place).map_or(names[place], String::as_str);
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() && place != on {
             chosen = Some(place);
@@ -89,7 +111,7 @@ pub fn segments(ui: &Ui, right: f32, top: f32, names: &[&str], on: usize, hints:
 
 /// Two words of which one is on, as the web app has them for a choice of two.
 pub fn pair(ui: &Ui, right: f32, top: f32, names: [&str; 2], second: &mut bool) -> bool {
-    let chosen = segments(ui, right, top, &names, usize::from(*second), &[]);
+    let chosen = segments(ui, right, top, &names, usize::from(*second), &[], &[]);
     *second ^= chosen.is_some();
     chosen.is_some()
 }
@@ -247,7 +269,15 @@ impl App {
                     let on = usize::from(self.stored.usage_tab).min(2);
                     let commands = ["usage.limits", "usage.cost", "usage.tokens"];
                     let hints = std::array::from_fn::<_, 3, _>(|i| self.with_keys(TABS[i], commands[i]));
-                    if let Some(tab) = segments(ui, cross.left() - 8.0, rect.top() + 9.5, &TABS, on, &hints) {
+                    if let Some(tab) = segments(
+                        ui,
+                        cross.left() - 8.0,
+                        rect.top() + 9.5,
+                        &TABS,
+                        on,
+                        &hints,
+                        &commands.map(|c| self.shortcuts.label(c)),
+                    ) {
                         self.stored.usage_tab = tab as u8;
                         self.order.let_go();
                         if on == 0 {

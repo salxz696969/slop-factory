@@ -27,7 +27,9 @@ mod touchpad;
 
 use std::path::PathBuf;
 
-pub use desktop::{animations, confirm, create_shortcut, notch, open_document};
+#[cfg(windows)]
+pub use desktop::cursor_position;
+pub use desktop::{animations, confirm, create_shortcut, notch, open_document, redraw_other_windows};
 pub use fingers::Fingers;
 #[cfg(windows)]
 pub use owner::{Owner, owner};

@@ -372,7 +372,7 @@ impl Account {
             for name in OF_ANOTHER_CLAUDE {
                 command.env_remove(name);
             }
-            command.env("CLAUDE_CODE_ENTRYPOINT", "t3-code");
+            command.env("CLAUDE_CODE_ENTRYPOINT", "slop-factory");
         }
         for (name, value) in &self.environment {
             match value {

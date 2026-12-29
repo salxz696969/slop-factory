@@ -29,8 +29,8 @@ const LIVE_END: f32 = 32.0;
 
 /// What the names of pictures in messages begin with, apart from those of files.
 const ATTACHED: &str = "attachment:";
-/// More pictures than this are kept only near the screen. One can take 16 MB.
-const MOST_PICTURES: usize = 12;
+/// More pictures than this are trimmed by least recent use. One can take 16 MB.
+const MOST_PICTURES: usize = crate::pictures::KEPT;
 
 pub fn picture_key(file: &Value) -> String {
     format!("{ATTACHED}{}", file["id"].as_str().unwrap_or_default())
@@ -114,6 +114,8 @@ pub enum Row {
 /// What the person opened, and what was laid out for the screen.
 #[derive(Default)]
 pub struct Timeline {
+    /// Only the addresses are kept. Stepping to an offscreen photo loads it on demand.
+    pub gallery: Vec<(String, Value)>,
     pub opened: HashSet<String>,
     /// The texts near the screen, each with its version and its width.
     documents: HashMap<String, (u64, f32, Document)>,
@@ -1143,7 +1145,7 @@ impl App {
             }
         }
         kept.extend(self.enlarged.iter().map(|(key, _)| key.clone()));
-        self.pictures.keep(|key| !key.starts_with(ATTACHED) || kept.contains(key));
+        self.pictures.trim(MOST_PICTURES, |key| key.starts_with(ATTACHED), |key| kept.contains(key));
     }
 
     /// Texts that were laid out and are far from the screen now give their memory back.
@@ -1211,6 +1213,33 @@ impl App {
         self.open != self.composer.ready
     }
 
+    fn open_chat_photo(&mut self, key: String) {
+        let mut photos = Vec::new();
+        let mut seen = HashSet::new();
+        for entry in &self.conversation.items {
+            if entry.kind == "user_message" {
+                for file in entry.more.get("attachments").and_then(Value::as_array).into_iter().flatten() {
+                    if file["type"] == "image" && file["id"].is_string() {
+                        let id = picture_key(file);
+                        if seen.insert(id.clone()) {
+                            photos.push((id, json!({"_tag":"attachment","attachmentId":file["id"]})));
+                        }
+                    }
+                }
+            } else if entry.kind == "assistant_message" && entry.text.contains("![") {
+                let text = if entry.streaming { settled(&entry.text) } else { entry.text.as_str() };
+                for (_, path) in pictures_of(text, &self.config.home) {
+                    let id = shown_key(&entry.id, &path);
+                    if seen.insert(id.clone()) {
+                        photos.push((id, json!({"_tag":"media-file","threadId":self.open,"path":path})));
+                    }
+                }
+            }
+        }
+        self.timeline.gallery = photos;
+        self.enlarged = Some((key, false));
+    }
+
     /// Loads the pictures that a reply shows, and gives how large those are that were here once, by their address. The
     /// others are links.
     fn reply_pictures(&mut self, item: usize) -> markdown::Known {
@@ -1238,6 +1267,8 @@ impl App {
                 known.sizes.insert(address, size);
             } else if let Some(Picture::Broken(_)) = self.pictures.get(&key) {
                 known.gone.insert(address);
+            } else {
+                known.sizes.insert(address, vec2(256.0, 192.0));
             }
         }
         known
@@ -1251,9 +1282,12 @@ impl App {
             let key = shown_key(id, path);
             crate::attach::thumbnail(ui, place, 8.0, self.pictures.get(&key));
             theme::outline(ui.painter(), place, 8.0, tint(TEXT, 0.08));
-            let response = ui.interact(place, ui.scope_id().with(("picture", id, number)), Sense::click());
-            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                self.enlarged = Some((key, false));
+            let response = ui
+                .interact(place, ui.scope_id().with(("picture", id, number)), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            self.photo_menu(&response, &key, false);
+            if response.clicked() {
+                self.open_chat_photo(key);
             }
         }
     }
@@ -1538,9 +1572,13 @@ impl App {
             }
             crate::attach::thumbnail(ui, place, 16.0, self.pictures.get(&key));
             theme::outline(ui.painter(), place, 16.0, tint(TEXT, 0.08));
-            let response = ui.interact(place, ui.scope_id().with(&key), Sense::click());
-            if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name).clicked() {
-                self.enlarged = Some((key, false));
+            let response = ui
+                .interact(place, ui.scope_id().with(&key), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(name);
+            self.photo_menu(&response, &key, false);
+            if response.clicked() {
+                self.open_chat_photo(key);
             }
         }
     }
@@ -1645,7 +1683,16 @@ impl App {
             crate::spark::moving_star(ui, star, accent);
             let word = format!("{}…", crate::spark::word(run, seconds));
             let end = crate::spark::moving_word(ui, line, look(accent), &word);
-            (end, format!("({took}{} · Esc to stop)", if thinks { " · thinking" } else { "" }))
+            let mut about = format!("({took}");
+            if thinks {
+                about.push_str(" · thinking");
+            }
+            let keys = self.shortcuts.label("thread.stop");
+            if !keys.is_empty() && !self.has_text() {
+                about.push_str(&format!(" · {keys} to stop"));
+            }
+            about.push(')');
+            (end, about)
         };
         let room = (rect.width() - 32.0 - end - 8.0).max(20.0);
         body(MUTED).fit(ui, line + vec2(end + 8.0, 0.0), &about, room);
@@ -2004,7 +2051,7 @@ impl App {
             let text = sm(MUTED).size(10.0, 14.0).mono().lay(&painter, "interrupted", 100.0);
             let pill = Rect::from_min_size(pos2(x, rect.top() + 2.0), vec2(text.size().x + 14.0, 20.0));
             theme::fill(&painter, pill, 10.0, theme::PANEL);
-            theme::label(ui, pill.center() - text.size() / 2.0, text, MUTED);
+            theme::label(ui, pill.center() - text.mesh_bounds.center().to_vec2(), text, MUTED);
             x += pill.width() + 8.0;
         }
         if icon_button(ui, square(x, rect.top(), 24.0), "Copy reply", icons::COPY, 12.0, MUTED).clicked() {
@@ -2531,8 +2578,8 @@ mod tests {
         let (_, asked) = wire.asked("assets.createUrl");
         let wanted = json!({ "_tag": "media-file", "threadId": "a", "path": "C:/out/one.png" });
         assert_eq!(asked["resource"], wanted);
-        let before = app.timeline.documents["reply"].2.height;
-        assert!(app.timeline.documents["reply"].2.pictures(Pos2::ZERO).is_empty(), "a link until it is here");
+        let loading = app.timeline.documents["reply"].2.pictures(Pos2::ZERO)[0].0.size();
+        assert_eq!(loading, vec2(256.0, 192.0));
 
         let picture = || Ok(egui::ColorImage::filled([960, 400], Color32::RED));
         app.pictures.load_with(&app.ctx, shown_key("reply", "C:/out/one.png"), picture);
@@ -2546,7 +2593,9 @@ mod tests {
         draw_at(&mut app, 1.0, vec![]);
         let document = &app.timeline.documents["reply"].2;
         assert_eq!(document.pictures(Pos2::ZERO)[0].0.size(), vec2(480.0, 200.0));
-        assert!(document.height > before + 150.0);
+        // Switching away and back keeps the loaded picture ready.
+        app.pictures.clear();
+        assert!(matches!(app.pictures.get(&shown_key("reply", "C:/out/one.png")), Some(Picture::Ready(_))));
 
         // A click makes it large, so the mouse is a hand over all of it. Windows has no magnifier.
         let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 800.0));
@@ -2559,6 +2608,21 @@ mod tests {
             output.platform_output.cursor_icon == egui::CursorIcon::PointingHand
         });
         assert!(hands.count() >= 9);
+    }
+
+    #[test]
+    fn gallery_follows_messages_and_skips_non_images_and_remote_links() {
+        let (mut app, _wire) = crate::app::fake::window();
+        let items = json!([
+        {"id":"u","ordinal":0,"type":"user_message","status":"completed","text":"Photos","attachments":[{"type":"image","id":"one"},{"type":"file","id":"skip"},{"type":"image","id":"two"}]},
+        {"id":"r","ordinal":1,"type":"assistant_message","status":"completed","text":"![a](C:/out/a.png)\n\n![external](https://example.org/b.jpg)"}
+        ]);
+        let projection = json!({"thread":{"id":"a","projectId":"p","lineage":{}},"turnItems":items});
+        let _ = app.conversation.apply(json!({"kind":"snapshot","snapshotSequence":1,"projection":projection}));
+        app.open_chat_photo("attachment:two".into());
+        let keys: Vec<_> = app.timeline.gallery.iter().map(|(key, _)| key.as_str()).collect();
+        assert_eq!(keys, ["attachment:one", "attachment:two", "attachment:r/C:/out/a.png"]);
+        assert_eq!(app.timeline.gallery[2].1["threadId"], "a");
     }
 
     #[test]

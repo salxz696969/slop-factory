@@ -76,7 +76,9 @@ pub fn find(root: &Path, chosen: Option<&str>) -> Option<Icon> {
             return Some(icon);
         }
     }
-    let project_file = std::fs::read(root.join("t3.json")).unwrap_or_default();
+    let project_file = std::fs::read(root.join("slop.json"))
+        .or_else(|_| std::fs::read(root.join("t3.json")))
+        .unwrap_or_default();
     let project_file: serde_json::Value = serde_json::from_slice(&project_file).unwrap_or_default();
     if let Some(icon) = project_file["iconPath"].as_str().and_then(in_project) {
         return Some(icon);

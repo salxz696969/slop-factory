@@ -179,6 +179,9 @@ impl App {
         if thread.can_be_unread() && choice(ui, "Mark unread", TEXT).clicked() {
             self.mark_unread(id);
         }
+        if !self.is_thread_in_main(id) && choice(ui, "Add to main chat", TEXT).clicked() {
+            self.add_thread_pane(id);
+        }
         divider(ui);
         if choice_with_keys(ui, "Rename…", &rename).clicked() {
             self.renaming =
@@ -493,7 +496,7 @@ impl App {
     /// has it and nothing lies over the box.
     pub fn box_takes_words(&self, ui: &Ui) -> bool {
         let focused = ui.memory(egui::Memory::focused);
-        if focused.is_some() || self.is_side {
+        if focused.is_some() || self.is_nested() {
             return focused == Some(self.message_box());
         }
         let covered = self.renaming.is_some() || self.is_covered(ui.ctx());
@@ -518,7 +521,7 @@ impl App {
         });
         if writes {
             self.words_go_to_box();
-            let id = self.message_box();
+            let id = self.active_message_box();
             ui.memory_mut(|memory| memory.request_focus(id));
         }
     }
@@ -551,17 +554,17 @@ impl App {
 
     pub fn step_tab(&mut self, step: isize) {
         let mut tabs: Vec<Option<String>> = vec![None];
-        tabs.extend(self.stored.tabs.iter().cloned().map(Some));
+        tabs.extend(self.stored.tabs.iter().map(|tab| Some(tab.id.clone())));
         let place = tabs.iter().position(|tab| *tab == self.stored.active).unwrap_or(0) as isize;
         let next = (place + step).rem_euclid(tabs.len() as isize) as usize;
-        self.show_project(tabs.swap_remove(next));
+        self.show_tab(tabs.swap_remove(next));
     }
 
     /// The keys that work everywhere in the window.
     pub fn keys(&mut self, ui: &Ui) {
         if (self.tab_drag.is_some() || self.project_drag.is_some())
             && ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape))
-            && (self.cancel_tab_drag() || self.cancel_project_drag())
+            && (self.cancel_tab_drag() || self.cancel_project_drag() || self.cancel_thread_drag())
         {
             return;
         }
@@ -580,7 +583,9 @@ impl App {
             || self.idea.open
             || self.new_project.is_some()
             || self.icon_picker.is_some()
-            || self.update.open;
+            || self.update.open
+            || self.enlarged.is_some()
+            || self.sides.values().any(|side| side.enlarged.is_some());
         let writes = self.writes_shortcut();
         if self.question.is_some() || self.rewind.is_some() || self.renaming.is_some() || covered || writes {
             return;

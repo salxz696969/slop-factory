@@ -32,7 +32,7 @@ END
 "#;
 
 fn main() {
-    let icon = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/prod/t3-black-windows.ico");
+    let icon = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/prod/slop-black-windows.ico");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=SLOP_FACTORY_NUMBER");
     println!("cargo:rerun-if-env-changed=SLOP_FACTORY_CLI_BINARY");

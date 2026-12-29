@@ -584,8 +584,8 @@ impl App {
                 }
             }
         }
-        // With a side chat open, files go to the message box that has the keyboard.
-        let mine = match self.is_side {
+        // With a side chat or nested pane open, files go to the message box that has the keyboard.
+        let mine = match self.is_nested() {
             true => ui.memory(|memory| memory.has_focus(self.message_box())),
             false => !self.side_has_keyboard(ui.ctx()),
         };
@@ -638,6 +638,7 @@ impl App {
         let mut gone = None;
         let mut again = None;
         let mut shown = None;
+        let mut copied = None;
         for file in files.iter().filter(|file| file.picture) {
             if x > at.x && x + TILE > at.x + width {
                 (x, y) = (at.x, y + TILE + GAP);
@@ -651,8 +652,16 @@ impl App {
                 let painter = ui.painter().clone();
                 let tile = square(x, y, TILE);
                 thumbnail(ui, tile, 8.0, self.attachments.previews.get(&file.key));
-                let response = ui.interact(tile, ui.scope_id().with(("file", &file.key)), Sense::click());
-                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                let response = ui
+                    .interact(tile, ui.scope_id().with(("file", &file.key)), Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                egui::Popup::context_menu(&response).frame(crate::title_menu::frame()).show(|ui| {
+                    ui.set_width(150.0);
+                    if crate::title_menu::line(ui, icons::COPY, "Copy photo", "", false) {
+                        copied = Some(file.key.clone());
+                    }
+                });
+                if response.clicked() {
                     shown = Some(file.key.clone());
                 }
                 match &file.state {
@@ -735,7 +744,19 @@ impl App {
         if let Some(file) = left_out {
             self.leave_out(&draft, file);
         }
+        if let Some(key) = copied {
+            self.copy_picture(ui.ctx(), &key, true);
+        }
         if let Some(key) = shown {
+            self.timeline.gallery = self
+                .attachments
+                .all
+                .get(&draft)
+                .into_iter()
+                .flatten()
+                .filter(|f| f.picture)
+                .map(|f| (f.key.clone(), Value::Null))
+                .collect();
             self.enlarged = Some((key, true));
         }
         if let Some(key) = again {
@@ -826,23 +847,101 @@ impl App {
         name.map_or_else(|| key.rsplit(['/', '\\', '\0']).next().unwrap_or_default().to_owned(), str::to_owned)
     }
 
+    /// Right-click menu on a photo with an option to copy it to the clipboard.
+    pub fn photo_menu(&mut self, response: &egui::Response, key: &str, own: bool) {
+        let mut copy = false;
+        egui::Popup::context_menu(response).frame(crate::title_menu::frame()).show(|ui| {
+            ui.set_width(150.0);
+            if crate::title_menu::line(ui, icons::COPY, "Copy photo", "", false) {
+                copy = true;
+            }
+        });
+        if copy {
+            self.copy_picture(&response.ctx, key, own);
+        }
+    }
+
+    /// Copies a loaded photo to the clipboard and shows a short notice.
+    pub fn copy_picture(&mut self, ctx: &egui::Context, key: &str, own: bool) {
+        let image = if own { self.attachments.previews.image(key) } else { self.pictures.image(key) };
+        if let Some(image) = image {
+            ctx.copy_image(image.clone());
+            self.say("Photo copied.");
+        } else {
+            self.say("The photo is not loaded yet.");
+        }
+    }
+
     /// One picture over the whole window.
     pub fn enlarged_picture(&mut self, ui: &mut Ui) {
         let Some((key, own)) = self.enlarged.clone() else { return };
         let picture = if own { self.attachments.previews.get(&key) } else { self.pictures.get(&key) };
         let area = ui.ctx().content_rect();
         let name = self.picture_name(&key, own);
+        let gallery = &self.timeline.gallery;
+        let index = gallery.iter().position(|(id, _)| *id == key).filter(|_| gallery.len() > 1);
+        let mut next = None;
+        let mut copy = false;
         let modal = egui::Modal::new(egui::Id::unique("enlarged")).frame(egui::Frame::NONE);
         let shown = modal.backdrop_color(tint(Color32::BLACK, 0.82)).show(ui.ctx(), |ui| {
             let (rect, response) = ui.allocate_exact_size(area.size() - vec2(48.0, 48.0), Sense::click());
-            crate::viewers::draw_picture(ui, rect.with_min_y(rect.top() + 40.0), picture);
+            let frame = rect.with_min_y(rect.top() + 40.0);
+            crate::viewers::draw_picture(ui, frame, picture);
+            egui::Popup::context_menu(&response).frame(crate::title_menu::frame()).show(|ui| {
+                ui.set_width(150.0);
+                if crate::title_menu::line(ui, icons::COPY, "Copy photo", "", false) {
+                    copy = true;
+                }
+            });
+            if let Some(i) = index {
+                let label = format!("{} / {}", i + 1, gallery.len());
+                let words = xs(MUTED).weight(500.0).lay(ui.painter(), &label, 90.0);
+                ui.painter().galley(pos2(rect.right() - 48.0 - words.size().x, rect.top() + 8.0), words, MUTED);
+                for (target, x, icon, key, hint) in [
+                    (i.checked_sub(1), frame.left() + 20.0, icons::ARROW_LEFT, egui::Key::ArrowLeft, "Previous photo"),
+                    (
+                        (i + 1 < gallery.len()).then_some(i + 1),
+                        frame.right() - 20.0,
+                        icons::ARROW_RIGHT,
+                        egui::Key::ArrowRight,
+                        "Next photo",
+                    ),
+                ] {
+                    let Some(target) = target else { continue };
+                    let button = square(x - 18.0, frame.center().y - 18.0, 36.0);
+                    theme::fill(ui.painter(), button, 10.0, tint(theme::CONTROL, 0.94));
+                    theme::outline(ui.painter(), button, 10.0, tint(TEXT, 0.14));
+                    if icon_button(ui, button, hint, icon, 20.0, TEXT).clicked()
+                        || ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key))
+                    {
+                        next = Some(target);
+                    }
+                }
+            }
+
             let look = sm(tint(Color32::WHITE, 0.9)).weight(500.0);
-            look.within(ui.painter(), rect.min + vec2(0.0, 6.0), &name, rect.width() - 48.0);
+            look.within(
+                ui.painter(),
+                rect.min + vec2(0.0, 6.0),
+                &name,
+                rect.width() - if index.is_some() { 148.0 } else { 48.0 },
+            );
             let close = square(rect.right() - 32.0, rect.top(), 32.0);
             icon_button(ui, close, "Close picture", icons::X, 18.0, TEXT).clicked() || response.clicked()
         });
-        if shown.inner || shown.should_close() {
+        if let Some(target) = next {
+            let (key, resource) = gallery[target].clone();
+            if !own {
+                self.load_picture(key.clone(), resource);
+            }
+            self.enlarged = Some((key, own));
+            ui.ctx().request_repaint();
+        } else if shown.inner || shown.should_close() {
+            self.timeline.gallery.clear();
             self.enlarged = None;
+        }
+        if copy {
+            self.copy_picture(ui.ctx(), &key, own);
         }
     }
 }

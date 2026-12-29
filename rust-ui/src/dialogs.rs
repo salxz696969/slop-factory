@@ -593,7 +593,7 @@ impl App {
     }
 
     pub fn remove_project(&mut self, id: &str) {
-        self.close_tab(id);
+        self.close_all_tabs_of_project(id);
         let threads = self.shell.threads.values().filter(|thread| thread.project_id == id);
         let threads: Vec<&str> = threads.map(|thread| thread.id.as_str()).collect();
         // The question counted these threads, so the server may delete them with the project.
@@ -618,8 +618,9 @@ impl App {
             return self.show_project(Some(id));
         }
         // The person went on somewhere else, so it only gets its tab.
-        if !self.stored.tabs.contains(&id) {
-            self.stored.tabs.push(id);
+        if !self.stored.has_project(&id) {
+            let tab_id = self.next_tab_id(&id);
+            self.stored.tabs.push(crate::stored::ProjectTab::with_id(tab_id, id, None));
         }
     }
 
@@ -821,8 +822,8 @@ mod tests {
         };
         app.close_tab("q");
         choose(&mut app, Some("/q/"));
-        assert_eq!(app.stored.active.as_deref(), Some("q"));
-        assert_eq!(app.stored.tabs, ["p", "q"]);
+        assert_eq!(app.stored.active_project(), Some("q"));
+        assert_eq!(app.stored.tab_projects(), ["p", "q"]);
         choose(&mut app, None);
         choose(&mut app, Some("/work/new"));
         let (_, asked) = wire.asked("projects.mutate");

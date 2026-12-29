@@ -147,10 +147,11 @@ impl App {
         }
     }
 
-    /// The menu of a project tab: its color, another window, removing and closing it.
-    pub fn tab_menu(&mut self, ui: &mut Ui, project: &str) {
+    /// The menu of a project tab: its color, duplicating, another window, removing and closing it.
+    pub fn tab_menu(&mut self, ui: &mut Ui, tab_id: &str) {
         ui.set_width(246.0);
-        let Some(known) = self.shell.project(project).cloned() else { return };
+        let Some(project) = self.stored.tab(tab_id).map(|tab| tab.project.clone()) else { return };
+        let Some(known) = self.shell.project(&project).cloned() else { return };
         menu_label(ui, "Colour");
         let (colors, _) = ui.allocate_exact_size(vec2(246.0, 88.0), Sense::hover());
         let now = self.project_color(&known);
@@ -165,29 +166,32 @@ impl App {
                 icons::CHECK.draw(ui.painter(), hit.center(), 12.0, Color32::WHITE);
             }
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name).clicked() {
-                self.color_project(project, name);
+                self.color_project(&project, name);
             }
         }
         if line(ui, icons::IMAGE, "Choose an icon…", "", false) {
-            self.open_icon_picker(project);
+            self.open_icon_picker(&project);
         }
         divider(ui);
+        if line(ui, icons::COPY, "Duplicate tab", "", false) {
+            self.duplicate_tab(tab_id);
+        }
         if line(ui, icons::APP_WINDOW, "Open in a new window", "", false) {
-            self.open_window(Some(project.to_owned()));
+            self.open_window(Some(project.clone()));
         }
         if line(ui, icons::TRASH_2, "Remove project", "", true) {
-            self.question = Some(Question::RemoveProject { id: project.to_owned(), title: known.title });
+            self.question = Some(Question::RemoveProject { id: project, title: known.title });
         }
         divider(ui);
         // The key closes the tab in front.
-        let front = self.stored.active.as_deref() == Some(project);
+        let front = self.stored.active.as_deref() == Some(tab_id);
         let close = if front { self.shortcuts.label("project.close") } else { String::new() };
         if line(ui, icons::X, "Close tab", &close, false) {
             self.log_command("project.close", None);
-            self.close_tab(project);
+            self.close_tab_by_id(tab_id);
         }
         if self.stored.tabs.len() > 1 && line(ui, icons::FOLDER, "Close other tabs", "", false) {
-            self.close_other_tabs(project);
+            self.close_other_tabs(tab_id);
         }
     }
 }

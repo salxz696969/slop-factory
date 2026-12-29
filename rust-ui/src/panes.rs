@@ -75,16 +75,11 @@ pub fn parts(area: Rect, count: usize, stacked: bool) -> Vec<Rect> {
 
 /// The buttons, with the commands whose keys do the same.
 const BUTTONS: [(&str, Icon, Wish, &str); 5] = [
-    ("Split Terminal Horizontally", icons::SQUARE_SPLIT_HORIZONTAL, Wish::Split { stacked: false }, "terminal.split"),
-    (
-        "Split Terminal Vertically",
-        icons::SQUARE_SPLIT_VERTICAL,
-        Wish::Split { stacked: true },
-        "terminal.splitVertical",
-    ),
-    ("New Terminal", icons::PLUS, Wish::New, "terminal.new"),
-    ("Close Terminal", icons::TRASH_2, Wish::Close, "terminal.close"),
-    ("Hide Terminal", icons::X, Wish::Hide, "terminal.toggle"),
+    ("Split side by side", icons::SQUARE_SPLIT_HORIZONTAL, Wish::Split { stacked: false }, "terminal.split"),
+    ("Split one over the other", icons::SQUARE_SPLIT_VERTICAL, Wish::Split { stacked: true }, "terminal.splitVertical"),
+    ("New terminal", icons::PLUS, Wish::New, "terminal.new"),
+    ("Close the terminal", icons::TRASH_2, Wish::Close, "terminal.close"),
+    ("Show or hide the terminal", icons::X, Wish::Hide, "terminal.toggle"),
 ];
 
 fn buttons(app: &App, ui: &Ui, right: f32, top: f32, lines: bool) -> Option<Wish> {
@@ -92,7 +87,8 @@ fn buttons(app: &App, ui: &Ui, right: f32, top: f32, lines: bool) -> Option<Wish
     for (place, (name, icon, it, command)) in BUTTONS.into_iter().enumerate() {
         let left = right - (BUTTONS.len() - place) as f32 * 22.0;
         let rect = Rect::from_min_size(pos2(left, top), vec2(21.0, 21.0));
-        if icon_control(ui, rect, name, icon, 13.0, TEXT).on_hover_text(app.with_keys(name, command)).clicked() {
+        let response = icon_control(ui, rect, name, icon, 13.0, TEXT).on_hover_text(app.with_keys(name, command));
+        if response.clicked() {
             wish = Some(it);
         }
         if lines && place > 0 {

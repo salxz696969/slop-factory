@@ -64,7 +64,7 @@ fn build_from(
             None => variables.push((name.into(), value.into())),
         };
     // The name that tools know this terminal by.
-    set(&mut variables, "TERM_PROGRAM", "t3code");
+    set(&mut variables, "TERM_PROGRAM", "slop-factory");
     set(
         &mut variables,
         "TERM_PROGRAM_VERSION",
@@ -143,7 +143,7 @@ mod tests {
             ]
         );
         assert_eq!(linux["TERM"], "xterm-256color");
-        assert_eq!(linux["TERM_PROGRAM"], "t3code");
+        assert_eq!(linux["TERM_PROGRAM"], "slop-factory");
     }
 
     #[test]

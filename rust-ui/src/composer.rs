@@ -35,8 +35,8 @@ pub struct Composer {
     /// The frame of the message box in the last picture.
     pub place: Option<Rect>,
     /// Choices for the next message, by thread or by project for a new thread.
-    models: BTreeMap<String, ModelSelection>,
-    modes: BTreeMap<String, String>,
+    pub models: BTreeMap<String, ModelSelection>,
+    pub modes: BTreeMap<String, String>,
     /// Threads whose access is being changed: how many answers are missing, and what was sent meanwhile.
     changing: BTreeMap<String, (u32, Vec<Held>)>,
     /// The branch a new thread starts a worktree from, by project.
@@ -214,7 +214,14 @@ pub fn provider_logo(painter: &egui::Painter, center: egui::Pos2, driver: &str) 
 
 impl App {
     /// The key under which the text and choices of the open page are kept.
+    /// Duplicate project tabs get their own key prefix so two tabs viewing the same thread keep independent drafts.
     pub fn draft_key(&self) -> String {
+        if let Some(tab) = self.stored.active_tab().filter(|tab| tab.is_distinct()) {
+            return match &self.open {
+                Some(thread) => format!("tab:{}:{thread}", tab.id),
+                None => format!("tab:{}:new", tab.id),
+            };
+        }
         match &self.open {
             Some(thread) => thread.clone(),
             None => format!("new:{}", self.project_id().unwrap_or_default()),
@@ -403,7 +410,11 @@ impl App {
         }
         let painter = ui.painter().clone();
         theme::fill(&painter, frame, 16.0, theme::COMPOSER);
-        theme::outline(&painter, frame, 16.0, rgb(0x14141b));
+        if let Some(ring) = self.composer_ring {
+            theme::outline_of(&painter, frame, 16.0, 2.0, ring);
+        } else {
+            theme::outline(&painter, frame, 16.0, rgb(0x14141b));
+        }
 
         let hint = match &request {
             Some(request) if request.kind == "user_input" && width < 300.0 => "Your own answer, or leave it blank",
@@ -549,10 +560,10 @@ impl App {
         taken
     }
 
-    /// Each window and each side chat has a message box of its own.
+    /// Each window, each grid pane, and each side chat has a message box of its own.
     pub fn message_box(&self) -> egui::Id {
-        let side = self.open.as_deref().filter(|_| self.is_side);
-        egui::Id::unique(("message box", self.ctx.viewport_id(), side))
+        let own = self.open.as_deref().filter(|_| self.is_side || self.is_pane);
+        egui::Id::unique(("message box", self.ctx.viewport_id(), self.is_side, own))
     }
 
     /// Puts the cursor of the message box after this many letters.
@@ -597,7 +608,7 @@ impl App {
         let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| {
             crate::rich::lay_out(ui, id, text.as_str(), width, caret).galley.clone()
         };
-        // Escape stops a reply or closes a list, and the writing goes on.
+        // Escape closes a list and leaves the message box focused.
         let keys = egui::EventFilter { tab: false, horizontal_arrows: true, vertical_arrows: true, escape: true };
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area));
         use egui::scroll_area::ScrollBarVisibility::{AlwaysHidden, VisibleWhenNeeded};
@@ -1069,7 +1080,8 @@ impl App {
     }
 
     pub fn decide(&mut self, request: &str, decision: &str) {
-        let mut command = respond(&self.draft_key(), request);
+        let Some(thread) = self.open.clone() else { return };
+        let mut command = respond(&thread, request);
         command["decision"] = decision.into();
         self.command("The answer did not reach the agent", command);
     }
@@ -1083,9 +1095,10 @@ impl App {
     }
 
     /// Answers the question on screen, and sends all answers after the last one.
-    fn answer(&mut self, thread: &str, request: &Request, text: &str) {
+    fn answer(&mut self, draft: &str, request: &Request, text: &str) {
+        let Some(thread) = self.open.clone() else { return };
         let questions = self.questions(request);
-        let key = answer_key(thread, &request.id);
+        let key = answer_key(draft, &request.id);
         let state = self.stored.answers.entry(key.clone()).or_default();
         let Some(question) = questions.get(state.question).filter(|_| !state.sent) else { return };
         let id = text_of(&question["id"]);
@@ -1112,9 +1125,9 @@ impl App {
             answers.insert(id, answer);
         }
         state.sent = true;
-        let mut command = respond(thread, &request.id);
+        let mut command = respond(&thread, &request.id);
         command["answers"] = answers.into();
-        let topic = Topic::Answered { thread: thread.to_owned(), request: request.id.clone() };
+        let topic = Topic::Answered { thread: draft.to_owned(), request: request.id.clone() };
         self.ask("orchestration.dispatchCommand", command, topic);
     }
 
@@ -1253,13 +1266,14 @@ impl App {
                     let text = xs(MUTED).size(11.0, 16.0);
                     let response = response | title | text.fit(ui, pos2(left + 26.0, top + 22.0), about, room);
                     if place < 9 && has_keys {
-                        let keys = xs(MUTED).weight(500.0).lay(&painter, &format!("Alt+{}", place + 1), 80.0);
-                        let cap = Rect::from_min_size(
-                            pos2(panel.right() - 19.0 - keys.size().x - 6.0, top),
-                            vec2(keys.size().x + 6.0, 20.0),
+                        crate::bar::keys(
+                            &painter,
+                            panel.right() - 19.0,
+                            top + 10.0,
+                            60.0,
+                            &format!("Alt+{}", place + 1),
+                            near > 0.5 || chosen,
                         );
-                        theme::fill(&painter, cap, 4.0, tint(TEXT, 0.07));
-                        painter.galley(cap.min + vec2(3.0, 2.0), keys, MUTED);
                     }
                     let number = [
                         Key::Num1,
@@ -1428,6 +1442,10 @@ impl App {
         let after = name.size().x;
         painter.galley(rect.min + vec2(31.0, 4.0), name, TEXT);
         painter.galley(rect.min + vec2(35.0 + after, 4.0), effort, MUTED);
+        if self.reveals_keys() && !choice.model.is_empty() {
+            let at = pos2(rect.center().x, rect.top() - 24.0);
+            crate::bar::key_tag(ui, at, 0.5, &self.shortcuts.label("modelPicker.toggle"));
+        }
         if ultracode {
             icons::WORKFLOW.draw(&painter, pos2(rect.right() - 15.0, line + 14.0), 12.0, MUTED);
         }
@@ -1437,7 +1455,7 @@ impl App {
             .frame(theme::frame(12))
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| self.model_picker(ui, &choice));
-        let hint = self.with_keys("Choose the model", "modelPicker.toggle");
+        let hint = "Choose the model";
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() {
             self.log_command("modelPicker.toggle", None);
         }

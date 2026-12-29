@@ -1,5 +1,56 @@
 //! What the person chose in the settings of Windows about how things look.
 
+/// Desktop pixels, including when a drag has left the source window.
+#[cfg(windows)]
+pub fn cursor_position() -> Option<(i32, i32)> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut point = POINT::default();
+    // SAFETY: Windows writes one POINT into the supplied local variable.
+    unsafe { GetCursorPos(&mut point) }.ok()?;
+    Some((point.x, point.y))
+}
+
+/// Prompts unfocused windows of this process to repaint (e.g. to update a remote tab drop line during a drag).
+#[cfg(windows)]
+pub fn redraw_other_windows() {
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::Graphics::Gdi::InvalidateRect;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetForegroundWindow, GetWindowThreadProcessId, IsWindowVisible,
+    };
+    use windows::core::BOOL;
+
+    struct State {
+        pid: u32,
+        front: HWND,
+    }
+
+    unsafe extern "system" fn visit(hwnd: HWND, state: LPARAM) -> BOOL {
+        // SAFETY: `state` points to the `State` struct living on the stack for the duration of `EnumWindows`.
+        unsafe {
+            let state = &*(state.0 as *const State);
+            if hwnd != state.front && IsWindowVisible(hwnd).as_bool() {
+                let mut pid = 0_u32;
+                GetWindowThreadProcessId(hwnd, Some(&mut pid));
+                if pid == state.pid {
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
+            }
+        }
+        BOOL(1)
+    }
+
+    // SAFETY: `state` lives through the synchronous `EnumWindows` call.
+    unsafe {
+        let state = State { pid: std::process::id(), front: GetForegroundWindow() };
+        let _ = EnumWindows(Some(visit), LPARAM(std::ptr::from_ref(&state) as isize));
+    }
+}
+
+#[cfg(not(windows))]
+pub fn redraw_other_windows() {}
+
 /// Use the file association without interpreting a command line.
 #[cfg(windows)]
 pub fn open_document(path: &std::path::Path) -> bool {

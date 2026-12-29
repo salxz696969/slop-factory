@@ -113,6 +113,7 @@ fn place_name(name: &str) -> String {
     match name {
         "activity" => "Activity and ideas".into(),
         "diff" => "Changes".into(),
+        "repo" => "Repo".into(),
         _ => plain(name),
     }
 }
@@ -126,6 +127,7 @@ fn command_name(name: &str) -> String {
         "layout.browser" => "Browser",
         "layout.files" => "Files",
         "layout.diff" => "Changes",
+        "repo.toggle" => "Repo",
         "layout.fullScreen" => "Full screen",
         "layout.chatWider" => "Make the chat wider",
         "layout.chatNarrower" => "Make the chat narrower",

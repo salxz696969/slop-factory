@@ -455,7 +455,7 @@ impl Browser {
 
 /// The keys that belong to the app also while a page has the keyboard, by their commands. A page gets all
 /// others, such as Ctrl+P.
-const OVER_PAGE: [&str; 47] = [
+const OVER_PAGE: [&str; 48] = [
     "idea.write",
     "layout.chat",
     "layout.files",
@@ -464,6 +464,7 @@ const OVER_PAGE: [&str; 47] = [
     "layout.terminalTaller",
     "layout.terminalShorter",
     "diff.toggle",
+    "repo.toggle",
     "side.toggle",
     "thread.first.done",
     "thread.first.input",
@@ -1231,7 +1232,7 @@ impl App {
     /// Puts each page where its tab is, at the end of a picture, when all that lies over it is drawn.
     /// Gives the place of the page that is on the screen.
     pub fn place_pages(&mut self, ui: &Ui) -> Option<Rect> {
-        if self.is_side {
+        if self.is_nested() {
             return None;
         }
         self.browser.find_window(ui);
@@ -2153,6 +2154,66 @@ mod tests {
             answers,
             [&Action::Download { number: 4, allowed: false }, &Action::Download { number: 5, allowed: true }]
         );
+    }
+
+    #[test]
+    fn a_page_asks_before_the_camera_and_hears_the_answer() {
+        let (mut app, _wire) = window();
+        app.open_page_tab("https://meet.example.com/", DEFAULT);
+        draw(&mut app);
+        let (tab, id) = front(&app);
+        let (kind, from) = ("camera".to_owned(), "https://meet.example.com/".to_owned());
+        say(id, Event::Permission { number: 7, kind, from });
+        draw(&mut app);
+        let wanted = app.browser.tabs[&tab].wanted.front().cloned().unwrap();
+        assert_eq!(wanted.permission.as_deref(), Some("camera"));
+        app.answer_download(&tab, true);
+        let asked = page(id).unwrap().asked;
+        assert!(asked.contains(&Action::Permission { number: 7, allowed: true }));
+        assert!(!asked.iter().any(|it| matches!(it, Action::Download { .. })));
+    }
+
+    #[test]
+    fn a_video_in_full_screen_takes_the_window_and_gives_it_back() {
+        let (mut app, _wire) = window();
+        app.open_page_tab("https://video.example.com/", DEFAULT);
+        draw(&mut app);
+        let (_, id) = front(&app);
+        let before = (app.viewers.full, app.stored.sidebar_hidden);
+        say(id, Event::FullScreen(true));
+        draw(&mut app);
+        assert!(app.viewers.full && app.stored.sidebar_hidden);
+        say(id, Event::FullScreen(false));
+        draw(&mut app);
+        assert_eq!((app.viewers.full, app.stored.sidebar_hidden), before);
+    }
+
+    #[test]
+    fn chrome_keys_open_and_go_through_tabs() {
+        let (mut app, _wire) = window();
+        app.open_page_tab("https://example.com/", DEFAULT);
+        draw(&mut app);
+        assert!(app.page_command("preview.newTab"));
+        assert_eq!(app.browser.order.len(), 2);
+        assert_eq!(app.browser.active_tab, 1);
+        assert!(app.page_command("preview.nextTab"));
+        assert_eq!(app.browser.active_tab, 0);
+        assert!(app.page_command("preview.previousTab"));
+        assert_eq!(app.browser.active_tab, 1);
+        let new = &app.browser.order[1];
+        assert!(app.browser.tabs[new].url.is_empty(), "a new tab shows the start page");
+    }
+
+    #[test]
+    fn print_and_developer_tools_reach_the_page() {
+        let (mut app, _wire) = window();
+        app.open_page_tab("https://example.com/", DEFAULT);
+        draw(&mut app);
+        let (_, id) = front(&app);
+        assert!(app.page_command("preview.print"));
+        assert!(app.page_command("preview.devTools"));
+        let asked = page(id).unwrap().asked;
+        assert!(asked.contains(&Action::Print) && asked.contains(&Action::DevTools));
     }
 
     #[test]

@@ -9,12 +9,14 @@ use crate::model::{Group, ModelSelection, Status, Thread};
 use crate::motion;
 use crate::pages::Sheet;
 use crate::rows::Place;
+use crate::stored::ProjectTab;
 use crate::theme::{self, ICON, Icon, MUTED, TEXT, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Sense, Ui, pos2, vec2};
 use serde_json::json;
 
 /// Recently done starts this short, so that the groups below stay in view.
 const SHOWN_DONE: usize = 4;
+const NEW_THREAD_HEIGHT: f32 = 34.0;
 const HEAD: f32 = 36.0;
 const ROW: f32 = 56.0;
 const MORE: f32 = 34.0;
@@ -39,7 +41,7 @@ pub struct ProjectDrag {
     grab: f32,
     /// Order before the drag, for Escape.
     before_sidebar: Vec<String>,
-    before_tabs: Vec<String>,
+    before_tabs: Vec<ProjectTab>,
 }
 
 fn look(group: Group) -> (Icon, Color32) {
@@ -146,8 +148,8 @@ impl App {
             open.push(laptop.clone());
         }
         for tab in &self.stored.tabs {
-            if !open.contains(tab) {
-                open.push(tab.clone());
+            if !open.contains(&tab.project) {
+                open.push(tab.project.clone());
             }
         }
         if self.stored.sidebar_order.is_empty() {
@@ -171,10 +173,19 @@ impl App {
     pub fn set_sidebar_order(&mut self, order: Vec<String>) {
         self.stored.sidebar_order = order.clone();
         let laptop = self.laptop.as_deref();
-        let mut next_tabs: Vec<String> =
-            order.into_iter().filter(|id| Some(id.as_str()) != laptop && self.stored.tabs.contains(id)).collect();
+        let mut next_tabs: Vec<ProjectTab> = Vec::with_capacity(self.stored.tabs.len());
+        for id in order {
+            if Some(id.as_str()) == laptop {
+                continue;
+            }
+            for tab in &self.stored.tabs {
+                if tab.project == id && !next_tabs.iter().any(|kept| kept.id == tab.id) {
+                    next_tabs.push(tab.clone());
+                }
+            }
+        }
         for tab in &self.stored.tabs {
-            if !next_tabs.contains(tab) {
+            if !next_tabs.iter().any(|kept| kept.id == tab.id) {
                 next_tabs.push(tab.clone());
             }
         }
@@ -187,18 +198,24 @@ impl App {
             return;
         }
         let laptop = self.laptop.clone();
-        let mut tabs = self.stored.tabs.iter().cloned();
+        let mut unique_projects = Vec::new();
+        for tab in &self.stored.tabs {
+            if !unique_projects.contains(&tab.project) {
+                unique_projects.push(tab.project.clone());
+            }
+        }
+        let mut projects = unique_projects.into_iter();
         let mut next = Vec::new();
         for id in &self.stored.sidebar_order {
             if laptop.as_ref() == Some(id) {
                 next.push(id.clone());
-            } else if self.stored.tabs.contains(id)
-                && let Some(tab) = tabs.next()
+            } else if self.stored.has_project(id)
+                && let Some(project) = projects.next()
             {
-                next.push(tab);
+                next.push(project);
             }
         }
-        next.extend(tabs);
+        next.extend(projects);
         self.stored.sidebar_order = next;
     }
 
@@ -214,8 +231,13 @@ impl App {
         }
         self.stored.sidebar_order = restored;
         let tabs_now = std::mem::take(&mut self.stored.tabs);
-        self.stored.tabs = drag.before_tabs.into_iter().filter(|tab| tabs_now.contains(tab)).collect();
-        let new_tabs: Vec<String> = tabs_now.into_iter().filter(|tab| !self.stored.tabs.contains(tab)).collect();
+        self.stored.tabs = drag
+            .before_tabs
+            .into_iter()
+            .filter_map(|tab| tabs_now.iter().find(|cur| cur.id == tab.id).cloned())
+            .collect();
+        let new_tabs: Vec<ProjectTab> =
+            tabs_now.into_iter().filter(|tab| !self.stored.tabs.iter().any(|kept| kept.id == tab.id)).collect();
         self.stored.tabs.extend(new_tabs);
         true
     }
@@ -272,7 +294,7 @@ impl App {
 
     pub fn sidebar(&mut self, ui: &mut Ui, area: Rect) {
         let (band, foot) = (area.top() + HEADER, area.bottom() - FOOTER);
-        let list = Rect::from_min_max(pos2(area.left(), band), pos2(area.right() - 1.0, foot));
+        let list = Rect::from_min_max(pos2(area.left(), band + NEW_THREAD_HEIGHT), pos2(area.right() - 1.0, foot));
         let shades = self.shades();
         theme::fill(ui.painter(), area, 0.0, theme::SIDEBAR);
         // Over the chat it covers what is below it, and beside it this is the same once more.
@@ -285,15 +307,15 @@ impl App {
             return;
         }
 
-        let top = area.top();
         self.search_field(ui, area, &projects);
-        if icon_control(ui, square(219.0, top + 12.0, 28.0), "New thread", icons::SQUARE_PEN, 16.0, ICON)
-            .on_hover_text(self.with_keys("New thread", "chat.new"))
-            .clicked()
-        {
-            self.log_command("chat.new", None);
-            self.show_draft();
-        }
+        self.action_row(
+            ui,
+            Rect::from_min_size(pos2(8.0, band + 6.0), vec2(area.width() - 16.0, 28.0)),
+            icons::SQUARE_PEN,
+            "New thread",
+            "chat.new",
+            false,
+        );
 
         for (left, sheet, icon, command) in [
             (10.0, Sheet::Settings, icons::SETTINGS, "settings.open"),
@@ -314,10 +336,8 @@ impl App {
         if self.pressure_warning(ui, end, foot + 5.5) {
             end -= 32.0;
         }
-        // The button for taking something back has the place of the update for some seconds.
-        if !self.undo_button(ui, Rect::from_min_max(pos2(82.0, foot + 5.5), pos2(end, foot + 33.5))) {
-            self.update_button(ui, 82.0, foot + 5.5);
-        }
+        self.update_button(ui, 82.0, foot + 5.5);
+        self.undo_button(ui, Rect::from_min_max(pos2(118.0, foot + 5.5), pos2(end, foot + 33.5)));
 
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
         egui::ScrollArea::vertical().id_salt("threads").auto_shrink(false).show(&mut inside, |ui| {
@@ -329,8 +349,8 @@ impl App {
         });
     }
 
-    /// Takes back for some seconds what went to Archive or was discarded. Gives whether it still shows.
-    fn undo_button(&mut self, ui: &Ui, place: Rect) -> bool {
+    /// Takes back for some seconds what went to Archive or was discarded.
+    fn undo_button(&mut self, ui: &Ui, place: Rect) {
         let done = self.undo.list(self.now);
         let (count, word) = (done.len(), done.first().map(Done::word));
         let share = motion::shows(ui.ctx(), ui.scope_id().with("undo shows"), word.is_some(), motion::NOTE);
@@ -341,7 +361,7 @@ impl App {
             // It goes away without a movement of the mouse.
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
         } else if share <= 0.0 {
-            return false;
+            return;
         }
         // The last words stay until they have faded, without a click in them.
         let words = ui.data(|data| data.get_temp::<String>(last)).unwrap_or_default();
@@ -374,7 +394,6 @@ impl App {
                 self.undo_last();
             }
         }
-        true
     }
 
     fn project_groups(&mut self, ui: &mut Ui, mut projects: Vec<String>, list: Rect) {
@@ -715,9 +734,12 @@ impl App {
                 let cursor = if can_drag { CursorIcon::Grab } else { CursorIcon::PointingHand };
                 ui.ctx().set_cursor_icon(cursor);
             }
-            if !is_home {
+            if !is_home
+                && let Some(tab_id) =
+                    self.stored.tabs.iter().find(|tab| tab.project == project).map(|tab| tab.id.clone())
+            {
                 let menu = egui::Popup::context_menu(&head_resp);
-                menu.frame(crate::title_menu::frame()).show(|ui| self.tab_menu(ui, &project));
+                menu.frame(crate::title_menu::frame()).show(|ui| self.tab_menu(ui, &tab_id));
             }
         });
 
@@ -818,12 +840,11 @@ impl App {
     fn part<'a>(&self, ui: &Ui, project: &str, group: Group, threads: &'a [Thread]) -> Part<'a> {
         let key = group_key(project, group);
         let closed = self.is_group_closed(project, group);
-        let open = self.open.clone().unwrap_or_default();
         let goal = if closed { 0.0 } else { 1.0 };
         let share = motion::toward(ui.ctx(), egui::Id::unique(("group opens", &key)), goal, motion::FOLD);
         let folded = share == 0.0;
         let all_done = self.all_done.contains(project);
-        let stays = |thread: &Thread| thread.id == open || self.is_marked(&thread.id);
+        let stays = |thread: &Thread| self.is_thread_in_main(&thread.id) || self.is_marked(&thread.id);
         let short = |place: usize, thread: &Thread| {
             let first = group != Group::Done || all_done || place < SHOWN_DONE;
             stays(thread) || (!folded && first)
@@ -836,7 +857,10 @@ impl App {
         } else {
             0
         };
-        let selected = shown.iter().position(|thread| thread.id == open);
+        let selected = shown
+            .iter()
+            .position(|thread| self.focused_thread() == Some(thread.id.as_str()))
+            .or_else(|| shown.iter().position(|thread| self.is_thread_in_main(&thread.id)));
         // More than the list can show does not take part, or a long group would be gone at once.
         let most = if share < 1.0 { ui.clip_rect().height() } else { f32::INFINITY };
         let above = selected.unwrap_or(0) as f32 * ROW;
@@ -862,7 +886,6 @@ impl App {
 
     fn group_at(&mut self, ui: &mut Ui, at: Pos2, width: f32, part: Part) {
         let (project, group, key, height) = (part.project.clone(), part.group, part.key.clone(), part.height());
-        let open = self.open.clone().unwrap_or_default();
         let time = ui.input(|input| input.time);
         // The panel ends with its last row, also while that moves.
         let last = part.shown.last().map(|it| it.id.clone());
@@ -891,7 +914,28 @@ impl App {
         let weight = if selected { 600.0 } else { 500.0 };
         let name = sm(TEXT).weight(weight).at(&painter, panel.min + vec2(35.0, 10.0), group.name());
         let count = part.threads.len().to_string();
-        xs(tint(TEXT, 0.7)).weight(weight).at(&painter, panel.min + vec2(43.0 + name, 12.0), &count);
+        let count_width = xs(tint(TEXT, 0.7)).weight(weight).at(&painter, panel.min + vec2(43.0 + name, 12.0), &count);
+        let group_keys = (!part.threads.is_empty() && self.project_id().as_deref() == Some(project.as_str()))
+            .then(|| {
+                crate::commands::FIRST
+                    .iter()
+                    .find(|(_, g)| *g == group)
+                    .map(|(command, _)| self.shortcuts.label(command))
+                    .filter(|keys| !keys.is_empty())
+            })
+            .flatten();
+        if (response.hovered() || self.reveals_keys())
+            && let Some(keys) = group_keys.as_deref()
+        {
+            crate::bar::keys(
+                &painter,
+                panel.right() - 36.0,
+                panel.top() + 20.0,
+                width - name - count_width - 84.0,
+                keys,
+                true,
+            );
+        }
         let arrow = Icon::settled(&painter, pos2(panel.right() - 21.0, panel.top() + 20.0), 14.0);
         motion::chevron(&painter, arrow, 14.0, MUTED, part.open);
         let (enabled, open_now) = (ui.is_enabled(), !part.closed);
@@ -901,7 +945,10 @@ impl App {
             egui::WidgetInfo::selected(egui::Role::Button, enabled, open_now, name)
         });
         let verb = if part.closed { "Expand" } else { "Collapse" };
-        let hint = format!("{verb} {}", group.name());
+        let hint = match group_keys {
+            Some(keys) => format!("{verb} {}\n{keys} opens its first thread", group.name()),
+            None => format!("{verb} {}", group.name()),
+        };
         if response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(hint).clicked() {
             self.turn_group(&project, group);
         }
@@ -931,7 +978,7 @@ impl App {
                 self.status.drawn.thread_rows = true;
                 let (since, before) = (motion::mark(ui), ui.opacity());
                 ui.multiply_opacity(if kept { share } else { share * part.open });
-                self.row(ui, row, thread, color, thread.id == open);
+                self.row(ui, row, thread, color, self.is_thread_in_main(&thread.id));
                 ui.set_opacity(before);
                 self.rows.keep(thread.id.clone(), motion::painted(ui, since));
             }
@@ -992,32 +1039,46 @@ impl App {
 
     /// Switches to this project and opens a new draft thread in it.
     fn show_project_draft(&mut self, project: &str) {
-        let target = (!self.is_laptop(project)).then(|| project.to_owned());
-        if let Some(id) = &target {
-            if !self.stored.tabs.contains(id) {
-                self.stored.tabs.push(id.clone());
-            }
-            self.stored.used.insert(id.clone(), self.now);
+        if self.is_laptop(project) {
+            self.stored.active = None;
+        } else {
+            let tab_id = if self.stored.active_project() == Some(project) {
+                self.stored.active.clone()
+            } else if let Some(existing) =
+                self.stored.tabs.iter().find(|tab| tab.project == project).map(|tab| tab.id.clone())
+            {
+                Some(existing)
+            } else {
+                let id = self.next_tab_id(project);
+                self.stored.tabs.push(ProjectTab::with_id(id.clone(), project, None));
+                Some(id)
+            };
+            self.stored.used.insert(project.to_owned(), self.now);
+            self.stored.active = tab_id;
         }
-        self.stored.active = target;
         self.choosing = false;
         self.show_draft();
     }
 
     fn row(&mut self, ui: &mut Ui, rect: Rect, thread: &Thread, color: Color32, open: bool) {
-        let response = ui.interact(rect, ui.scope_id().with(("thread", &thread.id)), Sense::click());
+        let response = ui.interact(rect, ui.scope_id().with(("thread", &thread.id)), Sense::click_and_drag());
         // Also over the small buttons in the row, which take the hover away from it. While Ctrl+Tab goes through the list
         // only its row is lit, wherever the mouse rests.
         let hovered = self.switcher.is_none()
             && self.project_drag.is_none()
+            && self.thread_drag.is_none()
             && (response.hovered() || ui.rect_contains_pointer(rect));
         let marked = self.is_marked(&thread.id);
+        let focused = open && self.focused_thread() == Some(thread.id.as_str());
         // The words of the open thread are on the screen.
         let draft = !open && self.has_draft(&thread.id);
         let painter = ui.painter().clone();
-        if open {
+        if focused {
             theme::fill(&painter, rect, 6.0, tint(color, 0.35));
             theme::outline(&painter, rect, 6.0, tint(color, 0.8));
+        } else if open {
+            theme::fill(&painter, rect, 6.0, tint(color, 0.24));
+            theme::outline(&painter, rect, 6.0, tint(color, 0.5));
         } else if hovered || marked {
             theme::fill(&painter, rect, 6.0, tint(color, 0.18));
         } else if draft {
@@ -1063,6 +1124,14 @@ impl App {
             let width = if hovered && draft { width - 26.0 } else { width };
             sm(TEXT).weight(weight).within(&painter, rect.min + vec2(left, 8.0), &thread.title, width - left + 10.0);
         }
+        if open && self.reveals_keys() && !renames {
+            crate::bar::key_tag(
+                ui,
+                pos2(rect.right() - 8.0, rect.bottom() - 2.0),
+                1.0,
+                &self.shortcuts.label("thread.settle"),
+            );
+        }
         let mut on_button = false;
         if archives && !renames {
             let place = square(rect.right() - 30.0, rect.top() + 6.0, 24.0);
@@ -1102,9 +1171,20 @@ impl App {
         if hovered && !on_button {
             self.thread_card(ui, rect, thread);
         }
+        if response.drag_started_by(egui::PointerButton::Primary) && self.thread_drag.is_none() && !on_button {
+            self.thread_drag = Some(crate::multi::ThreadDrag {
+                thread_id: thread.id.clone(),
+                title: thread.title.clone(),
+                project_id: thread.project_id.clone(),
+            });
+        }
         if response.clicked() {
             self.switcher = None;
-            self.go_to_thread(&thread.id);
+            if self.is_multi_chat() {
+                self.select_thread_in_multi(&thread.id);
+            } else {
+                self.go_to_thread(&thread.id);
+            }
             self.scroll_to_project = None;
         }
         if response.double_clicked() {
@@ -1242,7 +1322,7 @@ impl App {
 
 #[cfg(test)]
 pub fn first_thread_y() -> f32 {
-    crate::app::BAR + HEADER + 6.0 + PROJECT_HEAD + HEAD + ROW / 2.0
+    crate::app::BAR + HEADER + NEW_THREAD_HEIGHT + 6.0 + PROJECT_HEAD + HEAD + ROW / 2.0
 }
 
 #[cfg(test)]
@@ -1313,7 +1393,7 @@ mod tests {
     }
 
     fn list_top() -> f32 {
-        crate::app::BAR + HEADER + 6.0
+        crate::app::BAR + HEADER + NEW_THREAD_HEIGHT + 6.0
     }
 
     #[test]
@@ -1463,7 +1543,7 @@ mod tests {
             crate::theme::install(&app.ctx);
             let first = app.shell.projects[0].clone();
             app.shell.projects.push(Project { id: "r".into(), title: "r".into(), ..first });
-            app.stored.tabs = vec!["p".into(), "q".into(), "r".into()];
+            app.stored.tabs = vec![ProjectTab::of("p"), ProjectTab::of("q"), ProjectTab::of("r")];
             app.stored.collapsed_projects.extend(["p".into(), "q".into(), "r".into()]);
             app.shell.loaded = true;
             let mut mouse = Mouse { time: 1.0 };
@@ -1477,7 +1557,7 @@ mod tests {
             mouse.draw(&mut app, 0.1, vec![Event::PointerMoved(pos2(100.0, from.y + 2.0 * step + 10.0))]);
             mouse.draw(&mut app, 0.1, vec![Event::PointerMoved(pos2(100.0, from.y + 2.0 * step + 12.0))]);
             assert_eq!(app.sidebar_projects(), ["q", "r", "p"]);
-            assert_eq!(app.stored.tabs, ["q", "r", "p"]);
+            assert_eq!(app.stored.tab_projects(), ["q", "r", "p"]);
             // Drag it back up to the middle.
             mouse.draw(&mut app, 0.1, vec![Event::PointerMoved(pos2(100.0, from.y + step))]);
             mouse.draw(&mut app, 0.1, vec![Event::PointerMoved(pos2(100.0, from.y + step))]);
@@ -1496,7 +1576,7 @@ mod tests {
             mouse.draw(&mut app, 0.1, Vec::new());
             let wanted = if escapes { ["p", "q", "r"] } else { ["q", "p", "r"] };
             assert_eq!(app.sidebar_projects(), wanted);
-            assert_eq!(app.stored.tabs, wanted);
+            assert_eq!(app.stored.tab_projects(), wanted);
             assert!(app.project_drag.is_none());
         }
     }
@@ -1508,9 +1588,9 @@ mod tests {
         assert_eq!(app.sidebar_projects(), ["home", "p", "q"]);
         app.set_sidebar_order(vec!["q".into(), "home".into(), "p".into()]);
         assert_eq!(app.sidebar_projects(), ["q", "home", "p"]);
-        assert_eq!(app.stored.tabs, ["q", "p"]);
+        assert_eq!(app.stored.tab_projects(), ["q", "p"]);
         // Reordering top tabs keeps Home at its vertical slot in the sidebar.
-        app.stored.tabs = vec!["p".into(), "q".into()];
+        app.stored.tabs = vec![ProjectTab::of("p"), ProjectTab::of("q")];
         app.sync_sidebar_from_tabs();
         assert_eq!(app.sidebar_projects(), ["p", "home", "q"]);
     }

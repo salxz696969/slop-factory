@@ -620,10 +620,10 @@ const checks = {
     const made = [await start("Ein Größe"), await start("Ein Größe"), await start("x", "my/own")];
     NodeAssert.deepEqual(
       made.map(({ name }) => name),
-      ["t3/work-on-ein-grosse", "t3/work-on-ein-grosse-1", "my/own"],
+      ["slop/work-on-ein-grosse", "slop/work-on-ein-grosse-1", "my/own"],
     );
     const { name, notices } = await start("notitle");
-    NodeAssert.match(name, /^t3\/[0-9a-f]{8}$/);
+    NodeAssert.match(name, /^slop\/[0-9a-f]{8}$/);
     NodeAssert.deepEqual(notices, ["Branch not renamed"]);
   },
   async threadsMoveBetweenProjects() {

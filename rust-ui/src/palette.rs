@@ -253,9 +253,10 @@ impl App {
     }
 
     fn views_to_show(&self) -> Vec<Command> {
-        let mut all = self.actions(&["layout.files", "preview.toggle", "diff.toggle", "terminal.toggle", FLOAT]);
-        all[3].text = "Terminal".into();
-        all[4].text = "Floating chat".into();
+        let mut all =
+            self.actions(&["layout.files", "preview.toggle", "diff.toggle", "repo.toggle", "terminal.toggle", FLOAT]);
+        all[4].text = "Terminal".into();
+        all[5].text = "Floating chat".into();
         all.push(self.action("side.toggle"));
         all
     }
@@ -391,6 +392,11 @@ impl App {
         };
         // The tab it was in shows something else the next time.
         self.stored.open.retain(|_, open| open != id);
+        for tab in &mut self.stored.tabs {
+            if tab.thread.as_deref() == Some(id) {
+                tab.thread = None;
+            }
+        }
         // The list can come a moment later than this answer.
         let project = answer["projectId"].as_str().unwrap_or_default().to_owned();
         let own = answer["cwd"].as_str().filter(|_| self.is_laptop(&project)).map(str::to_owned);
@@ -1195,9 +1201,9 @@ mod tests {
         assert_eq!(app.found()[0].1[0].run, Run::Project("q".into()));
         // A project that has a tab only comes to the front.
         app.show_project(Some("p".into()));
-        assert_eq!(app.stored.tabs, ["p"]);
+        assert_eq!(app.stored.tab_projects(), ["p"]);
         app.show_project(Some("q".into()));
-        assert_eq!(app.stored.tabs, ["p", "q"]);
+        assert_eq!(app.stored.tab_projects(), ["p", "q"]);
     }
 
     #[test]

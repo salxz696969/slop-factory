@@ -25,7 +25,8 @@ use crate::safe;
 use crate::search::Search;
 use crate::shortcuts::Shortcuts;
 use crate::status::Status;
-use crate::stored::Stored;
+use crate::stored::{ProjectTab, Stored};
+use crate::tab_drag::CrossDrag;
 use crate::terminal::{Terminals, Writes};
 use crate::timeline::{self, Timeline};
 use crate::viewers::{self, Viewers};
@@ -51,10 +52,8 @@ pub const SIDEBAR: f32 = 256.0;
 pub const HEADER: f32 = 52.0;
 pub const FOOTER: f32 = 38.0;
 
-pub fn notice_rect(ctx: &egui::Context, area: Rect, bottom: f32, size: egui::Vec2, id: egui::Id) -> Rect {
-    let shown = crate::motion::shows(ctx, id, true, crate::motion::NOTE);
-    let left = area.left() + 10.0 - (size.x + 10.0) * (1.0 - shown);
-    Rect::from_min_size(pos2(left, (bottom - size.y).max(area.top() + 8.0)), size)
+pub fn notice_rect(area: Rect, bottom: f32, size: egui::Vec2) -> Rect {
+    Rect::from_min_size(pos2(area.left() + 10.0, (bottom - size.y).max(area.top() + 8.0)), size)
 }
 
 /// What an answer of the server is about.
@@ -229,6 +228,15 @@ pub enum Topic {
     /// Something the person did. A failure must be said.
     ProviderSwitch(String),
     Action(&'static str),
+    RepoInspect(String),
+    RepoOverview,
+    RepoBoard,
+    RepoPrDetail,
+    RepoCiJobs,
+    RepoCiLog,
+    RepoIssueDetail,
+    RepoSettings,
+    RepoAction(&'static str),
 }
 
 impl Topic {
@@ -279,7 +287,14 @@ impl Topic {
             | Topic::Changes(_)
             | Topic::Commits
             | Topic::Contents(_)
-            | Topic::Mention(_) => asked == now,
+            | Topic::Mention(_)
+            | Topic::RepoOverview
+            | Topic::RepoBoard
+            | Topic::RepoPrDetail
+            | Topic::RepoCiJobs
+            | Topic::RepoCiLog
+            | Topic::RepoIssueDetail
+            | Topic::RepoSettings => asked == now,
             _ => true,
         }
     }
@@ -425,9 +440,9 @@ pub struct App {
     pub small: crate::room::Room,
     pub browser: Browser,
     /// The views of threads that are not on screen, without what they showed.
-    other_viewers: HashMap<String, Viewers>,
+    pub other_viewers: HashMap<String, Viewers>,
     /// Where the person left threads that they had scrolled.
-    places: HashMap<String, timeline::Place>,
+    pub places: HashMap<String, timeline::Place>,
     /// Files that can be changed, by their folder and path. A changed one stays until it is saved.
     pub edits: HashMap<String, Edit>,
     /// How many questions about changes were asked, so that no two have the same number.
@@ -445,6 +460,7 @@ pub struct App {
     pub attachments: Attachments,
     pub menu: Menu,
     pub branches: Branches,
+    pub repo: crate::repo::RepoState,
     pub runs: Runs,
     /// The picture shown over the window, and whether it is one of the message box.
     pub enlarged: Option<(String, bool)>,
@@ -456,14 +472,36 @@ pub struct App {
     pub wanted_windows: Vec<Option<String>>,
     /// This window does not know yet which project it is for.
     pub choosing: bool,
-    /// The number in the title of the window.
-    told_waiting: usize,
+    /// The last title sent to the windowing system.
+    told_title: String,
+    /// Shared state for dragging project tabs between windows.
+    pub cross_drag: Arc<Mutex<CrossDrag>>,
+    /// Project tabs closed in this window, for Ctrl+Shift+T (original index and tab).
+    pub closed_tabs: Vec<(usize, ProjectTab)>,
+    /// Set by Ctrl+Shift+T when nothing is closed in this window and a closed window should reopen.
+    pub wants_reopen_window: bool,
+    /// True when `Windows` has closed windows available to reopen.
+    pub has_closed_windows: bool,
     /// The person closed this window.
     pub closed: bool,
     /// This is not the first window, so the program neither starts nor ends with it.
     pub is_guest: bool,
     /// This state draws only a side chat inside the window of another one.
     pub is_side: bool,
+    /// This state draws an extra thread pane inside the main chat grid.
+    pub is_pane: bool,
+    /// Extra threads shown alongside `self.open` in the main chat grid.
+    pub extra_threads: Vec<String>,
+    /// The thread currently focused in the main chat grid (`None` = primary `self.open`).
+    pub focused_pane: Option<String>,
+    /// Nested `App` states for extra panes in the main chat grid, keyed by thread id.
+    pub pane_apps: HashMap<String, Box<App>>,
+    /// Active drag of a thread row from the left sidebar into the main chat.
+    pub thread_drag: Option<crate::multi::ThreadDrag>,
+    /// Scrolls the multi-thread grid to this thread pane once.
+    pub scroll_to_pane: Option<String>,
+    /// Requests composer keyboard focus for this thread pane on the next multi-chat frame.
+    pub focus_pane_box: Option<String>,
     /// Side chats that were started here and that the list of threads does not know yet.
     pub fresh_sides: HashSet<String>,
     /// The side chat that this picture has already, in the column or as a view. When its button makes it float, the panel
@@ -475,6 +513,8 @@ pub struct App {
     pub slide: crate::beside::Slide,
     /// What the conversation lies on.
     pub ground: egui::Color32,
+    /// Optional highlight border color for the message box (used for the active pane in multi-thread view).
+    pub composer_ring: Option<egui::Color32>,
     /// The side chats that are open, by their threads.
     pub sides: HashMap<String, Box<App>>,
     pub sheet: Option<Sheet>,
@@ -504,7 +544,8 @@ pub struct App {
     pub log: Log,
     pub area: Area,
     pub renaming: Option<Renaming>,
-    pub tab_drag: Option<crate::bar::TabDrag>,
+    pub preview_copy: Option<bool>,
+    pub tab_drag: Option<String>,
     pub project_drag: Option<crate::sidebar::ProjectDrag>,
     /// Scrolls the sidebar to this project group once.
     pub scroll_to_project: Option<String>,
@@ -617,6 +658,7 @@ impl App {
             attachments: Attachments::default(),
             menu: Menu::default(),
             branches: Branches::default(),
+            repo: crate::repo::RepoState::default(),
             runs: Runs::default(),
             enlarged: None,
             rewind: None,
@@ -624,15 +666,27 @@ impl App {
             tips: crate::tips::Tips::default(),
             wanted_windows: Vec::new(),
             choosing: false,
-            told_waiting: 0,
+            told_title: String::new(),
+            cross_drag: Arc::new(Mutex::new(CrossDrag::default())),
+            closed_tabs: Vec::new(),
+            wants_reopen_window: false,
+            has_closed_windows: false,
             closed: false,
             is_guest: false,
             is_side: false,
+            is_pane: false,
+            extra_threads: Vec::new(),
+            focused_pane: None,
+            pane_apps: HashMap::new(),
+            thread_drag: None,
+            scroll_to_pane: None,
+            focus_pane_box: None,
             fresh_sides: HashSet::new(),
             column_width: 0.0,
             slide: Default::default(),
             drawn_side: None,
             ground: theme::CANVAS,
+            composer_ring: None,
             sides: HashMap::new(),
             sheet: None,
             pages: Pages::default(),
@@ -658,6 +712,7 @@ impl App {
             log: Log::default(),
             area: Area::default(),
             renaming: None,
+            preview_copy: None,
             tab_drag: None,
             project_drag: None,
             scroll_to_project: None,
@@ -837,10 +892,14 @@ impl App {
         }
     }
 
+    pub fn is_nested(&self) -> bool {
+        self.is_side || self.is_pane
+    }
+
     /// A new connection knows nothing of the old one, so everything is asked for again.
     fn start(&mut self) {
         self.connected = true;
-        if !std::mem::replace(&mut self.started, true) && !self.is_guest && !self.is_side {
+        if !std::mem::replace(&mut self.started, true) && !self.is_guest && !self.is_nested() {
             self.log(json!({ "type": "app", "state": "opened" }));
         }
         // All else that has no answer yet was asked while the connection was made, and is on its way now.
@@ -866,7 +925,7 @@ impl App {
         self.bring_unsent();
         self.attachments.lost.clear();
         self.follow_page_questions();
-        if !self.is_side {
+        if !self.is_nested() {
             self.follow_clones();
         }
         self.fetch_restoring();
@@ -1107,6 +1166,15 @@ impl App {
                 self.say(format!("The provider setting was not saved. {problem}"))
             }
             (Some(Topic::Action(what)), Err(problem)) => self.say(format!("{what}. {problem}")),
+            (Some(Topic::RepoInspect(folder)), outcome) => self.hear_repo_inspect(&folder, outcome),
+            (Some(Topic::RepoOverview), outcome) => self.hear_repo_overview(outcome),
+            (Some(Topic::RepoBoard), outcome) => self.hear_repo_board(outcome),
+            (Some(Topic::RepoPrDetail), outcome) => self.hear_repo_pr_detail(outcome),
+            (Some(Topic::RepoCiJobs), outcome) => self.hear_repo_ci_jobs(outcome),
+            (Some(Topic::RepoCiLog), outcome) => self.hear_repo_ci_log(outcome),
+            (Some(Topic::RepoIssueDetail), outcome) => self.hear_repo_issue_detail(outcome),
+            (Some(Topic::RepoSettings), outcome) => self.hear_repo_settings(outcome),
+            (Some(Topic::RepoAction(refresh)), outcome) => self.hear_repo_action(refresh, outcome),
             (Some(Topic::Thread(_)), Err(problem)) if self.connected => {
                 self.stream = None;
                 self.say(problem);
@@ -1121,57 +1189,127 @@ impl App {
             return;
         }
         if !std::mem::replace(&mut self.stored.started, true) && self.stored.tabs.is_empty() {
-            self.stored.tabs = self.shell.recent_projects();
+            self.stored.tabs = self.shell.recent_projects().into_iter().map(ProjectTab::of).collect();
         }
         let laptop = self.laptop.clone();
         let known = |id: &String| self.shell.project(id).is_some() && Some(id) != laptop.as_ref();
-        self.stored.tabs.retain(known);
+        self.stored.tabs.retain(|tab| known(&tab.project));
         let exists = |id: &String| self.shell.project(id).is_some() || Some(id) == laptop.as_ref();
         self.stored.sidebar_order.retain(exists);
         self.stored.collapsed_projects.retain(exists);
-        let tabs = &self.stored.tabs;
-        if self.stored.active.as_ref().is_some_and(|active| !tabs.contains(active)) {
+        if self.stored.active.as_ref().is_some_and(|active| self.stored.tab(active).is_none()) {
             self.stored.active = None;
         }
-        if self.open.is_none()
-            && let Some(project) = self.project_id()
-            && let Some(thread) = self.stored.open.get(&project).cloned()
-            && self.shell.threads.contains_key(&thread)
-        {
-            self.show_thread(&thread);
+        if self.open.is_none() {
+            let tab_thread = self.stored.active_tab().and_then(|tab| tab.thread.clone());
+            let fallback = self
+                .stored
+                .active_tab()
+                .is_none_or(|tab| !tab.is_distinct())
+                .then(|| self.project_id().and_then(|project| self.stored.open.get(&project).cloned()))
+                .flatten();
+            if let Some(thread) = tab_thread.or(fallback)
+                && self.shell.threads.contains_key(&thread)
+            {
+                self.show_thread(&thread);
+            }
         }
     }
 
     /// The project on screen: that of the active tab, or the laptop's.
     pub fn project_id(&self) -> Option<String> {
-        self.stored.active.clone().or_else(|| self.laptop.clone())
+        self.stored.active_project().map(str::to_owned).or_else(|| self.laptop.clone())
     }
 
-    pub fn show_project(&mut self, project: Option<String>) {
-        if let Some(project) = &project {
-            if !self.stored.tabs.contains(project) {
-                self.stored.tabs.push(project.clone());
-            }
-            self.stored.used.insert(project.clone(), self.now);
+    /// Picks a unique tab id for a new tab of `project`: reuses `project` if no tab has it yet,
+    /// otherwise generates a fresh unique id.
+    pub fn next_tab_id(&self, project: &str) -> String {
+        if self.stored.tab(project).is_none() { project.to_owned() } else { new_id() }
+    }
+
+    /// Switches to a specific tab by its tab id (`None` = Home), restoring that tab's thread.
+    pub fn show_tab(&mut self, tab_id: Option<String>) {
+        if let Some(tab_id) = &tab_id
+            && let Some(project) = self.stored.tab(tab_id).map(|tab| tab.project.clone())
+        {
+            self.stored.used.insert(project, self.now);
         }
-        self.stored.active = project;
+        self.stored.active = tab_id;
         self.choosing = false;
         self.scroll_to_project = self.project_id();
-        let thread = self.project_id().and_then(|project| self.stored.open.get(&project).cloned());
-        match thread.filter(|thread| self.shell.threads.contains_key(thread)) {
+        let tab_thread = self.stored.active_tab().and_then(|tab| tab.thread.clone());
+        let fallback = self
+            .stored
+            .active_tab()
+            .is_none_or(|tab| !tab.is_distinct())
+            .then(|| self.project_id().and_then(|project| self.stored.open.get(&project).cloned()))
+            .flatten();
+        match tab_thread.or(fallback).filter(|thread| self.shell.threads.contains_key(thread)) {
             Some(thread) => self.show_thread(&thread),
             None => self.show_draft(),
         }
+        self.restore_extra_threads_from_stored();
     }
 
-    /// Opens a thread wherever it is, with the tab of its project.
+    /// Opens a brand-new tab for `project`, even if another tab for the same project is already open.
+    pub fn open_new_project_tab(&mut self, project: String, thread: Option<String>, at: Option<usize>) -> String {
+        let id = self.next_tab_id(&project);
+        let place = at.unwrap_or(self.stored.tabs.len()).min(self.stored.tabs.len());
+        self.stored.tabs.insert(place, ProjectTab::with_id(id.clone(), project.clone(), thread));
+        self.stored.used.insert(project, self.now);
+        self.show_tab(Some(id.clone()));
+        id
+    }
+
+    /// Duplicates an existing project tab right next to it, preserving its active thread.
+    pub fn duplicate_tab(&mut self, tab_id: &str) -> Option<String> {
+        let index = self.stored.tabs.iter().position(|tab| tab.id == tab_id)?;
+        let project = self.stored.tabs[index].project.clone();
+        let thread = if self.stored.active.as_deref() == Some(tab_id) {
+            self.open.clone()
+        } else {
+            self.stored.tabs[index].thread.clone()
+        };
+        Some(self.open_new_project_tab(project, thread, Some(index + 1)))
+    }
+
+    pub fn show_project(&mut self, project: Option<String>) {
+        let Some(project) = project else {
+            self.show_tab(None);
+            return;
+        };
+        if self.stored.active_project() == Some(project.as_str()) {
+            let active = self.stored.active.clone();
+            self.show_tab(active);
+            return;
+        }
+        if let Some(existing) = self.stored.tabs.iter().find(|tab| tab.project == project).map(|tab| tab.id.clone()) {
+            self.show_tab(Some(existing));
+            return;
+        }
+        let id = self.next_tab_id(&project);
+        self.stored.tabs.push(ProjectTab::with_id(id.clone(), project, None));
+        self.show_tab(Some(id));
+    }
+
+    /// Opens a thread wherever it is, with a tab of its project.
     pub fn go_to_thread(&mut self, id: &str) {
         let project = self.shell.threads.get(id).map(|thread| thread.project_id.clone());
         if let Some(project) = project.filter(|project| Some(project) != self.project_id().as_ref()) {
-            let laptop = self.is_laptop(&project);
-            // The tab opens at this thread, and not at the one it showed last.
-            self.stored.open.insert(project.clone(), id.to_owned());
-            self.show_project((!laptop).then_some(project));
+            if self.is_laptop(&project) {
+                self.stored.open.insert(project, id.to_owned());
+                self.show_tab(None);
+            } else if let Some(tab) = self.stored.tabs.iter_mut().find(|tab| tab.project == project) {
+                tab.thread = Some(id.to_owned());
+                let tab_id = tab.id.clone();
+                if !tab.is_distinct() {
+                    self.stored.open.insert(project, id.to_owned());
+                }
+                self.show_tab(Some(tab_id));
+            } else {
+                self.stored.open.insert(project.clone(), id.to_owned());
+                self.open_new_project_tab(project, Some(id.to_owned()), None);
+            }
         }
         self.show_thread(id);
     }
@@ -1187,8 +1325,8 @@ impl App {
         self.note_thread(id);
         self.put_views_away(Some(id));
         self.open = Some(id.to_owned());
-        // A side chat is not opened at the start.
-        if !self.is_side {
+        // A side chat or nested pane is not tracked as top-level crash-opening state.
+        if !self.is_nested() {
             self.opened_at = Some(clock::now());
             safe::note_opening(&self.stored.folder, id, false);
         }
@@ -1199,7 +1337,16 @@ impl App {
         self.area = Area::Chat;
         // The list does not know a thread yet that was started just now, in the project on the screen.
         let project = self.shell.threads.get(id).map(|thread| thread.project_id.clone());
-        if let Some(project) = project.or_else(|| self.project_id()) {
+        let target_project = project.or_else(|| self.project_id());
+        let mut distinct = false;
+        if let Some(active_id) = self.stored.active.clone()
+            && let Some(tab) = self.stored.tab_mut(&active_id)
+            && target_project.as_deref() == Some(tab.project.as_str())
+        {
+            tab.thread = Some(id.to_owned());
+            distinct = tab.is_distinct();
+        }
+        if !distinct && let Some(project) = target_project {
             self.stored.open.insert(project, id.to_owned());
         }
         self.follow();
@@ -1319,14 +1466,25 @@ impl App {
         }
         self.drop_old_edits();
         self.settle_page_tabs();
-        let (size, full) = ui.input(|input| {
+        let (size, pos, full, minimized) = ui.input(|input| {
             let window = input.viewport();
-            (window.inner_rect.map(|rect| rect.size()), window.maximized.unwrap_or(false))
+            (
+                window.inner_rect.map(|rect| rect.size()),
+                window.outer_rect.map(|rect| [rect.min.x.round(), rect.min.y.round()]),
+                window.maximized.unwrap_or(false),
+                window.minimized.unwrap_or(false),
+            )
         });
         let before = self.stored.window.map(|(size, _)| size);
         // The size that a maximized window goes back to stays as it was.
         if let Some(size) = size.map(|size| [size.x.round(), size.y.round()]) {
             self.stored.window = Some((before.filter(|_| full).unwrap_or(size), full));
+        }
+        if !full
+            && !minimized
+            && let Some(pos) = pos
+        {
+            self.stored.window_pos = Some(pos);
         }
         // The picture after the last change comes at most a second later, and a window at rest asks for none.
         let wait = 1000 - (self.now - self.checked);
@@ -1368,7 +1526,14 @@ impl App {
         self.find = None;
         self.composer.focus = true;
         self.area = Area::Chat;
-        if let Some(project) = self.project_id() {
+        let mut distinct = false;
+        if let Some(active_id) = self.stored.active.clone()
+            && let Some(tab) = self.stored.tab_mut(&active_id)
+        {
+            tab.thread = None;
+            distinct = tab.is_distinct();
+        }
+        if !distinct && let Some(project) = self.project_id() {
             self.stored.open.remove(&project);
         }
         self.follow();
@@ -1402,11 +1567,21 @@ impl App {
         }
     }
 
-    /// The taskbar says how many threads of this window need the person.
+    /// The taskbar shows the active project and how many threads of this window need the person.
     fn keep_title(&mut self, ctx: &egui::Context) {
         let waiting = self.waiting_threads();
-        if std::mem::replace(&mut self.told_waiting, waiting) != waiting {
-            let title = if waiting > 0 { format!("({waiting}) Slop Factory") } else { "Slop Factory".to_owned() };
+        let active_label = if self.choosing {
+            Some("New tab".to_owned())
+        } else {
+            self.stored.active.as_deref().map(|id| self.tab_label(id)).filter(|label| !label.is_empty())
+        };
+        let base = match active_label {
+            Some(label) => format!("{label} — Slop Factory"),
+            None => "Slop Factory".to_owned(),
+        };
+        let title = if waiting > 0 { format!("({waiting}) {base}") } else { base };
+        if self.told_title != title {
+            self.told_title = title.clone();
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
         }
     }
@@ -1467,6 +1642,7 @@ impl App {
     pub fn show_notice(&mut self, ui: &mut Ui, area: Rect) -> f32 {
         let bottom = area.bottom() - FOOTER - 8.0;
         let hidden = egui::Id::unique("dismissed status");
+        let shown = ui.scope_id().with("shown notice");
         if self.connected && self.update_check_notice().is_none() {
             ui.data_mut(|data| data.remove::<egui::Id>(hidden));
         }
@@ -1474,7 +1650,10 @@ impl App {
             (Some((words, since)), _) => (words.as_str(), *since),
             (None, Some((words, since))) => (words, since),
             (None, None) if !self.connected => ("Connecting to the server…", 0),
-            (None, None) => return bottom,
+            (None, None) => {
+                ui.data_mut(|data| data.remove::<egui::Id>(shown));
+                return bottom;
+            }
         };
         let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("notice")));
         let text = theme::sm(theme::TEXT).wrap(&painter, words, 420f32.min(area.width() - 80.0));
@@ -1483,23 +1662,57 @@ impl App {
         let size = text.size() + egui::vec2(sides, 20.0);
         let id = egui::Id::unique(("notice slide", words, since));
         if self.notice.is_none() && ui.data(|data| data.get_temp::<egui::Id>(hidden)) == Some(id) {
+            ui.data_mut(|data| data.remove::<egui::Id>(shown));
             return bottom;
         }
-        let rect = notice_rect(ui.ctx(), area, bottom, size, id);
+        let rect = notice_rect(area, bottom, size);
+        let was_shown = ui.data(|data| data.get_temp::<egui::Id>(shown)) == Some(id);
+        let (pressed, clicked, pos) = ui.input(|i| {
+            let p = &i.pointer;
+            (p.any_pressed(), p.any_click(), p.interact_pos())
+        });
+        if was_shown && pressed && pos.is_none_or(|at| !rect.contains(at)) {
+            if self.notice.take().is_none() {
+                ui.data_mut(|data| data.insert_temp(hidden, id));
+            }
+            ui.data_mut(|data| data.remove::<egui::Id>(shown));
+            return bottom;
+        }
+        ui.data_mut(|data| data.insert_temp(shown, id));
         theme::float(&painter, rect, 12.0);
         let left = if saved { 36.0 } else { 16.0 };
         let mut above = ui.new_child(egui::UiBuilder::new().layer_id(painter.layer_id()).max_rect(rect));
         above.set_clip_rect(rect.intersect(area));
+        above.interact(rect, id.with("card"), egui::Sense::click());
         theme::selectable(&above, rect.min + egui::vec2(left, 10.0), text, theme::TEXT, id.with("text"));
         if saved {
             theme::icons::CIRCLE_CHECK.at(&painter, rect.min + egui::vec2(12.0, 12.0), 16.0, theme::INFO_TEXT);
         }
         let cross = crate::bar::square(rect.right() - 32.0, rect.center().y - 12.0, 24.0);
         let dismiss = crate::bar::icon_button(&above, cross, "Dismiss", theme::icons::X, 14.0, theme::MUTED);
-        if dismiss.clicked() && self.notice.take().is_none() {
-            ui.data_mut(|data| data.insert_temp(hidden, id));
+        let tapped_inside = was_shown && clicked && pos.is_some_and(|at| rect.contains(at));
+        if dismiss.clicked() || tapped_inside {
+            if self.notice.take().is_none() {
+                ui.data_mut(|data| data.insert_temp(hidden, id));
+            }
+            ui.data_mut(|data| data.remove::<egui::Id>(shown));
+            ui.ctx().request_repaint();
         }
         rect.top() - 8.0
+    }
+
+    fn starting_logo(ui: &Ui) -> egui::TextureHandle {
+        let id = egui::Id::unique("starting logo");
+        if let Some(logo) = ui.data(|data| data.get_temp(id)) {
+            return logo;
+        }
+        let bytes = include_bytes!("../../assets/prod/slop-black-web-apple-touch-180.png");
+        let logo = image::load_from_memory(bytes).expect("the logo is a picture").into_rgba8();
+        let size = [logo.width() as usize, logo.height() as usize];
+        let image = egui::ColorImage::from_rgba_unmultiplied(size, logo.as_raw());
+        let logo = ui.ctx().load_texture("starting logo", image, egui::TextureOptions::LINEAR);
+        ui.data_mut(|data| data.insert_temp(id, logo.clone()));
+        logo
     }
 
     fn sign_in_page(&mut self, ui: &mut Ui) {
@@ -1582,6 +1795,7 @@ impl App {
         self.put_sides_away(|_| false);
         self.sides.values_mut().for_each(|side| side.settle());
         self.put_sides_away(|_| false);
+        self.put_all_panes_away();
         self.settle();
         self.note_unsent();
         if let Err(error) = self.stored.save() {
@@ -1608,6 +1822,7 @@ impl App {
             safe::tried(|| self.picture_failed());
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
+        self.show_drag_preview(ui.ctx());
         crate::hands::show(ui.ctx());
     }
 
@@ -1662,8 +1877,25 @@ impl App {
                 Some(problem) => (format!("The server could not start. {problem}"), theme::ERROR_TEXT),
                 None => ("Starting…".to_owned(), theme::MUTED),
             };
-            let text = theme::sm(color).wrap(ui.painter(), &words, 520.0);
-            ui.painter().galley(area.center() - text.size() / 2.0, text, color);
+            let width = (area.width() - 32.0).clamp(1.0, 520.0);
+            let text = theme::sm(color).wrap(ui.painter(), &words, width);
+            let center = area.center();
+            let title = theme::sm(theme::TEXT).size(20.0, 28.0).weight(600.0);
+            let title = title.lay(ui.painter(), "Slop Factory", width);
+            let size = egui::vec2(72.0, 72.0);
+            let height = size.y + 18.0 + title.size().y + 8.0 + text.size().y;
+            let mut top = center.y - text.size().y / 2.0;
+            if area.height() >= height {
+                let logo = Self::starting_logo(ui);
+                top = center.y - height / 2.0;
+                let rect = Rect::from_min_size(pos2(center.x - size.x / 2.0, top), size);
+                egui::Image::new((logo.id(), size)).corner_radius(12).paint_at(ui, rect);
+                top = rect.bottom() + 18.0;
+                let at = pos2(center.x - title.size().x / 2.0, top);
+                top += title.size().y + 8.0;
+                ui.painter().galley(at, title, theme::TEXT);
+            }
+            ui.painter().galley(pos2(center.x - text.size().x / 2.0, top), text, color);
             self.hide_pages();
             return;
         }
@@ -1683,6 +1915,7 @@ impl App {
         self.keys(ui);
         self.drawn_side = None;
         self.settle_sides();
+        self.settle_panes();
         self.measure_room(area.width());
         let side = if self.has_list() { SIDEBAR } else { 0.0 };
         let (top, rest) = area.split_top_bottom_at_y(area.top() + BAR);
@@ -1772,31 +2005,41 @@ impl App {
                 self.browser_edge(ui, views, browser.width(), least, most);
             }
         }
+        self.finish_thread_drag(ui, chat);
+        let live_split = self.has_live_split(ui, chat);
         if self.choosing {
             self.choose_project(ui, chat);
         } else if chat.width() > 0.0 {
-            self.header(ui, header);
-            let box_top = content.bottom() - self.room;
-            let since = crate::motion::mark(ui);
-            if self.open.is_none() && !self.is_launching() {
-                self.timeline.paint_old(ui, content, true);
+            if self.is_multi_chat() || live_split {
+                self.draw_multi_chat(ui, chat);
+                if browser_rect.is_some() || views_rect.is_some() {
+                    viewers::border(ui, chat, shades.band_line);
+                    self.chat_edge(ui, chat);
+                }
             } else {
-                self.timeline(ui, content.with_max_y(box_top), self.room);
-                self.run_clicked();
-            }
-            self.room = self.composer(ui, content);
-            if self.open.is_some() {
-                self.turn_map(ui, chat);
-                self.broken_bar(ui, content);
-            }
-            // The field that searches the thread keeps the top.
-            let find = if self.find.is_some() { 46.0 } else { 0.0 };
-            self.speech.bar(ui, content.with_min_y(content.top() + find));
-            let within = content.with_max_x(middle.right());
-            crate::motion::slide(ui.ctx(), ui.layer_id(), since, egui::vec2(away, 0.0), within);
-            if browser_rect.is_some() || views_rect.is_some() {
-                viewers::border(ui, chat, shades.band_line);
-                self.chat_edge(ui, chat);
+                self.header(ui, header);
+                let box_top = content.bottom() - self.room;
+                let since = crate::motion::mark(ui);
+                if self.open.is_none() && !self.is_launching() {
+                    self.timeline.paint_old(ui, content, true);
+                } else {
+                    self.timeline(ui, content.with_max_y(box_top), self.room);
+                    self.run_clicked();
+                }
+                self.room = self.composer(ui, content);
+                if self.open.is_some() {
+                    self.turn_map(ui, chat);
+                    self.broken_bar(ui, content);
+                }
+                // The field that searches the thread keeps the top.
+                let find = if self.find.is_some() { 46.0 } else { 0.0 };
+                self.speech.bar(ui, content.with_min_y(content.top() + find));
+                let within = content.with_max_x(middle.right());
+                crate::motion::slide(ui.ctx(), ui.layer_id(), since, egui::vec2(away, 0.0), within);
+                if browser_rect.is_some() || views_rect.is_some() {
+                    viewers::border(ui, chat, shades.band_line);
+                    self.chat_edge(ui, chat);
+                }
             }
         }
         let between = browser_rect.is_some() && column.is_some();
@@ -1831,10 +2074,11 @@ impl App {
         if terminals {
             self.terminal_strip(ui, strip);
         }
-        if chat.width() > 0.0 && !self.choosing {
+        if chat.width() > 0.0 && !self.choosing && !self.is_multi_chat() && !live_split {
             self.agent_note(ui, content);
+            self.floating_chat(ui, content, content);
         }
-        self.floating_chat(ui, rest.with_max_y(bottom.top()), views_rect.unwrap_or(middle));
+        self.draw_thread_drag(ui);
         self.list_over_chat(ui, over);
         self.clone_cards(ui, content);
         let above_notice = self.show_notice(ui, area);
@@ -1857,6 +2101,7 @@ impl App {
         self.follow_thread_links(ui.ctx());
         let kept: Vec<String> = self.sides.keys().filter(|id| self.keeps_side(id)).cloned().collect();
         self.put_sides_away(|id| kept.iter().any(|kept| kept == id));
+        self.put_panes_away();
         crate::lens::take_rest(ui.ctx());
         // A side chat is drawn in the picture of its window.
         let page = self.place_pages(ui);
@@ -1940,7 +2185,7 @@ pub mod fake {
         app.shell.apply(json!({ "kind": "snapshot", "snapshot": {
             "projects": [project("p"), project("q")], "threads": [thread("a", "p"), thread("b", "p"), thread("c", "q")],
         } }));
-        app.stored.tabs = vec!["p".into(), "q".into()];
+        app.stored.tabs = vec![ProjectTab::of("p"), ProjectTab::of("q")];
         app.go_to_thread("a");
         (app, Wire { orders, _events: events, open: Vec::new() })
     }
@@ -2321,5 +2566,44 @@ pub mod tests {
         visited.add("d");
         assert_eq!(visited.step(false, |_| true), None);
         assert_eq!(visited.step(true, |_| true).as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn tapping_anywhere_dismisses_the_bottom_left_notice() {
+        let (mut app, _wire) = window();
+        theme::install(&app.ctx);
+        let area = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1200.0, 800.0));
+        let draw = |app: &mut App, time: f64, events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(area), time: Some(time), events, ..Default::default() };
+            app.ctx.clone().run_ui(input, |ui| app.window(ui)).textures_delta.clear();
+        };
+        let click = |pos: egui::Pos2, pressed: bool| {
+            let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);
+            egui::Event::PointerButton { pos, button, pressed, modifiers }
+        };
+
+        // A press on the same frame the notice appears does not dismiss it.
+        app.say("Saved.");
+        let away = pos2(800.0, 200.0);
+        draw(&mut app, 1.0, vec![egui::Event::PointerMoved(away), click(away, true)]);
+        assert!(app.notice.is_some());
+        draw(&mut app, 1.1, vec![click(away, false)]);
+        assert!(app.notice.is_some());
+
+        // Tapping outside dismisses it at once.
+        draw(&mut app, 1.5, vec![egui::Event::PointerMoved(away), click(away, true)]);
+        assert!(app.notice.is_none());
+        draw(&mut app, 1.6, vec![click(away, false)]);
+
+        // Tapping on the notice itself also dismisses it.
+        app.now += 1;
+        app.say("Again.");
+        draw(&mut app, 2.0, vec![]);
+        draw(&mut app, 2.5, vec![]);
+        let inside = pos2(40.0, area.bottom() - FOOTER - 24.0);
+        draw(&mut app, 2.6, vec![egui::Event::PointerMoved(inside), click(inside, true)]);
+        assert!(app.notice.is_some());
+        draw(&mut app, 2.7, vec![click(inside, false)]);
+        assert!(app.notice.is_none());
     }
 }

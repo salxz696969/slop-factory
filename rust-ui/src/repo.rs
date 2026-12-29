@@ -1,0 +1,2841 @@
+//! The Repo workplace beside the chat: Kanban / project boards, pull requests, CI runs & logs,
+//! issues, and essential repo & self-hosted forge settings.
+
+use crate::app::{App, Topic};
+use crate::clock;
+use crate::keyboard::field_id;
+use crate::motion;
+use crate::theme::{
+    self, BORDER, CODE, CONTROL, EDGE, ERROR_TEXT, FIELD, FOCUS, HOVER, INFO_TEXT, Icon, MUTED, POPUP, POPUP_CARD,
+    PRIMARY, PRIMARY_HOVER, SUCCESS, TEXT, WARNING_TEXT, icons, rgb, sm, tint, xs,
+};
+use crate::viewers::View;
+use eframe::egui::{self, Color32, CornerRadius, Margin, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
+use serde_json::{Value, json};
+
+const CARD_BG: Color32 = rgb(0x16161c);
+const LOG_BG: Color32 = rgb(0x0c0c10);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RepoTab {
+    #[default]
+    Board,
+    Pulls,
+    Ci,
+    Issues,
+    Settings,
+}
+
+impl RepoTab {
+    const ALL: [(RepoTab, Icon, &str); 5] = [
+        (RepoTab::Board, icons::COLUMNS_2, "Board"),
+        (RepoTab::Pulls, icons::GIT_FORK, "PRs"),
+        (RepoTab::Ci, icons::WORKFLOW, "CI"),
+        (RepoTab::Issues, icons::CIRCLE_ALERT, "Issues"),
+        (RepoTab::Settings, icons::SETTINGS, "Settings"),
+    ];
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct BoardMeta {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct BoardCard {
+    pub id: String,
+    pub item_id: String,
+    pub number: Option<u64>,
+    pub title: String,
+    pub body: String,
+    pub author: String,
+    pub labels: Vec<String>,
+    pub web_url: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct BoardColumn {
+    pub id: String,
+    pub name: String,
+    pub color: Color32,
+    pub cards: Vec<BoardCard>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct BoardData {
+    pub id: String,
+    pub source: String,
+    pub field_id: String,
+    pub list_labels: Vec<String>,
+    pub columns: Vec<BoardColumn>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PrItem {
+    pub number: u64,
+    pub title: String,
+    pub draft: bool,
+    pub author: String,
+    pub source_branch: String,
+    pub target_branch: String,
+    pub labels: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CiRun {
+    pub id: String,
+    pub name: String,
+    pub branch: String,
+    pub status: String,
+    pub conclusion: String,
+    pub web_url: String,
+    pub created_at: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CiJob {
+    pub id: String,
+    pub name: String,
+    pub stage: String,
+    pub status: String,
+    pub conclusion: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct IssueItem {
+    pub number: u64,
+    pub title: String,
+    pub author: String,
+    pub body: String,
+    pub labels: Vec<String>,
+    pub comments_count: u64,
+}
+
+#[derive(Default)]
+pub struct RepoState {
+    pub folder: String,
+    pub inspected: bool,
+    pub has_remote: bool,
+    pub remote_host: String,
+    pub remote_path: String,
+    pub remote_web_url: String,
+    pub remote_kind: String,
+    pub branch: String,
+    pub default_branch: String,
+    pub ahead: u32,
+    pub behind: u32,
+    pub has_token: bool,
+    pub insecure_tls: bool,
+    pub api_base: String,
+
+    pub tab: RepoTab,
+    pub loading: bool,
+    pub busy: Option<String>,
+    pub error: Option<String>,
+    pub ci_error: Option<String>,
+    pub auth_required: bool,
+    pub show_host_form: bool,
+
+    // Transient host & token form (never written to window.json).
+    pub host_kind_input: String,
+    pub token_input: String,
+    pub api_base_input: String,
+    pub insecure_tls_input: bool,
+
+    // Kanban / Project Board
+    pub boards: Vec<BoardMeta>,
+    pub selected_board_id: String,
+    pub active_board: Option<BoardData>,
+    pub board_note: Option<String>,
+    pub board_loading: bool,
+    pub adding_in_column: Option<String>,
+    pub new_card_title: String,
+    pub new_card_body: String,
+    pub adding_column: bool,
+    pub new_column_name: String,
+    pub selected_card: Option<(String, BoardCard)>,
+
+    // PRs / MRs
+    pub pulls: Vec<PrItem>,
+    pub selected_pr: Option<Value>,
+    pub pr_loading: bool,
+    pub pr_comment: String,
+    pub creating_pr: bool,
+    pub new_pr_title: String,
+    pub new_pr_body: String,
+    pub new_pr_head: String,
+    pub new_pr_base: String,
+    pub new_pr_draft: bool,
+
+    // CI
+    pub runs: Vec<CiRun>,
+    pub selected_run_id: Option<String>,
+    pub ci_jobs: Vec<CiJob>,
+    pub ci_jobs_loading: bool,
+    pub selected_job_id: Option<String>,
+    pub selected_job_name: String,
+    pub ci_log: Option<String>,
+    pub ci_log_loading: bool,
+
+    // Issues
+    pub issues: Vec<IssueItem>,
+    pub issue_filter: String,
+    pub selected_issue: Option<Value>,
+    pub issue_loading: bool,
+    pub issue_comment: String,
+    pub creating_issue: bool,
+    pub new_issue_title: String,
+    pub new_issue_body: String,
+
+    // Settings
+    pub settings_loaded: bool,
+    pub settings_loading: bool,
+    pub set_description: String,
+    pub set_default_branch: String,
+    pub set_private: bool,
+    pub set_squash: bool,
+    pub set_merge: bool,
+    pub set_rebase: bool,
+    pub set_delete_branch: bool,
+    pub prot_enabled: bool,
+    pub prot_require_pr: bool,
+    pub prot_require_checks: bool,
+    pub prot_block_force: bool,
+    pub secrets: Vec<(String, String)>,
+    pub variables: Vec<(String, String, bool)>,
+    pub can_set_secrets: bool,
+    pub new_var_name: String,
+    pub new_var_value: String,
+    pub new_var_secret: bool,
+}
+
+impl RepoState {
+    pub fn reset_for_folder(&mut self, folder: String) {
+        *self = RepoState { folder, tab: self.tab, ..RepoState::default() };
+    }
+
+    pub fn apply_inspect(&mut self, v: &Value) {
+        self.inspected = true;
+        self.has_remote = v["hasRemote"] == true;
+        self.branch = v["branch"].as_str().unwrap_or_default().to_owned();
+        self.default_branch = v["defaultBranch"].as_str().unwrap_or("main").to_owned();
+        self.ahead = v["ahead"].as_u64().unwrap_or(0) as u32;
+        self.behind = v["behind"].as_u64().unwrap_or(0) as u32;
+        if let Some(remote) = v.get("remote").filter(|r| r.is_object()) {
+            self.remote_host = remote["host"].as_str().unwrap_or_default().to_owned();
+            self.remote_path = remote["path"].as_str().unwrap_or_default().to_owned();
+            self.remote_web_url = remote["webUrl"].as_str().unwrap_or_default().to_owned();
+            self.remote_kind = remote["kind"].as_str().unwrap_or("plain").to_owned();
+            self.has_token = v["hasToken"] == true;
+            self.insecure_tls = v["insecureTls"] == true;
+            self.api_base = v["apiBase"].as_str().unwrap_or_default().to_owned();
+            if self.host_kind_input.is_empty() {
+                self.host_kind_input = self.remote_kind.clone();
+                self.api_base_input = self.api_base.clone();
+                self.insecure_tls_input = self.insecure_tls;
+            }
+        }
+    }
+}
+
+fn parse_hex_color(raw: &str, fallback: Color32) -> Color32 {
+    let hex = raw.trim().trim_start_matches('#');
+    if hex.len() == 6
+        && let Ok(val) = u32::from_str_radix(hex, 16)
+    {
+        return theme::rgb(val);
+    }
+    fallback
+}
+
+fn parse_board(v: &Value) -> BoardData {
+    let columns = v["columns"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|col| {
+            let color = parse_hex_color(col["color"].as_str().unwrap_or_default(), INFO_TEXT);
+            let cards = col["cards"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|c| BoardCard {
+                    id: c["id"].as_str().unwrap_or_default().to_owned(),
+                    item_id: c["itemId"].as_str().unwrap_or_default().to_owned(),
+                    number: c["number"].as_u64(),
+                    title: c["title"].as_str().unwrap_or_default().to_owned(),
+                    body: c["body"].as_str().unwrap_or_default().to_owned(),
+                    author: c["author"].as_str().unwrap_or_default().to_owned(),
+                    labels: c["labels"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|l| l.as_str().map(str::to_owned))
+                        .collect(),
+                    web_url: c["webUrl"].as_str().unwrap_or_default().to_owned(),
+                })
+                .collect();
+            BoardColumn {
+                id: col["id"].as_str().unwrap_or_default().to_owned(),
+                name: col["name"].as_str().unwrap_or("Column").to_owned(),
+                color,
+                cards,
+            }
+        })
+        .collect();
+    BoardData {
+        id: v["id"].as_str().unwrap_or("local").to_owned(),
+        source: v["source"].as_str().unwrap_or("local").to_owned(),
+        field_id: v["fieldId"].as_str().unwrap_or_default().to_owned(),
+        list_labels: v["listLabels"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|l| l.as_str().map(str::to_owned))
+            .collect(),
+        columns,
+    }
+}
+
+fn kind_label(kind: &str) -> &'static str {
+    match kind {
+        "github" => "GitHub",
+        "gitlab" => "GitLab",
+        "gitea" => "Gitea",
+        _ => "Git",
+    }
+}
+
+fn status_visual(status: &str, conclusion: &str) -> (Icon, Color32, &'static str, bool) {
+    match (status, conclusion) {
+        (_, "success") | ("success", _) => (icons::CIRCLE_CHECK, SUCCESS, "Passed", false),
+        (_, "failure") | ("failed", _) | (_, "timed_out") => (icons::CIRCLE_ALERT, ERROR_TEXT, "Failed", false),
+        (_, "cancelled") | ("cancelled", _) => (icons::CIRCLE_STOP, MUTED, "Cancelled", false),
+        ("in_progress" | "running", _) => (icons::LOADER, WARNING_TEXT, "Running", true),
+        ("queued" | "pending", _) => (icons::CLOCK, INFO_TEXT, "Queued", true),
+        _ => (icons::CIRCLE_DASHED, MUTED, "Unknown", false),
+    }
+}
+
+fn relative_time(raw: &str, now: i64) -> Option<String> {
+    clock::parse(raw).map(|at| clock::ago_in_words(at, now))
+}
+
+impl App {
+    /// Whether the active project has a Git remote URL.
+    pub fn has_repo_remote(&self) -> bool {
+        let folder = self.view_folder();
+        !folder.is_empty() && self.repo.folder == folder && self.repo.inspected && self.repo.has_remote
+    }
+
+    /// Inspects the active folder's Git remote (local git only, no network calls).
+    pub fn inspect_repo(&mut self) {
+        let folder = self.view_folder();
+        if folder.is_empty() || !self.connected {
+            return;
+        }
+        if self.repo.folder != folder {
+            self.repo.reset_for_folder(folder.clone());
+        }
+        self.ask("forge.inspect", json!({ "cwd": folder }), Topic::RepoInspect(folder));
+    }
+
+    /// Loads overview and Kanban board data when opening or refreshing the Repo panel.
+    pub fn load_repo_view(&mut self) {
+        let folder = self.view_folder();
+        if folder.is_empty() || !self.connected {
+            return;
+        }
+        if self.repo.folder != folder {
+            self.repo.reset_for_folder(folder.clone());
+        }
+        self.repo.loading = true;
+        self.repo.error = None;
+        self.ask("forge.overview", json!({ "cwd": folder }), Topic::RepoOverview);
+        self.load_repo_board(None);
+        if self.repo.tab == RepoTab::Settings {
+            self.load_repo_settings();
+        }
+    }
+
+    pub fn load_repo_board(&mut self, board_id: Option<String>) {
+        let folder = self.view_folder();
+        if folder.is_empty() || !self.connected {
+            return;
+        }
+        let wanted = board_id.unwrap_or_else(|| self.repo.selected_board_id.clone());
+        self.repo.board_loading = true;
+        self.ask("forge.board", json!({ "cwd": folder, "boardId": wanted }), Topic::RepoBoard);
+    }
+
+    pub fn load_repo_settings(&mut self) {
+        let folder = self.view_folder();
+        if folder.is_empty() || !self.connected {
+            return;
+        }
+        self.repo.settings_loading = true;
+        self.ask("forge.settings", json!({ "cwd": folder }), Topic::RepoSettings);
+    }
+
+    fn send_repo_prompt_to_chat(&mut self, prompt: String) {
+        let key = self.draft_key();
+        let existing = self.stored.draft(&key).trim().to_owned();
+        let next = if existing.is_empty() { prompt } else { format!("{existing}\n\n{prompt}") };
+        self.stored.set_draft(&key, next);
+        if self.views_cover_chat() {
+            self.uncover_chat();
+        }
+        self.composer.focus = true;
+        self.say("Added to message box.");
+    }
+
+    fn open_repo_url(&mut self, url: &str) {
+        if url.starts_with("http://") || url.starts_with("https://") {
+            self.open_page_tab(url, crate::browser::DEFAULT);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Server response handlers (called from `App::conclude`)
+    // -----------------------------------------------------------------------
+
+    pub fn hear_repo_inspect(&mut self, folder: &str, outcome: Result<Value, String>) {
+        if self.repo.folder != folder {
+            return;
+        }
+        match outcome {
+            Ok(v) => self.repo.apply_inspect(&v),
+            Err(_) => {
+                self.repo.inspected = true;
+                self.repo.has_remote = false;
+            }
+        }
+    }
+
+    pub fn hear_repo_overview(&mut self, outcome: Result<Value, String>) {
+        self.repo.loading = false;
+        match outcome {
+            Ok(v) => {
+                if v.get("inspect").is_some_and(Value::is_object) {
+                    self.repo.apply_inspect(&v["inspect"]);
+                }
+                self.repo.auth_required = v["authRequired"] == true;
+                if self.repo.auth_required {
+                    self.repo.show_host_form = true;
+                    self.repo.error = v["error"].as_str().map(str::to_owned);
+                } else {
+                    self.repo.error = None;
+                }
+                self.repo.ci_error = v["ciError"].as_str().map(str::to_owned);
+                self.repo.pulls = v["pulls"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|p| PrItem {
+                        number: p["number"].as_u64().unwrap_or(0),
+                        title: p["title"].as_str().unwrap_or_default().to_owned(),
+                        draft: p["draft"] == true,
+                        author: p["author"].as_str().unwrap_or_default().to_owned(),
+                        source_branch: p["sourceBranch"].as_str().unwrap_or_default().to_owned(),
+                        target_branch: p["targetBranch"].as_str().unwrap_or_default().to_owned(),
+                        labels: p["labels"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|l| l.as_str().map(str::to_owned))
+                            .collect(),
+                    })
+                    .collect();
+                self.repo.runs = v["runs"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|r| CiRun {
+                        id: r["id"].as_str().unwrap_or_default().to_owned(),
+                        name: r["name"].as_str().unwrap_or("Workflow").to_owned(),
+                        branch: r["branch"].as_str().unwrap_or_default().to_owned(),
+                        status: r["status"].as_str().unwrap_or_default().to_owned(),
+                        conclusion: r["conclusion"].as_str().unwrap_or_default().to_owned(),
+                        web_url: r["webUrl"].as_str().unwrap_or_default().to_owned(),
+                        created_at: r["createdAt"].as_str().unwrap_or_default().to_owned(),
+                    })
+                    .collect();
+                self.repo.issues = v["issues"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|i| IssueItem {
+                        number: i["number"].as_u64().unwrap_or(0),
+                        title: i["title"].as_str().unwrap_or_default().to_owned(),
+                        author: i["author"].as_str().unwrap_or_default().to_owned(),
+                        body: i["body"].as_str().unwrap_or_default().to_owned(),
+                        labels: i["labels"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|l| l.as_str().map(str::to_owned))
+                            .collect(),
+                        comments_count: i["commentsCount"].as_u64().unwrap_or(0),
+                    })
+                    .collect();
+            }
+            Err(problem) => {
+                self.repo.error = Some(problem);
+            }
+        }
+    }
+
+    pub fn hear_repo_board(&mut self, outcome: Result<Value, String>) {
+        self.repo.board_loading = false;
+        self.repo.busy = None;
+        match outcome {
+            Ok(v) => {
+                if let Some(boards) = v["boards"].as_array() {
+                    self.repo.boards = boards
+                        .iter()
+                        .map(|b| BoardMeta {
+                            id: b["id"].as_str().unwrap_or("local").to_owned(),
+                            name: b["name"].as_str().unwrap_or("Board").to_owned(),
+                        })
+                        .collect();
+                }
+                if v.get("active").is_some_and(Value::is_object) {
+                    let parsed = parse_board(&v["active"]);
+                    self.repo.selected_board_id = parsed.id.clone();
+                    self.repo.active_board = Some(parsed);
+                }
+                self.repo.board_note = v["note"].as_str().map(str::to_owned);
+            }
+            Err(problem) => self.say(problem),
+        }
+    }
+
+    pub fn hear_repo_pr_detail(&mut self, outcome: Result<Value, String>) {
+        self.repo.pr_loading = false;
+        match outcome {
+            Ok(v) => self.repo.selected_pr = Some(v),
+            Err(problem) => self.say(problem),
+        }
+    }
+
+    pub fn hear_repo_ci_jobs(&mut self, outcome: Result<Value, String>) {
+        self.repo.ci_jobs_loading = false;
+        match outcome {
+            Ok(v) => {
+                self.repo.ci_jobs = v["jobs"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|j| CiJob {
+                        id: j["id"].as_str().unwrap_or_default().to_owned(),
+                        name: j["name"].as_str().unwrap_or("Job").to_owned(),
+                        stage: j["stage"].as_str().unwrap_or_default().to_owned(),
+                        status: j["status"].as_str().unwrap_or_default().to_owned(),
+                        conclusion: j["conclusion"].as_str().unwrap_or_default().to_owned(),
+                    })
+                    .collect();
+            }
+            Err(problem) => self.say(problem),
+        }
+    }
+
+    pub fn hear_repo_ci_log(&mut self, outcome: Result<Value, String>) {
+        self.repo.ci_log_loading = false;
+        match outcome {
+            Ok(v) => {
+                self.repo.ci_log = Some(v["log"].as_str().unwrap_or_default().to_owned());
+            }
+            Err(problem) => {
+                self.repo.ci_log = Some(format!("Could not load log: {problem}"));
+            }
+        }
+    }
+
+    pub fn hear_repo_issue_detail(&mut self, outcome: Result<Value, String>) {
+        self.repo.issue_loading = false;
+        match outcome {
+            Ok(v) => self.repo.selected_issue = Some(v),
+            Err(problem) => self.say(problem),
+        }
+    }
+
+    pub fn hear_repo_settings(&mut self, outcome: Result<Value, String>) {
+        self.repo.settings_loading = false;
+        match outcome {
+            Ok(v) => {
+                self.repo.settings_loaded = true;
+                let repo = &v["repo"];
+                self.repo.set_description = repo["description"].as_str().unwrap_or_default().to_owned();
+                self.repo.set_default_branch = repo["defaultBranch"].as_str().unwrap_or("main").to_owned();
+                self.repo.set_private = repo["private"] == true;
+                self.repo.set_squash = repo["allowSquashMerge"].as_bool().unwrap_or(true);
+                self.repo.set_merge = repo["allowMergeCommit"].as_bool().unwrap_or(true);
+                self.repo.set_rebase = repo["allowRebaseMerge"].as_bool().unwrap_or(true);
+                self.repo.set_delete_branch = repo["deleteBranchOnMerge"].as_bool().unwrap_or(false);
+
+                let prot = &v["protection"];
+                self.repo.prot_enabled = prot["enabled"] == true;
+                self.repo.prot_require_pr = prot["requirePr"] == true;
+                self.repo.prot_require_checks = prot["requireChecks"] == true;
+                self.repo.prot_block_force = prot["blockForcePush"] == true;
+
+                self.repo.secrets = v["secrets"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|s| {
+                        (
+                            s["name"].as_str().unwrap_or_default().to_owned(),
+                            s["updatedAt"].as_str().unwrap_or_default().to_owned(),
+                        )
+                    })
+                    .collect();
+                self.repo.variables = v["variables"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|item| {
+                        (
+                            item["name"].as_str().unwrap_or_default().to_owned(),
+                            item["value"].as_str().unwrap_or_default().to_owned(),
+                            item["masked"] == true,
+                        )
+                    })
+                    .collect();
+                self.repo.can_set_secrets = v["canSetSecrets"] == true;
+            }
+            Err(problem) => self.say(problem),
+        }
+    }
+
+    pub fn hear_repo_action(&mut self, refresh: &'static str, outcome: Result<Value, String>) {
+        self.repo.busy = None;
+        match outcome {
+            Ok(v) => {
+                if v.get("inspect").is_some_and(Value::is_object) {
+                    self.repo.apply_inspect(&v["inspect"]);
+                }
+                if refresh == "host" {
+                    self.repo.token_input.clear();
+                    self.repo.show_host_form = false;
+                    self.repo.auth_required = false;
+                    self.say("Host configuration saved.");
+                    self.inspect_repo();
+                    self.load_repo_view();
+                } else if refresh == "sync" {
+                    self.say("Git sync complete.");
+                    self.look_for_branches();
+                    self.load_repo_view();
+                } else if refresh == "settings" {
+                    self.say("Repository settings updated.");
+                    self.load_repo_settings();
+                } else if refresh == "pr" {
+                    self.repo.creating_pr = false;
+                    self.repo.pr_comment.clear();
+                    self.say("Pull request updated.");
+                    if let Some(num) = self.repo.selected_pr.as_ref().and_then(|p| p["number"].as_u64()) {
+                        let cwd = self.view_folder();
+                        self.ask("forge.prDetail", json!({ "cwd": cwd, "number": num }), Topic::RepoPrDetail);
+                    }
+                    self.load_repo_view();
+                } else if refresh == "issue" {
+                    self.repo.creating_issue = false;
+                    self.repo.issue_comment.clear();
+                    self.say("Issue updated.");
+                    if let Some(num) = self.repo.selected_issue.as_ref().and_then(|i| i["number"].as_u64()) {
+                        let cwd = self.view_folder();
+                        self.ask("forge.issueDetail", json!({ "cwd": cwd, "number": num }), Topic::RepoIssueDetail);
+                    }
+                    self.load_repo_view();
+                } else {
+                    self.load_repo_view();
+                }
+            }
+            Err(problem) => self.say(problem),
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Main Repo view rendering
+    // -----------------------------------------------------------------------
+
+    pub fn repo_view(&mut self, ui: &mut Ui, area: Rect) {
+        let folder = self.view_folder();
+        if self.repo.folder != folder && !folder.is_empty() && self.connected {
+            self.inspect_repo();
+            self.load_repo_view();
+        }
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
+        child.set_clip_rect(area);
+        child.spacing_mut().item_spacing = vec2(8.0, 8.0);
+        egui::Frame::NONE.inner_margin(Margin::symmetric(16, 12)).show(&mut child, |ui| {
+            self.repo_header(ui);
+            if !self.repo.has_remote && self.repo.inspected {
+                self.repo_empty_notice(ui);
+                return;
+            }
+            self.repo_pulse_strip(ui);
+            if self.repo.show_host_form || self.repo.auth_required {
+                self.repo_host_form(ui);
+            }
+            self.repo_tab_bar(ui);
+            if let Some(err) = self.repo.error.clone() {
+                self.repo_banner(ui, icons::CIRCLE_ALERT, &err, ERROR_TEXT, false);
+            }
+            if let Some(busy) = self.repo.busy.clone() {
+                self.repo_banner(ui, icons::LOADER, &busy, INFO_TEXT, true);
+            }
+            match self.repo.tab {
+                RepoTab::Board => self.repo_board_tab(ui),
+                RepoTab::Pulls => self.repo_pulls_tab(ui),
+                RepoTab::Ci => self.repo_ci_tab(ui),
+                RepoTab::Issues => self.repo_issues_tab(ui),
+                RepoTab::Settings => self.repo_settings_tab(ui),
+            }
+        });
+    }
+
+    fn repo_empty_notice(&self, ui: &mut Ui) {
+        empty_state(
+            ui,
+            icons::FOLDER_GIT_2,
+            "No Git remote configured",
+            "Add an origin remote (GitHub, GitLab, Gitea/Forgejo, or self-hosted Git) to use the Repo workplace.",
+            None,
+        );
+    }
+
+    fn repo_banner(&self, ui: &mut Ui, icon: Icon, text: &str, color: Color32, spinning: bool) {
+        egui::Frame::NONE
+            .fill(tint(color, 0.09))
+            .stroke(Stroke::new(1.0, tint(color, 0.28)))
+            .corner_radius(CornerRadius::same(10))
+            .inner_margin(Margin::symmetric(12, 8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    if spinning {
+                        spin_ring(ui, 13.0, color);
+                    } else {
+                        draw_icon_inline(ui, icon, 14.0, color);
+                    }
+                    ui.add(egui::Label::new(egui::RichText::new(text).color(color).size(12.0)).wrap());
+                });
+            });
+    }
+
+    fn repo_header(&mut self, ui: &mut Ui) {
+        let mut sync_op: Option<&'static str> = None;
+        let mut refresh = false;
+        let mut open_web = false;
+        let mut toggle_auth = false;
+        let compact = ui.available_width() < 640.0;
+
+        let draw_identity = |ui: &mut Ui, repo: &RepoState| {
+            draw_icon_inline(ui, icons::FOLDER_GIT_2, 16.0, INFO_TEXT);
+            if let Some((owner, name)) = repo.remote_path.rsplit_once('/') {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.label(egui::RichText::new(format!("{owner} / ")).color(MUTED).size(13.5));
+                    ui.label(egui::RichText::new(name).color(TEXT).strong().size(14.5));
+                });
+            } else {
+                let title = if repo.remote_path.is_empty() { "Repository" } else { &repo.remote_path };
+                ui.label(egui::RichText::new(title).color(TEXT).strong().size(14.5));
+            }
+            pill_tag(ui, kind_label(&repo.remote_kind), INFO_TEXT);
+            if !repo.branch.is_empty() {
+                branch_chip(ui, &repo.branch);
+            }
+        };
+
+        let draw_controls = |ui: &mut Ui,
+                             repo: &RepoState,
+                             sync_op: &mut Option<&'static str>,
+                             refresh: &mut bool,
+                             open_web: &mut bool,
+                             toggle_auth: &mut bool| {
+            // Segmented Git sync pill: Fetch | Pull | Push
+            egui::Frame::NONE
+                .fill(POPUP)
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(Margin::same(2))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        if seg_btn(ui, Some(icons::ROTATE_CW), "Fetch", false).clicked() {
+                            *sync_op = Some("fetch");
+                        }
+                        if seg_btn(ui, Some(icons::DOWNLOAD), "Pull", false).clicked() {
+                            *sync_op = Some("pull");
+                        }
+                        if seg_btn(ui, Some(icons::ARROW_UP), "Push", false).clicked() {
+                            *sync_op = Some("push");
+                        }
+                    });
+                });
+            ui.add_space(4.0);
+            if repo.loading {
+                let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+                spin_ring_at(ui, rect.center(), 6.5, INFO_TEXT);
+                if resp.on_hover_text("Refreshing…").clicked() {
+                    *refresh = true;
+                }
+            } else if ghost_icon_btn(ui, icons::REFRESH_CW, "Refresh", false).clicked() {
+                *refresh = true;
+            }
+            let host_tip = if repo.has_token { "Host & token settings" } else { "Connect access token" };
+            let host_lit = repo.show_host_form || (!repo.has_token && repo.has_remote);
+            if ghost_icon_btn(ui, icons::SERVER, host_tip, host_lit).clicked() {
+                *toggle_auth = true;
+            }
+            if !repo.remote_web_url.is_empty()
+                && ghost_icon_btn(ui, icons::EXTERNAL_LINK, "Open in browser", false).clicked()
+            {
+                *open_web = true;
+            }
+        };
+
+        if compact {
+            ui.horizontal_wrapped(|ui| draw_identity(ui, &self.repo));
+            ui.horizontal(|ui| {
+                draw_controls(ui, &self.repo, &mut sync_op, &mut refresh, &mut open_web, &mut toggle_auth);
+            });
+        } else {
+            ui.horizontal(|ui| {
+                draw_identity(ui, &self.repo);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    if !self.repo.remote_web_url.is_empty()
+                        && ghost_icon_btn(ui, icons::EXTERNAL_LINK, "Open in browser", false).clicked()
+                    {
+                        open_web = true;
+                    }
+                    let host_tip = if self.repo.has_token { "Host & token settings" } else { "Connect access token" };
+                    let host_lit = self.repo.show_host_form || (!self.repo.has_token && self.repo.has_remote);
+                    if ghost_icon_btn(ui, icons::SERVER, host_tip, host_lit).clicked() {
+                        toggle_auth = true;
+                    }
+                    if self.repo.loading {
+                        let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+                        spin_ring_at(ui, rect.center(), 6.5, INFO_TEXT);
+                        if resp.on_hover_text("Refreshing…").clicked() {
+                            refresh = true;
+                        }
+                    } else if ghost_icon_btn(ui, icons::REFRESH_CW, "Refresh", false).clicked() {
+                        refresh = true;
+                    }
+                    ui.add_space(4.0);
+                    egui::Frame::NONE
+                        .fill(POPUP)
+                        .stroke(Stroke::new(1.0, BORDER))
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(Margin::same(2))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                if seg_btn(ui, Some(icons::ARROW_UP), "Push", false).clicked() {
+                                    sync_op = Some("push");
+                                }
+                                if seg_btn(ui, Some(icons::DOWNLOAD), "Pull", false).clicked() {
+                                    sync_op = Some("pull");
+                                }
+                                if seg_btn(ui, Some(icons::ROTATE_CW), "Fetch", false).clicked() {
+                                    sync_op = Some("fetch");
+                                }
+                            });
+                        });
+                });
+            });
+        }
+
+        if let Some(op) = sync_op {
+            let cwd = self.view_folder();
+            self.repo.busy = Some(format!("Running git {op}…"));
+            self.ask("forge.fetch", json!({ "cwd": cwd, "op": op }), Topic::RepoAction("sync"));
+        }
+        if refresh {
+            self.load_repo_view();
+        }
+        if toggle_auth {
+            self.repo.show_host_form = !self.repo.show_host_form;
+            if self.repo.show_host_form {
+                self.repo.host_kind_input = self.repo.remote_kind.clone();
+                self.repo.api_base_input = self.repo.api_base.clone();
+                self.repo.insecure_tls_input = self.repo.insecure_tls;
+            }
+        }
+        if open_web {
+            let url = self.repo.remote_web_url.clone();
+            self.open_repo_url(&url);
+        }
+    }
+
+    /// Live mission-control pulse strip: latest CI run, git sync state, and quick-jump metrics.
+    fn repo_pulse_strip(&mut self, ui: &mut Ui) {
+        let mut jump_tab: Option<RepoTab> = None;
+        let mut quick_pull = false;
+        let now = self.now;
+
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+
+            // 1. Live CI pulse pill
+            if let Some(latest) = self.repo.runs.first() {
+                let (icon, color, label, live) = status_visual(&latest.status, &latest.conclusion);
+                let ago = relative_time(&latest.created_at, now).map(|t| format!(" · {t}")).unwrap_or_default();
+                let text = format!("CI {label} · {}{ago}", latest.branch);
+                if pulse_chip(ui, icon, color, &text, live).clicked() {
+                    jump_tab = Some(RepoTab::Ci);
+                }
+            }
+
+            // 2. Git sync status pill
+            if self.repo.behind > 0 || self.repo.ahead > 0 {
+                let mut parts = Vec::new();
+                if self.repo.ahead > 0 {
+                    parts.push(format!("↑{} ahead", self.repo.ahead));
+                }
+                if self.repo.behind > 0 {
+                    parts.push(format!("↓{} behind", self.repo.behind));
+                }
+                let color = if self.repo.behind > 0 { WARNING_TEXT } else { SUCCESS };
+                let resp = pulse_chip(ui, icons::GIT_BRANCH, color, &parts.join(" · "), false);
+                if resp.on_hover_text("Click to pull latest changes").clicked() && self.repo.behind > 0 {
+                    quick_pull = true;
+                }
+            } else if self.repo.inspected {
+                pulse_chip(ui, icons::CHECK, SUCCESS, "Branch synced", false);
+            }
+
+            // 3. Open PRs & Issues quick pills (when non-zero)
+            if !self.repo.pulls.is_empty() {
+                let n = self.repo.pulls.len();
+                let label = format!("{n} open PR{}", if n == 1 { "" } else { "s" });
+                if pulse_chip(ui, icons::GIT_FORK, INFO_TEXT, &label, false).clicked() {
+                    jump_tab = Some(RepoTab::Pulls);
+                }
+            }
+            if !self.repo.issues.is_empty() {
+                let n = self.repo.issues.len();
+                let label = format!("{n} open issue{}", if n == 1 { "" } else { "s" });
+                if pulse_chip(ui, icons::CIRCLE_ALERT, theme::rgb(0xa684ff), &label, false).clicked() {
+                    jump_tab = Some(RepoTab::Issues);
+                }
+            }
+        });
+
+        if let Some(tab) = jump_tab {
+            self.repo.tab = tab;
+        }
+        if quick_pull {
+            let cwd = self.view_folder();
+            self.repo.busy = Some("Running git pull…".into());
+            self.ask("forge.fetch", json!({ "cwd": cwd, "op": "pull" }), Topic::RepoAction("sync"));
+        }
+    }
+
+    fn repo_host_form(&mut self, ui: &mut Ui) {
+        let mut save = false;
+        let mut clear = false;
+        let mut close = false;
+
+        card_frame(ui, CARD_BG, EDGE, 12, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                draw_icon_inline(ui, icons::SERVER, 15.0, INFO_TEXT);
+                ui.label(
+                    egui::RichText::new(format!("Host connection — {}", self.repo.remote_host))
+                        .color(TEXT)
+                        .strong()
+                        .size(13.0),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ghost_icon_btn(ui, icons::X, "Close", false).clicked() {
+                        close = true;
+                    }
+                });
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new("Platform").color(MUTED).size(12.0));
+                egui::Frame::NONE
+                    .fill(POPUP)
+                    .stroke(Stroke::new(1.0, BORDER))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin::same(2))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            for (id, label) in [
+                                ("github", "GitHub"),
+                                ("gitlab", "GitLab"),
+                                ("gitea", "Gitea / Forgejo"),
+                                ("plain", "Plain Git"),
+                            ] {
+                                let active = self.repo.host_kind_input == id;
+                                if seg_btn(ui, None, label, active).clicked() {
+                                    self.repo.host_kind_input = id.to_owned();
+                                }
+                            }
+                        });
+                    });
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new("Access token").color(MUTED).size(12.0));
+                text_input(
+                    ui,
+                    "repo-host-token",
+                    &mut self.repo.token_input,
+                    if self.repo.has_token { "Saved (paste to replace)" } else { "Paste Personal Access Token" },
+                    260.0,
+                    true,
+                );
+                ui.label(egui::RichText::new("API URL").color(MUTED).size(12.0));
+                text_input(
+                    ui,
+                    "repo-host-api",
+                    &mut self.repo.api_base_input,
+                    "Auto-detected from remote",
+                    220.0,
+                    false,
+                );
+            });
+            check_box(
+                ui,
+                &mut self.repo.insecure_tls_input,
+                "Allow self-signed HTTPS certificate (self-hosted LAN/corporate server)",
+                MUTED,
+            );
+            ui.horizontal(|ui| {
+                if action_btn(ui, Some(icons::SAVE), "Save host", true).clicked() {
+                    save = true;
+                }
+                if self.repo.has_token && action_btn(ui, Some(icons::TRASH_2), "Clear token", false).clicked() {
+                    clear = true;
+                }
+            });
+        });
+
+        if close {
+            self.repo.show_host_form = false;
+            self.repo.auth_required = false;
+            self.repo.token_input.clear();
+        }
+        if save {
+            let host = self.repo.remote_host.clone();
+            let payload = json!({
+                "host": host,
+                "kind": self.repo.host_kind_input,
+                "token": self.repo.token_input,
+                "apiBase": self.repo.api_base_input,
+                "insecureTls": self.repo.insecure_tls_input,
+            });
+            self.repo.busy = Some("Saving host settings…".into());
+            self.ask("forge.saveHost", payload, Topic::RepoAction("host"));
+        } else if clear {
+            let host = self.repo.remote_host.clone();
+            self.repo.busy = Some("Clearing token…".into());
+            self.ask("forge.saveHost", json!({ "host": host, "clearToken": true }), Topic::RepoAction("host"));
+        }
+    }
+
+    fn repo_tab_bar(&mut self, ui: &mut Ui) {
+        let mut next_tab = None;
+        let mut active_rect = None;
+        let full_left = ui.cursor().left();
+        let full_right = full_left + ui.available_width();
+        let row = ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (tab, icon, label) in RepoTab::ALL {
+                let count = match tab {
+                    RepoTab::Pulls if !self.repo.pulls.is_empty() => Some(self.repo.pulls.len()),
+                    RepoTab::Ci if !self.repo.runs.is_empty() => Some(self.repo.runs.len()),
+                    RepoTab::Issues if !self.repo.issues.is_empty() => Some(self.repo.issues.len()),
+                    _ => None,
+                };
+                let active = self.repo.tab == tab;
+                let resp = nav_tab_btn(ui, icon, label, count, active);
+                if active {
+                    active_rect = Some(resp.rect);
+                }
+                if resp.clicked() {
+                    next_tab = Some(tab);
+                }
+            }
+        });
+        let bottom = row.response.rect.bottom();
+        theme::rule(ui.painter(), full_left, full_right, bottom, BORDER);
+        // Smoothly gliding active indicator bar (matching Slop Factory's motion language).
+        if let Some(rect) = active_rect {
+            let id = ui.scope_id().with("repo-tab-bar");
+            let left = motion::toward(ui.ctx(), id.with("l"), rect.left() + 6.0, motion::FOLD);
+            let right = motion::toward(ui.ctx(), id.with("r"), rect.right() - 6.0, motion::FOLD);
+            let bar = Rect::from_min_max(pos2(left, bottom - 2.0), pos2(right, bottom));
+            theme::fill(ui.painter(), bar, 1.0, PRIMARY);
+        }
+        ui.add_space(2.0);
+        if let Some(tab) = next_tab {
+            self.repo.tab = tab;
+            if tab == RepoTab::Board && self.repo.active_board.is_none() {
+                self.load_repo_board(None);
+            } else if tab == RepoTab::Settings && !self.repo.settings_loaded {
+                self.load_repo_settings();
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Tab 1: Kanban / Project Board
+    // -----------------------------------------------------------------------
+
+    fn repo_board_tab(&mut self, ui: &mut Ui) {
+        let mut switch_board: Option<String> = None;
+        let mut move_action: Option<Value> = None;
+        let mut create_action: Option<Value> = None;
+        let mut delete_action: Option<Value> = None;
+        let mut add_col_action: Option<Value> = None;
+        let mut send_prompt: Option<String> = None;
+        let mut open_url: Option<String> = None;
+
+        // Board toolbar
+        ui.horizontal(|ui| {
+            if !self.repo.boards.is_empty() {
+                egui::Frame::NONE
+                    .fill(POPUP)
+                    .stroke(Stroke::new(1.0, BORDER))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin::same(2))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            for meta in &self.repo.boards {
+                                let active = self.repo.selected_board_id == meta.id;
+                                if seg_btn(ui, None, &meta.name, active).clicked() && !active {
+                                    switch_board = Some(meta.id.clone());
+                                }
+                            }
+                        });
+                    });
+            }
+            if self.repo.board_loading {
+                spin_ring(ui, 13.0, INFO_TEXT);
+                ui.label(egui::RichText::new("Syncing board…").color(MUTED).size(12.0));
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if self.repo.active_board.as_ref().is_some_and(|b| b.source == "local")
+                    && action_btn(ui, Some(icons::PLUS), "Column", self.repo.adding_column).clicked()
+                {
+                    self.repo.adding_column = !self.repo.adding_column;
+                }
+            });
+        });
+
+        if let Some(note) = self.repo.board_note.clone() {
+            self.repo_banner(ui, icons::TRIANGLE_ALERT, &note, WARNING_TEXT, false);
+        }
+
+        if self.repo.adding_column {
+            ui.horizontal(|ui| {
+                let enter = text_input_enter(
+                    ui,
+                    "repo-new-col",
+                    &mut self.repo.new_column_name,
+                    "New column name",
+                    200.0,
+                    false,
+                );
+                if (enter || action_btn(ui, Some(icons::PLUS), "Add", true).clicked())
+                    && !self.repo.new_column_name.trim().is_empty()
+                {
+                    add_col_action = Some(json!({
+                        "cwd": self.view_folder(),
+                        "boardId": "local",
+                        "source": "local",
+                        "op": "addColumn",
+                        "name": self.repo.new_column_name.trim(),
+                    }));
+                    self.repo.new_column_name.clear();
+                    self.repo.adding_column = false;
+                }
+                if action_btn(ui, None, "Cancel", false).clicked() {
+                    self.repo.adding_column = false;
+                }
+            });
+        }
+
+        // Selected card detail preview bar
+        if let Some((col_id, card)) = self.repo.selected_card.clone() {
+            card_frame(ui, POPUP_CARD, EDGE, 12, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    if let Some(n) = card.number {
+                        ui.label(egui::RichText::new(format!("#{n}")).monospace().color(MUTED).size(12.5));
+                    }
+                    ui.label(egui::RichText::new(&card.title).color(TEXT).strong().size(13.5));
+                    if !card.author.is_empty() {
+                        ui.label(egui::RichText::new(format!("@{}", card.author)).color(MUTED).size(11.5));
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        if ghost_icon_btn(ui, icons::X, "Close", false).clicked() {
+                            self.repo.selected_card = None;
+                        }
+                        if self.repo.active_board.as_ref().is_some_and(|b| b.source == "local")
+                            && ghost_icon_btn(ui, icons::TRASH_2, "Delete card", false).clicked()
+                        {
+                            delete_action = Some(json!({
+                                "cwd": self.view_folder(),
+                                "boardId": "local",
+                                "source": "local",
+                                "op": "deleteCard",
+                                "cardId": card.id,
+                            }));
+                            self.repo.selected_card = None;
+                        }
+                        if !card.web_url.is_empty()
+                            && ghost_icon_btn(ui, icons::EXTERNAL_LINK, "Open in browser", false).clicked()
+                        {
+                            open_url = Some(card.web_url.clone());
+                        }
+                        let prefix = card.number.map(|n| format!("#{n} ")).unwrap_or_default();
+                        if action_btn(ui, Some(icons::MESSAGE_SQUARE), "Send to chat", true).clicked() {
+                            send_prompt = Some(format!("Work on board task {prefix}{}:\n{}", card.title, card.body));
+                        }
+                    });
+                });
+                if !card.body.trim().is_empty() {
+                    ui.add(egui::Label::new(egui::RichText::new(&card.body).color(MUTED).size(12.0)).wrap());
+                }
+                if let Some(board) = self.repo.active_board.clone() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(egui::RichText::new("Move to").color(MUTED).size(11.5));
+                        for col in &board.columns {
+                            if col.id == col_id {
+                                continue;
+                            }
+                            if dot_btn(ui, col.color, &col.name).clicked() {
+                                move_action = Some(build_move_payload(&self.view_folder(), &board, &card, &col.id));
+                                self.repo.selected_card = Some((col.id.clone(), card.clone()));
+                            }
+                        }
+                    });
+                }
+            });
+        }
+
+        let Some(board) = self.repo.active_board.clone() else {
+            empty_state(ui, icons::COLUMNS_2, "Loading board…", "Fetching columns and cards.", None);
+            return;
+        };
+
+        let col_count = board.columns.len();
+        egui::ScrollArea::horizontal().id_salt("repo-kanban-horizontal").auto_shrink([false, false]).show(ui, |ui| {
+            let max_col_height = (ui.available_height() - 16.0).max(200.0);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                for (idx, col) in board.columns.iter().enumerate() {
+                    let has_cards = !col.cards.is_empty();
+                    let adding = self.repo.adding_in_column.as_deref() == Some(&col.id);
+                    // Slop Factory's signature tinted translucent panel aesthetic (matching sidebar.rs).
+                    let panel_fill = tint(col.color, if has_cards || adding { 0.08 } else { 0.05 });
+                    let panel_stroke = tint(col.color, if has_cards || adding { 0.28 } else { 0.16 });
+                    egui::Frame::NONE
+                        .fill(panel_fill)
+                        .stroke(Stroke::new(1.0, panel_stroke))
+                        .corner_radius(CornerRadius::same(12))
+                        .inner_margin(Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.vertical(|ui| {
+                                ui.set_width(248.0);
+                                ui.spacing_mut().item_spacing.y = 8.0;
+
+                                // Column header: colored status dot + title + tinted count + add icon
+                                ui.horizontal(|ui| {
+                                    let (dot_rect, _) = ui.allocate_exact_size(vec2(10.0, 14.0), Sense::hover());
+                                    ui.painter().circle_filled(dot_rect.center(), 4.0, col.color);
+                                    ui.label(egui::RichText::new(&col.name).color(TEXT).strong().size(13.0));
+                                    tinted_count_chip(ui, col.cards.len(), col.color);
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        if ghost_icon_btn(ui, icons::PLUS, "Add card", adding).clicked() {
+                                            if adding {
+                                                self.repo.adding_in_column = None;
+                                            } else {
+                                                self.repo.adding_in_column = Some(col.id.clone());
+                                                self.repo.new_card_title.clear();
+                                                self.repo.new_card_body.clear();
+                                            }
+                                        }
+                                    });
+                                });
+
+                                // Inline add card form (Enter submits, Escape cancels)
+                                if adding {
+                                    card_frame(ui, POPUP_CARD, tint(col.color, 0.45), 10, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        let submitted = text_input_enter(
+                                            ui,
+                                            "repo-card-title",
+                                            &mut self.repo.new_card_title,
+                                            "Task title…",
+                                            ui.available_width(),
+                                            false,
+                                        );
+                                        multiline_input(
+                                            ui,
+                                            "repo-card-body",
+                                            &mut self.repo.new_card_body,
+                                            "Details (optional)",
+                                            ui.available_width(),
+                                            2,
+                                        );
+                                        ui.horizontal(|ui| {
+                                            if (submitted || action_btn(ui, Some(icons::PLUS), "Add", true).clicked())
+                                                && !self.repo.new_card_title.trim().is_empty()
+                                            {
+                                                create_action = Some(json!({
+                                                    "cwd": self.view_folder(),
+                                                    "boardId": board.id,
+                                                    "source": board.source,
+                                                    "fieldId": board.field_id,
+                                                    "op": "createCard",
+                                                    "columnId": col.id,
+                                                    "title": self.repo.new_card_title.trim(),
+                                                    "body": self.repo.new_card_body.trim(),
+                                                }));
+                                                self.repo.new_card_title.clear();
+                                                self.repo.new_card_body.clear();
+                                                self.repo.adding_in_column = None;
+                                            }
+                                            if action_btn(ui, None, "Cancel", false).clicked() {
+                                                self.repo.adding_in_column = None;
+                                            }
+                                        });
+                                    });
+                                }
+
+                                if !has_cards && !adding {
+                                    if empty_column_placeholder(ui, col.color).clicked() {
+                                        self.repo.adding_in_column = Some(col.id.clone());
+                                        self.repo.new_card_title.clear();
+                                        self.repo.new_card_body.clear();
+                                    }
+                                } else if has_cards {
+                                    let list_max = (max_col_height - 56.0).max(140.0);
+                                    egui::ScrollArea::vertical()
+                                        .id_salt(("repo-kanban-col", &col.id))
+                                        .max_height(list_max)
+                                        .auto_shrink([false, true])
+                                        .show(ui, |ui| {
+                                            ui.set_width(248.0);
+                                            ui.spacing_mut().item_spacing.y = 8.0;
+                                            for card in &col.cards {
+                                                let selected = self
+                                                    .repo
+                                                    .selected_card
+                                                    .as_ref()
+                                                    .is_some_and(|(_, c)| c.id == card.id);
+                                                let stroke = if selected { col.color } else { tint(col.color, 0.22) };
+                                                card_frame(ui, CARD_BG, stroke, 10, |ui| {
+                                                    ui.set_width(ui.available_width());
+                                                    ui.spacing_mut().item_spacing.y = 5.0;
+                                                    if card.number.is_some() || !card.author.is_empty() {
+                                                        ui.horizontal(|ui| {
+                                                            if let Some(n) = card.number {
+                                                                ui.label(
+                                                                    egui::RichText::new(format!("#{n}"))
+                                                                        .monospace()
+                                                                        .color(MUTED)
+                                                                        .size(11.0),
+                                                                );
+                                                            }
+                                                            if !card.author.is_empty() {
+                                                                ui.with_layout(
+                                                                    egui::Layout::right_to_left(egui::Align::Center),
+                                                                    |ui| {
+                                                                        ui.label(
+                                                                            egui::RichText::new(format!(
+                                                                                "@{}",
+                                                                                card.author
+                                                                            ))
+                                                                            .color(MUTED)
+                                                                            .size(11.0),
+                                                                        );
+                                                                    },
+                                                                );
+                                                            }
+                                                        });
+                                                    }
+                                                    let title_text = match card.number {
+                                                        Some(n) => format!("#{n} {}", card.title),
+                                                        None => card.title.clone(),
+                                                    };
+                                                    let title_resp = ui.add(
+                                                        egui::Label::new(
+                                                            egui::RichText::new(&card.title)
+                                                                .color(TEXT)
+                                                                .strong()
+                                                                .size(12.5),
+                                                        )
+                                                        .wrap()
+                                                        .sense(Sense::click()),
+                                                    );
+                                                    if title_resp
+                                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                                        .clicked()
+                                                    {
+                                                        self.repo.selected_card = Some((col.id.clone(), card.clone()));
+                                                    }
+                                                    if !card.labels.is_empty() {
+                                                        ui.horizontal_wrapped(|ui| {
+                                                            ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+                                                            for label in card.labels.iter().take(4) {
+                                                                pill_tag(ui, label, INFO_TEXT);
+                                                            }
+                                                        });
+                                                    }
+                                                    ui.horizontal(|ui| {
+                                                        ui.spacing_mut().item_spacing.x = 2.0;
+                                                        if idx > 0
+                                                            && ghost_icon_btn(ui, icons::ARROW_LEFT, "Move left", false)
+                                                                .clicked()
+                                                        {
+                                                            move_action = Some(build_move_payload(
+                                                                &self.view_folder(),
+                                                                &board,
+                                                                card,
+                                                                &board.columns[idx - 1].id,
+                                                            ));
+                                                        }
+                                                        if idx + 1 < col_count
+                                                            && ghost_icon_btn(
+                                                                ui,
+                                                                icons::ARROW_RIGHT,
+                                                                "Move right",
+                                                                false,
+                                                            )
+                                                            .clicked()
+                                                        {
+                                                            move_action = Some(build_move_payload(
+                                                                &self.view_folder(),
+                                                                &board,
+                                                                card,
+                                                                &board.columns[idx + 1].id,
+                                                            ));
+                                                        }
+                                                        ui.with_layout(
+                                                            egui::Layout::right_to_left(egui::Align::Center),
+                                                            |ui| {
+                                                                if ghost_icon_btn(
+                                                                    ui,
+                                                                    icons::MESSAGE_SQUARE,
+                                                                    "Send to chat",
+                                                                    false,
+                                                                )
+                                                                .clicked()
+                                                                {
+                                                                    send_prompt = Some(format!(
+                                                                        "Work on task {title_text}:\n{}",
+                                                                        card.body
+                                                                    ));
+                                                                }
+                                                            },
+                                                        );
+                                                    });
+                                                });
+                                            }
+                                        });
+                                }
+                            });
+                        });
+                }
+            });
+        });
+
+        if let Some(board_id) = switch_board {
+            self.repo.selected_card = None;
+            self.load_repo_board(Some(board_id));
+        }
+        if let Some(payload) = move_action {
+            self.repo.busy = Some("Moving card…".into());
+            self.ask("forge.boardAction", payload, Topic::RepoBoard);
+        }
+        if let Some(payload) = create_action {
+            self.repo.busy = Some("Creating card…".into());
+            self.ask("forge.boardAction", payload, Topic::RepoBoard);
+        }
+        if let Some(payload) = delete_action {
+            self.repo.busy = Some("Deleting card…".into());
+            self.ask("forge.boardAction", payload, Topic::RepoBoard);
+        }
+        if let Some(payload) = add_col_action {
+            self.repo.busy = Some("Adding column…".into());
+            self.ask("forge.boardAction", payload, Topic::RepoBoard);
+        }
+        if let Some(prompt) = send_prompt {
+            self.send_repo_prompt_to_chat(prompt);
+        }
+        if let Some(url) = open_url {
+            self.open_repo_url(&url);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Tab 2: Pull Requests / Merge Requests
+    // -----------------------------------------------------------------------
+
+    fn repo_pulls_tab(&mut self, ui: &mut Ui) {
+        let mut open_pr: Option<u64> = None;
+        let mut pr_action: Option<Value> = None;
+        let mut open_url: Option<String> = None;
+        let mut open_diff = false;
+
+        ui.horizontal(|ui| {
+            if self.repo.selected_pr.is_some() {
+                if action_btn(ui, Some(icons::ARROW_LEFT), "Pull requests", false).clicked() {
+                    self.repo.selected_pr = None;
+                }
+            } else {
+                let summary = match self.repo.pulls.len() {
+                    0 => "Open pull requests".to_owned(),
+                    1 => "1 open pull request".to_owned(),
+                    n => format!("{n} open pull requests"),
+                };
+                ui.label(egui::RichText::new(summary).color(MUTED).size(12.0));
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if action_btn(ui, Some(icons::PLUS), "New PR", !self.repo.creating_pr).clicked() {
+                    self.repo.creating_pr = !self.repo.creating_pr;
+                    if self.repo.creating_pr {
+                        self.repo.new_pr_head = self.repo.branch.clone();
+                        self.repo.new_pr_base = self.repo.default_branch.clone();
+                    }
+                }
+            });
+        });
+
+        if self.repo.creating_pr {
+            card_frame(ui, CARD_BG, EDGE, 12, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(egui::RichText::new("Create Pull Request").color(TEXT).strong().size(13.0));
+                text_input(
+                    ui,
+                    "repo-pr-title",
+                    &mut self.repo.new_pr_title,
+                    "Pull request title",
+                    ui.available_width(),
+                    false,
+                );
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new("Head").color(MUTED).size(12.0));
+                    text_input(ui, "repo-pr-head", &mut self.repo.new_pr_head, "branch", 150.0, false);
+                    draw_icon_inline(ui, icons::ARROW_RIGHT, 13.0, MUTED);
+                    ui.label(egui::RichText::new("Base").color(MUTED).size(12.0));
+                    text_input(ui, "repo-pr-base", &mut self.repo.new_pr_base, "main", 130.0, false);
+                    check_box(ui, &mut self.repo.new_pr_draft, "Draft", MUTED);
+                });
+                multiline_input(
+                    ui,
+                    "repo-pr-body",
+                    &mut self.repo.new_pr_body,
+                    "Describe your changes…",
+                    ui.available_width(),
+                    3,
+                );
+                ui.horizontal(|ui| {
+                    if action_btn(ui, Some(icons::GIT_FORK), "Create PR", true).clicked()
+                        && !self.repo.new_pr_title.trim().is_empty()
+                    {
+                        pr_action = Some(json!({
+                            "cwd": self.view_folder(),
+                            "op": "create",
+                            "title": self.repo.new_pr_title.trim(),
+                            "body": self.repo.new_pr_body.trim(),
+                            "head": self.repo.new_pr_head.trim(),
+                            "base": self.repo.new_pr_base.trim(),
+                            "draft": self.repo.new_pr_draft,
+                        }));
+                    }
+                    if action_btn(ui, None, "Cancel", false).clicked() {
+                        self.repo.creating_pr = false;
+                    }
+                });
+            });
+        }
+
+        if let Some(detail) = self.repo.selected_pr.clone() {
+            let number = detail["number"].as_u64().unwrap_or(0);
+            let branch = detail["sourceBranch"].as_str().unwrap_or_default().to_owned();
+            let web = detail["webUrl"].as_str().unwrap_or_default().to_owned();
+            egui::ScrollArea::vertical().id_salt("repo-pr-detail").show(ui, |ui| {
+                accent_card(ui, SUCCESS, false, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal_wrapped(|ui| {
+                        draw_icon_inline(ui, icons::GIT_FORK, 16.0, SUCCESS);
+                        ui.label(egui::RichText::new(format!("#{number}")).monospace().color(MUTED).size(14.0));
+                        ui.label(
+                            egui::RichText::new(detail["title"].as_str().unwrap_or_default())
+                                .color(TEXT)
+                                .strong()
+                                .size(14.5),
+                        );
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        let target = detail["targetBranch"].as_str().unwrap_or_default();
+                        branch_chip(ui, &format!("{branch} → {target}"));
+                        if let Some(author) = detail["author"].as_str().filter(|a| !a.is_empty()) {
+                            ui.label(egui::RichText::new(format!("@{author}")).color(MUTED).size(12.0));
+                        }
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        if action_btn(ui, Some(icons::GIT_BRANCH), "Checkout", false).clicked() {
+                            pr_action = Some(json!({
+                                "cwd": self.view_folder(),
+                                "op": "checkout",
+                                "number": number,
+                                "branch": branch,
+                            }));
+                        }
+                        if action_btn(ui, Some(icons::FILE_DIFF), "Diff", false).clicked() {
+                            open_diff = true;
+                        }
+                        if action_btn(ui, Some(icons::CHECK), "Approve", false).clicked() {
+                            pr_action = Some(json!({ "cwd": self.view_folder(), "op": "approve", "number": number }));
+                        }
+                        if action_btn(ui, Some(icons::GIT_FORK), "Squash & Merge", true).clicked() {
+                            pr_action = Some(json!({
+                                "cwd": self.view_folder(),
+                                "op": "merge",
+                                "number": number,
+                                "method": "squash",
+                            }));
+                        }
+                        if action_btn(ui, None, "Merge", false).clicked() {
+                            pr_action = Some(json!({
+                                "cwd": self.view_folder(),
+                                "op": "merge",
+                                "number": number,
+                                "method": "merge",
+                            }));
+                        }
+                        if action_btn(ui, Some(icons::X), "Close", false).clicked() {
+                            pr_action = Some(json!({ "cwd": self.view_folder(), "op": "close", "number": number }));
+                        }
+                        if !web.is_empty()
+                            && ghost_icon_btn(ui, icons::EXTERNAL_LINK, "Open in browser", false).clicked()
+                        {
+                            open_url = Some(web);
+                        }
+                    });
+                });
+                let body = detail["body"].as_str().unwrap_or_default().trim();
+                if !body.is_empty() {
+                    card_frame(ui, POPUP, BORDER, 12, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.add(egui::Label::new(egui::RichText::new(body).color(TEXT).size(12.5)).wrap());
+                    });
+                }
+                let comments = detail["comments"].as_array();
+                if comments.is_some_and(|c| !c.is_empty()) {
+                    ui.label(egui::RichText::new("Comments").color(MUTED).strong().size(12.0));
+                    for c in comments.into_iter().flatten() {
+                        card_frame(ui, CARD_BG, BORDER, 10, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.label(
+                                egui::RichText::new(format!("@{}", c["author"].as_str().unwrap_or_default()))
+                                    .color(INFO_TEXT)
+                                    .strong()
+                                    .size(11.5),
+                            );
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(c["body"].as_str().unwrap_or_default()).color(TEXT).size(12.0),
+                                )
+                                .wrap(),
+                            );
+                        });
+                    }
+                }
+                multiline_input(
+                    ui,
+                    "repo-pr-comment",
+                    &mut self.repo.pr_comment,
+                    "Write a review comment…",
+                    ui.available_width(),
+                    2,
+                );
+                if action_btn(ui, Some(icons::MESSAGE_SQUARE), "Post comment", true).clicked()
+                    && !self.repo.pr_comment.trim().is_empty()
+                {
+                    pr_action = Some(json!({
+                        "cwd": self.view_folder(),
+                        "op": "comment",
+                        "number": number,
+                        "body": self.repo.pr_comment.trim(),
+                    }));
+                }
+            });
+        } else {
+            egui::ScrollArea::vertical().id_salt("repo-pr-list").show(ui, |ui| {
+                if self.repo.pulls.is_empty() {
+                    if empty_state(
+                        ui,
+                        icons::GIT_FORK,
+                        "No open pull requests",
+                        "Create a pull request from your current branch or refresh to check for new ones.",
+                        Some("New Pull Request"),
+                    ) {
+                        self.repo.creating_pr = true;
+                        self.repo.new_pr_head = self.repo.branch.clone();
+                        self.repo.new_pr_base = self.repo.default_branch.clone();
+                    }
+                    return;
+                }
+                for pr in &self.repo.pulls {
+                    let is_current = !self.repo.branch.is_empty() && pr.source_branch == self.repo.branch;
+                    let accent = if pr.draft { MUTED } else { SUCCESS };
+                    accent_card(ui, accent, is_current, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            draw_icon_inline(ui, icons::GIT_FORK, 15.0, accent);
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 4.0;
+                                ui.horizontal_wrapped(|ui| {
+                                    if ui
+                                        .add(
+                                            egui::Label::new(
+                                                egui::RichText::new(&pr.title).color(TEXT).strong().size(13.0),
+                                            )
+                                            .sense(Sense::click()),
+                                        )
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .clicked()
+                                    {
+                                        open_pr = Some(pr.number);
+                                    }
+                                    ui.label(
+                                        egui::RichText::new(format!("#{}", pr.number))
+                                            .monospace()
+                                            .color(MUTED)
+                                            .size(12.0),
+                                    );
+                                    if pr.draft {
+                                        pill_tag(ui, "Draft", WARNING_TEXT);
+                                    }
+                                    if is_current {
+                                        pill_tag(ui, "Current branch", SUCCESS);
+                                    }
+                                });
+                                ui.horizontal_wrapped(|ui| {
+                                    branch_chip(ui, &format!("{} → {}", pr.source_branch, pr.target_branch));
+                                    ui.label(egui::RichText::new(format!("@{}", pr.author)).color(MUTED).size(11.5));
+                                    for label in pr.labels.iter().take(4) {
+                                        pill_tag(ui, label, INFO_TEXT);
+                                    }
+                                });
+                            });
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ghost_icon_btn(ui, icons::CHEVRON_RIGHT, "Open PR details", false).clicked() {
+                                    open_pr = Some(pr.number);
+                                }
+                            });
+                        });
+                    });
+                }
+            });
+        }
+
+        if let Some(num) = open_pr {
+            let cwd = self.view_folder();
+            self.repo.pr_loading = true;
+            self.ask("forge.prDetail", json!({ "cwd": cwd, "number": num }), Topic::RepoPrDetail);
+        }
+        if let Some(payload) = pr_action {
+            self.repo.busy = Some("Updating PR…".into());
+            self.ask("forge.prAction", payload, Topic::RepoAction("pr"));
+        }
+        if open_diff {
+            self.open_view(View::Changes);
+        }
+        if let Some(url) = open_url {
+            self.open_repo_url(&url);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Tab 3: CI / Actions / Pipelines
+    // -----------------------------------------------------------------------
+
+    fn repo_ci_tab(&mut self, ui: &mut Ui) {
+        let mut load_jobs: Option<String> = None;
+        let mut collapse_jobs = false;
+        let mut load_log: Option<(String, String)> = None;
+        let mut ci_op: Option<(&'static str, String)> = None;
+        let mut send_prompt: Option<String> = None;
+        let mut open_url: Option<String> = None;
+        let mut copy_log: Option<String> = None;
+
+        if let Some(err) = self.repo.ci_error.clone() {
+            self.repo_banner(ui, icons::TRIANGLE_ALERT, &err, WARNING_TEXT, false);
+        }
+
+        let now = self.now;
+        egui::ScrollArea::vertical().id_salt("repo-ci-scroll").show(ui, |ui| {
+            if self.repo.runs.is_empty() {
+                empty_state(
+                    ui,
+                    icons::WORKFLOW,
+                    "No CI runs found",
+                    "Workflow runs and pipelines for this repository will appear here.",
+                    None,
+                );
+                return;
+            }
+            for run in &self.repo.runs {
+                let selected = self.repo.selected_run_id.as_deref() == Some(&run.id);
+                let (icon, color, status_text, live) = status_visual(&run.status, &run.conclusion);
+                accent_card(ui, color, selected, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        if live {
+                            spin_ring(ui, 14.0, color);
+                        } else {
+                            draw_icon_inline(ui, icon, 15.0, color);
+                        }
+                        let name_resp = ui
+                            .add(
+                                egui::Label::new(egui::RichText::new(&run.name).color(TEXT).strong().size(13.0))
+                                    .sense(Sense::click()),
+                            )
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if name_resp.clicked() {
+                            if selected {
+                                collapse_jobs = true;
+                            } else {
+                                load_jobs = Some(run.id.clone());
+                            }
+                        }
+                        if !run.branch.is_empty() {
+                            branch_chip(ui, &run.branch);
+                        }
+                        if let Some(ago) = relative_time(&run.created_at, now) {
+                            ui.label(egui::RichText::new(ago).color(MUTED).size(11.5));
+                        }
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            if !run.web_url.is_empty()
+                                && ghost_icon_btn(ui, icons::EXTERNAL_LINK, "Open run in browser", false).clicked()
+                            {
+                                open_url = Some(run.web_url.clone());
+                            }
+                            if ghost_icon_btn(ui, icons::ROTATE_CW, "Re-run workflow", false).clicked() {
+                                ci_op = Some(("rerun", run.id.clone()));
+                            }
+                            let chevron = if selected { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT };
+                            if action_btn(ui, Some(chevron), "Jobs", selected).clicked() {
+                                if selected {
+                                    collapse_jobs = true;
+                                } else {
+                                    load_jobs = Some(run.id.clone());
+                                }
+                            }
+                            pill_tag(ui, status_text, color);
+                        });
+                    });
+
+                    if selected {
+                        let r = ui.cursor();
+                        theme::rule(ui.painter(), r.left(), r.left() + ui.available_width(), r.top(), BORDER);
+                        ui.add_space(4.0);
+                        if self.repo.ci_jobs_loading {
+                            ui.horizontal(|ui| {
+                                spin_ring(ui, 13.0, INFO_TEXT);
+                                ui.label(egui::RichText::new("Loading jobs…").color(MUTED).size(12.0));
+                            });
+                        } else if self.repo.ci_jobs.is_empty() {
+                            ui.label(egui::RichText::new("No individual jobs returned.").color(MUTED).size(12.0));
+                        } else {
+                            for job in &self.repo.ci_jobs {
+                                let job_sel = self.repo.selected_job_id.as_deref() == Some(&job.id);
+                                let (jicon, jcolor, jtext, jlive) = status_visual(&job.status, &job.conclusion);
+                                egui::Frame::NONE
+                                    .fill(if job_sel { POPUP_CARD } else { tint(jcolor, 0.05) })
+                                    .stroke(Stroke::new(1.0, if job_sel { PRIMARY } else { tint(jcolor, 0.18) }))
+                                    .corner_radius(CornerRadius::same(8))
+                                    .inner_margin(Margin::symmetric(10, 6))
+                                    .show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        ui.horizontal(|ui| {
+                                            if jlive {
+                                                spin_ring(ui, 13.0, jcolor);
+                                            } else {
+                                                draw_icon_inline(ui, jicon, 13.5, jcolor);
+                                            }
+                                            if !job.stage.is_empty() {
+                                                pill_tag(ui, &job.stage, MUTED);
+                                            }
+                                            ui.label(egui::RichText::new(&job.name).color(TEXT).size(12.0));
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                if action_btn(ui, Some(icons::TERMINAL), "Log", job_sel).clicked() {
+                                                    load_log = Some((job.id.clone(), job.name.clone()));
+                                                }
+                                                pill_tag(ui, jtext, jcolor);
+                                            });
+                                        });
+                                    });
+                            }
+                        }
+                    }
+                });
+            }
+
+            if self.repo.ci_log_loading {
+                ui.horizontal(|ui| {
+                    spin_ring(ui, 13.0, INFO_TEXT);
+                    ui.label(egui::RichText::new("Loading job log…").color(MUTED).size(12.0));
+                });
+            } else if let Some(log) = self.repo.ci_log.clone() {
+                card_frame(ui, LOG_BG, EDGE, 10, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        draw_icon_inline(ui, icons::TERMINAL, 14.0, INFO_TEXT);
+                        ui.label(
+                            egui::RichText::new(format!("Log — {}", self.repo.selected_job_name))
+                                .color(TEXT)
+                                .strong()
+                                .size(12.5),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            if ghost_icon_btn(ui, icons::X, "Close log", false).clicked() {
+                                self.repo.ci_log = None;
+                            }
+                            if ghost_icon_btn(ui, icons::COPY, "Copy log", false).clicked() {
+                                copy_log = Some(log.clone());
+                            }
+                            if action_btn(ui, Some(icons::MESSAGE_SQUARE), "Diagnose in chat", true).clicked() {
+                                let tail: String = log
+                                    .lines()
+                                    .rev()
+                                    .take(80)
+                                    .collect::<Vec<_>>()
+                                    .into_iter()
+                                    .rev()
+                                    .collect::<Vec<_>>()
+                                    .join("\n");
+                                send_prompt = Some(format!(
+                                    "Diagnose and fix this CI failure in job `{}`:\n```\n{tail}\n```",
+                                    self.repo.selected_job_name
+                                ));
+                            }
+                        });
+                    });
+                    egui::ScrollArea::vertical().id_salt("repo-ci-log-text").max_height(280.0).show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(&log).monospace().color(TEXT).size(11.5))
+                                .wrap()
+                                .selectable(true),
+                        );
+                    });
+                });
+            }
+        });
+
+        if collapse_jobs {
+            self.repo.selected_run_id = None;
+            self.repo.ci_jobs.clear();
+        }
+        if let Some(run_id) = load_jobs {
+            let cwd = self.view_folder();
+            self.repo.selected_run_id = Some(run_id.clone());
+            self.repo.ci_jobs.clear();
+            self.repo.ci_jobs_loading = true;
+            self.ask("forge.ciJobs", json!({ "cwd": cwd, "runId": run_id }), Topic::RepoCiJobs);
+        }
+        if let Some((job_id, name)) = load_log {
+            let cwd = self.view_folder();
+            self.repo.selected_job_id = Some(job_id.clone());
+            self.repo.selected_job_name = name;
+            self.repo.ci_log_loading = true;
+            self.ask("forge.ciLog", json!({ "cwd": cwd, "jobId": job_id }), Topic::RepoCiLog);
+        }
+        if let Some((op, run_id)) = ci_op {
+            let cwd = self.view_folder();
+            self.repo.busy = Some("Triggering CI action…".into());
+            self.ask("forge.ciAction", json!({ "cwd": cwd, "op": op, "runId": run_id }), Topic::RepoAction("ci"));
+        }
+        if let Some(text) = copy_log {
+            ui.ctx().copy_text(text);
+            self.say("Log copied to clipboard.");
+        }
+        if let Some(prompt) = send_prompt {
+            self.send_repo_prompt_to_chat(prompt);
+        }
+        if let Some(url) = open_url {
+            self.open_repo_url(&url);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Tab 4: Issues
+    // -----------------------------------------------------------------------
+
+    fn repo_issues_tab(&mut self, ui: &mut Ui) {
+        let mut open_issue: Option<u64> = None;
+        let mut issue_action: Option<Value> = None;
+        let mut send_prompt: Option<String> = None;
+        let mut open_url: Option<String> = None;
+
+        ui.horizontal(|ui| {
+            if self.repo.selected_issue.is_some() {
+                if action_btn(ui, Some(icons::ARROW_LEFT), "Issues", false).clicked() {
+                    self.repo.selected_issue = None;
+                }
+            } else {
+                search_input(ui, "repo-issue-filter", &mut self.repo.issue_filter, "Filter issues…", 220.0);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if action_btn(ui, Some(icons::PLUS), "New Issue", !self.repo.creating_issue).clicked() {
+                    self.repo.creating_issue = !self.repo.creating_issue;
+                }
+            });
+        });
+
+        if self.repo.creating_issue {
+            card_frame(ui, CARD_BG, EDGE, 12, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(egui::RichText::new("Create Issue").color(TEXT).strong().size(13.0));
+                text_input(
+                    ui,
+                    "repo-issue-title",
+                    &mut self.repo.new_issue_title,
+                    "Issue title",
+                    ui.available_width(),
+                    false,
+                );
+                multiline_input(
+                    ui,
+                    "repo-issue-body",
+                    &mut self.repo.new_issue_body,
+                    "Description",
+                    ui.available_width(),
+                    3,
+                );
+                ui.horizontal(|ui| {
+                    if action_btn(ui, Some(icons::PLUS), "Create issue", true).clicked()
+                        && !self.repo.new_issue_title.trim().is_empty()
+                    {
+                        issue_action = Some(json!({
+                            "cwd": self.view_folder(),
+                            "op": "create",
+                            "title": self.repo.new_issue_title.trim(),
+                            "body": self.repo.new_issue_body.trim(),
+                            "labels": [],
+                        }));
+                        self.repo.new_issue_title.clear();
+                        self.repo.new_issue_body.clear();
+                    }
+                    if action_btn(ui, None, "Cancel", false).clicked() {
+                        self.repo.creating_issue = false;
+                    }
+                });
+            });
+        }
+
+        if let Some(detail) = self.repo.selected_issue.clone() {
+            let number = detail["number"].as_u64().unwrap_or(0);
+            let title = detail["title"].as_str().unwrap_or_default().to_owned();
+            let body = detail["body"].as_str().unwrap_or_default().to_owned();
+            let state = detail["state"].as_str().unwrap_or("open");
+            let web = detail["webUrl"].as_str().unwrap_or_default().to_owned();
+            let state_color = if state == "open" { SUCCESS } else { MUTED };
+            egui::ScrollArea::vertical().id_salt("repo-issue-detail").show(ui, |ui| {
+                accent_card(ui, state_color, false, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal_wrapped(|ui| {
+                        draw_icon_inline(ui, icons::CIRCLE_ALERT, 16.0, state_color);
+                        ui.label(egui::RichText::new(format!("#{number}")).monospace().color(MUTED).size(14.0));
+                        ui.label(egui::RichText::new(&title).color(TEXT).strong().size(14.5));
+                        pill_tag(ui, state, state_color);
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        if action_btn(ui, Some(icons::MESSAGE_SQUARE), "Send to chat", true).clicked() {
+                            send_prompt = Some(format!("Work on issue #{number} ({title}):\n{body}"));
+                        }
+                        let toggle_op = if state == "open" { "close" } else { "reopen" };
+                        let toggle_label = if state == "open" { "Close issue" } else { "Reopen" };
+                        if action_btn(ui, None, toggle_label, false).clicked() {
+                            issue_action = Some(json!({
+                                "cwd": self.view_folder(),
+                                "op": toggle_op,
+                                "number": number,
+                            }));
+                        }
+                        if !web.is_empty()
+                            && ghost_icon_btn(ui, icons::EXTERNAL_LINK, "Open in browser", false).clicked()
+                        {
+                            open_url = Some(web);
+                        }
+                    });
+                });
+                if !body.trim().is_empty() {
+                    card_frame(ui, POPUP, BORDER, 12, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.add(egui::Label::new(egui::RichText::new(&body).color(TEXT).size(12.5)).wrap());
+                    });
+                }
+                for c in detail["comments"].as_array().into_iter().flatten() {
+                    card_frame(ui, CARD_BG, BORDER, 10, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(
+                            egui::RichText::new(format!("@{}", c["author"].as_str().unwrap_or_default()))
+                                .color(INFO_TEXT)
+                                .strong()
+                                .size(11.5),
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(c["body"].as_str().unwrap_or_default()).color(TEXT).size(12.0),
+                            )
+                            .wrap(),
+                        );
+                    });
+                }
+                multiline_input(
+                    ui,
+                    "repo-issue-comment",
+                    &mut self.repo.issue_comment,
+                    "Add a comment…",
+                    ui.available_width(),
+                    2,
+                );
+                if action_btn(ui, Some(icons::MESSAGE_SQUARE), "Comment", true).clicked()
+                    && !self.repo.issue_comment.trim().is_empty()
+                {
+                    issue_action = Some(json!({
+                        "cwd": self.view_folder(),
+                        "op": "comment",
+                        "number": number,
+                        "body": self.repo.issue_comment.trim(),
+                    }));
+                }
+            });
+        } else {
+            let needle = self.repo.issue_filter.trim().to_ascii_lowercase();
+            egui::ScrollArea::vertical().id_salt("repo-issue-list").show(ui, |ui| {
+                let shown: Vec<IssueItem> = self
+                    .repo
+                    .issues
+                    .iter()
+                    .filter(|i| needle.is_empty() || i.title.to_ascii_lowercase().contains(&needle))
+                    .cloned()
+                    .collect();
+                if shown.is_empty() {
+                    let (title, sub, cta) = if needle.is_empty() {
+                        (
+                            "No open issues",
+                            "Everything is clear. Create an issue to track a bug or task.",
+                            Some("New Issue"),
+                        )
+                    } else {
+                        ("No matching issues", "Try a different filter term.", None)
+                    };
+                    if empty_state(ui, icons::CIRCLE_CHECK, title, sub, cta) {
+                        self.repo.creating_issue = true;
+                    }
+                    return;
+                }
+                for issue in shown {
+                    accent_card(ui, SUCCESS, false, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            draw_icon_inline(ui, icons::CIRCLE_ALERT, 15.0, SUCCESS);
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 4.0;
+                                ui.horizontal_wrapped(|ui| {
+                                    if ui
+                                        .add(
+                                            egui::Label::new(
+                                                egui::RichText::new(&issue.title).color(TEXT).strong().size(13.0),
+                                            )
+                                            .sense(Sense::click()),
+                                        )
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .clicked()
+                                    {
+                                        open_issue = Some(issue.number);
+                                    }
+                                    ui.label(
+                                        egui::RichText::new(format!("#{}", issue.number))
+                                            .monospace()
+                                            .color(MUTED)
+                                            .size(12.0),
+                                    );
+                                    for label in issue.labels.iter().take(4) {
+                                        pill_tag(ui, label, INFO_TEXT);
+                                    }
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new(format!("@{}", issue.author)).color(MUTED).size(11.5));
+                                    if issue.comments_count > 0 {
+                                        draw_icon_inline(ui, icons::MESSAGE_SQUARE, 12.0, MUTED);
+                                        ui.label(
+                                            egui::RichText::new(issue.comments_count.to_string())
+                                                .color(MUTED)
+                                                .size(11.5),
+                                        );
+                                    }
+                                });
+                            });
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                if ghost_icon_btn(ui, icons::CHEVRON_RIGHT, "Open issue", false).clicked() {
+                                    open_issue = Some(issue.number);
+                                }
+                                if ghost_icon_btn(ui, icons::MESSAGE_SQUARE, "Send to chat", false).clicked() {
+                                    send_prompt = Some(format!(
+                                        "Work on issue #{} ({}):\n{}",
+                                        issue.number, issue.title, issue.body
+                                    ));
+                                }
+                            });
+                        });
+                    });
+                }
+            });
+        }
+
+        if let Some(num) = open_issue {
+            let cwd = self.view_folder();
+            self.repo.issue_loading = true;
+            self.ask("forge.issueDetail", json!({ "cwd": cwd, "number": num }), Topic::RepoIssueDetail);
+        }
+        if let Some(payload) = issue_action {
+            self.repo.busy = Some("Updating issue…".into());
+            self.ask("forge.issueAction", payload, Topic::RepoAction("issue"));
+        }
+        if let Some(prompt) = send_prompt {
+            self.send_repo_prompt_to_chat(prompt);
+        }
+        if let Some(url) = open_url {
+            self.open_repo_url(&url);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Tab 5: Essential Repo Settings
+    // -----------------------------------------------------------------------
+
+    fn repo_settings_tab(&mut self, ui: &mut Ui) {
+        let mut update_payload: Option<Value> = None;
+
+        if self.repo.settings_loading {
+            empty_state(ui, icons::LOADER, "Loading repository settings…", "Fetching forge configuration.", None);
+            return;
+        }
+
+        egui::ScrollArea::vertical().id_salt("repo-settings-scroll").show(ui, |ui| {
+            let max_w = ui.available_width().min(720.0);
+            ui.set_max_width(max_w);
+            ui.spacing_mut().item_spacing.y = 12.0;
+
+            // 1. General
+            card_frame(ui, CARD_BG, BORDER, 14, |ui| {
+                ui.set_width(ui.available_width());
+                section_heading(ui, icons::SETTINGS, "General", "Repository metadata, visibility, and merge options.");
+                ui.label(egui::RichText::new("Description").color(MUTED).size(11.5));
+                text_input(
+                    ui,
+                    "repo-set-desc",
+                    &mut self.repo.set_description,
+                    "Repository description",
+                    ui.available_width(),
+                    false,
+                );
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new("Default branch").color(MUTED).size(12.0));
+                    text_input(ui, "repo-set-branch", &mut self.repo.set_default_branch, "main", 150.0, false);
+                    ui.add_space(8.0);
+                    check_box(ui, &mut self.repo.set_private, "Private repository", TEXT);
+                });
+                ui.horizontal_wrapped(|ui| {
+                    check_box(ui, &mut self.repo.set_squash, "Squash merge", MUTED);
+                    check_box(ui, &mut self.repo.set_merge, "Merge commit", MUTED);
+                    check_box(ui, &mut self.repo.set_rebase, "Rebase merge", MUTED);
+                    check_box(ui, &mut self.repo.set_delete_branch, "Auto-delete head branch", MUTED);
+                });
+                if action_btn(ui, Some(icons::SAVE), "Save general settings", true).clicked() {
+                    update_payload = Some(json!({
+                        "cwd": self.view_folder(),
+                        "op": "general",
+                        "description": self.repo.set_description,
+                        "defaultBranch": self.repo.set_default_branch,
+                        "private": self.repo.set_private,
+                        "allowSquashMerge": self.repo.set_squash,
+                        "allowMergeCommit": self.repo.set_merge,
+                        "allowRebaseMerge": self.repo.set_rebase,
+                        "deleteBranchOnMerge": self.repo.set_delete_branch,
+                    }));
+                }
+            });
+
+            // 2. Branch Protection
+            card_frame(ui, CARD_BG, BORDER, 14, |ui| {
+                ui.set_width(ui.available_width());
+                section_heading(
+                    ui,
+                    icons::SHIELD_CHECK,
+                    &format!("Branch protection ({})", self.repo.set_default_branch),
+                    "Safeguard your default branch from accidental pushes or unreviewed merges.",
+                );
+                check_box(ui, &mut self.repo.prot_enabled, "Protect default branch", TEXT);
+                if self.repo.prot_enabled {
+                    ui.indent("repo-prot-indent", |ui| {
+                        check_box(ui, &mut self.repo.prot_require_pr, "Require pull / merge request", MUTED);
+                        check_box(ui, &mut self.repo.prot_require_checks, "Require passing CI checks", MUTED);
+                        check_box(ui, &mut self.repo.prot_block_force, "Block force pushes", MUTED);
+                    });
+                }
+                if action_btn(ui, Some(icons::SHIELD_CHECK), "Save branch protection", true).clicked() {
+                    update_payload = Some(json!({
+                        "cwd": self.view_folder(),
+                        "op": "protection",
+                        "branch": self.repo.set_default_branch,
+                        "enabled": self.repo.prot_enabled,
+                        "requirePr": self.repo.prot_require_pr,
+                        "requireChecks": self.repo.prot_require_checks,
+                        "blockForcePush": self.repo.prot_block_force,
+                    }));
+                }
+            });
+
+            // 3. CI Variables & Secrets
+            card_frame(ui, CARD_BG, BORDER, 14, |ui| {
+                ui.set_width(ui.available_width());
+                section_heading(
+                    ui,
+                    icons::LOCK,
+                    "CI Variables & Secrets",
+                    "Environment values exposed to Actions and CI pipelines.",
+                );
+                if self.repo.variables.is_empty() && self.repo.secrets.is_empty() {
+                    ui.label(egui::RichText::new("No variables or secrets configured.").color(MUTED).size(12.0));
+                }
+                for (name, value, masked) in self.repo.variables.clone() {
+                    egui::Frame::NONE
+                        .fill(POPUP)
+                        .stroke(Stroke::new(1.0, BORDER))
+                        .corner_radius(CornerRadius::same(7))
+                        .inner_margin(Margin::symmetric(10, 6))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new(&name).monospace().color(TEXT).size(12.0));
+                                let shown = if masked { "••••••" } else { value.as_str() };
+                                ui.label(egui::RichText::new(shown).monospace().color(MUTED).size(11.5));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ghost_icon_btn(ui, icons::TRASH_2, "Delete variable", false).clicked() {
+                                        update_payload = Some(json!({
+                                            "cwd": self.view_folder(),
+                                            "op": "deleteVariable",
+                                            "name": name,
+                                        }));
+                                    }
+                                });
+                            });
+                        });
+                }
+                for (name, _) in self.repo.secrets.clone() {
+                    egui::Frame::NONE
+                        .fill(POPUP)
+                        .stroke(Stroke::new(1.0, BORDER))
+                        .corner_radius(CornerRadius::same(7))
+                        .inner_margin(Margin::symmetric(10, 6))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                pill_tag(ui, "Secret", WARNING_TEXT);
+                                ui.label(egui::RichText::new(&name).monospace().color(TEXT).size(12.0));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ghost_icon_btn(ui, icons::TRASH_2, "Delete secret", false).clicked() {
+                                        update_payload = Some(json!({
+                                            "cwd": self.view_folder(),
+                                            "op": "deleteSecret",
+                                            "name": name,
+                                        }));
+                                    }
+                                });
+                            });
+                        });
+                }
+                ui.horizontal_wrapped(|ui| {
+                    text_input(ui, "repo-var-name", &mut self.repo.new_var_name, "NAME", 150.0, false);
+                    text_input(
+                        ui,
+                        "repo-var-value",
+                        &mut self.repo.new_var_value,
+                        "Value",
+                        180.0,
+                        self.repo.new_var_secret,
+                    );
+                    if self.repo.can_set_secrets {
+                        check_box(ui, &mut self.repo.new_var_secret, "Secret", MUTED);
+                    }
+                    if action_btn(ui, Some(icons::PLUS), "Set", true).clicked()
+                        && !self.repo.new_var_name.trim().is_empty()
+                    {
+                        let op = if self.repo.new_var_secret && self.repo.can_set_secrets {
+                            "setSecret"
+                        } else {
+                            "setVariable"
+                        };
+                        update_payload = Some(json!({
+                            "cwd": self.view_folder(),
+                            "op": op,
+                            "name": self.repo.new_var_name.trim(),
+                            "value": self.repo.new_var_value,
+                            "masked": self.repo.new_var_secret,
+                        }));
+                        self.repo.new_var_name.clear();
+                        self.repo.new_var_value.clear();
+                    }
+                });
+            });
+        });
+
+        if let Some(payload) = update_payload {
+            self.repo.busy = Some("Saving settings…".into());
+            self.ask("forge.updateSettings", payload, Topic::RepoAction("settings"));
+        }
+    }
+}
+
+fn build_move_payload(cwd: &str, board: &BoardData, card: &BoardCard, to_col: &str) -> Value {
+    json!({
+        "cwd": cwd,
+        "boardId": board.id,
+        "source": board.source,
+        "fieldId": board.field_id,
+        "listLabels": board.list_labels,
+        "op": "moveCard",
+        "cardId": card.id,
+        "itemId": card.item_id,
+        "number": card.number,
+        "toColumn": to_col,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Motion-infused UI primitives matching Slop Factory's visual language
+// ---------------------------------------------------------------------------
+
+fn card_frame(ui: &mut Ui, fill: Color32, stroke: Color32, margin: i8, body: impl FnOnce(&mut Ui)) {
+    egui::Frame::NONE
+        .fill(fill)
+        .stroke(Stroke::new(1.0, stroke))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::same(margin))
+        .show(ui, body);
+}
+
+/// Interactive row/card with subtle colored tint + left status accent bar (matching Slop Factory's colored panels).
+fn accent_card(ui: &mut Ui, accent: Color32, selected: bool, body: impl FnOnce(&mut Ui)) {
+    let fill = if selected { tint(accent, 0.10) } else { tint(accent, 0.04) };
+    let stroke = if selected { tint(accent, 0.48) } else { tint(accent, 0.16) };
+    let inner = egui::Frame::NONE
+        .fill(fill)
+        .stroke(Stroke::new(1.0, stroke))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin { left: 14, right: 12, top: 10, bottom: 10 })
+        .show(ui, body);
+    let r = inner.response.rect;
+    let bar = Rect::from_min_max(pos2(r.left() + 3.0, r.top() + 8.0), pos2(r.left() + 6.0, r.bottom() - 8.0));
+    theme::fill(ui.painter(), bar, 1.5, tint(accent, if selected { 0.95 } else { 0.65 }));
+}
+
+fn section_heading(ui: &mut Ui, icon: Icon, title: &str, subtitle: &str) {
+    ui.horizontal(|ui| {
+        draw_icon_inline(ui, icon, 15.0, INFO_TEXT);
+        ui.label(egui::RichText::new(title).color(TEXT).strong().size(13.5));
+    });
+    ui.label(egui::RichText::new(subtitle).color(MUTED).size(11.5));
+}
+
+fn draw_icon_inline(ui: &mut Ui, icon: Icon, size: f32, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(size, size + 2.0), Sense::hover());
+    icon.draw(ui.painter(), rect.center(), size, color);
+}
+
+fn spin_ring(ui: &mut Ui, size: f32, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(size, size + 2.0), Sense::hover());
+    spin_ring_at(ui, rect.center(), size * 0.42, color);
+}
+
+fn spin_ring_at(ui: &Ui, center: Pos2, radius: f32, color: Color32) {
+    let painter = ui.painter();
+    painter.circle_stroke(center, radius, Stroke::new(1.8, tint(color, 0.2)));
+    let angle = if motion::is_off() { 0.0 } else { (ui.ctx().input(|i| i.time) * 5.0) as f32 };
+    let steps = 16;
+    let arc: Vec<Pos2> = (0..=steps)
+        .map(|s| angle + s as f32 / steps as f32 * std::f32::consts::TAU * 0.35)
+        .map(|a| center + Vec2::angled(a) * radius)
+        .collect();
+    painter.line(arc, Stroke::new(1.8, color));
+    if !motion::is_off() {
+        ui.ctx().request_repaint();
+    }
+}
+
+fn pulse_chip(ui: &mut Ui, icon: Icon, color: Color32, text: &str, live: bool) -> egui::Response {
+    let galley = xs(TEXT).weight(500.0).lay(ui.painter(), text, 260.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 30.0, 24.0), Sense::click());
+    let lit = motion::lit(ui, &response, response.hovered());
+    let fill_a = 0.09 + 0.08 * lit;
+    let stroke_a = 0.24 + 0.22 * lit;
+    theme::fill(ui.painter(), rect, 12.0, tint(color, fill_a));
+    theme::outline(ui.painter(), rect, 12.0, tint(color, stroke_a));
+    let icon_pos = pos2(rect.left() + 13.0, rect.center().y);
+    if live {
+        spin_ring_at(ui, icon_pos, 5.0, color);
+    } else {
+        icon.draw(ui.painter(), icon_pos, 12.5, color);
+    }
+    let fg = motion::blend(tint(TEXT, 0.88), TEXT, lit);
+    ui.painter().galley(pos2(rect.left() + 23.0, rect.center().y - galley.size().y / 2.0), galley, fg);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn pill_tag(ui: &mut Ui, text: &str, color: Color32) {
+    let galley = xs(color).weight(500.0).lay(ui.painter(), text, 180.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(galley.size().x + 12.0, 20.0), Sense::hover());
+    theme::fill(ui.painter(), rect, 10.0, tint(color, 0.14));
+    theme::outline(ui.painter(), rect, 10.0, tint(color, 0.24));
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, color);
+}
+
+fn tinted_count_chip(ui: &mut Ui, count: usize, color: Color32) {
+    let text = count.to_string();
+    let galley = xs(tint(TEXT, 0.85)).weight(600.0).lay(ui.painter(), &text, 48.0);
+    let (rect, _) = ui.allocate_exact_size(vec2((galley.size().x + 10.0).max(20.0), 18.0), Sense::hover());
+    theme::fill(ui.painter(), rect, 9.0, tint(color, 0.20));
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, tint(TEXT, 0.85));
+}
+
+fn branch_chip(ui: &mut Ui, branch: &str) {
+    let galley = xs(MUTED).mono().lay(ui.painter(), branch, 220.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(galley.size().x + 26.0, 20.0), Sense::hover());
+    theme::fill(ui.painter(), rect, 6.0, CODE);
+    theme::outline(ui.painter(), rect, 6.0, BORDER);
+    icons::GIT_BRANCH.draw(ui.painter(), pos2(rect.left() + 11.0, rect.center().y), 11.5, MUTED);
+    ui.painter().galley(pos2(rect.left() + 20.0, rect.center().y - galley.size().y / 2.0), galley, MUTED);
+}
+
+fn nav_tab_btn(ui: &mut Ui, icon: Icon, label: &str, count: Option<usize>, active: bool) -> egui::Response {
+    let label_g = sm(TEXT).weight(if active { 600.0 } else { 500.0 }).lay(ui.painter(), label, 120.0);
+    let count_g = count.map(|n| xs(MUTED).weight(500.0).lay(ui.painter(), &n.to_string(), 40.0));
+    let count_w = count_g.as_ref().map_or(0.0, |g| g.size().x + 14.0);
+    let width = 10.0 + 14.0 + 6.0 + label_g.size().x + count_w + 10.0;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
+    let hover = motion::lit(ui, &response, response.hovered() && !active);
+    if hover > 0.0 {
+        theme::fill(ui.painter(), rect.shrink2(vec2(0.0, 3.0)), 6.0, tint(HOVER, hover));
+    }
+    let fg = if active { TEXT } else { motion::blend(MUTED, TEXT, hover) };
+    icon.draw(ui.painter(), pos2(rect.left() + 17.0, rect.center().y - 1.0), 14.0, fg);
+    let text_x = rect.left() + 30.0;
+    ui.painter().galley(pos2(text_x, rect.center().y - label_g.size().y / 2.0 - 1.0), label_g.clone(), fg);
+    if let Some(cg) = count_g {
+        let pill = Rect::from_center_size(
+            pos2(text_x + label_g.size().x + 6.0 + (cg.size().x + 10.0) / 2.0, rect.center().y - 1.0),
+            vec2(cg.size().x + 10.0, 17.0),
+        );
+        theme::fill(ui.painter(), pill, 8.5, tint(TEXT, if active { 0.14 } else { 0.07 }));
+        ui.painter().galley(pill.center() - cg.size() / 2.0, cg, fg);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn seg_btn(ui: &mut Ui, icon: Option<Icon>, text: &str, active: bool) -> egui::Response {
+    let galley = xs(TEXT).weight(500.0).lay(ui.painter(), text, 140.0);
+    let icon_w = if icon.is_some() { 16.0 } else { 0.0 };
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + icon_w + 16.0, 24.0), Sense::click());
+    let hover = motion::lit(ui, &response, response.hovered());
+    if active {
+        theme::fill(ui.painter(), rect, 6.0, CONTROL);
+    } else if hover > 0.0 {
+        theme::fill(ui.painter(), rect, 6.0, tint(HOVER, hover));
+    }
+    let fg = if active { TEXT } else { motion::blend(MUTED, TEXT, hover) };
+    let mut x = rect.left() + 8.0;
+    if let Some(icon) = icon {
+        icon.draw(ui.painter(), pos2(x + 6.0, rect.center().y), 12.5, fg);
+        x += 16.0;
+    }
+    ui.painter().galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, fg);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn action_btn(ui: &mut Ui, icon: Option<Icon>, text: &str, primary: bool) -> egui::Response {
+    let galley = xs(TEXT).weight(500.0).lay(ui.painter(), text, 160.0);
+    let icon_w = if icon.is_some() { 16.0 } else { 0.0 };
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + icon_w + 18.0, 26.0), Sense::click());
+    let hover = motion::lit(ui, &response, response.hovered());
+    let bg =
+        if primary { motion::blend(PRIMARY, PRIMARY_HOVER, hover) } else { motion::blend(POPUP_CARD, CONTROL, hover) };
+    theme::fill(ui.painter(), rect, 7.0, bg);
+    if !primary {
+        theme::outline(ui.painter(), rect, 7.0, motion::blend(BORDER, EDGE, hover));
+    }
+    let mut x = rect.left() + 9.0;
+    if let Some(icon) = icon {
+        icon.draw(ui.painter(), pos2(x + 6.0, rect.center().y), 12.5, TEXT);
+        x += 16.0;
+    }
+    ui.painter().galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, TEXT);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn dot_btn(ui: &mut Ui, dot: Color32, text: &str) -> egui::Response {
+    let galley = xs(TEXT).weight(500.0).lay(ui.painter(), text, 140.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 26.0, 24.0), Sense::click());
+    let hover = motion::lit(ui, &response, response.hovered());
+    theme::fill(ui.painter(), rect, 6.0, tint(dot, 0.08 + 0.10 * hover));
+    theme::outline(ui.painter(), rect, 6.0, tint(dot, 0.25 + 0.25 * hover));
+    ui.painter().circle_filled(pos2(rect.left() + 10.0, rect.center().y), 3.5, dot);
+    ui.painter().galley(pos2(rect.left() + 18.0, rect.center().y - galley.size().y / 2.0), galley, TEXT);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn ghost_icon_btn(ui: &mut Ui, icon: Icon, tip: &str, active: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+    let hover = motion::lit(ui, &response, response.hovered());
+    if active {
+        theme::fill(ui.painter(), rect, 6.0, tint(PRIMARY, 0.22 + 0.08 * hover));
+    } else if hover > 0.0 {
+        theme::fill(ui.painter(), rect, 6.0, tint(HOVER, hover));
+    }
+    let color = if active { INFO_TEXT } else { motion::blend(MUTED, TEXT, hover) };
+    icon.draw(ui.painter(), rect.center(), 14.0, color);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip)
+}
+
+fn empty_column_placeholder(ui: &mut Ui, color: Color32) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
+    let hover = motion::lit(ui, &response, response.hovered());
+    theme::dashed(ui.painter(), rect, 8.0, tint(color, 0.22 + 0.28 * hover));
+    if hover > 0.0 {
+        theme::fill(ui.painter(), rect, 8.0, tint(color, 0.07 * hover));
+    }
+    let fg = motion::blend(MUTED, TEXT, hover);
+    let label = xs(fg).weight(500.0).lay(ui.painter(), "Add task", 120.0);
+    let total_w = 14.0 + 4.0 + label.size().x;
+    let start_x = rect.center().x - total_w / 2.0;
+    icons::PLUS.draw(ui.painter(), pos2(start_x + 7.0, rect.center().y), 13.0, fg);
+    ui.painter().galley(pos2(start_x + 18.0, rect.center().y - label.size().y / 2.0), label, fg);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn empty_state(ui: &mut Ui, icon: Icon, title: &str, subtitle: &str, cta: Option<&str>) -> bool {
+    let mut clicked = false;
+    ui.add_space(36.0);
+    ui.vertical_centered(|ui| {
+        let (badge, _) = ui.allocate_exact_size(vec2(46.0, 46.0), Sense::hover());
+        theme::fill(ui.painter(), badge, 12.0, tint(INFO_TEXT, 0.10));
+        theme::outline(ui.painter(), badge, 12.0, tint(INFO_TEXT, 0.24));
+        icon.draw(ui.painter(), badge.center(), 20.0, INFO_TEXT);
+        ui.add_space(4.0);
+        ui.label(egui::RichText::new(title).color(TEXT).strong().size(14.0));
+        ui.label(egui::RichText::new(subtitle).color(MUTED).size(12.0));
+        if let Some(label) = cta {
+            ui.add_space(6.0);
+            if action_btn(ui, Some(icons::PLUS), label, true).clicked() {
+                clicked = true;
+            }
+        }
+    });
+    clicked
+}
+
+fn search_input(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, width: f32) {
+    let id = field_id(ui, id_name);
+    let focused = ui.memory(|m| m.has_focus(id));
+    let stroke = if focused { Stroke::new(1.5, FOCUS) } else { Stroke::new(1.0, BORDER) };
+    egui::Frame::NONE
+        .fill(FIELD)
+        .stroke(stroke)
+        .corner_radius(CornerRadius::same(7))
+        .inner_margin(Margin::symmetric(8, 5))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                draw_icon_inline(ui, icons::SEARCH, 13.0, MUTED);
+                ui.add(
+                    egui::TextEdit::singleline(value)
+                        .id(id)
+                        .frame(egui::Frame::NONE)
+                        .margin(Margin::ZERO)
+                        .desired_width((width - 36.0).max(60.0))
+                        .hint_text(egui::RichText::new(hint).color(MUTED).size(12.0))
+                        .font(xs(TEXT).format().font_id),
+                );
+            });
+        });
+}
+
+fn text_input(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, width: f32, password: bool) {
+    let _ = text_input_enter(ui, id_name, value, hint, width, password);
+}
+
+fn text_input_enter(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, width: f32, password: bool) -> bool {
+    let id = field_id(ui, id_name);
+    let focused = ui.memory(|m| m.has_focus(id));
+    let stroke = if focused { Stroke::new(1.5, FOCUS) } else { Stroke::new(1.0, BORDER) };
+    let mut submitted = false;
+    egui::Frame::NONE
+        .fill(FIELD)
+        .stroke(stroke)
+        .corner_radius(CornerRadius::same(7))
+        .inner_margin(Margin::symmetric(8, 5))
+        .show(ui, |ui| {
+            let resp = ui.add(
+                egui::TextEdit::singleline(value)
+                    .id(id)
+                    .password(password)
+                    .frame(egui::Frame::NONE)
+                    .margin(Margin::ZERO)
+                    .desired_width((width - 16.0).max(40.0))
+                    .hint_text(egui::RichText::new(hint).color(MUTED).size(12.0))
+                    .font(xs(TEXT).format().font_id),
+            );
+            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                submitted = true;
+            }
+        });
+    submitted
+}
+
+fn multiline_input(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, width: f32, rows: usize) {
+    let id = field_id(ui, id_name);
+    let focused = ui.memory(|m| m.has_focus(id));
+    let stroke = if focused { Stroke::new(1.5, FOCUS) } else { Stroke::new(1.0, BORDER) };
+    egui::Frame::NONE
+        .fill(FIELD)
+        .stroke(stroke)
+        .corner_radius(CornerRadius::same(7))
+        .inner_margin(Margin::symmetric(8, 6))
+        .show(ui, |ui| {
+            ui.add(
+                egui::TextEdit::multiline(value)
+                    .id(id)
+                    .frame(egui::Frame::NONE)
+                    .margin(Margin::ZERO)
+                    .desired_rows(rows)
+                    .desired_width((width - 16.0).max(60.0))
+                    .hint_text(egui::RichText::new(hint).color(MUTED).size(12.0))
+                    .font(xs(TEXT).format().font_id),
+            );
+        });
+}
+
+fn check_box(ui: &mut Ui, checked: &mut bool, label: &str, color: Color32) {
+    let galley = xs(color).lay(ui.painter(), label, 400.0);
+    let size = vec2(16.0 + 6.0 + galley.size().x, galley.size().y.max(18.0));
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    if response.clicked() {
+        *checked = !*checked;
+    }
+    let hover = motion::lit(ui, &response, response.hovered());
+    let box_rect = Rect::from_center_size(Pos2::new(rect.left() + 8.0, rect.center().y), vec2(15.0, 15.0));
+    let fill = if *checked { PRIMARY } else { FIELD };
+    let stroke = if *checked { PRIMARY } else { motion::blend(BORDER, MUTED, hover) };
+    theme::fill(ui.painter(), box_rect, 4.0, fill);
+    theme::outline(ui.painter(), box_rect, 4.0, stroke);
+    if *checked {
+        icons::CHECK.draw(ui.painter(), box_rect.center(), 11.0, TEXT);
+    }
+    ui.painter().galley(pos2(rect.left() + 22.0, rect.center().y - galley.size().y / 2.0), galley, color);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::fake;
+
+    #[test]
+    fn repo_view_detects_remote_renders_kanban_and_moves_cards() {
+        let (mut app, mut wire) = fake::window();
+        crate::theme::install(&app.ctx);
+        app.inspect_repo();
+        let (id, _) = wire.asked("forge.inspect");
+        app.finish(
+            id,
+            Ok(json!({
+                "hasRemote": true,
+                "remote": {
+                    "name": "origin",
+                    "url": "https://git.company.local/team/app",
+                    "webUrl": "https://git.company.local/team/app",
+                    "host": "git.company.local",
+                    "owner": "team",
+                    "repo": "app",
+                    "path": "team/app",
+                    "kind": "gitlab",
+                    "detectedKind": "gitlab",
+                },
+                "branch": "feat/board",
+                "defaultBranch": "main",
+                "ahead": 2,
+                "behind": 0,
+                "hasToken": true,
+                "insecureTls": false,
+                "apiBase": "",
+            })),
+        );
+        assert!(app.has_repo_remote());
+
+        app.open_view(View::Repo);
+        let (ov_id, _) = wire.asked("forge.overview");
+        let (bd_id, _) = wire.asked("forge.board");
+        app.finish(
+            ov_id,
+            Ok(json!({
+                "pulls": [{ "number": 4, "title": "Add Kanban", "draft": false, "author": "dev", "sourceBranch": "feat/board", "targetBranch": "main", "webUrl": "https://git.company.local/team/app/-/merge_requests/4", "labels": [] }],
+                "runs": [{ "id": "99", "name": "Pipeline #99", "branch": "feat/board", "status": "failed", "conclusion": "failure", "webUrl": "", "createdAt": "2026-12-29T10:00:00Z" }],
+                "issues": [{ "number": 11, "title": "Ship board", "state": "open", "author": "dev", "body": "Need columns", "labels": ["status:todo"], "commentsCount": 0, "webUrl": "" }],
+            })),
+        );
+        app.finish(
+            bd_id,
+            Ok(json!({
+                "boards": [{ "id": "issues-kanban", "name": "Issues Kanban", "source": "labels" }, { "id": "local", "name": "Local Board", "source": "local" }],
+                "active": {
+                    "id": "issues-kanban",
+                    "name": "Issues Kanban",
+                    "source": "labels",
+                    "columns": [
+                        { "id": "todo", "name": "To Do", "color": "#51a2ff", "cards": [{ "id": "issue-11", "number": 11, "title": "Ship board", "body": "Need columns", "kind": "issue", "state": "open", "author": "dev", "labels": ["status:todo"], "webUrl": "" }] },
+                        { "id": "in-progress", "name": "In Progress", "color": "#ffb900", "cards": [] },
+                    ],
+                },
+            })),
+        );
+
+        let ctx = app.ctx.clone();
+        let area = Rect::from_min_size(egui::pos2(0.0, 0.0), vec2(960.0, 700.0));
+        for tab in [RepoTab::Board, RepoTab::Pulls, RepoTab::Ci, RepoTab::Issues, RepoTab::Settings] {
+            app.repo.tab = tab;
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(area), ..Default::default() }, |ui| {
+                app.repo_view(ui, area);
+            });
+            out.textures_delta.clear();
+        }
+
+        // Send-to-chat appends cleanly without losing an existing draft.
+        app.stored.set_draft(&app.draft_key(), "Existing note".into());
+        app.send_repo_prompt_to_chat("Work on issue #11".into());
+        assert_eq!(app.stored.draft(&app.draft_key()), "Existing note\n\nWork on issue #11");
+    }
+}

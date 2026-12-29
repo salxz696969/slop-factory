@@ -14,24 +14,27 @@ enum Opens {
     Browser,
     Files,
     Diff,
+    Repo,
     Side,
     /// Below the chat, so only the bar has it.
     Terminal,
 }
 
-const ALL: [(Opens, Icon, &str, &str); 4] = [
+const ALL: [(Opens, Icon, &str, &str); 5] = [
     (Opens::Browser, icons::GLOBE, "Browser", "B"),
-    (Opens::Files, icons::FILES, "Files", "F"),
+    (Opens::Files, icons::FOLDER, "Files", "F"),
     (Opens::Diff, icons::FILE_DIFF, "Diff", "D"),
+    (Opens::Repo, icons::GIT_BRANCH, "Repo", "G"),
     (Opens::Side, icons::MESSAGES_SQUARE, "Side chat", "S"),
 ];
 const WIDTH: f32 = 320.0;
 
 /// The buttons in the bar, with the commands whose keys do the same.
-const BUTTONS: [(Opens, Icon, &str, &str); 5] = [
-    (Opens::Files, icons::FILES, "Files", "layout.files"),
+const BUTTONS: [(Opens, Icon, &str, &str); 6] = [
+    (Opens::Files, icons::FOLDER, "Files", "layout.files"),
     (Opens::Browser, icons::GLOBE, "Browser", "preview.toggle"),
     (Opens::Diff, icons::FILE_DIFF, "Diff", "diff.toggle"),
+    (Opens::Repo, icons::GIT_BRANCH, "Repo", "repo.toggle"),
     (Opens::Terminal, icons::SQUARE_TERMINAL, "Terminal", "terminal.toggle"),
     (Opens::Side, icons::MESSAGES_SQUARE, "Side chat", "side.toggle"),
 ];
@@ -42,6 +45,7 @@ impl App {
         match what {
             Opens::Files if self.view_folder().is_empty() => Some("Available when a project is open."),
             Opens::Diff if self.view_folder().is_empty() || !self.has_git() => Some("Available for Git repositories."),
+            Opens::Repo if !self.has_repo_remote() => Some("Available for Git repositories with a remote URL."),
             Opens::Side if self.open.is_none() => Some("Available after the first message."),
             _ => None,
         }
@@ -53,6 +57,7 @@ impl App {
             Opens::Browser => self.log_command("preview.toggle", None),
             Opens::Files => self.log_command("layout.files", None),
             Opens::Diff => self.log_command("diff.toggle", None),
+            Opens::Repo => self.log_command("repo.toggle", None),
             // It says so itself.
             Opens::Side => {}
             Opens::Terminal => self.log_command("terminal.toggle", None),
@@ -66,6 +71,7 @@ impl App {
             }
             Opens::Files => self.toggle_view(View::Files),
             Opens::Diff => self.open_view(View::Changes),
+            Opens::Repo => self.open_view(View::Repo),
             Opens::Side => self.new_side_chat(false),
             Opens::Terminal => self.toggle_terminals(),
         }
@@ -83,6 +89,7 @@ impl App {
         front.is_some_and(|view| match view {
             View::Files | View::File(_) => what == Opens::Files,
             View::Changes => what == Opens::Diff,
+            View::Repo => what == Opens::Repo,
             View::Side(_) => what == Opens::Side,
             View::Browser | View::Page(_) => false,
         })
@@ -117,6 +124,10 @@ impl App {
 
     /// The buttons at the right end of the bar at the top. `lit` is the color of one that is on. Gives where they begin.
     pub fn surface_buttons(&mut self, ui: &Ui, area: Rect, lit: Color32) -> f32 {
+        let folder = self.view_folder();
+        if !folder.is_empty() && self.repo.folder != folder && self.connected {
+            self.inspect_repo();
+        }
         let begin = area.right() - 6.0 - BUTTONS.len() as f32 * 32.0;
         let shortcuts = square(begin - 64.0, 8.5, 28.0);
         if icon_control(ui, shortcuts, "Keyboard shortcuts", icons::MESSAGE_CIRCLE_QUESTION_MARK, 16.0, MUTED)
@@ -162,6 +173,18 @@ impl App {
         if let Some((what, command)) = pressed {
             self.press_button(what, command);
         }
+        if self.reveals_keys() {
+            let mut items = vec![
+                (icons::MESSAGE_CIRCLE_QUESTION_MARK, self.shortcuts.label("shortcuts.open")),
+                (icons::LIGHTBULB, self.shortcuts.label("idea.write")),
+            ];
+            for (what, icon, _, command) in BUTTONS {
+                if self.is_missing(what).is_none() || self.is_open_now(what) {
+                    items.push((icon, self.shortcuts.label(command)));
+                }
+            }
+            crate::bar::key_strip(ui, area.right() - 6.0, shortcuts.bottom() + 4.0, &items);
+        }
         shortcuts.left()
     }
 
@@ -203,6 +226,13 @@ impl App {
         let painter = ui.painter().clone();
         let title = sm(TEXT).weight(500.0).lay(&painter, "Open a surface", width);
         painter.galley(pos2(area.center().x - title.size().x / 2.0, corner.y), title, TEXT);
+        if area.height() > height + 64.0 && width >= 220.0 {
+            let at = corner + vec2(10.0, height + 12.0);
+            let x = key_cap(ui, at, "↑ ↓", MUTED);
+            crate::theme::xs(MUTED).at(&painter, pos2(x + 6.0, at.y + 2.0), "Move");
+            let x = key_cap(ui, pos2(x + 60.0, at.y), "Enter", MUTED);
+            crate::theme::xs(MUTED).at(&painter, pos2(x + 6.0, at.y + 2.0), "Open");
+        }
         let mut number = 0;
         let mut chosen = None;
         for (place, (what, icon, name, key)) in ALL.into_iter().enumerate() {
@@ -313,14 +343,14 @@ mod tests {
         click(&mut app, 0);
         assert!(app.is_open_now(Opens::Files) && app.viewers.tabs == [View::Files]);
         app.open_view(View::File("a.rs".into()));
-        click(&mut app, 3);
+        click(&mut app, 4);
         assert!(app.terminals.shown && app.is_open_now(Opens::Files));
         click(&mut app, 0);
         assert!(!app.viewers.shown() && app.terminals.shown);
         // The file is there again, and not only the tree.
         click(&mut app, 0);
         assert_eq!((app.viewers.shown(), app.viewers.tabs.as_slice()), (true, [View::File("a.rs".into())].as_slice()));
-        click(&mut app, 3);
+        click(&mut app, 4);
         assert!(!app.terminals.shown);
         // The browser opens independently of the file views.
         app.close_views();

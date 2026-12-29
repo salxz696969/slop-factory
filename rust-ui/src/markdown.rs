@@ -1276,11 +1276,12 @@ impl<'a> Builder<'a> {
                         }
                         // A picture from the web would tell its server that this was read.
                         Tag::Image { dest_url, .. } => {
-                            let audio = crate::links::audio(&dest_url) && !is_web(&dest_url);
-                            let color = words.shade(if audio { theme::PRIMARY } else { theme::LINK_PICTURE });
+                            let playable = (crate::links::audio(&dest_url) || crate::links::video(&dest_url))
+                                && !is_web(&dest_url);
+                            let color = words.shade(if playable { theme::PRIMARY } else { theme::LINK_PICTURE });
                             look.link = Some(color);
                             open.push((words.letters, dest_url.to_string()));
-                            words.icon(if audio { icons::PLAY } else { icons::IMAGE }, color);
+                            words.icon(if playable { icons::PLAY } else { icons::IMAGE }, color);
                         }
                         _ => {}
                     }

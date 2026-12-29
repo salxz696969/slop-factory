@@ -26,7 +26,7 @@ impl App {
     }
 
     pub fn follow_page_questions(&mut self) {
-        if self.is_side {
+        if self.is_nested() {
             return;
         }
         self.ask("subscribePreviewEvents", json!({}), Topic::PageEvents);
@@ -40,7 +40,7 @@ impl App {
 
     /// Tells the server about tabs that it does not know, as soon as they are in a thread.
     pub fn offer_tabs(&mut self) {
-        if !self.connected || self.is_side {
+        if !self.connected || self.is_nested() {
             return;
         }
         let new = self.browser.tabs.iter().filter(|(_, tab)| tab.server.is_none() && !tab.offered);

@@ -47,7 +47,9 @@ function star(picture = 4) {
 const STAR = star(4);
 const STAR_PICTURES = STARS.map((_, picture) => star(picture));
 
+const TABS = [...model.GROUPS, "ideas"];
 const GROUPS = {
+  ideas: ["Ideas", "lightbulb", "Ideas"],
   done: ["Recently done", "check", "Done", "All caught up", "Finished chats show up here."],
   input: ["Needs my input", "message-circle-question-mark", "Input", "Nothing needs you", "Approvals and questions land here."],
   working: ["Working", "loader", "Working", "Nothing running", "Start a chat with the button below."],
@@ -426,8 +428,7 @@ const nameOf = (id) => (id === laptop ? "Home" : (shell.project(id)?.title ?? ""
 
 let strength = "strong";
 function connDot() {
-  if (strength === "strong") return "";
-  const label = strength === "weak" ? "Reconnecting" : "Offline";
+  const label = strength === "strong" ? "Connected" : strength === "weak" ? "Weak connection" : "Poor or lost connection";
   return `<i class="conn-dot ${strength}" role="img" aria-label="${label}"></i>`;
 }
 
@@ -439,7 +440,7 @@ function colorHeader(element, id) {
 }
 
 function badge(id, size = 28, withConn = false) {
-  const dot = withConn ? connDot() : "";
+  const dot = withConn && strength !== "strong" ? connDot() : "";
   const xs = size <= 16 ? " xs" : "";
   const project = shell.project(id);
   if (id === "all") return `<span class="pi plain${xs}" style="--s:${size}px">${icon("layers", Math.round(size * 0.58))}${dot}</span>`;
@@ -603,23 +604,25 @@ function mostUsedAccount() {
   return { id: best.instanceId, pct: bestPct };
 }
 
+function usageButton(id, pct) {
+  const value = pct == null ? "" : `<span class="pct num" style="color:${usageColor(pct)}">${pct}%</span>`;
+  return `<button type="button" class="usage-trigger tap" data-do="usage" aria-label="AI usage${value ? `, ${pct}% used` : ""}">${ringBadge(id, 24, 12)}${value}</button>`;
+}
+
 function home() {
   if (S.project !== "all" && shell.loaded && !shell.project(S.project)) S.project = "all";
   syncAppGroup();
   const all = S.project === "all";
   const only = all ? undefined : S.project;
-  const [groupTitle, groupIcon, , emptyTitle, emptySub] = GROUPS[S.tab];
+  const [, groupIcon, , emptyTitle, emptySub] = GROUPS[S.tab];
 
   // Header
   colorHeader($("head"), only);
   const topAcc = mostUsedAccount();
-  const showPct = topAcc && topAcc.pct >= 70;
-  const usageBtn = topAcc
-    ? `<button type="button" class="usage-trigger tap" data-do="usage" aria-label="AI usage">${ringBadge(topAcc.id, 24, 12)}${showPct ? `<span class="pct num" style="color:${usageColor(topAcc.pct)}">${topAcc.pct}%</span>` : ""}</button>`
-    : "";
+  const usageBtn = topAcc ? usageButton(topAcc.id, topAcc.pct >= 70 ? topAcc.pct : undefined) : "";
   fill(
     $("head"),
-    `<button type="button" class="switch-btn tap" data-do="projects">${badge(S.project, 28, true)}<span class="switch-text"><span class="cut">${esc(all ? "All projects" : nameOf(S.project))}</span><small class="cut">${esc(searchQuery ? "Search" : groupTitle)}</small></span><span class="chev">${icon("chevron-down", 15)}</span></button><span class="grow"></span><button type="button" class="icon-btn tap" data-do="ideas" aria-label="Ideas">${icon("lightbulb", 19)}</button>${usageBtn}`,
+    `<button type="button" class="switch-btn tap" data-do="projects">${badge(S.project, 28, true)}<span class="switch-text"><span class="cut">${esc(all ? "All projects" : nameOf(S.project))}</span></span><span class="chev">${icon("chevron-down", 15)}</span></button><span class="grow"></span>${usageBtn}`,
   );
 
   // Large title
@@ -628,8 +631,6 @@ function home() {
   const q = searchQuery.trim();
   if (q) {
     const found = shell.searchThreads(q, only, nameOf);
-    const total = found.reduce((sum, g) => sum + g.threads.length, 0);
-    fill($("htitle"), `<h1>Search</h1><span class="num">${total}</span>`);
     const rows = [];
     for (const { group: gName, threads } of found) {
       const col = gName === "working" ? "var(--work)" : gName === "archive" ? "var(--arch)" : `var(--${gName})`;
@@ -647,7 +648,6 @@ function home() {
     }
     patch($("group"), rows);
   } else {
-    fill($("htitle"), `<h1>${esc(groupTitle)}</h1><span class="num">${shell.loaded ? currentList.length : ""}</span>`);
     const most = ARCHIVE_PAGE + more;
     const shown = currentList.slice(0, most);
     let rows;
@@ -688,15 +688,23 @@ function home() {
 
   renderSearchRow();
 
+  // The project is chosen at the bottom, within reach of the thumb, above the tabs.
+  const pick = $("project-pick");
+  const color = only && shell.project(only) && only !== laptop ? model.colorOf(shell.project(only), barColors) : "";
+  pick.style.setProperty("--project", color || "var(--t2)");
+  pick.classList.toggle("colored", !!color);
+  fill(pick, `${badge(S.project, 20)}<span class="cut">${esc(all ? "All projects" : nameOf(S.project))}</span>${icon("chevron-up", 14)}`);
+
   // Floating bottom group bar
   const bar = $("tabs");
   const counts = shell.badgeCounts(only);
-  const tabIndex = model.GROUPS.indexOf(S.tab);
+  const active = $("ideas-page").hidden ? S.tab : "ideas";
+  const tabIndex = TABS.indexOf(active);
   if (!bar.children.length) {
-    const buttons = model.GROUPS.map((one) => {
+    const buttons = TABS.map((one) => {
       const [label, mark, short] = GROUPS[one];
       const badgeCls = one === "archive" ? "" : one;
-      return `<button type="button" class="tab tap" role="tab" aria-label="${esc(label)}" aria-selected="${one === S.tab}" data-tab="${one}">${icon(mark, 20)}<span>${esc(short)}</span><em class="badge num ${badgeCls}"></em></button>`;
+      return `<button type="button" class="tab tap" role="tab" aria-label="${esc(label)}" aria-selected="${one === active}" data-tab="${one}">${icon(mark, 20)}<span>${esc(short)}</span><em class="badge num ${badgeCls}"></em></button>`;
     }).join("");
     bar.innerHTML = `<div class="tab-pill" style="--i:${tabIndex}"></div>${buttons}`;
   }
@@ -704,7 +712,7 @@ function home() {
   if (pill) pill.style.setProperty("--i", String(tabIndex));
   for (const button of bar.querySelectorAll(".tab")) {
     const name = button.dataset.tab;
-    button.setAttribute("aria-selected", String(name === S.tab));
+    button.setAttribute("aria-selected", String(name === active));
     const badgeEl = button.querySelector(".badge");
     const count = counts[name] ?? 0;
     const nextText = count > 0 ? String(count) : "";
@@ -1072,9 +1080,7 @@ function renderToBottom() {
 function measureStack() {
   const stack = $("stack");
   if (!stack) return;
-  const acc = $("accessory");
-  const hasAcc = acc && [...acc.children].some((el) => !el.hidden);
-  const h = stack.offsetHeight + (hasAcc ? 48 : 0);
+  const h = stack.offsetHeight + 48;
   document.documentElement.style.setProperty("--stack-h", `${Math.max(88, h)}px`);
 }
 
@@ -1169,7 +1175,7 @@ function questionCard(open, request) {
       : "";
   const footer = backBtn || nextBtn ? `<div class="dock-actions">${backBtn}${nextBtn}</div>` : "";
   const stepLabel = questions.length > 1 ? `Question ${mine.number + 1} of ${questions.length}` : question.header || "Question";
-  return `<div class="dock-card">
+  return `<div class="dock-card question">
     <div class="dock-cap"><span class="grow">${esc(stepLabel)}</span>${dots}${cross}</div>
     <p class="ask-q">${esc(question.question)}</p>
     <div class="ask-opts">${options}</div>
@@ -1432,15 +1438,13 @@ function refresh(place) {
       : "",
   );
 
-  // Integrated Model + Effort + Usage Ring pill
+  // Model + Effort pill
   const choice = chosen(modelKey(place));
   slashMenu(place, element, text.value, choice, request);
   const [name, effort] = modelWords(choice);
-  const top = topUsageOf(choice?.instanceId);
-  const pctBadge = top && top.used >= 80 ? `<span class="m-pct num" style="color:${usageColor(top.used)}">${top.used}%</span>` : "";
   fill(
     element.querySelector(".model-pill"),
-    `${ringBadge(choice?.instanceId, 24, 12)}<span class="cut">${esc(name)}</span>${effort ? `<span class="m-eff">${esc(effort)}</span>` : ""}${pctBadge}<span class="m-chev">${icon("chevron-down", 12)}</span>`,
+    `${logo(choice?.instanceId, 16)}<span class="cut">${esc(name)}</span>${effort ? `<span class="m-eff">${esc(effort)}</span>` : ""}<span class="m-chev">${icon("chevron-down", 12)}</span>`,
   );
   if (place === "mainbox") keepLimits(choice?.instanceId);
 
@@ -1758,22 +1762,16 @@ function thead() {
     subStatus = ` · <span class="st-input">Needs input</span>`;
   }
 
-  const btwSt = btwOf(S.open);
-  const btwHas = !isBtwEmpty(S.open);
-  const btwClasses = ["icon-btn", "tap"];
-  if (btwHas || btwSt.mode !== "none") btwClasses.push("btw-active");
-  if (btwSt.status === "working") btwClasses.push("btw-working");
-  else if (btwSt.unseen && btwSt.mode !== "open") btwClasses.push("btw-unseen");
+  const account = chosen(S.open)?.instanceId ?? thread?.modelSelection?.instanceId;
 
   fill(
     $("thead"),
     `<button type="button" class="icon-btn plain tap" data-do="back" aria-label="Back to list" style="color:var(--t1)">${icon("chevron-left", 24)}</button>
     <button type="button" class="thead-title" data-do="rename-open" aria-label="Rename chat">
       <b class="cut">${esc(title(S.open))}</b>
-      <small>${badge(project, 14, true)}<span class="cut">${esc(nameOf(project))}${prov ? ` · ${esc(prov)}` : ""}</span>${subStatus}</small>
+      <small>${badge(project, 14)}<span class="cut">${esc(nameOf(project))}${prov ? ` · ${esc(prov)}` : ""}</span>${connDot()}${subStatus}</small>
     </button>
-    <button type="button" id="btw-btn" class="${btwClasses.join(" ")}" data-do="btw-toggle" aria-label="Btw side chat">${icon("messages-square", 19)}</button>
-    <button type="button" class="icon-btn tap" data-do="menu" aria-label="Chat options">${icon("ellipsis", 19)}</button>`,
+    ${account ? usageButton(account, topUsageOf(account)?.used) : ""}`,
   );
 }
 
@@ -1827,11 +1825,13 @@ addEventListener("popstate", ({ state: place, hasUAVisualTransition }) => {
   if (isDialogOpen()) closeDialog(null);
   closeSheet();
   if (isBtwOpen()) collapseBtw(true);
+  if (place?.ideas) return DO.ideas();
+  hideIdeas();
   show(place?.thread);
 });
 
 const back = () => {
-  if (history.state?.thread) history.back();
+  if (history.state?.thread || history.state?.ideas) history.back();
   else show(undefined);
 };
 
@@ -1944,7 +1944,6 @@ function syncBtwState(parentId) {
 
 function renderBtwChrome(hop = false) {
   if (!S.open) return;
-  thead();
   const st = btwOf(S.open);
   const pill = $("btw-pill");
   const showPill = st.mode === "collapsed" && !isBtwEmpty(S.open);
@@ -2244,7 +2243,10 @@ function changed() {
       }
     }
     if (["projects", "usage"].includes(kind)) sheet(kind, true);
-    if (kind === "ideas") drawIdeas();
+    if (!$("ideas-page").hidden) {
+      drawIdeaProjects();
+      drawIdeas();
+    }
   }, 60);
 }
 
@@ -2383,11 +2385,8 @@ const SHEETS = {
   usage() {
     const activeId = S.open ? chosen(S.open)?.instanceId : newModel(S.project === "all" ? laptop : S.project)?.instanceId;
     let newest = 0;
-    const cards = accounts().map((one) => {
-      const [name, rest] = titleOf(one.instanceId);
-      const limits = model.readings(one.usageLimits, Date.now());
-      if (limits.length) newest = Math.max(newest, at(one.usageLimits?.checkedAt) ?? 0);
-      const bars = limits
+    const renderBars = (list) =>
+      list
         .map(({ name: what, used, left }) => {
           const col = usageColor(used);
           return `<div class="metric">
@@ -2400,6 +2399,17 @@ const SHEETS = {
           </div>`;
         })
         .join("");
+    const cards = accounts().map((one) => {
+      const [name, rest] = titleOf(one.instanceId);
+      const groups = model.readingGroups(one.usageLimits, Date.now());
+      if (groups.length) newest = Math.max(newest, at(one.usageLimits?.checkedAt) ?? 0);
+      const body = groups
+        .map((group) =>
+          group.name
+            ? `<div class="metric-group"><div class="metric-group-title">${esc(group.name)}</div>${renderBars(group.readings)}</div>`
+            : renderBars(group.readings),
+        )
+        .join("");
       const inUse = one.instanceId === activeId ? `<span class="in-use-tag">In use</span>` : "";
       return `<div class="acct-card">
         <div class="acct-head">
@@ -2407,7 +2417,7 @@ const SHEETS = {
           <span class="acct-name cut">${esc(name)}${rest ? ` · ${esc(rest)}` : ""}</span>
           ${inUse}
         </div>
-        ${bars || `<p class="subtle" style="margin:0;font-size:13.5px">${esc(model.noLimits(one.usageLimits))}</p>`}
+        ${body || `<p class="subtle" style="margin:0;font-size:13.5px">${esc(model.noLimits(one.usageLimits))}</p>`}
       </div>`;
     });
     const ago = newest ? model.ago(newest, Date.now()) : "";
@@ -2510,32 +2520,7 @@ const SHEETS = {
     return `${sheetHead("Choose project")}<div class="body"><div class="list">${rows}</div></div>`;
   },
 
-  ideas() {
-    const list = [ideaFor, laptop, ...shell.recentProjects().map((one) => one.id)].filter(Boolean);
-    const chips = [...new Set(list)]
-      .map((id) => {
-        const proj = shell.project(id);
-        const pColor = proj ? model.colorOf(proj, barColors) : "var(--work)";
-        return `<button type="button" class="idea-chip tap${ideaFor === id ? " on" : ""}" data-idea-proj="${esc(id)}" style="--p:${pColor}">${badge(id, 18)}<span class="cut">${esc(nameOf(id))}</span></button>`;
-      })
-      .join("");
-    const right = `<button type="button" class="icon-btn plain tap" data-do="wide" aria-label="Full screen" aria-pressed="${wide}">${icon(wide ? "minimize-2" : "maximize-2", 18)}</button><button type="button" class="icon-btn plain tap" data-do="close" aria-label="Close">${icon("x", 20)}</button>`;
-    // The box stands at the bottom, within reach of the thumb and right above the keyboard.
-    return `${sheetHead("Ideas", right)}<div class="body">
-      <div id="ideas"></div>
-    </div>
-    <div class="sheet-foot">
-      <div class="idea-box-wrap">
-        <div class="idea-composer" id="ideabox">
-          <textarea rows="1" aria-label="Idea" placeholder="Write an idea…"></textarea>
-          <div class="idea-bar">
-            <div class="idea-chips">${chips}</div>
-            <button type="button" class="idea-add tap" data-do="keepIdea">Add</button>
-          </div>
-        </div>
-      </div>
-    </div>`;
-  },
+
 };
 
 function sheet(name, again) {
@@ -2549,7 +2534,6 @@ function sheet(name, again) {
   element.setAttribute("aria-label", name);
   const body = element.querySelector(".body");
   if (name === "new") box("newbox", "What should the agent do?");
-  if (name === "ideas") ideaBox();
   if (name === "projects") {
     const filterInput = $("proj-search");
     if (filterInput) {
@@ -2564,7 +2548,6 @@ function sheet(name, again) {
       };
     }
   }
-  element.classList.toggle("full", name === "ideas" && wide);
   if (body) body.scrollTop = down;
   attachSheetDrag({
     sheet: element,
@@ -2579,7 +2562,7 @@ function sheet(name, again) {
   element.inert = false;
   element.style.transform = "";
   element.classList.add("on");
-  const text = ($("newbox") ?? $("ideabox"))?.querySelector("textarea");
+  const text = $("newbox")?.querySelector("textarea");
   if (text) {
     size(text);
     // Keep focus within the tap so iOS opens the keyboard on the first try.
@@ -2607,6 +2590,7 @@ function choose(choice) {
   S.models[modelKey(forBox)] = choice;
   keep();
   refresh(forBox);
+  if (forBox === "mainbox") thead();
   sheet("model", true);
 }
 
@@ -2615,7 +2599,17 @@ function choose(choice) {
 let ideas;
 let ideaFor;
 let savesIdea;
-let wide = false;
+function drawIdeaProjects() {
+  const list = [ideaFor, laptop, ...shell.recentProjects().map((one) => one.id)].filter(Boolean);
+  const chips = [...new Set(list)]
+    .map((id) => {
+      const proj = shell.project(id);
+      const pColor = proj ? model.colorOf(proj, barColors) : "var(--work)";
+      return `<button type="button" class="idea-chip tap${ideaFor === id ? " on" : ""}" data-idea-proj="${esc(id)}" style="--p:${pColor}">${badge(id, 18)}<span class="cut">${esc(nameOf(id))}</span></button>`;
+    })
+    .join("");
+  fill($("ideabox").querySelector(".idea-chips"), chips);
+}
 const OTHER = "Other";
 
 async function askIdeas(body) {
@@ -2631,6 +2625,13 @@ async function askIdeas(body) {
 }
 
 const tellIdeas = (body, problem) => void askIdeas(body).catch(() => toast(problem));
+
+function hideIdeas() {
+  if ($("ideas-page").hidden) return;
+  document.activeElement?.blur();
+  $("ideas-page").hidden = true;
+  if (history.state?.ideas) history.replaceState(null, "");
+}
 
 function ideaBox() {
   const text = $("ideabox").querySelector("textarea");
@@ -2664,7 +2665,7 @@ function ideaRowHtml({ source, text, done, written, place }) {
 
 function drawIdeas() {
   const element = $("ideas");
-  if (kind !== "ideas" || !element) return;
+  if ($("ideas-page").hidden) return;
   if (!ideas) return patch(element, [["none", '<p class="sheet-note">Loading…</p>']]);
   const list = ideas.map((idea, place) => ({ ...idea, place })).reverse();
   const openList = list.filter((one) => !one.done);
@@ -2688,7 +2689,7 @@ function drawIdeas() {
     for (const item of mine) rows.push([item.source, ideaRowHtml(item)]);
   }
   if (!openList.length) {
-    rows.push(["none", `<p class="sheet-note">${doneList.length ? "No open ideas." : "No ideas yet. Write one above."}</p>`]);
+    rows.push(["none", `<p class="sheet-note">${doneList.length ? "No open ideas." : "No ideas yet. Write one below."}</p>`]);
   }
   if (doneList.length) {
     rows.push([
@@ -2704,7 +2705,7 @@ function drawIdeas() {
     element._swipeBound = true;
     setupRowGestures({
       container: element,
-      scrollContainer: $("sheet").querySelector(".body"),
+      scrollContainer: element,
       leftWidth: 76,
       enableRight: false,
       onFullLeft: (row) => TAPS.forget(row.dataset.ideaPlace),
@@ -2848,15 +2849,19 @@ const DO = {
     const here = S.open ? (shell.threads.get(S.open) ?? main?.open.thread)?.projectId : S.project === "all" ? undefined : S.project;
     ideaFor = here ?? ideaFor ?? laptop;
     if (!ideaFor) return toast("Still loading. Try again in a moment.");
-    wide = false;
-    sheet("ideas");
+    closeSheet();
+    if (S.open) {
+      if (!history.state?.ideas) history.pushState({ ideas: true }, "");
+      show(undefined);
+    }
+    $("ideas-page").hidden = false;
+    drawIdeaProjects();
+    ideaBox();
+    size($("ideabox").querySelector("textarea"));
+    home();
     askIdeas({ op: "ideas" }).catch(() => {
-      if (kind === "ideas" && !ideas) fill($("ideas"), '<p class="sheet-note">Could not load ideas. Close and try again.</p>');
+      if (!$("ideas-page").hidden && !ideas) fill($("ideas"), '<p class="sheet-note">Could not load ideas. Reopen this tab to retry.</p>');
     });
-  },
-  wide() {
-    wide = !wide;
-    sheet("ideas", true);
   },
   "toggle-done-ideas"() {
     doneIdeasOpen = !doneIdeasOpen;
@@ -2899,10 +2904,6 @@ const DO = {
     toggleArchiveThread(id, id === S.open);
   },
   close: closeAll,
-  "btw-toggle"() {
-    if (isBtwOpen()) collapseBtw();
-    else openBtw(isBtwEmpty(S.open));
-  },
   "btw-expand": () => openBtw(false),
   "btw-collapse": () => collapseBtw(),
   "btw-close-sheet": () => void requestCloseBtw("sheet"),
@@ -3047,7 +3048,7 @@ const TAPS = {
   },
   ideaProj(id) {
     ideaFor = id;
-    sheet("ideas", true);
+    drawIdeaProjects();
   },
   finish(place) {
     const item = ideas?.[Number(place)];
@@ -3083,7 +3084,12 @@ const TAPS = {
     photosChanged(key);
   },
   tab(name) {
-    if (S.tab === name) return void $("list").scrollTo({ top: 0, behavior: reducedMotion.matches ? "auto" : "smooth" });
+    if (name === "ideas") {
+      if ($("ideas-page").hidden) return DO.ideas();
+      return $("ideas").scrollTo({ top: 0, behavior: reducedMotion.matches ? "auto" : "smooth" });
+    }
+    if ($("ideas-page").hidden && S.tab === name) return void $("list").scrollTo({ top: 0, behavior: reducedMotion.matches ? "auto" : "smooth" });
+    hideIdeas();
     S.tab = name;
     more = 0;
     home();
@@ -3194,7 +3200,8 @@ addEventListener("keydown", (event) => {
   } else if (event.key === "Escape") {
     if (kind) closeAll();
     else if (isBtwOpen()) collapseBtw();
-    else if (S.open) back();
+    else if (S.open || history.state?.ideas) back();
+    else if (!$("ideas-page").hidden) TAPS.tab(S.tab);
   }
 });
 
@@ -3207,17 +3214,6 @@ document.addEventListener(
   },
   true,
 );
-
-// Keep the group visible below the project name once the large title leaves the list.
-if (typeof IntersectionObserver !== "undefined") {
-  const io = new IntersectionObserver(
-    ([entry]) => {
-      $("head").classList.toggle("scrolled", !entry.isIntersecting);
-    },
-    { root: $("list"), threshold: 0, rootMargin: "-52px 0px 0px 0px" },
-  );
-  io.observe($("htitle"));
-}
 
 // Home swipe actions + long press
 const homeRowGestures = setupRowGestures({
@@ -3267,7 +3263,9 @@ function fit() {
   const typing = Math.max(roomy, innerHeight) - view.height > 120;
   // Without a keyboard nothing can pan, and in a Safari tab the page scrolls on its own for pull-to-refresh.
   if (typing && (view.offsetTop > 0.5 || scrollY > 0.5)) scrollTo(0, 0);
-  const height = Math.round(view.height);
+  // In a Home Screen app iOS can report the visible part short by the status bar, which left an empty band under
+  // the tabs. Without a keyboard nothing covers the page, so it takes the whole window.
+  const height = Math.round(typing ? view.height : Math.max(view.height, innerHeight, document.documentElement.clientHeight));
   const top = typing ? Math.max(0, Math.round(view.offsetTop)) : 0;
   const now = `${height} ${top} ${typing}`;
   if (now === laid) return;
@@ -3305,7 +3303,9 @@ fit();
 /* ---------- Pull to Reload in the Home Screen App ---------- */
 
 // Safari reloads a tab when it is pulled down, but a page opened from the Home Screen has no such gesture. There the
-// list and the chat reload the page when they are pulled down past their top by PULL points and let go.
+// list and the chat reload the page when they are pulled down past their top by PULL points and let go. The pull is
+// read from the finger, not from the scroller's bounce: iOS doesn't bounce a list that is shorter than the screen.
+// The page is served with no-cache, so the reload fetches the newest version.
 const PULL = 72;
 const homeScreen = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 function setupPullReload(scroller) {
@@ -3314,30 +3314,47 @@ function setupPullReload(scroller) {
   sign.setAttribute("aria-hidden", "true");
   sign.innerHTML = icon("refresh-cw", 16);
   scroller.parentElement.append(sign);
-  let touching = false;
+  let from = null;
+  let pulled = 0;
   let armed = false;
   const show = () => {
-    const pulled = Math.max(0, -scroller.scrollTop);
     const part = Math.min(1, pulled / PULL);
-    sign.style.opacity = touching || armed ? part : 0;
+    sign.style.opacity = from === null && !armed ? 0 : part;
     sign.style.transform = `translateY(${Math.min(pulled, PULL) * 0.6}px) rotate(${part * 270}deg)`;
-    const ready = touching && pulled >= PULL;
+    const ready = from !== null && pulled >= PULL;
     if (ready !== armed) {
       armed = ready;
       sign.classList.toggle("ready", armed);
     }
   };
-  scroller.addEventListener("touchstart", () => (touching = true), { passive: true });
-  scroller.addEventListener("scroll", show, { passive: true });
+  scroller.addEventListener(
+    "touchstart",
+    (event) => {
+      from = scroller.scrollTop <= 0 && event.touches.length === 1 ? event.touches[0].clientY : null;
+      pulled = 0;
+    },
+    { passive: true },
+  );
+  scroller.addEventListener(
+    "touchmove",
+    (event) => {
+      if (from === null) return;
+      if (scroller.scrollTop > 0) return ((from = null), (pulled = 0), show());
+      pulled = Math.max(0, (event.touches[0].clientY - from) * 0.6, -scroller.scrollTop);
+      show();
+    },
+    { passive: true },
+  );
   const end = () => {
-    touching = false;
-    if (!armed || kind || isDialogOpen()) return show();
+    const go = armed && !kind && !isDialogOpen();
+    from = null;
+    if (!go) return ((pulled = 0), (armed = false), sign.classList.remove("ready"), show());
     sign.classList.add("busy");
     sign.style.opacity = 1;
     location.reload();
   };
   scroller.addEventListener("touchend", end, { passive: true });
-  scroller.addEventListener("touchcancel", () => ((touching = armed = false), show()), { passive: true });
+  scroller.addEventListener("touchcancel", () => ((from = null), (pulled = 0), (armed = false), show()), { passive: true });
 }
 if (homeScreen) for (const id of ["list", "talk"]) setupPullReload($(id));
 
@@ -3515,8 +3532,10 @@ async function begin() {
   const place = history.state?.thread;
   const code = location.pathname === "/pair" ? codeIn(location.hash) : "";
   history.replaceState(null, "", "/");
+  fill($("chat-options"), icon("ellipsis", 20));
   fill($("new-thread"), icon("square-pen", 22));
   home();
+  $("startup").remove();
   const problem = code ? await signIn(code) : "";
   const session = await fetch("/api/auth/session", { cache: "no-store" })
     .then((answer) => answer.json())

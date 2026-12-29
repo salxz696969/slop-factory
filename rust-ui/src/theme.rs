@@ -16,6 +16,9 @@ pub const SIDEBAR: Color32 = rgb(0x08080b);
 pub const TEXT: Color32 = rgb(0xffffff);
 pub const MUTED: Color32 = rgb(0xa8aec9);
 pub const ICON: Color32 = rgb(0x8c91aa);
+/// Keys beside what they do, as the menus have them: white that takes the color of its ground.
+pub const KEYS: Color32 = Color32::from_rgba_premultiplied(115, 115, 115, 115);
+pub const KEYS_LIT: Color32 = Color32::from_rgba_premultiplied(191, 191, 191, 191);
 /// A thin line between parts. It is see-through, so it shows on black and on every gray.
 pub const BORDER: Color32 = Color32::from_rgba_premultiplied(22, 22, 22, 22);
 /// Lies over what is below it, for the same reason.
@@ -246,6 +249,7 @@ pub fn install(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
     crate::emoji::install(ctx);
     crate::copied::install(ctx);
+    crate::select::install(ctx);
 
     // `zoom.rs` has these keys, with the steps of Chrome.
     ctx.options_mut(|options| options.zoom_with_keyboard = false);
@@ -460,7 +464,6 @@ pub mod icons {
         CHEVRONS_UP_DOWN '\u{e211}'
         PLAY '\u{e13c}'
         CHEVRONS_DOWN_UP '\u{e228}'
-        FILES '\u{e0cf}'
         LINK '\u{e102}'
         TEXT_SEARCH '\u{e5ad}'
         MESSAGE_SQUARE_DASHED '\u{e40b}'

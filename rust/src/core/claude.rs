@@ -25,7 +25,7 @@ use std::time::Duration;
 use std::time::Instant;
 use tokio::sync::{Mutex, watch};
 
-const TOOLS_SERVER: &str = "t3-code";
+const TOOLS_SERVER: &str = "slop-factory";
 
 /// What a program was started with. Another choice needs another program.
 #[derive(Clone, PartialEq)]

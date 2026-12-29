@@ -13,19 +13,65 @@
     <link rel="apple-touch-icon" href="/phone/icon-180.png" />
     <link rel="icon" type="image/png" href="/phone/icon-192.png" />
     <link rel="manifest" href="/phone/app.webmanifest" />
-    <link rel="stylesheet" href="/phone/style.css" />
+    <style>
+      html { background: #0a0a0d }
+      #startup {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        color: var(--t2, #a8aec9);
+        font: 400 14px/20px var(--font, -apple-system, system-ui, sans-serif);
+      }
+      #startup strong {
+        margin: 18px 0 8px;
+        color: white;
+        font-size: 20px;
+        line-height: 28px;
+        font-weight: 600;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        #startup svg { animation: breathe 1.4s ease-in-out infinite alternate }
+        @keyframes breathe { to { opacity: .55 } }
+      }
+      #startup ~ #app { visibility: hidden }
+    </style>
     <script type="module" src="/phone/app.js"></script>
   </head>
   <body>
+    <div id="startup" role="status">
+      <svg width="72" height="72" viewBox="0 0 192 192" aria-hidden="true">
+        <rect width="192" height="192" rx="40" fill="#1e1e20"/>
+        <path fill="#4d8dff" d="M49 140V88l24 17V88l24 17V88l14 10V45h19v56a3 3 0 0 0 6 0V88a4 4 0 0 1 8 0v52Z"/>
+      </svg>
+      <strong>Slop Factory</strong>
+      Loading…
+    </div>
+    <!-- Keep the first screen paintable while the main stylesheet downloads. -->
+    <link rel="stylesheet" href="/phone/style.css" />
     <div id="app" data-group="input">
       <main class="screen" id="home">
         <header class="bar" id="head"></header>
         <div class="scroller" id="list">
-          <div class="large-title" id="htitle"></div>
           <div class="search-row" id="search-row"></div>
           <div class="rows" id="group"></div>
         </div>
-        <nav id="tabs" role="tablist" aria-label="Thread groups"></nav>
+        <section id="ideas-page" aria-label="Ideas" hidden>
+          <h2>Ideas</h2>
+          <div id="ideas" class="scroller"></div>
+          <div class="idea-box-wrap">
+            <div class="idea-composer" id="ideabox">
+              <textarea rows="1" aria-label="Idea" placeholder="Write an idea…"></textarea>
+              <div class="idea-bar">
+                <div class="idea-chips"></div>
+                <button type="button" class="idea-add tap" data-do="keepIdea">Add</button>
+              </div>
+            </div>
+          </div>
+        </section>
+        <nav id="tabs" role="tablist" aria-label="Main navigation"></nav>
+        <button class="tap" id="project-pick" data-do="projects" aria-label="Choose project"></button>
         <button class="tap" id="new-thread" data-do="new" aria-label="New chat"></button>
       </main>
       <div id="edge-shade" aria-hidden="true"></div>
@@ -36,6 +82,7 @@
           <div id="accessory">
             <div id="btw-pill" hidden></div>
             <button class="tap" id="to-bottom" data-do="to-bottom" aria-label="Scroll to bottom" hidden></button>
+            <button class="tap" id="chat-options" data-do="menu" aria-label="Chat options"></button>
           </div>
           <div id="dock"></div>
           <div id="foot">

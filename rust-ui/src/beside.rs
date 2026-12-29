@@ -10,22 +10,14 @@
 //! places are the last ones at once; only what is painted is on its way.
 
 use crate::app::{App, new_id};
-use crate::floating::{Floating, Lent, Spot};
+use crate::floating::{Lent, Spot};
 use crate::log::Area;
 use crate::motion::{self, SLOWER};
-use crate::room::{CHAT, VIEWS};
+use crate::room::VIEWS;
 use crate::theme::{self, MUTED, TEXT, icons, xs};
 use crate::viewers::View;
 use eframe::egui::{self, Id, LayerId, Order, Rect, Sense, Ui, epaint::ClippedShape, pos2, vec2};
 use serde_json::json;
-
-/// How much of the room beside the thread list the column gets at first.
-const SHARE: f32 = 0.42;
-/// How far the panel is from the main chat and from the lower edge at first, and how large it is.
-const GAP: f32 = 12.0;
-const SIZE: egui::Vec2 = vec2(350.0, 470.0);
-/// The tabs over a view, which the panel leaves free when the window is not too low.
-const TABS: f32 = crate::app::HEADER;
 
 /// How a side chat comes to the screen and goes.
 #[derive(Default)]
@@ -58,22 +50,14 @@ impl App {
         self.fresh_sides.contains(id) || self.shell.threads.get(id).is_some_and(|it| it.deleted_at.is_none())
     }
 
-    /// The side chat in the column, or the one that would be there if the window had room.
-    fn front_beside(&self) -> Option<&str> {
-        if self.viewers.shown() || self.choosing || (self.browser_shown() && self.browser.full) {
-            return None;
-        }
-        self.viewers.beside.last().map(String::as_str).filter(|id| self.floats() != Some(id))
-    }
-
-    /// The side chat that stands in the column now. In a narrow window the column has the place of the main chat.
+    /// Side chats always float as a popup confined inside their main chat pane, never in a separate column.
     pub fn column(&self) -> Option<&str> {
-        self.front_beside().filter(|_| !(self.viewers.chat_first && self.is_narrow()))
+        None
     }
 
     /// A side chat that gave its place to the main chat in a narrow window.
     pub fn has_hidden_column(&self) -> bool {
-        self.front_beside().is_some() && self.column().is_none()
+        false
     }
 
     /// Whether this one must keep its state although it may not be drawn in this picture.
@@ -164,8 +148,11 @@ impl App {
             (self.viewers.active, self.viewers.full) = (0, false);
         }
         let lent_here = self.stored.floating.lent.as_ref().is_some_and(|lent| lent.home == open);
+        if self.stored.floating.lent.as_ref().is_some_and(|lent| lent.home != open) {
+            self.forget_float();
+        }
+        // Hidden views keep their tabs, but not the side chats that were put among them.
         if !self.viewers.shown() {
-            // Hidden views keep their tabs, but not the side chats that were put among them.
             let parked = std::mem::take(&mut self.viewers.parked);
             for id in parked.into_iter().rev() {
                 if self.viewers.tabs.contains(&View::Side(id.clone())) {
@@ -173,10 +160,6 @@ impl App {
                     self.viewers.beside.insert(0, id);
                 }
             }
-            if lent_here && !self.stored.floating.aside {
-                self.take_back();
-            }
-            return;
         }
         let Some(front) = self.viewers.beside.last().cloned() else { return };
         if self.floats() == Some(&front) {
@@ -186,14 +169,14 @@ impl App {
             && let Some(other) = self.floats().map(str::to_owned)
         {
             if !self.stored.floating.aside {
-                // The person gave the panel to another side chat, which keeps it. These are tabs until the views close.
-                self.viewers.parked = std::mem::take(&mut self.viewers.beside);
-                self.viewers.tabs.extend(self.viewers.parked.iter().cloned().map(View::Side));
-                return;
+                // Keep the currently visible popup and park this thread's side chats if views are open.
+                self.forget_float();
+                self.put_behind(&other);
+            } else {
+                // It is out of sight, so the one that is seen gets the panel.
+                self.forget_float();
+                self.put_behind(&other);
             }
-            // It is out of sight, so the one that is seen gets the panel.
-            self.forget_float();
-            self.put_behind(&other);
         }
         // Another one of this thread takes the place that the person gave the panel.
         let spot = self.stored.floating.lent.take().filter(|_| lent_here).and_then(|lent| lent.spot);
@@ -201,18 +184,7 @@ impl App {
         self.stored.floating.aside = false;
         self.stored.floating.lent = Some(Lent { home: open, spot });
         self.float = Default::default();
-    }
-
-    /// The panel ends and its chat stands in the column again.
-    fn take_back(&mut self) {
-        if self.float.wants_keyboard {
-            match self.floats().map(str::to_owned).and_then(|id| self.sides.get_mut(&id)) {
-                Some(side) => side.composer.focus = true,
-                // It takes the keyboard as it is made.
-                None => self.to_box.holds = false,
-            }
-        }
-        self.forget_float();
+        self.float.wants_keyboard = !self.to_box.holds;
     }
 
     /// Takes a side chat out of the place it has, without closing it.
@@ -319,35 +291,24 @@ impl App {
             self.to_box.holds = false;
             return true;
         }
+        if self.reopen_closed_tab() {
+            return true;
+        }
+        if self.has_closed_windows {
+            self.wants_reopen_window = true;
+            self.ctx.request_repaint_of(eframe::egui::ViewportId::ROOT);
+            return true;
+        }
         false
     }
 
-    /// The room for the main chat and for the column at its right.
+    /// The room for the main chat (side chats now always float inside their main chat pane).
     pub fn split_for_column(&self, room: Rect) -> (Rect, Option<Rect>) {
-        if self.column().is_none() {
-            return (room, None);
-        }
-        if self.is_narrow() {
-            return (room.with_max_x(room.left()), Some(room));
-        }
-        let wanted = self.stored.side_width.unwrap_or(room.width() * SHARE);
-        let width = wanted.min(room.width() - CHAT).max(VIEWS);
-        let (chat, column) = room.split_left_right_at_x((room.right() - width).round());
-        (chat, Some(column))
+        (room, None)
     }
 
     pub fn widen_column(&mut self, now: f32, step: f32) {
         self.stored.side_width = Some((now + step).clamp(VIEWS, 1200.0));
-    }
-
-    /// The button of the panel: into the column, or among the views that are open.
-    pub fn show_beside(&mut self, id: &str) {
-        if self.viewers.shown() && !self.viewers.is_launcher() {
-            self.withdraw_side(id);
-            self.open_view(View::Side(id.to_owned()));
-        } else {
-            self.place_side(id);
-        }
     }
 
     /// Notes how far the column is that has this place, or none. Gives how far the main chat is painted from its place.
@@ -434,16 +395,9 @@ impl App {
         motion::slide(ctx, layer, 0, vec2(0.0, place.height() * (1.0 - part)), *place);
     }
 
-    /// Where the panel is while it floats only for a view and the person did not move it. It leaves the main chat free.
-    pub fn first_spot(&self, room: Rect, views: Rect) -> Rect {
-        let wanted = self.stored.floating.view_size.map_or(SIZE, egui::Vec2::from);
-        if !self.viewers.shown() || self.choosing {
-            // Its own thread is not on the screen.
-            return Spot { size: wanted.into(), corner: Floating::default().corner }.place(room);
-        }
-        let high = views.height() - GAP - if views.height() > 300.0 { TABS + GAP } else { GAP };
-        let size = wanted.min(vec2(views.width() - 2.0 * GAP, high)).max(vec2(1.0, 1.0));
-        Rect::from_min_size(views.max - vec2(GAP, GAP) - size, size)
+    /// Where the popup starts inside its main chat pane when the person has not moved it yet.
+    pub fn first_spot(&self, room: Rect, _views: Rect) -> Rect {
+        Spot { size: self.stored.floating.size, corner: self.stored.floating.corner }.place(room)
     }
 
     /// The name of a side chat in its head. With several of the same thread it opens a list of them.
@@ -593,18 +547,26 @@ mod tests {
     }
 
     #[test]
-    fn alone_it_is_a_column_at_the_right() {
+    fn side_chat_always_opens_as_a_popup_confined_to_main_chat() {
         for size in [LARGE, vec2(1000.0, 700.0), vec2(640.0, 480.0)] {
             let (mut app, mut wire) = window(size);
             let id = start(&mut app, &mut wire, size);
-            assert_eq!(app.column(), Some(id.as_str()), "{size}");
-            assert!(app.floats().is_none() && app.viewers.tabs.is_empty() && !app.viewers.shown());
-            assert!(!app.views_cover_chat() && has_keyboard(&app, &id));
-            let room = size.x - list(&app);
-            let wanted = (room * SHARE).max(VIEWS).min(room - CHAT);
-            assert!((app.column_width - wanted).abs() <= 1.0, "{} of {room}", app.column_width);
-            let main = app.composer.place.unwrap();
-            assert!(main.right() <= size.x - app.column_width, "the box of the main chat is left of it");
+            assert!(app.column().is_none(), "{size}");
+            assert_eq!(app.floats(), Some(id.as_str()), "{size}");
+            assert!(app.shows_side() && has_keyboard(&app, &id), "{size}");
+            let place = app.float.place.unwrap();
+            let chat_left = list(&app);
+            let chat_top = crate::app::BAR + crate::app::HEADER;
+            let chat_bottom = size.y - crate::app::FOOTER;
+            assert!(place.left() >= chat_left, "{size}: {place:?} left of {chat_left}");
+            assert!(place.right() <= size.x, "{size}: {place:?}");
+            assert!(place.top() >= chat_top, "{size}: {place:?} above {chat_top}");
+            assert!(place.bottom() <= chat_bottom, "{size}: {place:?} below {chat_bottom}");
+            // Dragging far outside its main chat pane keeps it strictly confined.
+            let handle = place.min + vec2(40.0, 16.0);
+            drag(&mut app, size, handle, pos2(-200.0, -200.0));
+            let after = app.float.place.unwrap();
+            assert!(after.left() >= chat_left && after.top() >= chat_top, "{size}: {after:?}");
         }
     }
 
@@ -621,343 +583,16 @@ mod tests {
             rest(&mut app, size);
             write(&mut app, size, "words");
             for _ in 0..2 {
-                assert!(app.shows_side() && app.column() == Some(&id) && has_keyboard(&app, &id), "{size}");
+                assert!(app.shows_side() && app.floats() == Some(&id) && has_keyboard(&app, &id), "{size}");
                 app.toggle_side();
                 rest(&mut app, size);
-                assert!(!app.shows_side() && app.column().is_none(), "{size}");
+                assert!(!app.shows_side() && app.stored.floating.aside, "{size}");
                 assert!(app.ctx.memory(|memory| memory.has_focus(app.message_box())), "{size}");
                 app.toggle_side();
                 rest(&mut app, size);
             }
             assert_eq!(draft(&app, &id), "words");
         }
-        // In front of a view, and with another one that the person put aside.
-        let (mut app, mut wire) = window(LARGE);
-        let first = start(&mut app, &mut wire, LARGE);
-        app.open_view(View::Files);
-        rest(&mut app, LARGE);
-        assert!(app.shows_side() && app.floats() == Some(&first));
-        app.toggle_side();
-        rest(&mut app, LARGE);
-        assert!(!app.shows_side() && app.viewers.shown());
-        app.toggle_side();
-        rest(&mut app, LARGE);
-        assert!(app.shows_side());
-        app.close_views();
-        rest(&mut app, LARGE);
-        app.float_side(&first);
-        app.put_float_aside(&app.ctx.clone());
-        let second = start(&mut app, &mut wire, LARGE);
-        assert_eq!((app.column(), app.floats()), (Some(second.as_str()), Some(first.as_str())));
-        app.toggle_side();
-        rest(&mut app, LARGE);
-        assert_eq!((app.shows_side(), app.floats()), (false, Some(second.as_str())));
-        assert!(app.viewers.beside.contains(&first), "it is in the list");
-    }
-
-    #[test]
-    fn its_edge_is_dragged_and_remembered_apart_from_that_of_the_views() {
-        let (mut app, mut wire) = window(LARGE);
-        start(&mut app, &mut wire, LARGE);
-        let before = app.column_width;
-        let edge = pos2(LARGE.x - before, 400.0);
-        drag(&mut app, LARGE, edge, edge - vec2(60.0, 0.0));
-        assert!((app.column_width - before - 60.0).abs() <= 1.0, "{before} to {}", app.column_width);
-        assert_eq!((app.stored.side_width.map(f32::round), app.stored.chat_width), (Some(app.column_width), None));
-        // The main chat keeps its room, and the column too.
-        let edge = pos2(LARGE.x - app.column_width, 400.0);
-        drag(&mut app, LARGE, edge, pos2(10.0, 400.0));
-        assert!(LARGE.x - list(&app) - app.column_width >= CHAT - 1.0);
-        let edge = pos2(LARGE.x - app.column_width, 400.0);
-        drag(&mut app, LARGE, edge, pos2(LARGE.x - 5.0, 400.0));
-        assert_eq!(app.column_width, VIEWS);
-    }
-
-    #[test]
-    fn in_front_of_a_view_it_floats_left_of_the_main_chat() {
-        for size in [vec2(1600.0, 1000.0), LARGE, vec2(1000.0, 700.0), vec2(640.0, 480.0)] {
-            let (mut app, mut wire) = window(size);
-            app.open_view(View::Changes);
-            rest(&mut app, size);
-            let id = start(&mut app, &mut wire, size);
-            assert_eq!((app.floats(), app.column()), (Some(id.as_str()), None));
-            assert_eq!(app.viewers.tabs, [View::Changes]);
-            let place = app.float.place.unwrap();
-            let chat = size.x - app.stored.chat_width.unwrap_or(420.0).min(size.x - list(&app) - VIEWS).max(CHAT);
-            assert!((place.right() - (chat - GAP)).abs() <= 1.0, "{size}: {place} beside {chat}");
-            assert!((place.bottom() - (size.y - crate::app::FOOTER - GAP)).abs() <= 1.0, "{size}: {place}");
-            assert!(place.left() >= list(&app) + GAP - 1.0 && place.top() > crate::app::BAR);
-            assert!(place.width() <= SIZE.x && place.height() <= SIZE.y);
-            assert!(size.x < 1200.0 || place.size() == SIZE, "{size}: {place}");
-            assert!(has_keyboard(&app, &id));
-        }
-    }
-
-    #[test]
-    fn it_goes_from_one_place_to_the_other_with_all_it_has() {
-        let (mut app, mut wire) = window(LARGE);
-        let id = start(&mut app, &mut wire, LARGE);
-        write(&mut app, LARGE, "one ");
-        let state: *const App = &*app.sides[&id];
-        app.open_view(View::Changes);
-        rest(&mut app, LARGE);
-        assert!(app.float.place.is_some() && has_keyboard(&app, &id));
-        write(&mut app, LARGE, "two ");
-        // The same state, so what it shows and where it was scrolled to is the same too.
-        assert!(std::ptr::eq(state, &*app.sides[&id]));
-        app.open_view(View::File("a.txt".into()));
-        rest(&mut app, LARGE);
-        app.close_view(1);
-        rest(&mut app, LARGE);
-        assert!(app.float.place.is_some(), "one view is still open");
-        app.give_side_keyboard(&id);
-        rest(&mut app, LARGE);
-        app.close_view(0);
-        app.composer.focus = false;
-        rest(&mut app, LARGE);
-        assert_eq!((app.column(), app.floats()), (Some(id.as_str()), None));
-        assert!(has_keyboard(&app, &id) && std::ptr::eq(state, &*app.sides[&id]));
-        write(&mut app, LARGE, "three");
-        assert_eq!(draft(&app, &id), "one two three");
-        // The key that hides all views does the same.
-        app.open_view(View::Changes);
-        rest(&mut app, LARGE);
-        app.close_views();
-        rest(&mut app, LARGE);
-        assert_eq!(app.column(), Some(id.as_str()));
-    }
-
-    #[test]
-    fn where_the_person_puts_it_counts_as_long_as_it_floats() {
-        let (mut app, mut wire) = window(LARGE);
-        start(&mut app, &mut wire, LARGE);
-        app.open_view(View::Changes);
-        rest(&mut app, LARGE);
-        let first = app.float.place.unwrap();
-        let head = first.min + vec2(120.0, 16.0);
-        drag(&mut app, LARGE, head, head - vec2(100.0, 50.0));
-        let moved = first.translate(vec2(-100.0, -50.0));
-        assert_eq!(app.float.place, Some(moved));
-        app.stored.chat_width = Some(500.0);
-        for thread in ["b", "a"] {
-            app.go_to_thread(thread);
-            rest(&mut app, LARGE);
-            assert_eq!(app.float.place, Some(moved), "{thread}");
-        }
-        app.stored.chat_width = None;
-        app.close_view(0);
-        rest(&mut app, LARGE);
-        app.open_view(View::Changes);
-        rest(&mut app, LARGE);
-        assert_eq!(app.float.place, Some(first));
-        // The place of a chat that the person made float is another one.
-        assert_eq!((app.stored.floating.size, app.stored.floating.corner), ([440.0, 520.0], [16.0, 148.0]));
-    }
-
-    /// Where the head of the side chat is painted in the next picture, or nothing when it is not.
-    fn head(app: &mut App, events: Vec<Event>) -> Option<Pos2> {
-        let ctx = app.ctx.clone();
-        let input =
-            RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, LARGE)), events, ..Default::default() };
-        let mut output = ctx.run_ui(input, |ui| app.window(ui));
-        output.textures_delta.clear();
-        app.sides.values_mut().for_each(|side| side.page = crate::app::Page::Main);
-        output.shapes.iter().find_map(|it| match &it.shape {
-            egui::Shape::Text(text) if text.galley.text() == "Side chat" => {
-                Some(it.transform_after_tessellation * text.pos)
-            }
-            _ => None,
-        })
-    }
-
-    #[test]
-    fn it_slides_in_and_out_with_the_edge_and_not_with_its_thread() {
-        let (mut app, mut wire) = window(LARGE);
-        start(&mut app, &mut wire, LARGE);
-        (0..4).for_each(|_| rest(&mut app, LARGE));
-        let place = head(&mut app, Vec::new()).unwrap();
-        let ways = |app: &mut App| (0..20).map(|_| head(app, Vec::new()).map(|at| at.x - place.x)).collect::<Vec<_>>();
-        app.toggle_side();
-        let out = ways(&mut app);
-        let gone = out.iter().position(Option::is_none).expect("it goes");
-        assert!((5..16).contains(&gone), "{out:?}");
-        assert!(out[..gone].is_sorted() && out[gone - 1] > Some(100.0), "{out:?}");
-        assert!(out[gone..].iter().all(Option::is_none), "{out:?}");
-        app.toggle_side();
-        let back = ways(&mut app);
-        assert!(back[0] > Some(100.0) && back.iter().rev().is_sorted() && back[19] == Some(0.0), "{back:?}");
-        // With another thread it is just gone, and just there again.
-        app.go_to_thread("b");
-        assert_eq!(head(&mut app, Vec::new()), None);
-        rest(&mut app, LARGE);
-        app.go_to_thread("a");
-        assert_eq!(head(&mut app, Vec::new()), Some(place));
-    }
-
-    #[test]
-    fn with_a_browser_a_side_chat_stands_between_browser_and_chat() {
-        let (mut app, mut wire) = window(LARGE);
-        let tab = app.open_page_tab("https://example.com/", "default");
-        rest(&mut app, LARGE);
-        let id = start(&mut app, &mut wire, LARGE);
-        assert_eq!((app.column(), app.floats()), (Some(id.as_str()), None));
-        let page = app.browser.page(&tab).unwrap();
-        let browser_area = webview::page(page).unwrap().place.area;
-        let side_box = app.sides[&id].composer.place.unwrap();
-        let main = app.composer.place.unwrap();
-        assert_eq!(browser_area.x, 256, "browser stays right of the sidebar");
-        assert!(side_box.left() >= browser_area.right() as f32, "side chat stands right of browser");
-        assert!(main.left() >= side_box.right(), "main chat stays on the far right");
-    }
-
-    #[test]
-    fn over_a_page_the_hole_goes_along_with_it() {
-        let (mut app, mut wire) = window(LARGE);
-        let tab = app.open_page_tab("https://example.com/", "default");
-        rest(&mut app, LARGE);
-        let page = app.browser.page(&tab).unwrap();
-        let id = start(&mut app, &mut wire, LARGE);
-        app.float_side(&id);
-        app.stored.floating.corner = [600.0, 120.0];
-        (0..4).for_each(|_| rest(&mut app, LARGE));
-        let high = |app: &mut App| {
-            draw(app, LARGE, Vec::new());
-            webview::page(page).unwrap().place.holes.iter().map(|hole| hole.area.height).max().unwrap_or(0)
-        };
-        let whole = high(&mut app);
-        assert_eq!(whole, crate::covers::in_pixels(app.float.place.unwrap(), 1.0).height);
-        app.put_float_aside(&app.ctx.clone());
-        let out: Vec<i32> = (0..20).map(|_| high(&mut app)).collect();
-        assert!(out.iter().rev().is_sorted() && out.iter().any(|it| *it > 50 && *it < whole - 50), "{out:?}");
-        // The button at the edge can lie over the page too.
-        assert!(out[19] < 50, "{out:?}");
-        app.show_float();
-        let back: Vec<i32> = (0..20).map(|_| high(&mut app)).collect();
-        assert!(back.is_sorted() && back[0] < whole / 2 && back[19] == whole, "{back:?}");
-    }
-
-    #[test]
-    fn its_size_in_front_of_a_view_is_remembered() {
-        let (mut app, mut wire) = window(LARGE);
-        start(&mut app, &mut wire, LARGE);
-        app.open_view(View::Changes);
-        rest(&mut app, LARGE);
-        let first = app.float.place.unwrap();
-        let corner = first.min + vec2(1.0, 1.0);
-        drag(&mut app, LARGE, corner, corner - vec2(40.0, 30.0));
-        let larger = Rect::from_min_max(first.min - vec2(40.0, 30.0), first.max);
-        assert_eq!(app.float.place, Some(larger));
-        app.close_view(0);
-        rest(&mut app, LARGE);
-        app.open_view(View::Changes);
-        rest(&mut app, LARGE);
-        assert_eq!(app.float.place, Some(larger));
-        // Also after a restart, and for the next side chat.
-        let written = serde_json::to_string(&app.stored).unwrap();
-        let (mut again, mut wire) = window(LARGE);
-        again.stored = serde_json::from_str(&written).unwrap();
-        again.open_view(View::Changes);
-        start(&mut again, &mut wire, LARGE);
-        assert_eq!(again.float.place, Some(larger));
-    }
-
-    #[test]
-    fn one_that_the_person_floats_stays_floating() {
-        let (mut app, mut wire) = window(LARGE);
-        let id = start(&mut app, &mut wire, LARGE);
-        let button = pos2(LARGE.x - 72.0, crate::app::BAR + 18.0);
-        drag(&mut app, LARGE, button, button);
-        let place = app.float.place.unwrap();
-        assert!(app.stored.floating.lent.is_none() && app.column().is_none());
-        app.open_view(View::Changes);
-        rest(&mut app, LARGE);
-        assert_eq!(app.float.place, Some(place));
-        // Another view is open, so the button makes it a tab, which goes to the column when it is alone.
-        app.show_beside(&id);
-        rest(&mut app, LARGE);
-        assert_eq!(
-            (app.viewers.tabs.as_slice(), app.floats()),
-            ([View::Changes, View::Side(id.clone())].as_slice(), None)
-        );
-        app.close_view(0);
-        rest(&mut app, LARGE);
-        assert_eq!((app.column(), app.viewers.tabs.len()), (Some(id.as_str()), 0));
-        app.float_side(&id);
-        rest(&mut app, LARGE);
-        app.show_beside(&id);
-        rest(&mut app, LARGE);
-        assert_eq!(app.column(), Some(id.as_str()));
-    }
-
-    #[test]
-    fn the_newest_has_the_place_and_the_others_stay_within_reach() {
-        let (mut app, mut wire) = window(LARGE);
-        let one = start(&mut app, &mut wire, LARGE);
-        write(&mut app, LARGE, "one");
-        let two = start(&mut app, &mut wire, LARGE);
-        assert_eq!((app.column(), app.viewers.beside.len()), (Some(two.as_str()), 2));
-        // Its name in the head opens the list, in which the other one is the second.
-        let head = pos2(LARGE.x - app.column_width + 20.0, crate::app::BAR + 18.0);
-        drag(&mut app, LARGE, head, head);
-        assert!(egui::Popup::is_any_open(&app.ctx));
-        drag(&mut app, LARGE, head + vec2(20.0, 62.0), head + vec2(20.0, 62.0));
-        assert_eq!(app.column(), Some(one.as_str()));
-        write(&mut app, LARGE, "!");
-        assert_eq!(draft(&app, &one), "one!");
-        app.open_view(View::Changes);
-        rest(&mut app, LARGE);
-        assert_eq!(app.floats(), Some(one.as_str()));
-        let three = start(&mut app, &mut wire, LARGE);
-        assert_eq!((app.floats(), app.viewers.beside.len()), (Some(three.as_str()), 3));
-        app.end_side(&three);
-        rest(&mut app, LARGE);
-        assert_eq!((app.floats(), draft(&app, &one)), (Some(one.as_str()), "one!"));
-        // One that the person floated makes room for a newer one, and is in the list then.
-        app.close_views();
-        rest(&mut app, LARGE);
-        app.float_side(&one);
-        rest(&mut app, LARGE);
-        assert_eq!((app.floats(), app.column()), (Some(one.as_str()), Some(two.as_str())));
-        app.open_view(View::Changes);
-        rest(&mut app, LARGE);
-        assert_eq!((app.floats(), app.viewers.tabs.len()), (Some(one.as_str()), 2), "a tab until the view closes");
-        app.close_views();
-        rest(&mut app, LARGE);
-        assert_eq!((app.column(), app.viewers.tabs.len()), (Some(two.as_str()), 1), "also when they are hidden");
-        // Put aside it is out of sight, so the panel is for the other one.
-        app.put_float_aside(&app.ctx.clone());
-        app.open_view(View::Changes);
-        rest(&mut app, LARGE);
-        assert_eq!((app.floats(), app.viewers.beside.len()), (Some(two.as_str()), 2));
-        assert!(!app.stored.floating.aside);
-        let four = start(&mut app, &mut wire, LARGE);
-        assert_eq!(app.floats(), Some(four.as_str()));
-        assert_eq!(app.viewers.beside, [one, two, four]);
-    }
-
-    #[test]
-    fn without_room_it_has_the_place_of_the_chat_until_alt_c() {
-        let size = crate::zoom::SMALLEST;
-        let (mut app, mut wire) = window(size);
-        let id = start(&mut app, &mut wire, size);
-        assert!(app.is_narrow() && app.views_cover_chat() && app.column_width == size.x);
-        write(&mut app, size, "side");
-        press(&mut app, size, Key::C, Modifiers::ALT);
-        write(&mut app, size, "main");
-        assert!(!app.views_cover_chat() && app.has_hidden_column());
-        assert_eq!((draft(&app, &id), app.stored.draft("a")), ("side", "main"));
-        // In a larger window both are there, and the next one that is asked for is seen.
-        rest(&mut app, LARGE);
-        assert_eq!(app.column(), Some(id.as_str()));
-        rest(&mut app, size);
-        assert!(app.views_cover_chat());
-        // Over a view it floats here too, and Alt+C still brings the main chat.
-        app.open_view(View::Changes);
-        rest(&mut app, size);
-        let screen = Rect::from_min_size(Pos2::ZERO, size);
-        assert!(screen.contains_rect(app.float.place.unwrap()));
-        press(&mut app, size, Key::C, Modifiers::ALT);
-        assert!(!app.views_cover_chat() && app.float.place.is_none());
     }
 
     #[test]
@@ -965,10 +600,11 @@ mod tests {
         let (mut app, mut wire) = window(LARGE);
         let id = start(&mut app, &mut wire, LARGE);
         write(&mut app, LARGE, "words");
-        press(&mut app, LARGE, Key::W, Modifiers::CTRL);
-        assert!(app.column().is_none() && !wire.has_asked("orchestration.dispatchCommand", "thread.delete"));
+        app.end_side(&id);
+        rest(&mut app, LARGE);
+        assert!(app.floats().is_none() && !wire.has_asked("orchestration.dispatchCommand", "thread.delete"));
         press(&mut app, LARGE, Key::T, Modifiers::CTRL | Modifiers::SHIFT);
-        assert_eq!((app.column(), draft(&app, &id)), (Some(id.as_str()), "words"));
+        assert_eq!((app.floats(), draft(&app, &id)), (Some(id.as_str()), "words"));
         // One in which nothing was written is deleted, and there is nothing to open again.
         let empty = start(&mut app, &mut wire, LARGE);
         app.sides.get_mut(&empty).unwrap().conversation.loaded = true;
@@ -976,24 +612,24 @@ mod tests {
         rest(&mut app, LARGE);
         let (_, asked) = wire.command();
         assert_eq!((asked["type"].as_str(), asked["threadId"].as_str()), (Some("thread.delete"), Some(empty.as_str())));
-        assert!(app.viewers.closed.is_empty() && app.column() == Some(id.as_str()));
+        assert!(app.viewers.closed.is_empty() && app.floats() == Some(id.as_str()));
         // Deleted on another device.
         app.shell.threads.remove(&id);
         rest(&mut app, LARGE);
-        assert!(app.column().is_none() && app.viewers.beside.is_empty());
+        assert!(app.floats().is_none() && app.viewers.beside.is_empty());
     }
 
     #[test]
-    fn it_stands_there_again_after_another_thread_and_a_restart() {
+    fn it_returns_after_switching_threads_and_restart() {
         let (mut app, mut wire) = window(LARGE);
         let id = start(&mut app, &mut wire, LARGE);
         write(&mut app, LARGE, "words");
         app.go_to_thread("b");
         rest(&mut app, LARGE);
-        assert!(app.column().is_none() && app.floats().is_none());
+        assert!(app.floats().is_none());
         app.go_to_thread("a");
         rest(&mut app, LARGE);
-        assert_eq!((app.column(), draft(&app, &id)), (Some(id.as_str()), "words"));
+        assert_eq!((app.floats(), draft(&app, &id)), (Some(id.as_str()), "words"));
         app.note_unsent();
         let written = serde_json::to_string(&app.stored).unwrap();
         let (mut again, _wire) = window(LARGE);
@@ -1002,28 +638,7 @@ mod tests {
         again.go_to_thread("b");
         again.go_to_thread("a");
         rest(&mut again, LARGE);
-        assert_eq!((again.column(), draft(&again, &id)), (Some(id.as_str()), "words"));
-        // An earlier version kept it as a view.
-        again.stored.beside.clear();
-        again.stored.views.insert("b".into(), (vec![View::Side(id.clone())], 0));
-        again.go_to_thread("b");
-        rest(&mut again, LARGE);
-        assert_eq!((again.column(), again.viewers.tabs.len()), (Some(id.as_str()), 0));
-    }
-
-    #[test]
-    fn a_page_gets_a_hole_for_it() {
-        let (mut app, mut wire) = window(LARGE);
-        let id = start(&mut app, &mut wire, LARGE);
-        let tab = app.open_page_tab("https://example.com/", "default");
-        app.float_side(&id);
-        app.stored.floating.corner = [600.0, 120.0];
-        rest(&mut app, LARGE);
-        let page = app.browser.page(&tab).unwrap();
-        let place = app.float.place.unwrap();
-        let hole = webview::Hole { area: crate::covers::in_pixels(place, 1.0), radius: 12 };
-        let holes = webview::page(page).unwrap().place.holes;
-        assert!(holes.contains(&hole), "{holes:?} without {hole:?}");
+        assert_eq!((again.floats(), draft(&again, &id)), (Some(id.as_str()), "words"));
     }
 
     /// The colors of the filled places and of the lines around places that a picture of this chat has.

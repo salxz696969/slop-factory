@@ -104,6 +104,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `floating.rs`      | The floating chat: a side chat in a panel over the window, and its button at the edge     |
 | `room.rs`          | What gives way in a small window; sizes of lists and dialogs there                        |
 | `copied.rs`        | Selecting copies; the card at a link with its address                                     |
+| `select.rs`        | Selecting any painted text of the window, as in a browser                                 |
 | `to_box.rs`        | Alt+C: the keyboard goes to the message box of the main chat, from everywhere             |
 | `stored.rs`        | What the window remembers: tabs, drafts, sign-in                                          |
 | `keyboard.rs`      | Who has the keyboard: fields, menus, dialogs, and the message box below them              |
@@ -260,6 +261,8 @@ Whoever uses the wheel without a `ScrollArea` must set `smooth_scroll_delta` to 
 opens something in the chat belongs in the list at the begin of `run_command`, so that the chat is seen then.
 
 egui says that a selection of text is done only when no other one was there before it. So `copied::begin` takes the old one away when the mouse is pressed.
+
+Most words are only painted, so egui cannot select them. `select.rs` reads the texts of the finished picture instead: a drag that begins on such words marks all words between it and the mouse, in the panel where it began, and words under a later opaque fill (a dialog, a menu) are left out. A drag that begins on words egui selects itself (`theme::selectable`, the chat) stays egui's. It waits while egui drags something else.
 
 ## ClearType
 
@@ -630,7 +633,14 @@ field for finding words, see below.
   gone, its letters stay in the message box, but Enter sends them only after a pause of 1.5 seconds, and a notice says so.
 - Data of the pages: `<state folder>/browser`. No page gets to the server of the app or to the status port. Only
   http and https open. Other programs open only after a click, and then WebView2 asks once more. A file is saved
-  only after "Download". Camera, microphone, place, notifications and reading the clipboard are refused.
+  only after "Download". Camera, microphone, place and reading the clipboard are asked about in a bar above the page,
+  as in Chrome, and a yes is kept for the site in the profile. Notifications stay refused, because a page could pass for
+  the app.
+- **As in Chrome** (28 December): passwords and addresses are offered and kept in each profile, never in incognito; F12 and
+  Ctrl+Shift+I open the tools for developers in a window of their own; Ctrl+P prints; a video in full screen hides the
+  chat and the thread list until it ends; in a page Ctrl+T opens a new browser tab (elsewhere it is still a new project
+  tab) and Ctrl+PageDown, Ctrl+PageUp go through the browser tabs. Ctrl+Tab stays the list of threads. The menu with
+  three dots has "Open in your own browser". Not seen with a real WebView2 yet.
 - Hiding the views (Ctrl+Alt+B, Alt+Shift+2) keeps their tabs now, and the same key brings them back.
 
 - **Agents** use the same pages, with the Rust server only: `preview_status`, `_open`, `_navigate`, `_snapshot`, `_act`,

@@ -41,6 +41,10 @@ pub struct Keyboard {
     /// What had the keyboard before something came over the window, and whether it waits for it.
     below: Option<Id>,
     is_covered: bool,
+    /// When Ctrl alone started being held, so a short hold peeks at shortcuts in place.
+    ctrl_since: Option<f64>,
+    ctrl_used: bool,
+    reveals_keys: bool,
 }
 
 /// The id of a text field. Without one of its own egui counts the parts drawn before it, and a field whose
@@ -205,9 +209,9 @@ impl App {
 
     /// Whether a text field has the keyboard that is no message box.
     pub fn is_in_other_field(&self, ui: &Ui) -> bool {
-        let focused = ui.memory(|memory| memory.focused());
-        let is_box = |id| id == self.message_box() || self.side_has_keyboard(ui.ctx());
-        focused.is_some_and(|id| !is_box(id) && TextEdit::load_state(ui.ctx(), id).is_some())
+        let ctx = ui.ctx();
+        let is_field = |id: &Id| !self.is_any_message_box(ctx, *id) && TextEdit::load_state(ctx, *id).is_some();
+        ui.memory(|memory| memory.focused()).is_some_and(|id| is_field(&id))
     }
 
     /// What is below a menu or a dialog has no keyboard meanwhile, so that Enter sends nothing behind it. It gets the
@@ -238,8 +242,41 @@ impl App {
         }
     }
 
+    /// Whether holding Ctrl alone is currently revealing shortcuts in place.
+    pub fn reveals_keys(&self) -> bool {
+        self.keyboard.reveals_keys
+    }
+
     /// Before anything listens to the keys: gives the keyboard back to a field that lost it by itself.
     pub fn watch_keyboard(&mut self, ui: &Ui) {
+        let (ctrl_only, any_ctrl, now, ctrl_action) = ui.input(|input| {
+            let m = input.modifiers;
+            let action = input.events.iter().any(|event| match event {
+                Event::Key { key, pressed: true, .. } => !matches!(key, Key::ControlLeft | Key::ControlRight),
+                Event::Text(_) | Event::Paste(_) | Event::Copy | Event::Cut => true,
+                Event::PointerButton { pressed: true, .. } | Event::MouseWheel { .. } => true,
+                _ => false,
+            });
+            (m.ctrl && !m.alt && !m.shift, m.ctrl && input.focused, input.time, action)
+        });
+        let blocked = self.switcher.is_some() || self.is_covered(ui.ctx()) || self.choosing;
+        if !any_ctrl {
+            self.keyboard.ctrl_since = None;
+            self.keyboard.ctrl_used = false;
+            self.keyboard.reveals_keys = false;
+        } else if !ctrl_only || ctrl_action || blocked {
+            self.keyboard.ctrl_used = true;
+            self.keyboard.reveals_keys = false;
+        } else if !self.keyboard.ctrl_used {
+            let since = *self.keyboard.ctrl_since.get_or_insert(now);
+            let reveal_at = since + 0.2;
+            if now >= reveal_at {
+                self.keyboard.reveals_keys = true;
+            } else {
+                self.keyboard.reveals_keys = false;
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(reveal_at - now));
+            }
+        }
         let (left, clicked, typed, writes) = ui.input(|input| {
             let clicks = |event: &Event| matches!(event, Event::PointerButton { pressed: true, .. });
             let types = |event: &Event| matches!(event, Event::Key { pressed: true, .. });
@@ -262,7 +299,8 @@ impl App {
         }
         self.keyboard.leaves_field = false;
         let focused = ui.memory(|memory| memory.focused());
-        let is_field = |id: &Id| *id != self.message_box() && TextEdit::load_state(ui.ctx(), *id).is_some();
+        let ctx = ui.ctx();
+        let is_field = |id: &Id| !self.is_any_message_box(ctx, *id) && TextEdit::load_state(ctx, *id).is_some();
         if let Some(field) = focused.filter(is_field) {
             self.keyboard.field_at = self.now;
             // A field that just closed still has it in the picture after that.
@@ -592,9 +630,57 @@ mod tests {
         press(&mut app, Key::Escape);
         assert!(app.find.is_none());
         assert!(!wire.has_asked("orchestration.dispatchCommand", "thread.stop"));
-        // The next one is for the reply.
         press(&mut app, Key::Escape);
+        assert!(!wire.has_asked("orchestration.dispatchCommand", "thread.stop"));
+        draw(&mut app, vec![key(Key::Period, Modifiers::CTRL)]);
         assert!(wire.has_asked("orchestration.dispatchCommand", "thread.stop"));
+    }
+
+    #[test]
+    fn escape_in_enlarged_picture_closes_it_without_stopping_reply() {
+        let (mut app, mut wire) = window();
+        let run = json!({ "id": "r", "status": "running", "ordinal": 1 });
+        let projection = json!({ "thread": { "id": "a", "projectId": "p", "lineage": {} }, "runs": [run] });
+        let _ = app.conversation.apply(json!({ "kind": "snapshot", "snapshotSequence": 1, "projection": projection }));
+        assert!(app.ui_busy());
+        app.enlarged = Some(("attachment:one".into(), false));
+        draw(&mut app, Vec::new());
+        press(&mut app, Key::Escape);
+        assert!(app.enlarged.is_none());
+        assert!(!wire.has_asked("orchestration.dispatchCommand", "thread.stop"));
+        press(&mut app, Key::Escape);
+        assert!(!wire.has_asked("orchestration.dispatchCommand", "thread.stop"));
+    }
+
+    #[test]
+    fn holding_ctrl_alone_reveals_keys_and_ctrl_tab_cancels_it() {
+        let (mut app, _wire) = window();
+        let draw_at = |app: &mut App, time: f64, modifiers: Modifiers, mut events: Vec<Event>| {
+            events.insert(0, Event::ModifiersChanged(modifiers));
+            let input = eframe::egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(eframe::egui::pos2(0.0, 0.0), eframe::egui::vec2(1200.0, 800.0))),
+                time: Some(time),
+                focused: true,
+                events,
+                ..Default::default()
+            };
+            app.ctx.clone().run_ui(input, |ui| app.window(ui)).textures_delta.clear();
+        };
+        draw_at(&mut app, 1.0, Modifiers::CTRL, vec![key(Key::ControlLeft, Modifiers::CTRL)]);
+        assert!(!app.reveals_keys());
+        draw_at(&mut app, 1.199, Modifiers::CTRL, Vec::new());
+        assert!(!app.reveals_keys());
+        draw_at(&mut app, 1.2, Modifiers::CTRL, Vec::new());
+        assert!(app.reveals_keys());
+        draw_at(&mut app, 1.7, Modifiers::NONE, Vec::new());
+        assert!(!app.reveals_keys());
+        draw_at(&mut app, 2.0, Modifiers::CTRL, vec![key(Key::ControlRight, Modifiers::CTRL)]);
+        draw_at(&mut app, 2.2, Modifiers::CTRL, Vec::new());
+        assert!(app.reveals_keys());
+        draw_at(&mut app, 2.7, Modifiers::CTRL, vec![key(Key::Tab, Modifiers::CTRL)]);
+        assert!(!app.reveals_keys());
+        draw_at(&mut app, 2.8, Modifiers::NONE, Vec::new());
+        assert!(!app.reveals_keys());
     }
 
     #[test]

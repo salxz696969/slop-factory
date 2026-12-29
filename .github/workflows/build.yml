@@ -200,21 +200,21 @@ jobs:
           VERSION: ${{ steps.number.outputs.number }}
         run: |
           program="rust-ui/target/$TARGET/release/slop-factory.exe"
+          cli="rust-ui/target/$TARGET/release/slop.exe"
           # WebView2 must not be needed to start: its loader is inside the program and is no import of it.
           if x86_64-w64-mingw32-objdump -p "$program" | grep -qi "DLL Name: WebView2Loader"; then
             echo "The program needs WebView2Loader.dll to start." >&2; exit 1
           fi
-          python3 - "$program" rust-ui/webview/loader/WebView2Loader.dll <<'P'
+          python3 - "$program" rust-ui/webview/loader/WebView2Loader.dll "$cli" <<'P'
           import sys
-          program, loader = (open(name, "rb").read() for name in sys.argv[1:])
+          program, loader, cli = (open(name, "rb").read() for name in sys.argv[1:])
           assert loader in program, "The loader of WebView2 is not in the program."
+          assert cli in program, "slop.exe is not in the program."
           P
           mkdir pack
           cp "$program" pack/
-          cp "rust-ui/target/$TARGET/release/slop.exe" pack/
           printf 'slop-factory.exe for Windows (x86_64), version %s\n\nSHA-256: %s\nCommit:  %s of %s\n' \
             "$VERSION" "$(sha256sum "$program" | cut -d' ' -f1)" "$GITHUB_SHA" "$GITHUB_REF_NAME" | tee pack/VERSION.txt
-          printf '\nslop.exe SHA-256: %s\n' "$(sha256sum pack/slop.exe | cut -d' ' -f1)" | tee -a pack/VERSION.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: slop-factory
@@ -229,6 +229,8 @@ jobs:
     needs: program
     runs-on: windows-latest
     timeout-minutes: 10
+    env:
+      NUMBER: ${{ needs.program.outputs.number }}
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
@@ -237,8 +239,6 @@ jobs:
       - name: Start
         shell: pwsh
         run: |
-          & pack/slop.exe --version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $program = Start-Process pack/slop-factory.exe -ArgumentList "--data-dir $env:RUNNER_TEMP/slop/userdata --port 14093" -PassThru
           $null = $program.Handle
           if ($program.WaitForExit(15000)) {
@@ -247,7 +247,10 @@ jobs:
           } else {
             "It runs."
             $program.Kill()
+            $program.WaitForExit()
           }
+          & "pack/cli/$env:NUMBER/slop.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           exit 0
 
   release:
@@ -276,7 +279,7 @@ jobs:
               || echo "Commit $GITHUB_SHA"
             printf '\n```\n%s\n```\n' "$(cat pack/VERSION.txt)"
           } > notes.md
-          gh release create "rust-v$NUMBER" pack/slop-factory.exe pack/slop.exe pack/VERSION.txt \
+          gh release create "rust-v$NUMBER" pack/slop-factory.exe pack/VERSION.txt \
             --target "$GITHUB_SHA" --title "Slop Factory $NUMBER" --notes-file notes.md --latest
           # The app takes only a program of which GitHub names the hash.
           digest=$(gh release view "rust-v$NUMBER" --json assets \

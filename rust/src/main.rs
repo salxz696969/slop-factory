@@ -11,6 +11,7 @@ mod core;
 mod db;
 mod extra;
 mod files;
+mod forge;
 mod git_actions;
 mod home;
 mod media;
@@ -90,6 +91,7 @@ fn modules(
     clients::register(registry);
     config::register(registry, data_dir);
     files::register(registry);
+    forge::register(registry);
     search::register(registry);
     review::register(registry);
     branches::register(registry);

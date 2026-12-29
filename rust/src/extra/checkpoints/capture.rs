@@ -462,7 +462,7 @@ async fn turn_start(
             "-p",
             &previous.commit,
         ])
-        .args(["-m", &format!("t3 checkpoint turn start ref={reference}")])
+        .args(["-m", &format!("slop checkpoint turn start ref={reference}")])
         .identity()
         // Commits newer than this count as the turn's own.
         .env(
@@ -564,7 +564,7 @@ async fn take(
         _ => None,
     };
 
-    let mut message = format!("t3 checkpoint ref={reference}");
+    let mut message = format!("slop checkpoint ref={reference}");
     if let Some(mark) = &mark {
         message += &format!("\n\n{MARK}{mark}");
     }

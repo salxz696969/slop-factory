@@ -33,9 +33,12 @@ pub const LONG_PATHS: &[&str] = &[
 
 pub const IDENTITY: [(&str, &str); 4] = [
     ("GIT_AUTHOR_NAME", "Slop Factory"),
-    ("GIT_AUTHOR_EMAIL", "t3code@users.noreply.github.com"),
+    ("GIT_AUTHOR_EMAIL", "slop-factory@users.noreply.github.com"),
     ("GIT_COMMITTER_NAME", "Slop Factory"),
-    ("GIT_COMMITTER_EMAIL", "t3code@users.noreply.github.com"),
+    (
+        "GIT_COMMITTER_EMAIL",
+        "slop-factory@users.noreply.github.com",
+    ),
 ];
 
 pub struct Git<'a> {

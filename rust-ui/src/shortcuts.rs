@@ -118,6 +118,10 @@ fn own_rule(rule: &Value) -> Option<Rule> {
     // What another app does with a key says nothing about this one.
     let command = rule["command"].as_str().filter(|command| find(command).is_some())?.to_owned();
     let (chord, when) = (Chord::new(shortcut["key"].as_str()?, held), rule["whenAst"].clone());
+    // Older keybindings files still assign plain Escape to Stop.
+    if command == "thread.stop" && chord.text() == "escape" {
+        return None;
+    }
     Some(Rule { chord, command, when, is_mod: shortcut["modKey"] == true, is_own: true })
 }
 
@@ -411,7 +415,7 @@ impl App {
             "terminalFocus" => self.terminals.shown && self.area == Area::Terminal,
             "terminalOpen" => self.terminals.shown,
             "editableFocus" => ui.ctx().egui_wants_keyboard_input() && !undoes,
-            "composerFocus" => ui.memory(|memory| memory.has_focus(self.message_box())),
+            "composerFocus" => ui.memory(|m| m.focused()).is_some_and(|id| self.is_any_message_box(ui.ctx(), id)),
             "composerEmpty" => self.is_box_empty(ui.ctx()),
             "turnRunning" => self.ui_busy(),
             "draftThreadRoute" => self.open.is_none(),
@@ -518,6 +522,8 @@ impl App {
             "view.reopenClosed" => return self.reopen_closed(),
             "diff.toggle" if !self.has_git() && !self.viewers.tabs.contains(&View::Changes) => {}
             "diff.toggle" => self.toggle_view(View::Changes),
+            "repo.toggle" if !self.has_repo_remote() && !self.viewers.tabs.contains(&View::Repo) => {}
+            "repo.toggle" => self.toggle_view(View::Repo),
             "layout.files" => self.toggle_view(View::Files),
             "layout.chat" => {
                 self.uncover_chat();
@@ -640,6 +646,12 @@ impl App {
             "project.new" if !self.config.new_projects.is_empty() => self.open_new_project(),
             "project.add" => self.open_add_project(),
             "tab.new" => self.new_tab(),
+            "tab.duplicate" => match self.stored.active.clone() {
+                Some(tab_id) => {
+                    self.duplicate_tab(&tab_id);
+                }
+                None => self.say("Home cannot be duplicated."),
+            },
             "project.next" => self.step_tab(1),
             "project.previous" => self.step_tab(-1),
             "idea.write" => self.open_idea_box(),
@@ -654,7 +666,7 @@ impl App {
             "project.existing" => self.open_projects(),
             "project.folder" => self.open_folder(),
             "project.close" => match self.stored.active.clone() {
-                Some(project) => self.close_tab(&project),
+                Some(tab_id) => self.close_tab_by_id(&tab_id),
                 None => self.say("Home always stays open."),
             },
             _ => return false,

@@ -25,6 +25,7 @@ const ADDED: Color32 = rgb(0x00d492);
 pub enum View {
     Files,
     Changes,
+    Repo,
     File(String),
     /// Asks for the browser. What is open are its pages.
     Browser,
@@ -37,8 +38,9 @@ pub enum View {
 impl View {
     fn look(&self) -> (Icon, String) {
         match self {
-            View::Files => (icons::FILES, "Files".into()),
+            View::Files => (icons::FOLDER, "Files".into()),
             View::Changes => (icons::FILE_DIFF, "Diff".into()),
+            View::Repo => (icons::GIT_BRANCH, "Repo".into()),
             View::Browser | View::Page(_) => (icons::GLOBE, "Browser".into()),
             View::Side(_) => (icons::MESSAGES_SQUARE, "Side chat".into()),
             View::File(path) => (icons::FILE_TEXT, path.rsplit('/').next().unwrap_or(path).to_owned()),
@@ -333,6 +335,7 @@ impl App {
         self.viewers.folder = folder;
         self.refresh_views();
         self.branches();
+        self.inspect_repo();
     }
 
     /// Opens a view, or closes it when it is the one on screen.
@@ -419,6 +422,7 @@ impl App {
                 self.viewers.find_file = true;
             }
             View::Changes => self.load_changes(),
+            View::Repo => self.load_repo_view(),
             View::File(path) => {
                 let external = crate::links::absolute(&path);
                 if !external && path.len() <= 400 {
@@ -531,6 +535,9 @@ impl App {
         self.viewers.opening = None;
         if self.viewers.tabs.contains(&View::Changes) {
             self.load_changes();
+        }
+        if self.viewers.tabs.contains(&View::Repo) {
+            self.load_repo_view();
         }
         let has_tree = |tab: &View| matches!(tab, View::Files | View::File(_));
         if self.viewers.tabs.iter().any(has_tree) && self.viewers.folders.is_empty() {
@@ -764,8 +771,12 @@ impl App {
             for (view, icon, name, command) in [
                 (View::Files, icons::FOLDER, "Files", "layout.files"),
                 (View::Changes, icons::FILE_DIFF, "Diff", "diff.toggle"),
+                (View::Repo, icons::GIT_BRANCH, "Repo", "repo.toggle"),
             ] {
                 if view == View::Changes && !self.has_git() {
+                    continue;
+                }
+                if view == View::Repo && !self.has_repo_remote() {
                     continue;
                 }
                 if crate::title_menu::line(ui, icon, name, &self.shortcuts.label(command), false) {
@@ -808,16 +819,47 @@ impl App {
                 self.toggle_full_views();
             }
         }
+        if self.reveals_keys() {
+            let mut items = vec![(icons::MESSAGE_SQUARE, self.shortcuts.label("layout.chat"))];
+            if !narrow {
+                items.push((icons::MAXIMIZE_2, self.shortcuts.label("rightPanel.toggleMaximized")));
+            }
+            items.push((icons::PANEL_RIGHT, self.shortcuts.label("rightPanel.close")));
+            crate::bar::key_strip(ui, area.right() - 10.0, area.top() + 44.0, &items);
+        }
         let below = area.with_min_y(area.top() + HEADER);
         // The gray buttons of these rows do not touch the line of the bar.
         let body = below.with_min_y(below.top() + BELOW_BAR);
         match self.viewers.tabs.get(self.viewers.active).cloned() {
             Some(View::Files) if crate::file_tree::has_tree_room(body) => {
                 let rest = self.tree_beside(ui, body, None);
-                middle_words(ui, rest, "Choose a file from the list.");
+                if rest.width() >= 200.0 {
+                    let width = 260.0_f32.min(rest.width() - 48.0);
+                    let at = pos2(rest.center().x - width / 2.0, rest.center().y - 33.0);
+                    let caps = width >= 220.0;
+                    self.action_row(
+                        ui,
+                        Rect::from_min_size(at, vec2(width, 32.0)),
+                        icons::FILE_SEARCH,
+                        "Go to file",
+                        "filePicker.toggle",
+                        caps,
+                    );
+                    self.action_row(
+                        ui,
+                        Rect::from_min_size(at + vec2(0.0, 34.0), vec2(width, 32.0)),
+                        icons::TEXT_SEARCH,
+                        "Search in files",
+                        "projectSearch.toggle",
+                        caps,
+                    );
+                } else {
+                    middle_words(ui, rest, "Choose a file from the list.");
+                }
             }
             Some(View::Files) => self.file_tree(ui, body, None),
             Some(View::Changes) => self.change_list(ui, body),
+            Some(View::Repo) => self.repo_view(ui, body),
             Some(View::File(path)) => {
                 let body = if crate::links::absolute(&path) { body } else { self.tree_beside(ui, body, Some(&path)) };
                 self.file_view(ui, body, &path);
@@ -869,7 +911,11 @@ impl App {
         let right = self.file_head(ui, area, path, has_text, !markdown || as_source);
         let body = area.with_min_y(area.top() + 32.0);
         if is_picture(path) {
-            draw_picture(ui, body.shrink(16.0), self.pictures.get(&self.picture_key(path)));
+            let key = self.picture_key(path);
+            let frame = body.shrink(16.0);
+            draw_picture(ui, frame, self.pictures.get(&key));
+            let response = ui.interact(frame, ui.scope_id().with(("viewer_picture", path)), Sense::click());
+            self.photo_menu(&response, &key, false);
             return;
         }
         if let Some(pdf) = self.viewers.pdfs.get_mut(path) {
@@ -1381,15 +1427,22 @@ fn middle_words(ui: &Ui, area: Rect, words: &str) {
     theme::selectable(ui, area.center() - text.size() / 2.0, text, MUTED, ui.scope_id().with(("file status", words)));
 }
 
+/// Where a picture sits inside `area`, never larger than it is.
+pub fn picture_rect(area: Rect, picture: Option<&Picture>) -> Option<Rect> {
+    let Some(Picture::Ready(texture)) = picture else { return None };
+    let size = texture.resolution_vec2();
+    let scale = (area.width() / size.x).min(area.height() / size.y).min(1.0);
+    Some(Rect::from_center_size(area.center(), size * scale))
+}
+
 /// A picture in the middle of its place, never larger than it is.
 pub fn draw_picture(ui: &Ui, area: Rect, picture: Option<&Picture>) {
     match picture {
         Some(Picture::Ready(texture)) => {
-            let size = texture.resolution_vec2();
-            let scale = (area.width() / size.x).min(area.height() / size.y).min(1.0);
-            let place = Rect::from_center_size(area.center(), size * scale);
-            let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-            ui.painter().image(texture.id(), place, whole, Color32::WHITE);
+            if let Some(place) = picture_rect(area, picture) {
+                let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                ui.painter().image(texture.id(), place, whole, Color32::WHITE);
+            }
         }
         Some(Picture::Broken(why)) => middle_words(ui, area, why),
         _ => middle_words(ui, area, "Loading…"),

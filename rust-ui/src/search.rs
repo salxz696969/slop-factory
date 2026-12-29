@@ -169,14 +169,22 @@ impl App {
     /// The field over the list, or its name while it is not used.
     pub fn search_field(&mut self, ui: &mut Ui, area: Rect, projects: &[String]) {
         let top = area.top() + 10.0;
-        let field = Rect::from_min_size(pos2(8.0, top), vec2(203.0, 32.0));
+        let field = Rect::from_min_size(pos2(8.0, top), vec2(area.width() - 16.0, 32.0));
         let icon = pos2(16.0, top + 8.0);
         if !self.search.open {
             let response = ui.interact(field, ui.scope_id().with("search"), Sense::click());
             theme::outline(ui.painter(), field, 6.0, theme::mix(theme::FOCUS, 0.36, self.shades().band));
             let color = if response.hovered() { TEXT } else { MUTED };
             icons::SEARCH.at(ui.painter(), icon, 16.0, ICON);
-            sm(color).weight(500.0).at(ui.painter(), pos2(40.0, top + 6.5), "Search");
+            let label_w = sm(color).weight(500.0).at(ui.painter(), pos2(40.0, top + 6.5), "Search");
+            crate::bar::keys(
+                ui.painter(),
+                field.right() - 10.0,
+                field.center().y,
+                field.width() - 40.0 - label_w - 22.0,
+                &self.shortcuts.label("threadSearch.focus"),
+                response.hovered(),
+            );
             let hint = self.with_keys("Search threads", "threadSearch.focus");
             if response.on_hover_cursor(egui::CursorIcon::Text).on_hover_text(hint).clicked() {
                 self.log_command("threadSearch.focus", None);
@@ -187,7 +195,7 @@ impl App {
         let ground = self.shades().on;
         theme::fill(ui.painter(), field, 6.0, ground);
         icons::SEARCH.at(ui.painter(), icon, 16.0, theme::readable(ICON, ground, theme::FOR_ICONS));
-        let place = Rect::from_min_size(pos2(40.0, top + 6.0), vec2(139.0, 20.0));
+        let place = Rect::from_min_size(pos2(40.0, top + 6.0), vec2(field.width() - 64.0, 20.0));
         let edit = egui::TextEdit::singleline(&mut self.search.text).frame(egui::Frame::NONE);
         let edit = edit.id(field_id(ui, "search"));
         let edit = ui.put(place, edit.margin(egui::Margin::ZERO).font(sm(TEXT).weight(500.0).format().font_id));
@@ -203,11 +211,11 @@ impl App {
         if edit.changed() {
             self.search.place = 0;
         }
-        let shut = square(183.0, top + 6.0, 20.0);
+        let shut = square(field.right() - 28.0, top + 6.0, 20.0);
         let cleared =
             !self.search.text.is_empty() && icon_button(ui, shut, "Clear the search", icons::X, 12.0, MUTED).clicked();
         let enter = edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-        // Only the field with the focus takes Escape, because it also stops a reply.
+        // Only the focused field takes Escape.
         let escape = edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Escape));
         let left = edit.lost_focus() && self.search.text.is_empty();
         if cleared || escape || left {

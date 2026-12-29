@@ -1,6 +1,6 @@
 # Slop Factory CLI
 
-Run `slop --help` to control the running Slop Factory desktop app. Agents started by Slop Factory already have `slop` on their path. For a separate terminal, download `slop.exe` from the same release as the app and add its folder to your path. Use `--state-dir <folder>` before the command if your desktop app uses a separate window state directory.
+Run `slop --help` to control the running Slop Factory desktop app. `slop.exe` is bundled inside `slop-factory.exe` and extracted to `cli/<version>/slop.exe` beside the app on startup; agents started by Slop Factory already have it on their path. For a separate terminal, add that folder to your path. Use `--state-dir <folder>` before the command if your desktop app uses a separate window state directory.
 
 ```powershell
 slop app 'D:\UserData\Coding\snapkh'

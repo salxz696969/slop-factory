@@ -80,11 +80,11 @@ async fn serve(http: Http) -> Response {
         ),
         "/phone/icon-180.png" => (
             "image/png",
-            include_bytes!("../../assets/prod/t3-black-web-apple-touch-180.png"),
+            include_bytes!("../../assets/prod/slop-black-web-apple-touch-180.png"),
         ),
         "/phone/icon-192.png" => (
             "image/png",
-            include_bytes!("../../assets/prod/t3-black-web-icon-192x192.png"),
+            include_bytes!("../../assets/prod/slop-black-web-icon-192x192.png"),
         ),
         _ => return StatusCode::NOT_FOUND.into_response(),
     };

@@ -321,7 +321,16 @@ impl App {
             self.viewers.glance.take_if(|glance| glance == path);
             let words = if edit.saving.is_some() { "Saving…" } else { "Not saved" };
             let words = xs(MUTED).lay(&painter, words, 80.0);
-            painter.galley(pos2(save.left() - 6.0 - words.size().x, area.top() + 6.0), words, MUTED);
+            let keys = if edit.saving.is_none() { self.shortcuts.label("file.save") } else { String::new() };
+            if !keys.is_empty() {
+                let tail = format!(" \u{00b7} {keys}");
+                let tail = xs(theme::KEYS).lay(&painter, &tail, 90.0);
+                let tail_left = save.left() - 8.0 - tail.size().x;
+                painter.galley(pos2(tail_left, area.top() + 6.0), tail, theme::KEYS);
+                painter.galley(pos2(tail_left - words.size().x, area.top() + 6.0), words, MUTED);
+            } else {
+                painter.galley(pos2(save.left() - 8.0 - words.size().x, area.top() + 6.0), words, MUTED);
+            }
         }
         wanted
     }

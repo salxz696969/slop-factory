@@ -348,7 +348,15 @@ impl App {
         let on = PERIODS.iter().position(|(known, _)| *known == days).unwrap_or(2);
         let commands = ["usage.period.day", "usage.period.week", "usage.period.month", "usage.period.quarter"];
         let hints = std::array::from_fn::<_, 4, _>(|i| self.with_keys(PERIODS[i].1, commands[i]));
-        let chosen = segments(ui, right - 36.0, top, &PERIODS.map(|(_, name)| name), on, &hints);
+        let chosen = segments(
+            ui,
+            right - 36.0,
+            top,
+            &PERIODS.map(|(_, name)| name),
+            on,
+            &hints,
+            &commands.map(|c| self.shortcuts.label(c)),
+        );
         let fresh = again.clicked();
         if let Some(chosen) = chosen {
             self.stored.usage_days = PERIODS[chosen].0;

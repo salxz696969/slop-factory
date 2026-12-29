@@ -44,6 +44,14 @@ pub fn audio(path: &str) -> bool {
     matches!(extension.to_ascii_lowercase().as_str(), "wav" | "mp3" | "m4a" | "aac" | "flac" | "ogg" | "wma")
 }
 
+pub fn video(path: &str) -> bool {
+    let Some((_, extension)) = path.rsplit_once('.') else { return false };
+    matches!(
+        extension.to_ascii_lowercase().as_str(),
+        "mp4" | "webm" | "mov" | "mkv" | "avi" | "m4v" | "mpg" | "mpeg" | "wmv" | "flv" | "ogv" | "m2ts" | "3gp"
+    )
+}
+
 /// The sign and the color of a link, by what a click on it does. A link that opens nothing is gray.
 pub fn look_of(link: &str) -> (Icon, Color32) {
     if thread_of(link).is_some() {
@@ -53,7 +61,7 @@ pub fn look_of(link: &str) -> (Icon, Color32) {
     } else if link.starts_with("mailto:") {
         (icons::MAIL_OPEN, theme::LINK_MAIL)
     } else if file_of(link).is_some() {
-        if audio(link) { (icons::PLAY, theme::PRIMARY) } else { (icons::FILE, theme::LINK_FILE) }
+        if audio(link) || video(link) { (icons::PLAY, theme::PRIMARY) } else { (icons::FILE, theme::LINK_FILE) }
     } else {
         (icons::LINK, theme::MUTED)
     }

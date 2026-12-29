@@ -129,6 +129,7 @@ impl App {
             (Area::Browser, _) => "browser",
             (Area::Terminal, _) => "terminal",
             (Area::View, Some(View::Changes)) => "diff",
+            (Area::View, Some(View::Repo)) => "repo",
             (Area::View, Some(_)) => "files",
             _ => "chat",
         };

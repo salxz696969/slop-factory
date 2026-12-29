@@ -133,7 +133,7 @@
   },
   "threadTitleInstructions": "",
   "branchNamingMode": "static",
-  "branchNamePrefix": "t3",
+  "branchNamePrefix": "slop",
   "branchNameInstructions": "",
   "removeAgentCreditsOnMerge": false,
   "sourceControlWritingStyle": {
