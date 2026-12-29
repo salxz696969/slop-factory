@@ -280,7 +280,7 @@ impl Windows {
 
 impl App {
     /// Keep the preview on the dragging window's repaint cycle, including drags from secondary windows.
-    /// The target only opens a gap. Keep the same preview even if that window hasn't repainted yet.
+    /// The target draws only the insertion line. Keep the same preview even if that window hasn't repainted yet.
     pub fn show_drag_preview(&mut self, ctx: &egui::Context) {
         if self.tab_drag.is_none() && self.preview_copy.is_none() {
             return;
@@ -294,7 +294,7 @@ impl App {
             }
             return;
         };
-        let pos = pos2(drag.screen_points.x - drag.grab_x, drag.screen_points.y - 16.0);
+        let pos = drag.screen_points;
         let tab_w = drag.tab_width.clamp(100.0, 260.0);
         let size = vec2(tab_w, 32.0);
         let builder = ViewportBuilder::default()

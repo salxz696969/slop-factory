@@ -33,7 +33,6 @@ pub struct ActiveCrossDrag {
     pub label: String,
     pub color: Color32,
     pub tab_width: f32,
-    pub grab_x: f32,
     pub copy: bool,
     /// Pointer position in logical desktop points for positioning the floating tear-off preview window.
     pub screen_points: Pos2,

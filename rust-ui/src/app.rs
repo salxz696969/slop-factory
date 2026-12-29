@@ -531,7 +531,7 @@ pub struct App {
     pub area: Area,
     pub renaming: Option<Renaming>,
     pub preview_copy: Option<bool>,
-    pub tab_drag: Option<crate::bar::TabDrag>,
+    pub tab_drag: Option<String>,
     pub project_drag: Option<crate::sidebar::ProjectDrag>,
     /// Scrolls the sidebar to this project group once.
     pub scroll_to_project: Option<String>,

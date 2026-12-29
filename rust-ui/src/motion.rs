@@ -76,8 +76,6 @@ const TOAST_FADE: Motion = motion(500, EASE);
 const APPEAR: Motion = motion(150, TAILWIND_OUT);
 /// `transition-colors`, `transition-opacity` and `transition-transform` without a time.
 pub const COLORS: Motion = motion(150, USUAL);
-/// Snappy ease-out for parting project tabs during a drag-and-merge.
-pub const TABS: Motion = motion(110, TAILWIND_OUT);
 /// The same with `duration-200`.
 pub const SLOWER: Motion = motion(200, USUAL);
 /// Parts that fold, and the rows of the thread list.
