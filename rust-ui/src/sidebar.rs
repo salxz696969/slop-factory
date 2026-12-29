@@ -314,10 +314,8 @@ impl App {
         if self.pressure_warning(ui, end, foot + 5.5) {
             end -= 32.0;
         }
-        // The button for taking something back has the place of the update for some seconds.
-        if !self.undo_button(ui, Rect::from_min_max(pos2(82.0, foot + 5.5), pos2(end, foot + 33.5))) {
-            self.update_button(ui, 82.0, foot + 5.5);
-        }
+        self.update_button(ui, 82.0, foot + 5.5);
+        self.undo_button(ui, Rect::from_min_max(pos2(118.0, foot + 5.5), pos2(end, foot + 33.5)));
 
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
         egui::ScrollArea::vertical().id_salt("threads").auto_shrink(false).show(&mut inside, |ui| {
@@ -329,8 +327,8 @@ impl App {
         });
     }
 
-    /// Takes back for some seconds what went to Archive or was discarded. Gives whether it still shows.
-    fn undo_button(&mut self, ui: &Ui, place: Rect) -> bool {
+    /// Takes back for some seconds what went to Archive or was discarded.
+    fn undo_button(&mut self, ui: &Ui, place: Rect) {
         let done = self.undo.list(self.now);
         let (count, word) = (done.len(), done.first().map(Done::word));
         let share = motion::shows(ui.ctx(), ui.scope_id().with("undo shows"), word.is_some(), motion::NOTE);
@@ -341,7 +339,7 @@ impl App {
             // It goes away without a movement of the mouse.
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
         } else if share <= 0.0 {
-            return false;
+            return;
         }
         // The last words stay until they have faded, without a click in them.
         let words = ui.data(|data| data.get_temp::<String>(last)).unwrap_or_default();
@@ -374,7 +372,6 @@ impl App {
                 self.undo_last();
             }
         }
-        true
     }
 
     fn project_groups(&mut self, ui: &mut Ui, mut projects: Vec<String>, list: Rect) {
