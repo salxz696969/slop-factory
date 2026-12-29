@@ -77,10 +77,15 @@ impl DrawCommand {
 pub struct Control {
     work: Option<Receiver<Work>>,
     waiting: Option<Work>,
+    new_windows: usize,
     pub draw: DrawCommand,
 }
 
 impl Control {
+    pub fn take_new_windows(&mut self) -> usize {
+        std::mem::take(&mut self.new_windows)
+    }
+
     pub fn start(folder: &Path, wake: impl Fn() + Send + 'static) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let mut proof = [0; 32];
@@ -100,6 +105,12 @@ impl Control {
         let work = self.waiting.take().or_else(|| self.work.as_ref()?.try_recv().ok());
         let Some(work) = work else { return };
         let windows = windows();
+        if matches!(work.action, Action::NewWindow) {
+            self.new_windows += 1;
+            ctx.request_repaint_of(ViewportId::ROOT);
+            let _ = work.answer.send(Ok(json!({ "opened": true })));
+            return;
+        }
         if matches!(work.action, Action::Windows) {
             let list: Vec<_> = windows.iter().map(|(id, viewport)| {
                 let info = raw.viewports.get(viewport);
@@ -283,8 +294,9 @@ impl App {
                         .map(|thread| json!({ "id": thread.id, "title": thread.title, "project": thread.project_id }))
                         .collect();
                     Ok(json!({
-                        "connected": self.connected, "activeProject": self.stored.active, "activeThread": self.open,
-                        "tabs": self.stored.tabs, "projects": projects, "threads": threads,
+                        "connected": self.connected, "activeProject": self.stored.active_project(),
+                        "activeTab": self.stored.active, "activeThread": self.open,
+                        "tabs": self.stored.tab_projects(), "projects": projects, "threads": threads,
                     }))
                 }
                 Action::Commands => Ok(json!(
@@ -334,9 +346,11 @@ impl App {
                     self.cli_rpc(ui, method, payload, first, answer);
                     return;
                 }
-                Action::Screen | Action::Input { .. } | Action::Windows | Action::Window { .. } => {
-                    Err("This action needs an active desktop frame.".into())
-                }
+                Action::Screen
+                | Action::Input { .. }
+                | Action::Windows
+                | Action::Window { .. }
+                | Action::NewWindow => Err("This action needs an active desktop frame.".into()),
             };
         let _ = answer.send(reply);
     }

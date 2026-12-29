@@ -35,8 +35,8 @@ pub struct Composer {
     /// The frame of the message box in the last picture.
     pub place: Option<Rect>,
     /// Choices for the next message, by thread or by project for a new thread.
-    models: BTreeMap<String, ModelSelection>,
-    modes: BTreeMap<String, String>,
+    pub models: BTreeMap<String, ModelSelection>,
+    pub modes: BTreeMap<String, String>,
     /// Threads whose access is being changed: how many answers are missing, and what was sent meanwhile.
     changing: BTreeMap<String, (u32, Vec<Held>)>,
     /// The branch a new thread starts a worktree from, by project.
@@ -214,7 +214,14 @@ pub fn provider_logo(painter: &egui::Painter, center: egui::Pos2, driver: &str) 
 
 impl App {
     /// The key under which the text and choices of the open page are kept.
+    /// Duplicate project tabs get their own key prefix so two tabs viewing the same thread keep independent drafts.
     pub fn draft_key(&self) -> String {
+        if let Some(tab) = self.stored.active_tab().filter(|tab| tab.is_distinct()) {
+            return match &self.open {
+                Some(thread) => format!("tab:{}:{thread}", tab.id),
+                None => format!("tab:{}:new", tab.id),
+            };
+        }
         match &self.open {
             Some(thread) => thread.clone(),
             None => format!("new:{}", self.project_id().unwrap_or_default()),
@@ -1069,7 +1076,8 @@ impl App {
     }
 
     pub fn decide(&mut self, request: &str, decision: &str) {
-        let mut command = respond(&self.draft_key(), request);
+        let Some(thread) = self.open.clone() else { return };
+        let mut command = respond(&thread, request);
         command["decision"] = decision.into();
         self.command("The answer did not reach the agent", command);
     }
@@ -1083,9 +1091,10 @@ impl App {
     }
 
     /// Answers the question on screen, and sends all answers after the last one.
-    fn answer(&mut self, thread: &str, request: &Request, text: &str) {
+    fn answer(&mut self, draft: &str, request: &Request, text: &str) {
+        let Some(thread) = self.open.clone() else { return };
         let questions = self.questions(request);
-        let key = answer_key(thread, &request.id);
+        let key = answer_key(draft, &request.id);
         let state = self.stored.answers.entry(key.clone()).or_default();
         let Some(question) = questions.get(state.question).filter(|_| !state.sent) else { return };
         let id = text_of(&question["id"]);
@@ -1112,9 +1121,9 @@ impl App {
             answers.insert(id, answer);
         }
         state.sent = true;
-        let mut command = respond(thread, &request.id);
+        let mut command = respond(&thread, &request.id);
         command["answers"] = answers.into();
-        let topic = Topic::Answered { thread: thread.to_owned(), request: request.id.clone() };
+        let topic = Topic::Answered { thread: draft.to_owned(), request: request.id.clone() };
         self.ask("orchestration.dispatchCommand", command, topic);
     }
 

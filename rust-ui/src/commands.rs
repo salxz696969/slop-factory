@@ -445,6 +445,7 @@ pub const ACTIONS: &[Action] = &[
         &[],
     ),
     action("tab.new", Projects, "New tab", PLUS, "project choose open", &[("ctrl+t", "")]),
+    action("tab.duplicate", Projects, "Duplicate tab", COPY, "project copy tab", &[]),
     action("project.next", Projects, "Next project tab", ARROW_RIGHT, "switch", &[("ctrl+arrowright", NOT_WRITING)]),
     action(
         "project.previous",
@@ -648,9 +649,14 @@ impl App {
             "rightPanel.toggleMaximized" => views(),
             "rightPanel.close" => views().filter(|_| self.column().is_none()),
             "layout.chatWider" | "layout.chatNarrower" => views().filter(|_| self.column().is_none()),
-            "view.reopenClosed" => {
-                no(self.viewers.closed.is_empty() && self.browser.closed.is_empty(), "Nothing was closed")
-            }
+            "view.reopenClosed" => no(
+                self.viewers.closed.is_empty()
+                    && self.browser.closed.is_empty()
+                    && self.closed_tabs.is_empty()
+                    && !self.has_closed_windows,
+                "Nothing was closed",
+            ),
+            "tab.duplicate" => no(self.stored.active.is_none(), "Home cannot be duplicated"),
             "terminal.toggle" => None,
             _ if command.starts_with("thread.") => missing,
             _ if command.starts_with("preview.") && command != "preview.toggle" => page(),

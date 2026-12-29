@@ -551,10 +551,10 @@ impl App {
 
     pub fn step_tab(&mut self, step: isize) {
         let mut tabs: Vec<Option<String>> = vec![None];
-        tabs.extend(self.stored.tabs.iter().cloned().map(Some));
+        tabs.extend(self.stored.tabs.iter().map(|tab| Some(tab.id.clone())));
         let place = tabs.iter().position(|tab| *tab == self.stored.active).unwrap_or(0) as isize;
         let next = (place + step).rem_euclid(tabs.len() as isize) as usize;
-        self.show_project(tabs.swap_remove(next));
+        self.show_tab(tabs.swap_remove(next));
     }
 
     /// The keys that work everywhere in the window.

@@ -319,6 +319,14 @@ impl App {
             self.to_box.holds = false;
             return true;
         }
+        if self.reopen_closed_tab() {
+            return true;
+        }
+        if self.has_closed_windows {
+            self.wants_reopen_window = true;
+            self.ctx.request_repaint_of(eframe::egui::ViewportId::ROOT);
+            return true;
+        }
         false
     }
 

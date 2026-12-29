@@ -25,7 +25,8 @@ use crate::safe;
 use crate::search::Search;
 use crate::shortcuts::Shortcuts;
 use crate::status::Status;
-use crate::stored::Stored;
+use crate::stored::{ProjectTab, Stored};
+use crate::tab_drag::{CrossDrag, TabTransfer};
 use crate::terminal::{Terminals, Writes};
 use crate::timeline::{self, Timeline};
 use crate::viewers::{self, Viewers};
@@ -456,8 +457,16 @@ pub struct App {
     pub wanted_windows: Vec<Option<String>>,
     /// This window does not know yet which project it is for.
     pub choosing: bool,
-    /// The number in the title of the window.
-    told_waiting: usize,
+    /// The last title sent to the windowing system.
+    told_title: String,
+    /// Shared state for dragging project tabs between windows.
+    pub cross_drag: Arc<Mutex<CrossDrag>>,
+    /// Project tabs closed in this window, for Ctrl+Shift+T (original index and tab).
+    pub closed_tabs: Vec<(usize, ProjectTab)>,
+    /// Set by Ctrl+Shift+T when nothing is closed in this window and a closed window should reopen.
+    pub wants_reopen_window: bool,
+    /// True when `Windows` has closed windows available to reopen.
+    pub has_closed_windows: bool,
     /// The person closed this window.
     pub closed: bool,
     /// This is not the first window, so the program neither starts nor ends with it.
@@ -624,7 +633,11 @@ impl App {
             tips: crate::tips::Tips::default(),
             wanted_windows: Vec::new(),
             choosing: false,
-            told_waiting: 0,
+            told_title: String::new(),
+            cross_drag: Arc::new(Mutex::new(CrossDrag::default())),
+            closed_tabs: Vec::new(),
+            wants_reopen_window: false,
+            has_closed_windows: false,
             closed: false,
             is_guest: false,
             is_side: false,
@@ -1121,57 +1134,126 @@ impl App {
             return;
         }
         if !std::mem::replace(&mut self.stored.started, true) && self.stored.tabs.is_empty() {
-            self.stored.tabs = self.shell.recent_projects();
+            self.stored.tabs = self.shell.recent_projects().into_iter().map(ProjectTab::of).collect();
         }
         let laptop = self.laptop.clone();
         let known = |id: &String| self.shell.project(id).is_some() && Some(id) != laptop.as_ref();
-        self.stored.tabs.retain(known);
+        self.stored.tabs.retain(|tab| known(&tab.project));
         let exists = |id: &String| self.shell.project(id).is_some() || Some(id) == laptop.as_ref();
         self.stored.sidebar_order.retain(exists);
         self.stored.collapsed_projects.retain(exists);
-        let tabs = &self.stored.tabs;
-        if self.stored.active.as_ref().is_some_and(|active| !tabs.contains(active)) {
+        if self.stored.active.as_ref().is_some_and(|active| self.stored.tab(active).is_none()) {
             self.stored.active = None;
         }
-        if self.open.is_none()
-            && let Some(project) = self.project_id()
-            && let Some(thread) = self.stored.open.get(&project).cloned()
-            && self.shell.threads.contains_key(&thread)
-        {
-            self.show_thread(&thread);
+        if self.open.is_none() {
+            let tab_thread = self.stored.active_tab().and_then(|tab| tab.thread.clone());
+            let fallback = self
+                .stored
+                .active_tab()
+                .is_none_or(|tab| !tab.is_distinct())
+                .then(|| self.project_id().and_then(|project| self.stored.open.get(&project).cloned()))
+                .flatten();
+            if let Some(thread) = tab_thread.or(fallback)
+                && self.shell.threads.contains_key(&thread)
+            {
+                self.show_thread(&thread);
+            }
         }
     }
 
     /// The project on screen: that of the active tab, or the laptop's.
     pub fn project_id(&self) -> Option<String> {
-        self.stored.active.clone().or_else(|| self.laptop.clone())
+        self.stored.active_project().map(str::to_owned).or_else(|| self.laptop.clone())
     }
 
-    pub fn show_project(&mut self, project: Option<String>) {
-        if let Some(project) = &project {
-            if !self.stored.tabs.contains(project) {
-                self.stored.tabs.push(project.clone());
-            }
-            self.stored.used.insert(project.clone(), self.now);
+    /// Picks a unique tab id for a new tab of `project`: reuses `project` if no tab has it yet,
+    /// otherwise generates a fresh unique id.
+    pub fn next_tab_id(&self, project: &str) -> String {
+        if self.stored.tab(project).is_none() { project.to_owned() } else { new_id() }
+    }
+
+    /// Switches to a specific tab by its tab id (`None` = Home), restoring that tab's thread.
+    pub fn show_tab(&mut self, tab_id: Option<String>) {
+        if let Some(tab_id) = &tab_id
+            && let Some(project) = self.stored.tab(tab_id).map(|tab| tab.project.clone())
+        {
+            self.stored.used.insert(project, self.now);
         }
-        self.stored.active = project;
+        self.stored.active = tab_id;
         self.choosing = false;
         self.scroll_to_project = self.project_id();
-        let thread = self.project_id().and_then(|project| self.stored.open.get(&project).cloned());
-        match thread.filter(|thread| self.shell.threads.contains_key(thread)) {
+        let tab_thread = self.stored.active_tab().and_then(|tab| tab.thread.clone());
+        let fallback = self
+            .stored
+            .active_tab()
+            .is_none_or(|tab| !tab.is_distinct())
+            .then(|| self.project_id().and_then(|project| self.stored.open.get(&project).cloned()))
+            .flatten();
+        match tab_thread.or(fallback).filter(|thread| self.shell.threads.contains_key(thread)) {
             Some(thread) => self.show_thread(&thread),
             None => self.show_draft(),
         }
     }
 
-    /// Opens a thread wherever it is, with the tab of its project.
+    /// Opens a brand-new tab for `project`, even if another tab for the same project is already open.
+    pub fn open_new_project_tab(&mut self, project: String, thread: Option<String>, at: Option<usize>) -> String {
+        let id = self.next_tab_id(&project);
+        let place = at.unwrap_or(self.stored.tabs.len()).min(self.stored.tabs.len());
+        self.stored.tabs.insert(place, ProjectTab::with_id(id.clone(), project.clone(), thread));
+        self.stored.used.insert(project, self.now);
+        self.show_tab(Some(id.clone()));
+        id
+    }
+
+    /// Duplicates an existing project tab right next to it, preserving its active thread.
+    pub fn duplicate_tab(&mut self, tab_id: &str) -> Option<String> {
+        let index = self.stored.tabs.iter().position(|tab| tab.id == tab_id)?;
+        let project = self.stored.tabs[index].project.clone();
+        let thread = if self.stored.active.as_deref() == Some(tab_id) {
+            self.open.clone()
+        } else {
+            self.stored.tabs[index].thread.clone()
+        };
+        Some(self.open_new_project_tab(project, thread, Some(index + 1)))
+    }
+
+    pub fn show_project(&mut self, project: Option<String>) {
+        let Some(project) = project else {
+            self.show_tab(None);
+            return;
+        };
+        if self.stored.active_project() == Some(project.as_str()) {
+            let active = self.stored.active.clone();
+            self.show_tab(active);
+            return;
+        }
+        if let Some(existing) = self.stored.tabs.iter().find(|tab| tab.project == project).map(|tab| tab.id.clone()) {
+            self.show_tab(Some(existing));
+            return;
+        }
+        let id = self.next_tab_id(&project);
+        self.stored.tabs.push(ProjectTab::with_id(id.clone(), project, None));
+        self.show_tab(Some(id));
+    }
+
+    /// Opens a thread wherever it is, with a tab of its project.
     pub fn go_to_thread(&mut self, id: &str) {
         let project = self.shell.threads.get(id).map(|thread| thread.project_id.clone());
         if let Some(project) = project.filter(|project| Some(project) != self.project_id().as_ref()) {
-            let laptop = self.is_laptop(&project);
-            // The tab opens at this thread, and not at the one it showed last.
-            self.stored.open.insert(project.clone(), id.to_owned());
-            self.show_project((!laptop).then_some(project));
+            if self.is_laptop(&project) {
+                self.stored.open.insert(project, id.to_owned());
+                self.show_tab(None);
+            } else if let Some(tab) = self.stored.tabs.iter_mut().find(|tab| tab.project == project) {
+                tab.thread = Some(id.to_owned());
+                let tab_id = tab.id.clone();
+                if !tab.is_distinct() {
+                    self.stored.open.insert(project, id.to_owned());
+                }
+                self.show_tab(Some(tab_id));
+            } else {
+                self.stored.open.insert(project.clone(), id.to_owned());
+                self.open_new_project_tab(project, Some(id.to_owned()), None);
+            }
         }
         self.show_thread(id);
     }
@@ -1199,7 +1281,16 @@ impl App {
         self.area = Area::Chat;
         // The list does not know a thread yet that was started just now, in the project on the screen.
         let project = self.shell.threads.get(id).map(|thread| thread.project_id.clone());
-        if let Some(project) = project.or_else(|| self.project_id()) {
+        let target_project = project.or_else(|| self.project_id());
+        let mut distinct = false;
+        if let Some(active_id) = self.stored.active.clone()
+            && let Some(tab) = self.stored.tab_mut(&active_id)
+            && target_project.as_deref() == Some(tab.project.as_str())
+        {
+            tab.thread = Some(id.to_owned());
+            distinct = tab.is_distinct();
+        }
+        if !distinct && let Some(project) = target_project {
             self.stored.open.insert(project, id.to_owned());
         }
         self.follow();
@@ -1319,14 +1410,22 @@ impl App {
         }
         self.drop_old_edits();
         self.settle_page_tabs();
-        let (size, full) = ui.input(|input| {
+        let (size, pos, full, minimized) = ui.input(|input| {
             let window = input.viewport();
-            (window.inner_rect.map(|rect| rect.size()), window.maximized.unwrap_or(false))
+            (
+                window.inner_rect.map(|rect| rect.size()),
+                window.outer_rect.map(|rect| [rect.min.x.round(), rect.min.y.round()]),
+                window.maximized.unwrap_or(false),
+                window.minimized.unwrap_or(false),
+            )
         });
         let before = self.stored.window.map(|(size, _)| size);
         // The size that a maximized window goes back to stays as it was.
         if let Some(size) = size.map(|size| [size.x.round(), size.y.round()]) {
             self.stored.window = Some((before.filter(|_| full).unwrap_or(size), full));
+        }
+        if !full && !minimized && let Some(pos) = pos {
+            self.stored.window_pos = Some(pos);
         }
         // The picture after the last change comes at most a second later, and a window at rest asks for none.
         let wait = 1000 - (self.now - self.checked);
@@ -1368,7 +1467,14 @@ impl App {
         self.find = None;
         self.composer.focus = true;
         self.area = Area::Chat;
-        if let Some(project) = self.project_id() {
+        let mut distinct = false;
+        if let Some(active_id) = self.stored.active.clone()
+            && let Some(tab) = self.stored.tab_mut(&active_id)
+        {
+            tab.thread = None;
+            distinct = tab.is_distinct();
+        }
+        if !distinct && let Some(project) = self.project_id() {
             self.stored.open.remove(&project);
         }
         self.follow();
@@ -1402,11 +1508,21 @@ impl App {
         }
     }
 
-    /// The taskbar says how many threads of this window need the person.
+    /// The taskbar shows the active project and how many threads of this window need the person.
     fn keep_title(&mut self, ctx: &egui::Context) {
         let waiting = self.waiting_threads();
-        if std::mem::replace(&mut self.told_waiting, waiting) != waiting {
-            let title = if waiting > 0 { format!("({waiting}) Slop Factory") } else { "Slop Factory".to_owned() };
+        let active_label = if self.choosing {
+            Some("New tab".to_owned())
+        } else {
+            self.stored.active.as_deref().map(|id| self.tab_label(id)).filter(|label| !label.is_empty())
+        };
+        let base = match active_label {
+            Some(label) => format!("{label} — Slop Factory"),
+            None => "Slop Factory".to_owned(),
+        };
+        let title = if waiting > 0 { format!("({waiting}) {base}") } else { base };
+        if self.told_title != title {
+            self.told_title = title.clone();
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
         }
     }
@@ -1940,7 +2056,7 @@ pub mod fake {
         app.shell.apply(json!({ "kind": "snapshot", "snapshot": {
             "projects": [project("p"), project("q")], "threads": [thread("a", "p"), thread("b", "p"), thread("c", "q")],
         } }));
-        app.stored.tabs = vec!["p".into(), "q".into()];
+        app.stored.tabs = vec![ProjectTab::of("p"), ProjectTab::of("q")];
         app.go_to_thread("a");
         (app, Wire { orders, _events: events, open: Vec::new() })
     }

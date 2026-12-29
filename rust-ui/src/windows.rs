@@ -5,6 +5,7 @@ use crate::app::App;
 use crate::composer::take_shortcut;
 use crate::notices::Notices;
 use crate::stored::Stored;
+use crate::tab_drag::{PendingDrop, TabTransfer};
 use crate::theme::{self, MUTED, TEXT, icons, sm};
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -68,9 +69,10 @@ impl Windows {
         }
     }
 
-    fn open(&mut self, ctx: &egui::Context, app: App, near: Option<Rect>) {
+    fn open(&mut self, ctx: &egui::Context, mut app: App, near: Option<Rect>) {
         self.count += 1;
         let id = ViewportId::from_hash_of(("window", self.count));
+        app.cross_drag = self.main.cross_drag.clone();
         app.draws_in(id);
         let last = app.stored.window;
         let size = last.map(|(size, _)| size.into()).or(near.map(|near| near.size())).unwrap_or(vec2(1200.0, 800.0));
@@ -80,7 +82,9 @@ impl Windows {
             .with_inner_size(size)
             .with_maximized(last.is_some_and(|(_, full)| full))
             .with_min_inner_size(crate::zoom::SMALLEST);
-        if let Some(near) = near {
+        if let Some(pos) = app.stored.window_pos {
+            builder = builder.with_position(pos.into());
+        } else if let Some(near) = near {
             builder = builder.with_position(near.min + vec2(32.0, 32.0));
         }
         self.extras.push(Extra { id, number: self.count, builder, app: Arc::new(Mutex::new(app)) });
@@ -90,6 +94,7 @@ impl Windows {
     /// Closing the first window must not end the others, so it takes over what the newest one shows.
     fn close_main(&mut self, ctx: &egui::Context) {
         let Some(extra) = self.extras.pop() else { return };
+        self.main.cross_drag.lock().unwrap_or_else(PoisonError::into_inner).remove_window(extra.id);
         ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         let place = ctx.input_for(extra.id, |input| input.viewport().outer_rect.zip(input.viewport().inner_rect));
         let mut other = extra.app.lock().unwrap_or_else(PoisonError::into_inner);
@@ -190,7 +195,7 @@ impl Windows {
         let Some(project) = self.main.shell.threads.get(thread).map(|thread| thread.project_id.clone()) else { return };
         let fits = |app: &App| match app.open.as_deref() == Some(thread) && !app.choosing {
             true => 2,
-            false => i32::from(app.stored.tabs.contains(&project)),
+            false => i32::from(app.stored.has_project(&project)),
         };
         let mut best = (fits(&self.main), None);
         for extra in &self.extras {
@@ -205,6 +210,66 @@ impl Windows {
             }
             None => self.main.come_with(ctx, ViewportId::ROOT, thread),
         }
+    }
+    fn extract_from(&mut self, source: ViewportId, tab_id: &str, copy: bool) -> Option<TabTransfer> {
+        if source == ViewportId::ROOT {
+            return self.main.extract_tab(tab_id, copy);
+        }
+        let extra = self.extras.iter().find(|extra| extra.id == source)?;
+        extra.app.lock().unwrap_or_else(PoisonError::into_inner).extract_tab(tab_id, copy)
+    }
+
+    fn apply_to(&mut self, target: ViewportId, transfer: TabTransfer, insert_at: Option<usize>) -> bool {
+        if target == ViewportId::ROOT {
+            self.main.apply_tab_transfer(transfer, insert_at);
+            return true;
+        }
+        if let Some(extra) = self.extras.iter().find(|extra| extra.id == target) {
+            extra.app.lock().unwrap_or_else(PoisonError::into_inner).apply_tab_transfer(transfer, insert_at);
+            return true;
+        }
+        false
+    }
+
+    /// Executes a completed cross-window tab drop (detach into a new window or merge into another window).
+    fn finish_cross_drag(&mut self, ctx: &egui::Context) {
+        let pending = self.main.cross_drag.lock().unwrap_or_else(PoisonError::into_inner).pending.take();
+        let Some(pending) = pending else { return };
+        match pending {
+            PendingDrop::Detach { source, tab_id, copy, pos_points } => {
+                let Some(transfer) = self.extract_from(source, &tab_id, copy) else { return };
+                let mut app = self.main.beside(None);
+                app.choosing = false;
+                app.stored.window_pos = Some([pos_points.x.round(), pos_points.y.round()]);
+                app.apply_tab_transfer(transfer, Some(0));
+                let near = ctx.input_for(source, |input| input.viewport().outer_rect);
+                self.open(ctx, app, near);
+                ctx.request_repaint_of(source);
+            }
+            PendingDrop::Merge { source, target, tab_id, insert_at, copy } => {
+                if source == target {
+                    return;
+                }
+                let Some(transfer) = self.extract_from(source, &tab_id, copy) else { return };
+                if self.apply_to(target, transfer, Some(insert_at)) {
+                    ctx.send_viewport_cmd_to(target, ViewportCommand::Focus);
+                    ctx.request_repaint_of(target);
+                    ctx.request_repaint_of(source);
+                }
+            }
+        }
+    }
+
+    fn reopen_closed_window(&mut self, ctx: &egui::Context, near: Option<Rect>) {
+        let Some((_, mut stored)) = self.closed.pop() else { return };
+        stored.sessions.clone_from(&self.main.stored.sessions);
+        stored.started = true;
+        stored.folder.clone_from(&self.main.stored.folder);
+        let mut app = App::with(ctx, stored, self.main.address.clone());
+        app.is_guest = true;
+        app.tips.shared = self.main.tips.shared.clone();
+        app.update = self.main.update.share();
+        self.open(ctx, app, near);
     }
 }
 
@@ -272,18 +337,31 @@ impl eframe::App for Windows {
         if self.main.now - self.noted > 1_000 {
             self.note();
         }
+        self.main.has_closed_windows = !self.closed.is_empty();
         self.main.window(ui);
+        let mut reopen_window = std::mem::take(&mut self.main.wants_reopen_window);
         let new = std::mem::take(&mut self.main.wanted_windows);
         let mut wanted: Vec<_> = new.into_iter().map(|project| self.main.beside(project)).collect();
+        for _ in 0..self.control.take_new_windows() {
+            let mut app = self.main.beside(None);
+            app.choosing = false;
+            wanted.push(app);
+        }
         let mut near = ctx.input(|input| input.viewport().outer_rect);
+        let has_closed_windows = !self.closed.is_empty();
         self.extras.retain(|extra| {
             let mut app = extra.app.lock().unwrap_or_else(PoisonError::into_inner);
+            app.has_closed_windows = has_closed_windows;
+            if std::mem::take(&mut app.wants_reopen_window) {
+                reopen_window = true;
+            }
             let new = std::mem::take(&mut app.wanted_windows);
             if !new.is_empty() {
                 near = ctx.input_for(extra.id, |input| input.viewport().outer_rect);
                 wanted.extend(new.into_iter().map(|project| app.beside(project)));
             }
             if app.closed {
+                self.main.cross_drag.lock().unwrap_or_else(PoisonError::into_inner).remove_window(extra.id);
                 app.leave();
                 // What was typed there and not sent is still there in the first one.
                 self.main.adopt(&mut app);
@@ -292,6 +370,10 @@ impl eframe::App for Windows {
             }
             true
         });
+        self.finish_cross_drag(&ctx);
+        if reopen_window {
+            self.reopen_closed_window(&ctx, near);
+        }
         for app in wanted {
             self.open(&ctx, app, near);
         }
@@ -335,18 +417,20 @@ impl App {
         app.is_guest = true;
         app.tips.shared = self.tips.shared.clone();
         app.update = self.update.share();
+        app.cross_drag = self.cross_drag.clone();
         app
     }
 
-    /// The page of a new window: the project it is for.
+    /// The page of a new window or new tab: the project it is for.
+    /// Any non-archived project can be opened, even if it is already open in another tab.
     pub fn choose_project(&mut self, ui: &mut Ui, area: Rect) {
         let laptop = self.laptop.clone();
-        let open = |id: &String| Some(id) == laptop.as_ref() || self.stored.tabs.contains(id);
-        let projects = self.shell.projects.iter().filter(|it| it.archived_at.is_none() && !open(&it.id));
+        let projects =
+            self.shell.projects.iter().filter(|it| it.archived_at.is_none() && Some(&it.id) != laptop.as_ref());
         let choices: Vec<(String, String)> = projects.map(|it| (it.id.clone(), it.title.clone())).collect();
         let painter = ui.painter().clone();
         let hint: &[&str] = if choices.is_empty() {
-            &["Every project is already open in", "this window. Press Esc to go back."]
+            &["No projects yet. Add one below,", "or press Esc to go back."]
         } else {
             &["Press Esc to go back."]
         };
@@ -408,8 +492,8 @@ impl App {
             self.choosing = false;
             self.open_add_project();
         }
-        if chosen.is_some() {
-            self.show_project(chosen);
+        if let Some(id) = chosen {
+            self.open_new_project_tab(id, None, None);
         }
     }
 }

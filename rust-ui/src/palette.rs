@@ -1195,9 +1195,9 @@ mod tests {
         assert_eq!(app.found()[0].1[0].run, Run::Project("q".into()));
         // A project that has a tab only comes to the front.
         app.show_project(Some("p".into()));
-        assert_eq!(app.stored.tabs, ["p"]);
+        assert_eq!(app.stored.tab_projects(), ["p"]);
         app.show_project(Some("q".into()));
-        assert_eq!(app.stored.tabs, ["p", "q"]);
+        assert_eq!(app.stored.tab_projects(), ["p", "q"]);
     }
 
     #[test]
