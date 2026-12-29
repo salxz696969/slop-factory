@@ -2007,10 +2007,11 @@ impl App {
         }
         self.finish_thread_drag(ui, chat);
         let live_split = self.has_live_split(ui, chat);
+        let grid = self.is_multi_chat() || live_split || self.panes_settling(ui);
         if self.choosing {
             self.choose_project(ui, chat);
         } else if chat.width() > 0.0 {
-            if self.is_multi_chat() || live_split {
+            if grid {
                 self.draw_multi_chat(ui, chat);
                 if browser_rect.is_some() || views_rect.is_some() {
                     viewers::border(ui, chat, shades.band_line);
@@ -2074,7 +2075,7 @@ impl App {
         if terminals {
             self.terminal_strip(ui, strip);
         }
-        if chat.width() > 0.0 && !self.choosing && !self.is_multi_chat() && !live_split {
+        if chat.width() > 0.0 && !self.choosing && !grid {
             self.agent_note(ui, content);
             self.floating_chat(ui, content, content);
         }
