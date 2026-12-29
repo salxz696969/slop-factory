@@ -161,7 +161,7 @@ body {
   overflow: clip;
   color: var(--t1);
   background: var(--bg);
-  font: 15px/1.5 var(--font);
+  font: 16px/1.5 var(--font);
 }
 button {
   font: inherit;
@@ -580,7 +580,7 @@ img.brand {
   position: relative;
 }
 .usage-trigger .pct {
-  font: 600 12.5px/16px var(--font);
+  font: 600 13px/18px var(--font);
   padding-right: 4px;
 }
 
@@ -634,7 +634,7 @@ img.brand {
   flex: none;
 }
 .search-cancel {
-  font: 500 15px/20px var(--font);
+  font: 500 16px/22px var(--font);
   color: var(--t1);
   height: 38px;
   padding: 0 4px;
@@ -653,7 +653,7 @@ img.brand {
   align-items: center;
   gap: 7px;
   padding: 14px 16px 6px;
-  font: 600 11px/14px var(--font);
+  font: 600 12px/16px var(--font);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--t3);
@@ -699,7 +699,7 @@ img.brand {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  font: 600 11.5px/14px var(--font);
+  font: 600 12px/16px var(--font);
   color: #fff;
   text-align: center;
 }
@@ -739,7 +739,7 @@ img.brand {
   gap: 8px;
   width: calc(100% - 2 * var(--list-margin));
   margin: 0 var(--list-margin);
-  height: 40px;
+  height: 42px;
   padding: 0 12px 0 10px;
   border-radius: var(--list-radius) var(--list-radius) 0 0;
   background: color-mix(in srgb, var(--g) 9%, var(--bg));
@@ -747,7 +747,7 @@ img.brand {
     inset 1px 0 0 color-mix(in srgb, var(--g) 25%, transparent),
     inset -1px 0 0 color-mix(in srgb, var(--g) 25%, transparent),
     inset 0 1px 0 color-mix(in srgb, var(--g) 25%, transparent);
-  font: 600 14px/20px var(--font);
+  font: 600 16px/22px var(--font);
   color: var(--t1);
   text-align: start;
 }
@@ -755,7 +755,7 @@ img.brand {
   margin-top: 10px;
 }
 .proj-head .num {
-  font: 500 12px/16px var(--font);
+  font: 500 13px/18px var(--font);
   color: rgba(255, 255, 255, 0.7);
 }
 .proj-head:active {
@@ -832,7 +832,7 @@ img.brand {
   gap: 2px;
 }
 .row-title {
-  font: 400 14px/20px var(--font);
+  font: 400 16px/22px var(--font);
   color: var(--t1);
 }
 .row.new .row-title {
@@ -850,7 +850,7 @@ img.brand {
   display: flex;
   align-items: center;
   gap: 6px;
-  font: 400 12px/16px var(--font);
+  font: 400 14px/18px var(--font);
   color: var(--t2);
   min-width: 0;
 }
@@ -895,7 +895,7 @@ img.brand {
   flex: none;
 }
 .btw-tag {
-  font: 600 10.5px/14px var(--font);
+  font: 600 11.5px/15px var(--font);
   color: var(--btw);
   background: color-mix(in srgb, var(--btw) 16%, transparent);
   padding: 1px 5px;
@@ -910,7 +910,7 @@ img.brand {
   justify-content: center;
   gap: 4px;
   color: var(--t2);
-  font: 400 12px/16px var(--font);
+  font: 400 13px/18px var(--font);
 }
 .row-meta .pin-ic {
   color: var(--t3);
@@ -936,12 +936,12 @@ img.brand {
   margin-bottom: 4px;
 }
 .empty-state b {
-  font: 600 17px/22px var(--font);
+  font: 600 18px/24px var(--font);
   color: var(--t1);
 }
 .empty-state p {
   margin: 0;
-  font: 400 14px/20px var(--font);
+  font: 400 16px/22px var(--font);
   color: var(--t3);
   max-width: 260px;
 }
@@ -955,7 +955,7 @@ img.brand {
   background: var(--s2);
   box-shadow: inset 0 0 0 var(--hair) var(--line-2);
   color: var(--t2);
-  font: 500 14px/20px var(--font);
+  font: 500 16px/22px var(--font);
   text-align: center;
 }
 
@@ -1011,7 +1011,7 @@ img.brand {
   color: var(--g);
 }
 .tab span {
-  font: 600 10.5px/12px var(--font);
+  font: 600 11px/13px var(--font);
 }
 .tab .badge {
   position: absolute;
@@ -1060,7 +1060,7 @@ img.brand {
   left: 12px;
   bottom: calc(var(--dock-b) + var(--tab-h) + 10px);
   max-width: calc(100% - 24px - var(--fab) - 8px);
-  height: 40px;
+  height: 42px;
   padding: 0 12px 0 8px;
   display: flex;
   align-items: center;
@@ -1070,7 +1070,7 @@ img.brand {
   box-shadow:
     inset 0 0 0 1px #38383d,
     0 8px 24px rgba(0, 0, 0, 0.45);
-  font: 500 14px/20px var(--font);
+  font: 500 15px/20px var(--font);
   color: var(--t1);
   transition:
     transform var(--d-med) var(--ease-ios),
@@ -1144,14 +1144,14 @@ img.brand {
 }
 .thead-title b {
   display: block;
-  font: 500 14px/20px var(--font);
+  font: 600 16px/21px var(--font);
   color: var(--t1);
 }
 .thead-title small {
   display: flex;
   align-items: center;
   gap: 5px;
-  font: 400 12px/16px var(--font);
+  font: 400 13px/17px var(--font);
   color: var(--t2);
   margin-top: 1px;
   white-space: nowrap;
@@ -1191,8 +1191,7 @@ img.brand {
 /* Conversation scroller */
 .talk {
   padding: calc(var(--bar-h) + var(--safe-t) + 12px) 16px calc(var(--stack-h) + 18px);
-  /* body() of rust-ui/src/theme.rs: the text of a conversation is 14 on 22.75, in white. */
-  font: 400 14px/22.75px var(--font);
+  font: 400 16px/25px var(--font);
   color: var(--t1);
 }
 .chat-loading {
@@ -1201,7 +1200,7 @@ img.brand {
   height: 55vh;
   margin: 0;
   color: var(--t3);
-  font-size: 14px;
+  font-size: 16px;
   animation: chatFade 150ms ease-out both;
 }
 @keyframes chatFade {
@@ -1231,7 +1230,7 @@ img.brand {
   /* timeline.rs: MESSAGE with corners of 16 and 12 around the words. */
   padding: 12px 14px;
   border-radius: 16px;
-  font: 400 14px/22.75px var(--font);
+  font: 400 16px/24px var(--font);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   cursor: pointer;
@@ -1269,7 +1268,7 @@ img.brand {
   align-items: center;
   gap: 8px;
   margin-top: 4px;
-  font: 500 12px/16px var(--font);
+  font: 500 13px/18px var(--font);
   color: var(--t3);
 }
 .me .me-meta.bad {
@@ -1278,7 +1277,7 @@ img.brand {
 .me .me-meta .read-now {
   color: var(--t1);
   font-weight: 600;
-  font-size: 13px;
+  font-size: 14px;
   padding: 6px 4px;
   margin: -6px 0;
 }
@@ -1287,7 +1286,7 @@ img.brand {
   align-items: center;
   gap: 8px;
   margin-top: 4px;
-  font: 500 12px/16px var(--font);
+  font: 500 13px/18px var(--font);
   color: var(--t3);
 }
 .me.show-meta .me-tools {
@@ -1303,7 +1302,7 @@ img.brand {
   border-radius: 8px;
   color: var(--t2);
   background: var(--s2);
-  font: 500 12px/16px var(--font);
+  font: 500 13px/18px var(--font);
 }
 .me .me-copy.ok {
   color: var(--done);
@@ -1344,20 +1343,20 @@ img.brand {
   color: var(--t1);
 }
 .ai h3 {
+  font-size: 22px;
+  line-height: 28px;
+}
+.ai h4 {
   font-size: 20px;
   line-height: 26px;
 }
-.ai h4 {
-  font-size: 18px;
-  line-height: 23.4px;
-}
 .ai h5 {
-  font-size: 16px;
-  line-height: 20.8px;
+  font-size: 18px;
+  line-height: 24px;
 }
 .ai h6 {
-  font-size: 14px;
-  line-height: 18.2px;
+  font-size: 16px;
+  line-height: 22px;
 }
 .ai ul,
 .ai ol {
@@ -1374,8 +1373,8 @@ img.brand {
   color: var(--t1);
 }
 .ai code {
-  /* Code among the words: CODE of spark.rs on white at 10%, at 85% of the text. */
-  font: 0.85em var(--mono);
+  /* Code among the words: CODE of spark.rs on white at 10%, at 87.5% of the text. */
+  font: 0.875em var(--mono);
   background: rgba(255, 255, 255, 0.1);
   padding: 0 5px 2px;
   border-radius: 4px;
@@ -1428,7 +1427,7 @@ img.brand {
   padding: 0 6px 0 14px;
 }
 .code .lang {
-  font: 400 11px/14px var(--font);
+  font: 400 13px/16px var(--font);
   color: var(--t2);
 }
 .code .copy {
@@ -1438,7 +1437,7 @@ img.brand {
   display: flex;
   align-items: center;
   gap: 5px;
-  font: 500 12.5px/16px var(--font);
+  font: 500 13.5px/18px var(--font);
   color: var(--t2);
 }
 .code .copy:active {
@@ -1451,7 +1450,7 @@ img.brand {
   margin: 0;
   padding: 5px 14px 14.24px;
   overflow-x: auto;
-  font: 400 13px/17.875px var(--mono);
+  font: 400 14px/20px var(--mono);
   color: var(--t1);
   tab-size: 2;
   -webkit-overflow-scrolling: touch;
@@ -1466,7 +1465,7 @@ img.brand {
   overflow-wrap: normal;
 }
 .code.clamped pre {
-  max-height: calc(18 * 17.875px + 19px);
+  max-height: calc(18 * 20px + 19px);
   overflow-y: hidden;
   -webkit-mask-image: linear-gradient(#000 72%, transparent);
   mask-image: linear-gradient(#000 72%, transparent);
@@ -1475,7 +1474,7 @@ img.brand {
   width: 100%;
   height: 40px;
   text-align: center;
-  font: 500 13px/18px var(--font);
+  font: 500 14px/20px var(--font);
   color: var(--t2);
   border-top: var(--hair) solid var(--line);
   background: rgba(255, 255, 255, 0.015);
@@ -1496,8 +1495,8 @@ img.brand {
 .table-wrap table {
   border-collapse: collapse;
   width: 100%;
-  font-size: 13.5px;
-  line-height: 19px;
+  font-size: 15px;
+  line-height: 22px;
 }
 .table-wrap th {
   background: var(--s2);
@@ -1524,7 +1523,7 @@ img.brand {
   margin-top: 8px;
   height: 30px;
   color: var(--t3);
-  font: 500 12px/16px var(--font);
+  font: 500 13px/18px var(--font);
 }
 .reply-copy {
   display: inline-flex;
@@ -1534,7 +1533,7 @@ img.brand {
   padding: 0 8px 0 4px;
   border-radius: 8px;
   color: var(--t3);
-  font: 500 12px/16px var(--font);
+  font: 500 13px/18px var(--font);
 }
 .reply-copy:active {
   background: rgba(255, 255, 255, 0.06);
@@ -1549,9 +1548,9 @@ img.brand {
   display: flex;
   align-items: center;
   width: 100%;
-  height: 35.75px;
-  padding: 4px 0 9px;
-  font: 400 14px/22.75px var(--font);
+  min-height: 38px;
+  padding: 5px 0 9px;
+  font: 400 15px/23px var(--font);
   color: var(--t2);
   border-bottom: 1px solid var(--line);
   text-align: start;
@@ -1582,9 +1581,9 @@ img.brand {
   display: flex;
   align-items: flex-start;
   width: 100%;
-  min-height: 28px;
-  padding: 2.6px 0 0;
-  font: 400 14px/22.75px var(--font);
+  min-height: 30px;
+  padding: 3px 0 0;
+  font: 400 15px/23px var(--font);
   color: var(--t2);
   text-align: start;
 }
@@ -1640,7 +1639,7 @@ img.brand {
   background: color-mix(in srgb, var(--danger) 10%, var(--s1));
   box-shadow: inset 0 0 0 var(--hair) color-mix(in srgb, var(--danger) 30%, transparent);
   color: var(--danger);
-  font: 400 14px/20px var(--font);
+  font: 400 15px/22px var(--font);
   overflow-wrap: anywhere;
 }
 
@@ -1648,9 +1647,9 @@ img.brand {
 .live {
   display: flex;
   align-items: flex-start;
-  min-height: 28px;
-  padding-top: 2.6px;
-  font: 400 14px/22.75px var(--font);
+  min-height: 30px;
+  padding-top: 3px;
+  font: 400 15px/23px var(--font);
   color: var(--t2);
 }
 .live .live-star {
@@ -1933,12 +1932,12 @@ img.brand {
   max-width: 240px;
 }
 #btw-pill .lbl {
-  font: 600 13.5px/18px var(--font);
+  font: 600 14.5px/20px var(--font);
   color: var(--t1);
   flex: none;
 }
 #btw-pill .st {
-  font: 400 13px/18px var(--font);
+  font: 400 14px/20px var(--font);
   color: var(--t2);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2007,7 +2006,7 @@ img.brand {
   box-shadow:
     0 8px 24px rgba(0, 0, 0, 0.45),
     inset 0 0 0 var(--hair) var(--line-2);
-  font: 600 13px/18px var(--font);
+  font: 600 14px/20px var(--font);
   animation: fadeUp 180ms var(--ease-out);
 }
 #chat-options {
@@ -2058,12 +2057,12 @@ img.brand {
 }
 .dock-head h3 {
   margin: 0;
-  font: 500 14px/20px var(--font);
+  font: 500 16px/22px var(--font);
   color: var(--t1);
   flex: 1;
 }
 .dock-cap {
-  font: 600 11px/14px var(--font);
+  font: 600 12px/16px var(--font);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--t3);
@@ -2077,7 +2076,7 @@ img.brand {
   padding: 9px 11px;
   border-radius: 8px;
   background: var(--control);
-  font: 400 12px/20px var(--mono);
+  font: 400 14px/20px var(--mono);
   color: var(--t1);
   max-height: 132px;
   overflow: auto;
@@ -2085,7 +2084,7 @@ img.brand {
 }
 .dock-card .desc {
   margin: 0 0 12px;
-  font: 400 14px/20px var(--font);
+  font: 400 15px/22px var(--font);
   color: var(--t2);
 }
 .dock-countdown {
@@ -2107,7 +2106,7 @@ img.brand {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  font: 500 14px/20px var(--font);
+  font: 500 15px/20px var(--font);
   padding: 0 12px;
   background: var(--control);
   color: var(--t1);
@@ -2126,7 +2125,7 @@ img.brand {
   margin-top: 6px;
   margin-bottom: -4px;
   text-align: center;
-  font: 500 13.5px/18px var(--font);
+  font: 500 15px/20px var(--font);
   color: var(--t2);
 }
 
@@ -2140,7 +2139,7 @@ img.brand {
   margin-top: 8px;
   margin-bottom: -6px;
   padding: 0 2px;
-  font: 400 13.5px/18px var(--font);
+  font: 400 15px/20px var(--font);
   color: var(--t2);
 }
 .switch {
@@ -2200,14 +2199,14 @@ img.brand {
   padding: 12px 14px;
 }
 .dock-card.question .dock-cap {
-  font: 400 12px/16px var(--font);
+  font: 400 13px/18px var(--font);
   letter-spacing: 0;
   text-transform: none;
   color: var(--t2);
 }
 .ask-q {
   margin: 0 0 8px;
-  font: 400 14px/22.75px var(--font);
+  font: 400 16px/24px var(--font);
   color: var(--t1);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -2261,7 +2260,7 @@ img.brand {
 }
 .opt b {
   display: block;
-  font: 500 14px/20px var(--font);
+  font: 500 16px/22px var(--font);
   color: rgba(255, 255, 255, 0.7);
 }
 .opt[aria-pressed="true"] b {
@@ -2269,7 +2268,7 @@ img.brand {
 }
 .opt span span {
   display: block;
-  font: 400 11px/16px var(--font);
+  font: 400 13px/18px var(--font);
   color: var(--t2);
   margin-top: 2px;
 }
@@ -2286,7 +2285,7 @@ img.brand {
 }
 .queue-row .q-txt {
   flex: 1;
-  font: 400 14px/18px var(--font);
+  font: 400 15px/21px var(--font);
   color: var(--t2);
 }
 .send-now-pill {
@@ -2298,7 +2297,7 @@ img.brand {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font: 600 12px/16px var(--font);
+  font: 600 13px/18px var(--font);
   flex: none;
 }
 
@@ -2314,12 +2313,12 @@ img.brand {
   box-shadow: inset 0 0 0 var(--hair) var(--line-2);
   align-items: center;
   gap: 9px;
-  font: 500 14px/18px var(--font);
+  font: 500 15px/20px var(--font);
   color: var(--t1);
 }
 .dock-summary .act-lbl {
   color: var(--t2);
-  font-size: 13px;
+  font-size: 14px;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -2391,7 +2390,7 @@ img.brand {
   display: flex;
   align-items: center;
   gap: 4px;
-  font: 500 14px/20px var(--font);
+  font: 500 15px/20px var(--font);
   color: var(--t1);
 }
 .model-pill:active {
@@ -2452,7 +2451,7 @@ img.brand {
   border-radius: 10px;
   background: color-mix(in srgb, var(--btw) 15%, transparent);
   color: var(--btw);
-  font: 500 13px/16px var(--font);
+  font: 500 14px/18px var(--font);
 }
 .tag .tag-x {
   width: 24px;
@@ -2569,11 +2568,11 @@ img.brand {
   background: var(--selected);
 }
 .slash b {
-  font: 500 12px/16px var(--font);
+  font: 500 14px/20px var(--font);
   color: var(--t1);
 }
 .slash span {
-  font: 400 12px/16px var(--font);
+  font: 400 14px/20px var(--font);
   color: var(--t2);
 }
 .slash button:active span {
@@ -2658,7 +2657,7 @@ img.brand {
   right: 56px;
   text-align: center;
   margin: 0;
-  font: 600 16px/22px var(--font);
+  font: 600 17px/22px var(--font);
   color: var(--t1);
   pointer-events: none;
 }
@@ -2666,7 +2665,7 @@ img.brand {
   margin-left: auto;
   height: 44px;
   padding: 0 12px;
-  font: 600 16px/20px var(--font);
+  font: 600 16px/22px var(--font);
   color: var(--info);
 }
 .sheet .body {
@@ -2695,7 +2694,7 @@ img.brand {
    at 22% when pressed or chosen, quiet icons without tiles, 14 in white, and a thin line between groups. */
 .cap {
   margin: 10px 20px 4px;
-  font: 500 12px/16px var(--font);
+  font: 500 13px/18px var(--font);
   color: var(--t2);
 }
 .cap:first-child {
@@ -2718,11 +2717,11 @@ img.brand {
   align-items: center;
   gap: 10px;
   width: 100%;
-  min-height: 44px;
-  padding: 0 12px;
+  min-height: 46px;
+  padding: 6px 12px;
   border-radius: 8px;
   position: relative;
-  font: 400 14px/20px var(--font);
+  font: 400 16px/22px var(--font);
   color: var(--t1);
 }
 .list-row:active {
@@ -2744,7 +2743,7 @@ img.brand {
 }
 .list-row small {
   display: block;
-  font: 400 12px/16px var(--font);
+  font: 400 14px/18px var(--font);
   color: var(--t2);
   margin-top: 1px;
 }
@@ -2762,7 +2761,7 @@ img.brand {
   border-radius: 10px;
   background: color-mix(in srgb, var(--input) 18%, transparent);
   color: var(--input);
-  font: 700 12px/20px var(--font);
+  font: 700 13px/20px var(--font);
   text-align: center;
 }
 .update-pill {
@@ -2771,7 +2770,7 @@ img.brand {
   border-radius: 11px;
   background: color-mix(in srgb, var(--work) 20%, transparent);
   color: var(--work);
-  font: 600 12px/22px var(--font);
+  font: 600 13px/22px var(--font);
 }
 
 /* Thread menu header block */
@@ -2783,7 +2782,7 @@ img.brand {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
-  font: 600 16px/21px var(--font);
+  font: 600 17px/23px var(--font);
   color: var(--t1);
 }
 .menu-head small {
@@ -2791,7 +2790,7 @@ img.brand {
   align-items: center;
   gap: 6px;
   margin-top: 4px;
-  font: 500 12.5px/16px var(--font);
+  font: 500 14px/18px var(--font);
   color: var(--t3);
 }
 
@@ -2811,7 +2810,7 @@ img.brand {
   padding: 6px 12px;
   border-radius: 8px;
   text-align: center;
-  font: 500 14px/20px var(--font);
+  font: 500 15px/20px var(--font);
   background: var(--s3);
   color: var(--t2);
   transition: background-color var(--d-fast), color var(--d-fast);
@@ -2839,11 +2838,11 @@ img.brand {
 .acct-head .acct-name {
   flex: 1;
   min-width: 0;
-  font: 500 14px/20px var(--font);
+  font: 500 16px/22px var(--font);
   color: var(--t1);
 }
 .in-use-tag {
-  font: 500 12px/16px var(--font);
+  font: 500 13px/18px var(--font);
   padding: 2px 6px;
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.07);
@@ -2855,7 +2854,7 @@ img.brand {
   border-top: 1px solid var(--line);
 }
 .metric-group-title {
-  font: 600 12px/16px var(--font);
+  font: 600 13px/18px var(--font);
   color: var(--t2);
   margin-bottom: 8px;
 }
@@ -2869,15 +2868,15 @@ img.brand {
   gap: 8px;
 }
 .metric-lbl {
-  font: 500 12px/16px var(--font);
+  font: 500 14px/18px var(--font);
   color: var(--t2);
   margin-bottom: 2px;
 }
 .metric-pct {
-  font: 600 20px/26px var(--font);
+  font: 600 22px/28px var(--font);
 }
 .metric-reset {
-  font: 500 12px/16px var(--font);
+  font: 500 13.5px/18px var(--font);
   color: var(--t2);
 }
 .track {
@@ -2897,7 +2896,7 @@ img.brand {
 }
 .sheet-note {
   margin: 4px 20px 12px;
-  font: 400 13px/18px var(--font);
+  font: 400 14px/20px var(--font);
   color: var(--t3);
 }
 
@@ -2926,7 +2925,7 @@ img.brand {
 }
 .update-hero p {
   margin: 0;
-  font: 400 14px/20px var(--font);
+  font: 400 16px/22px var(--font);
   color: var(--t2);
   max-width: 300px;
 }
@@ -2977,7 +2976,7 @@ img.brand {
   align-items: center;
   gap: 8px;
   padding: 0 16px 12px;
-  font: 500 14px/18px var(--font);
+  font: 500 15px/20px var(--font);
   color: var(--t3);
 }
 .where-chip {
@@ -2990,7 +2989,7 @@ img.brand {
   align-items: center;
   gap: 8px;
   color: var(--t1);
-  font: 600 14px/18px var(--font);
+  font: 600 15px/20px var(--font);
   max-width: 78%;
 }
 .new-composer-wrap {
@@ -3017,7 +3016,7 @@ img.brand {
 #ideas-page h2 {
   flex: none;
   margin: 0;
-  font: 600 16px/var(--bar-h) var(--font);
+  font: 600 17px/var(--bar-h) var(--font);
   text-align: center;
 }
 #ideas {
@@ -3035,7 +3034,7 @@ img.brand {
 }
 @media (max-width: 350px) {
   .tab span {
-    font-size: 9.5px;
+    font-size: 10px;
   }
 }
 .idea-composer {
@@ -3074,7 +3073,7 @@ img.brand {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font: 500 13px/16px var(--font);
+  font: 500 14px/18px var(--font);
   flex: none;
 }
 .idea-chip.on {
@@ -3088,7 +3087,7 @@ img.brand {
   border-radius: 17px;
   background: var(--blue);
   color: var(--t1);
-  font: 600 13.5px/18px var(--font);
+  font: 600 15px/20px var(--font);
   flex: none;
 }
 .idea-add:disabled {
@@ -3100,7 +3099,7 @@ img.brand {
   align-items: center;
   gap: 8px;
   padding: 14px 20px 6px;
-  font: 600 12px/16px var(--font);
+  font: 600 13px/18px var(--font);
   color: var(--t3);
 }
 .idea-row {
@@ -3138,7 +3137,7 @@ img.brand {
 .idea-txt {
   flex: 1;
   margin: 0;
-  font: 400 15px/22px var(--font);
+  font: 400 16px/24px var(--font);
   color: var(--t1);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -3149,7 +3148,7 @@ img.brand {
 }
 .idea-txt small {
   display: block;
-  font: 400 12px/16px var(--font);
+  font: 400 13.5px/18px var(--font);
   color: var(--t3);
   text-decoration: none;
   margin-top: 2px;
@@ -3173,7 +3172,7 @@ img.brand {
   gap: 8px;
   width: 100%;
   padding: 14px 20px;
-  font: 600 13px/18px var(--font);
+  font: 600 14.5px/20px var(--font);
   color: var(--t3);
 }
 .done-toggle svg {
@@ -3196,7 +3195,7 @@ img.brand {
 /* The head of the floating chat (float_panel in rust-ui/src/floating.rs): its name in 12 and 500, quiet buttons,
    and a thin line below. */
 #btw > header {
-  height: 48px;
+  height: 50px;
   gap: 2px;
   position: relative;
   z-index: 2;
@@ -3213,14 +3212,14 @@ img.brand {
   display: flex;
   align-items: center;
   gap: 7px;
-  font: 500 12px/16px var(--font);
+  font: 500 15px/20px var(--font);
   color: var(--t1);
 }
 .btw-dot {
   display: none;
 }
 .btw-sub {
-  font: 400 12px/16px var(--font);
+  font: 400 13px/17px var(--font);
   color: var(--t2);
 }
 .btw-sub.working {
@@ -3238,7 +3237,7 @@ img.brand {
   align-items: center;
   gap: 8px;
   border-bottom: 1px solid var(--line);
-  font: 400 12px/16px var(--font);
+  font: 400 14px/18px var(--font);
   color: var(--t2);
   position: relative;
   z-index: 2;
@@ -3256,7 +3255,7 @@ img.brand {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font: 600 12.5px/16px var(--font);
+  font: 600 13.5px/18px var(--font);
   flex: none;
 }
 .add-chat-pill:active {
@@ -3296,12 +3295,12 @@ img.brand {
   margin-bottom: 4px;
 }
 .btw-empty b {
-  font: 600 16px/22px var(--font);
+  font: 600 17px/23px var(--font);
   color: var(--t1);
 }
 .btw-empty p {
   margin: 0;
-  font: 400 13.5px/19px var(--font);
+  font: 400 15px/21px var(--font);
   color: var(--t3);
   max-width: 260px;
 }
@@ -3383,12 +3382,12 @@ img.brand {
 }
 #dialog h2 {
   margin: 0 0 4px;
-  font: 500 14px/20px var(--font);
+  font: 600 16px/22px var(--font);
   color: var(--t1);
 }
 #dialog p {
   margin: 0 0 14px;
-  font: 400 14px/20px var(--font);
+  font: 400 15px/22px var(--font);
   color: var(--t2);
 }
 #dialog .dialog-input {
@@ -3421,7 +3420,7 @@ img.brand {
   height: 40px;
   padding: 0 14px;
   border-radius: 8px;
-  font: 500 14px/20px var(--font);
+  font: 500 15px/20px var(--font);
   text-align: center;
 }
 #dialog .act button:disabled {
@@ -3489,7 +3488,7 @@ img.brand {
   display: flex;
   align-items: center;
   gap: 8px;
-  font: 500 12px/16px var(--font);
+  font: 500 13.5px/18px var(--font);
   color: var(--t1);
   white-space: nowrap;
   opacity: 0;
@@ -3532,7 +3531,7 @@ img.brand {
   display: flex;
   align-items: center;
   gap: 10px;
-  font: 500 14px/20px var(--font);
+  font: 500 15px/21px var(--font);
   color: var(--t1);
   opacity: 0;
   pointer-events: none;
@@ -3562,7 +3561,7 @@ img.brand {
   padding: 0 10px 0 12px;
   border-left: var(--hair) solid var(--line-2);
   color: var(--t1);
-  font: 600 14px/18px var(--font);
+  font: 600 15px/20px var(--font);
   flex: none;
 }
 
@@ -3583,11 +3582,11 @@ img.brand {
 }
 #door h1 {
   margin: 4px 0 0;
-  font: 600 20px/28px var(--font);
+  font: 600 22px/28px var(--font);
 }
 #door .door-sub {
   margin: -6px 0 4px;
-  font: 400 14px/20px var(--font);
+  font: 400 16px/22px var(--font);
   color: var(--t2);
 }
 #door .door-steps {
@@ -3603,12 +3602,12 @@ img.brand {
 #door .door-step {
   display: flex;
   gap: 10px;
-  font: 400 14px/20px var(--font);
+  font: 400 15px/22px var(--font);
   color: var(--t2);
 }
 #door .door-step b {
   color: var(--t3);
-  font: 600 13px/20px var(--mono);
+  font: 600 14px/22px var(--mono);
   flex: none;
 }
 #door input {
@@ -3650,7 +3649,7 @@ img.brand {
   border-radius: 8px;
   background: var(--blue);
   color: var(--t1);
-  font: 500 14px/20px var(--font);
+  font: 500 16px/22px var(--font);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3661,8 +3660,8 @@ img.brand {
 }
 #door .bad {
   margin: 0;
-  min-height: 18px;
-  font: 500 13px/18px var(--font);
+  min-height: 20px;
+  font: 500 14px/20px var(--font);
   color: var(--danger);
 }
 

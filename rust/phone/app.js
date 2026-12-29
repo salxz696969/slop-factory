@@ -2338,8 +2338,8 @@ const SHEETS = {
     const g1 = [laptop ? makeRow(laptop, "Home") : "", makeRow("all", "All projects")].filter(Boolean).join("");
     const g2 = filtered.map((p) => makeRow(p.id, p.title)).join("");
 
-    let deskStatus = `<span class="subtle" style="font-size:13px">Up to date</span>`;
-    if (desktop?.busy) deskStatus = `<span class="subtle" style="font-size:13px">Installing…</span>`;
+    let deskStatus = `<span class="subtle" style="font-size:14px">Up to date</span>`;
+    if (desktop?.busy) deskStatus = `<span class="subtle" style="font-size:14px">Installing…</span>`;
     else if (desktop?.available && desktop?.target) deskStatus = `<span class="update-pill num">Update ${esc(desktop.target)}</span>`;
 
     // At the bottom, within reach of the thumb and right above the keyboard.
@@ -2417,7 +2417,7 @@ const SHEETS = {
           <span class="acct-name cut">${esc(name)}${rest ? ` · ${esc(rest)}` : ""}</span>
           ${inUse}
         </div>
-        ${body || `<p class="subtle" style="margin:0;font-size:13.5px">${esc(model.noLimits(one.usageLimits))}</p>`}
+        ${body || `<p class="subtle" style="margin:0;font-size:14.5px">${esc(model.noLimits(one.usageLimits))}</p>`}
       </div>`;
     });
     const ago = newest ? model.ago(newest, Date.now()) : "";
@@ -2434,7 +2434,7 @@ const SHEETS = {
         const id = one.instanceId;
         const [name, rest] = titleOf(id);
         const top = topUsageOf(id);
-        const pct = top ? `<span class="num" style="font-size:13px;font-weight:600;color:${usageColor(top.used)}">${top.used}%</span>` : "";
+        const pct = top ? `<span class="num" style="font-size:14px;font-weight:600;color:${usageColor(top.used)}">${top.used}%</span>` : "";
         const tick = id === own ? `<span class="tick">${icon("check", 18)}</span>` : "";
         return `<button type="button" class="list-row" data-account="${esc(id)}">${ringBadge(id, 28, 14)}<span class="grow cut"><span class="cut" style="display:block">${esc(name)}</span>${rest ? `<small class="cut">${esc(rest)}</small>` : ""}</span>${pct}${tick}</button>`;
       })
