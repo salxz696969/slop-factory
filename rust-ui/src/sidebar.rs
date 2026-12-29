@@ -1171,21 +1171,12 @@ impl App {
         if hovered && !on_button {
             self.thread_card(ui, rect, thread);
         }
-        if response.dragged_by(egui::PointerButton::Primary) && self.thread_drag.is_none() && !on_button {
-            let moved = ui.input(|input| {
-                input
-                    .pointer
-                    .press_origin()
-                    .zip(input.pointer.interact_pos())
-                    .is_some_and(|(from, to)| from.distance(to) > 6.0)
+        if response.drag_started_by(egui::PointerButton::Primary) && self.thread_drag.is_none() && !on_button {
+            self.thread_drag = Some(crate::multi::ThreadDrag {
+                thread_id: thread.id.clone(),
+                title: thread.title.clone(),
+                project_id: thread.project_id.clone(),
             });
-            if moved {
-                self.thread_drag = Some(crate::multi::ThreadDrag {
-                    thread_id: thread.id.clone(),
-                    title: thread.title.clone(),
-                    project_id: thread.project_id.clone(),
-                });
-            }
         }
         if response.clicked() {
             self.switcher = None;

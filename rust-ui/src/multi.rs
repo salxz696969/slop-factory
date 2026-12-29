@@ -533,12 +533,13 @@ impl App {
     /// Commits or cancels a finished thread drag before the chat area is laid out for this frame.
     pub fn finish_thread_drag(&mut self, ui: &Ui, chat: Rect) {
         let Some(drag) = self.thread_drag.clone() else { return };
-        let (down, mouse) = ui.input(|input| (input.pointer.primary_down(), input.pointer.latest_pos()));
-        if down {
+        if ui.input(|input| input.focused && input.pointer.primary_down()) {
             return;
         }
         self.thread_drag = None;
-        if let Some(pos) = mouse
+        if !self.choosing
+            && ui.input(|input| input.focused && input.pointer.button_released(egui::PointerButton::Primary))
+            && let Some(pos) = ui.input(|input| input.pointer.interact_pos())
             && chat.width() > 0.0
             && chat.contains(pos)
         {
@@ -574,16 +575,12 @@ impl App {
     pub fn draw_multi_chat(&mut self, ui: &mut Ui, chat: Rect) {
         let real_threads = self.main_threads();
         let live_drag = self.live_drag_target(ui, chat);
-        let (display_threads, drop_slot, replace_slot) = if let Some((ref drag, target)) = live_drag {
-            let is_existing = real_threads.iter().any(|it| it == &drag.thread_id);
-            if target.replace && !is_existing && target.index < real_threads.len() {
-                (real_threads.clone(), None, Some((target.index, drag.clone(), target.label)))
-            } else {
-                let (next, landed) = simulate_drop(&real_threads, &drag.thread_id, target.index, target.replace);
-                (next, Some((landed, drag.clone(), target.label)), None)
-            }
+        let (display_threads, drop_slot) = if let Some((ref drag, target)) = live_drag {
+            let (next, landed) = simulate_drop(&real_threads, &drag.thread_id, target.index, target.replace);
+            let new_thread = !real_threads.contains(&drag.thread_id);
+            (next, new_thread.then_some((landed, drag, target.label)))
         } else {
-            (real_threads.clone(), None, None)
+            (real_threads.clone(), None)
         };
         let multi_project = self.has_multi_project_chat();
         let base_layout = GridLayout::compute(display_threads.len(), chat);
@@ -598,7 +595,7 @@ impl App {
         let scroll_data_id = self.multi_scroll_id();
         let mut scroll_offset =
             ui.data(|data| data.get_temp::<f32>(scroll_data_id)).unwrap_or(0.0).clamp(0.0, max_scroll);
-        let mut scroll_override = false;
+        let mut scroll_override = live_drag.is_some();
 
         if let Some((landed, _, _)) = &drop_slot {
             let origin = pos2(grid_area.left(), grid_area.top() - scroll_offset);
@@ -664,16 +661,14 @@ impl App {
             }
             keyboard_pane = None;
         }
-        let press_pos = if live_drag.is_none() {
-            ui.input(|input| {
-                input.events.iter().find_map(|event| match event {
-                    egui::Event::PointerButton { pos, pressed: true, .. } if grid_area.contains(*pos) => Some(*pos),
-                    _ => None,
-                })
-            })
-        } else {
-            None
-        };
+        // Text edits lose focus on an outside click. Route the completed click after that,
+        // leaving text selection and header drags alone.
+        let click_pos = ui.input(|input| {
+            input
+                .pointer
+                .interact_pos()
+                .filter(|pos| live_drag.is_none() && input.pointer.primary_clicked() && grid_area.contains(*pos))
+        });
 
         let mut close_request: Option<String> = None;
 
@@ -740,7 +735,7 @@ impl App {
             egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded
         };
         let mut scroll = egui::ScrollArea::vertical()
-            .id_salt(("multi_chat_scroll", self.active_tab_key()))
+            .id_salt(("multi_chat_scroll", self.active_tab_key(), live_drag.is_some()))
             .auto_shrink(false)
             .scroll_bar_visibility(bar_vis);
         if scroll_override {
@@ -748,7 +743,7 @@ impl App {
         }
         let output = scroll.show(&mut grid_ui, |ui| {
             let (canvas, _) = ui.allocate_exact_size(vec2(layout.width, layout.total_height), Sense::hover());
-            if let Some(pos) = press_pos {
+            if let Some(pos) = click_pos {
                 for (index, thread_id) in display_threads.iter().enumerate() {
                     if layout.pane_rect(canvas.min, index).contains(pos) {
                         self.focused_pane = Some(thread_id.clone());
@@ -779,17 +774,11 @@ impl App {
 
             for (index, thread_id) in display_threads.iter().enumerate() {
                 let pane_rect = layout.pane_rect(canvas.min, index);
-                if let Some((slot_idx, ref drag, label)) = drop_slot
+                if let Some((slot_idx, drag, label)) = drop_slot
                     && slot_idx == index
                 {
-                    if self.open.as_deref() != Some(drag.thread_id.as_str())
-                        && let Some(pane) = self.pane_apps.get_mut(&drag.thread_id)
-                    {
-                        pane.listen();
-                        pane.take_commands();
-                    }
                     if ui.is_rect_visible(pane_rect) {
-                        self.draw_drop_slot(ui, pane_rect, drag, label, false);
+                        self.draw_drop_slot(ui, pane_rect, drag, label);
                     }
                     continue;
                 }
@@ -811,11 +800,6 @@ impl App {
                 if closed_pane {
                     close_request = Some(thread_id.clone());
                 }
-                if let Some((rep_idx, ref drag, label)) = replace_slot
-                    && rep_idx == index
-                {
-                    self.draw_drop_slot(ui, pane_rect, drag, label, true);
-                }
             }
         });
         if live_drag.is_none() {
@@ -828,17 +812,10 @@ impl App {
         }
     }
 
-    /// Paints an embedded live-split drop slot (or replace highlight) directly inside `rect`.
-    fn draw_drop_slot(&mut self, ui: &Ui, rect: Rect, drag: &ThreadDrag, label: &str, replacing: bool) {
+    fn draw_drop_slot(&mut self, ui: &Ui, rect: Rect, drag: &ThreadDrag, label: &str) {
         let painter = ui.painter().clone();
-        let accent = self.project_accent_color(&drag.project_id);
-        if !replacing {
-            theme::fill(&painter, rect, 0.0, theme::CANVAS);
-        }
+        theme::fill(&painter, rect, 0.0, theme::CANVAS);
         let inset = rect.shrink(6.0);
-        let fill_alpha = if replacing { 0.16 } else { 0.10 };
-        theme::fill(&painter, inset, 10.0, tint(accent, fill_alpha));
-        painter.rect_stroke(inset, 10.0, egui::Stroke::new(2.0, tint(accent, 0.80)), egui::StrokeKind::Inside);
         theme::outline(&painter, rect, 0.0, theme::BORDER);
 
         let max_text = (inset.width() - 56.0).max(40.0);
@@ -925,21 +902,12 @@ impl App {
         if head_resp.hovered() && self.thread_drag.is_none() {
             ui.ctx().set_cursor_icon(CursorIcon::Grab);
         }
-        if head_resp.dragged() && self.thread_drag.is_none() {
-            let moved = ui.input(|input| {
-                input
-                    .pointer
-                    .press_origin()
-                    .zip(input.pointer.interact_pos())
-                    .is_some_and(|(from, to)| from.distance(to) > 6.0)
+        if head_resp.drag_started_by(egui::PointerButton::Primary) && self.thread_drag.is_none() {
+            self.thread_drag = Some(ThreadDrag {
+                thread_id: thread_id.to_owned(),
+                title: title.clone(),
+                project_id: project_id.clone(),
             });
-            if moved {
-                self.thread_drag = Some(ThreadDrag {
-                    thread_id: thread_id.to_owned(),
-                    title: title.clone(),
-                    project_id: project_id.clone(),
-                });
-            }
         }
 
         // Body: draw either the primary chat or a nested pane App, plus its confined side chat popup.
@@ -1070,7 +1038,10 @@ impl App {
                         let row = index / layout.cols;
                         let row_start = row * layout.cols;
                         let items_in_row = (threads.len() - row_start).min(layout.cols);
-                        if rel_y <= 0.5 {
+                        if threads.len() == 3 && layout.cols == 3 {
+                            let column = usize::from(mouse.x >= grid_area.center().x);
+                            if rel_y <= 0.5 { (column, false, "Add above") } else { (2 + column, false, "Add below") }
+                        } else if rel_y <= 0.5 {
                             (row_start, false, "Add above")
                         } else if threads.len() == 3 && mouse.x < grid_area.center().x {
                             (2, false, "Add below")
@@ -1246,6 +1217,11 @@ mod tests {
         assert_eq!(app.main_threads(), preview);
         assert_eq!(app.main_threads()[landed], "t3");
 
+        for (x, y, slot) in [(450.0, 60.0, 0), (1250.0, 60.0, 1), (450.0, 810.0, 2), (1250.0, 810.0, 3)] {
+            let target = app.compute_drop_target("t4", chat, pos2(x, y), 0.0);
+            assert_eq!((target.index, target.replace), (slot, false));
+        }
+
         // 3 -> 4 panes: dragging t4 to bottom-left splits into 2x2 with t4 in bottom-left (slot 2).
         let target = app.compute_drop_target("t4", chat, pos2(450.0, 810.0), 0.0);
         assert_eq!((target.index, target.replace, target.label), (2, false, "Add below"));
@@ -1343,10 +1319,33 @@ mod tests {
             egui::Event::PointerButton { pos, button, pressed, modifiers }
         };
 
-        // Start dragging t2 over the right half of main chat: live-splits without mutating main_threads yet.
+        // Measure the actual text field as the split moves and then goes away.
         draw(&mut app, 0.0, vec![]);
-        let right_half = pos2(1050.0, 400.0);
-        app.thread_drag = Some(ThreadDrag { thread_id: "t2".into(), title: "t2".into(), project_id: "p1".into() });
+        let bounds = |app: &App| app.composer.place.unwrap();
+        let full = bounds(&app);
+        let right_half = pos2(full.center().x + 120.0, 400.0);
+        let left_half = pos2(full.center().x - 120.0, 400.0);
+        let drag = ThreadDrag { thread_id: "t2".into(), title: "t2".into(), project_id: "p1".into() };
+        app.thread_drag = Some(drag.clone());
+        draw(&mut app, 0.01, vec![egui::Event::PointerMoved(left_half), pointer(left_half, true)]);
+        let split = bounds(&app);
+        assert!(split.width() < full.width(), "{full:?} -> {split:?} at {left_half:?}");
+        assert!(bounds(&app).center().x > full.center().x);
+        draw(&mut app, 0.02, vec![egui::Event::PointerMoved(right_half)]);
+        assert!(bounds(&app).center().x < full.center().x);
+        assert!(app.cancel_thread_drag());
+        draw(&mut app, 0.03, vec![pointer(right_half, false)]);
+        assert_eq!(app.main_threads(), vec!["t1"]);
+        assert_eq!(bounds(&app).width(), full.width());
+
+        app.thread_drag = Some(drag.clone());
+        draw(&mut app, 0.04, vec![pointer(right_half, true)]);
+        let outside = pos2(10.0, 400.0);
+        draw(&mut app, 0.05, vec![egui::Event::PointerMoved(outside), pointer(outside, false)]);
+        assert!(app.thread_drag.is_none());
+        assert_eq!(app.main_threads(), vec!["t1"]);
+
+        app.thread_drag = Some(drag);
         draw(&mut app, 0.1, vec![egui::Event::PointerMoved(right_half), pointer(right_half, true)]);
         assert_eq!(app.main_threads(), vec!["t1"]);
         assert!(app.thread_drag.is_some());
