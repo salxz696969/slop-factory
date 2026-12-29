@@ -30,7 +30,6 @@ pub struct WindowMetrics {
 #[derive(Clone, Debug)]
 pub struct ActiveCrossDrag {
     pub source: ViewportId,
-    pub project: String,
     pub label: String,
     pub color: Color32,
     pub tab_width: f32,

@@ -314,14 +314,12 @@ impl App {
             ctx.request_repaint_of(id);
         }
         ctx.show_viewport_deferred(id, builder, move |ui, _| {
-            paint_tear_off_tab(ui, &drag);
+            paint_drag_tab(ui.painter(), ui.max_rect(), &drag);
         });
     }
 }
 
-fn paint_tear_off_tab(ui: &Ui, drag: &ActiveCrossDrag) {
-    let area = ui.max_rect();
-    let p = ui.painter();
+pub fn paint_drag_tab(p: &egui::Painter, area: Rect, drag: &ActiveCrossDrag) {
     let shades = crate::bar::Shades::of(drag.color);
     theme::fill(p, area, 8.0, shades.strip_front);
     theme::outline(p, area.shrink(0.5), 8.0, tint(TEXT, 0.30));

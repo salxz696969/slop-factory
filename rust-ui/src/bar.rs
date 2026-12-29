@@ -429,22 +429,13 @@ impl App {
             let menu = egui::Popup::context_menu(&response.union(cross));
             menu.frame(crate::title_menu::frame()).show(|ui| self.tab_menu(ui, &tab.id));
         }
-        // Draw the live incoming ghost tab directly inside the opened gap in this tab strip, tracking the cursor smoothly.
+        // The merge zone extends over the toolbar, beyond the scrolling strip's clip rectangle.
         if let Some(drag) = incoming
             && let Some((_, _, local_x)) = drag.target
         {
-            let max_x = (cursor_x - drag.tab_width - 4.0).max(left);
-            let ghost_x = (local_x - drag.grab_x).clamp(left, max_x);
-            let ghost = place(ghost_x, drag.tab_width);
-            let shade = Shades::of(drag.color).strip_front;
-            theme::fill(ui.painter(), ghost, 8.0, shade);
-            theme::outline(ui.painter(), ghost, 8.0, tint(TEXT, 0.28));
-            self.project_icon(ui, square(ghost_x + 10.0, 22.5 - 10.0, 20.0), &drag.project);
-            let text = sm(TEXT).weight(600.0).lay(ui.painter(), &drag.label, 240.0);
-            ui.painter().galley(pos2(ghost_x + 36.0, 12.5), text, TEXT);
-            if drag.copy {
-                icons::PLUS.draw(ui.painter(), pos2(ghost.right() - 12.0, ghost.center().y), 12.0, theme::INFO_TEXT);
-            }
+            let x = (local_x - drag.grab_x).clamp(area.left(), (area.right() - drag.tab_width).max(area.left()));
+            let layer = egui::LayerId::new(egui::Order::Tooltip, ui.scope_id().with("incoming tab"));
+            crate::windows::paint_drag_tab(&ui.ctx().layer_painter(layer), place(x, drag.tab_width), &drag);
         }
         left = cursor_x;
         if choosing {
@@ -584,7 +575,6 @@ impl App {
                 let target = cross.find_target(my_viewport, screen_phys);
                 cross.active = Some(ActiveCrossDrag {
                     source: my_viewport,
-                    project: tabs[number].project.clone(),
                     label: labels[number].0.clone(),
                     color,
                     tab_width: widths[number],
