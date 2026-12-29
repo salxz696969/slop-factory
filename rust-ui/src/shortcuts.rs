@@ -640,6 +640,12 @@ impl App {
             "project.new" if !self.config.new_projects.is_empty() => self.open_new_project(),
             "project.add" => self.open_add_project(),
             "tab.new" => self.new_tab(),
+            "tab.duplicate" => match self.stored.active.clone() {
+                Some(tab_id) => {
+                    self.duplicate_tab(&tab_id);
+                }
+                None => self.say("Home cannot be duplicated."),
+            },
             "project.next" => self.step_tab(1),
             "project.previous" => self.step_tab(-1),
             "idea.write" => self.open_idea_box(),
@@ -654,7 +660,7 @@ impl App {
             "project.existing" => self.open_projects(),
             "project.folder" => self.open_folder(),
             "project.close" => match self.stored.active.clone() {
-                Some(project) => self.close_tab(&project),
+                Some(tab_id) => self.close_tab_by_id(&tab_id),
                 None => self.say("Home always stays open."),
             },
             _ => return false,

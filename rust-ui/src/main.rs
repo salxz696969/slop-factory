@@ -99,6 +99,7 @@ mod status;
 mod stored;
 mod strip;
 mod switcher;
+mod tab_drag;
 mod terminal;
 mod text_size;
 mod theme;
@@ -231,10 +232,15 @@ impl eframe::App for Problem {
 }
 
 /// `scale` is how much larger everything is drawn: the window is made before it can be told.
-fn window(size: [f32; 2], full: bool, scale: f32) -> eframe::NativeOptions {
+fn window(size: [f32; 2], pos: Option<[f32; 2]>, full: bool, scale: f32) -> eframe::NativeOptions {
     let size = size.map(|side| side * scale);
     let least = zoom::SMALLEST * scale;
-    let viewport = egui::ViewportBuilder::default().with_title("Slop Factory").with_inner_size(size);
+    let mut viewport = egui::ViewportBuilder::default().with_title("Slop Factory").with_inner_size(size);
+    if let Some([x, y]) = pos
+        && !full
+    {
+        viewport = viewport.with_position(egui::pos2(x * scale, y * scale));
+    }
     let viewport = viewport.with_maximized(full).with_icon(icon());
     eframe::NativeOptions { viewport: viewport.with_min_inner_size(least), ..Default::default() }
 }
@@ -258,7 +264,7 @@ fn show(problem: String) {
     let scale = text_size::scale();
     let _ = eframe::run_native(
         "slop-factory",
-        window([900.0, 360.0], false, scale),
+        window([900.0, 360.0], None, false, scale),
         Box::new(move |context| {
             theme::install(&context.egui_ctx);
             context.egui_ctx.set_zoom_factor(scale);
@@ -286,6 +292,14 @@ fn main() -> std::process::ExitCode {
         Ok(Command::Uninstall) => return install::uninstall(),
         Err(problem) => return show_problem(problem),
     };
+    // Launching the app again while an instance is already running opens a new window in the existing
+    // instance, sharing one backend server, database and memory pool.
+    if options.status_port.is_none()
+        && matches!(options.server, Server::Inside { .. })
+        && slop_factory::cli_wire::connect(&options.state_dir, 0, slop_factory::cli_wire::Action::NewWindow).is_ok()
+    {
+        return std::process::ExitCode::SUCCESS;
+    }
     control::provide_cli(&options.state_dir);
     if options.default_install {
         install::register();
@@ -293,6 +307,7 @@ fn main() -> std::process::ExitCode {
     safe::note_problems(&options.state_dir);
     let stored = stored::Stored::read(&options.state_dir);
     let last = stored.window.unwrap_or(([1440.0, 900.0], false));
+    let pos = options.size.is_none().then_some(stored.window_pos).flatten();
     let level = zoom::known(stored.zoom);
     let (size, full) = options.size.map_or(last, |size| (size, false));
     let scale = options.text_scale.unwrap_or_else(text_size::scale);
@@ -303,7 +318,7 @@ fn main() -> std::process::ExitCode {
     let run = move || {
         eframe::run_native(
             "slop-factory",
-            window(size, full, scale * level),
+            window(size, pos, full, scale * level),
             Box::new(move |context| {
                 zoom::begin(&context.egui_ctx, scale, level);
                 let status =

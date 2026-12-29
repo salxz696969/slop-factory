@@ -91,12 +91,65 @@ impl<'de> Deserialize<'de> for Sessions {
     }
 }
 
+/// One project tab in the top strip. Multiple tabs can point to the same project, each with its own
+/// independent thread and drafts.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectTab {
+    /// Unique identifier of this tab. For the first tab of a project this is usually the project id itself.
+    pub id: String,
+    /// The project shown in this tab.
+    pub project: String,
+    /// The thread last shown in this tab (`None` for the new-thread page).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<String>,
+}
+
+impl ProjectTab {
+    pub fn of(project: impl Into<String>) -> Self {
+        let project = project.into();
+        ProjectTab { id: project.clone(), project, thread: None }
+    }
+
+    pub fn with_id(id: impl Into<String>, project: impl Into<String>, thread: Option<String>) -> Self {
+        ProjectTab { id: id.into(), project: project.into(), thread }
+    }
+
+    /// True when this tab uses its own unique id rather than the legacy project id.
+    pub fn is_distinct(&self) -> bool {
+        !self.id.is_empty() && self.id != self.project
+    }
+}
+
+fn deserialize_tabs<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<ProjectTab>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Entry {
+        Legacy(String),
+        Tab(ProjectTab),
+    }
+    let entries = Vec::<Entry>::deserialize(from)?;
+    Ok(entries
+        .into_iter()
+        .map(|entry| match entry {
+            Entry::Legacy(project) => ProjectTab::of(project),
+            Entry::Tab(mut tab) => {
+                if tab.id.is_empty() {
+                    tab.id.clone_from(&tab.project);
+                }
+                tab
+            }
+        })
+        .collect())
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Stored {
     pub sessions: Sessions,
-    /// The projects with a tab, in order. The laptop's tab is always there.
-    pub tabs: Vec<String>,
+    /// The project tabs in order. The laptop's Home tab is always first and not listed here.
+    #[serde(deserialize_with = "deserialize_tabs")]
+    pub tabs: Vec<ProjectTab>,
     /// Order of open project groups in the sidebar (top to bottom, including Home).
     pub sidebar_order: Vec<String>,
     /// Project groups that are collapsed in the sidebar.
@@ -177,6 +230,9 @@ pub struct Stored {
     pub terminals: BTreeMap<String, Vec<crate::panes::Group>>,
     /// The size of the window, and whether it filled the screen.
     pub window: Option<([f32; 2], bool)>,
+    /// The top-left position of the window (in points), for restoring it on the same monitor.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_pos: Option<[f32; 2]>,
     /// Warnings about the computer that stay away for now.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hidden_warnings: Vec<crate::warnings::Hidden>,
@@ -197,11 +253,35 @@ pub struct Stored {
 }
 
 impl Stored {
+    pub fn tab(&self, id: &str) -> Option<&ProjectTab> {
+        self.tabs.iter().find(|tab| tab.id == id)
+    }
+
+    pub fn tab_mut(&mut self, id: &str) -> Option<&mut ProjectTab> {
+        self.tabs.iter_mut().find(|tab| tab.id == id)
+    }
+
+    pub fn active_tab(&self) -> Option<&ProjectTab> {
+        self.active.as_deref().and_then(|id| self.tab(id))
+    }
+
+    pub fn active_project(&self) -> Option<&str> {
+        self.active_tab().map(|tab| tab.project.as_str())
+    }
+
+    pub fn has_project(&self, project: &str) -> bool {
+        self.tabs.iter().any(|tab| tab.project == project)
+    }
+
+    pub fn tab_projects(&self) -> Vec<String> {
+        self.tabs.iter().map(|tab| tab.project.clone()).collect()
+    }
+
     /// What another window starts with: one project, or none yet.
     pub fn for_another(&self, project: Option<String>) -> Stored {
         Stored {
             sessions: self.sessions.clone(),
-            tabs: project.iter().cloned().collect(),
+            tabs: project.iter().cloned().map(ProjectTab::of).collect(),
             collapsed_projects: self.collapsed_projects.clone(),
             active: project,
             started: true,
@@ -260,6 +340,11 @@ impl Stored {
     /// Forgets that these threads were on the screen, here and in the other windows.
     pub fn leave_closed(&mut self, threads: &[String]) {
         self.open.retain(|_, thread| !threads.contains(thread));
+        for tab in &mut self.tabs {
+            if tab.thread.as_ref().is_some_and(|thread| threads.contains(thread)) {
+                tab.thread = None;
+            }
+        }
         self.floating.aside |= self.floating.thread.as_ref().is_some_and(|thread| threads.contains(thread));
         self.others.iter_mut().for_each(|other| other.leave_closed(threads));
     }
@@ -341,7 +426,7 @@ mod tests {
     fn a_window_comes_back_as_it_was() {
         let folder = std::env::temp_dir().join(format!("slop-factory-stored-{}", std::process::id()));
         let mut stored = Stored::read(&folder);
-        stored.tabs = vec!["a".into()];
+        stored.tabs = vec![ProjectTab::of("a")];
         stored.sessions.insert("http://a".into(), "t3_session=secret".into());
         stored.drafts.insert("t".into(), "ខ្មែរ".into());
         assert!(stored.save().unwrap() && !stored.save().unwrap());
@@ -358,7 +443,7 @@ mod tests {
         assert!(again.collapsed.contains("c") && again.collapsed_projects.contains("a"));
         assert!(again.open_archives.is_empty());
         assert_eq!(again.sidebar_order, ["a"]);
-        assert_eq!(again.tabs, ["a"]);
+        assert_eq!(again.tab_projects(), ["a"]);
         assert_eq!(again.sessions.get("http://a").unwrap(), "t3_session=secret");
         #[cfg(windows)]
         assert!(!again.written.contains("secret") && again.written.contains(SEALED));
@@ -375,7 +460,7 @@ mod tests {
         std::fs::create_dir_all(folder.join("window-unreadable.json/x")).unwrap();
         std::fs::write(&file, b"\xff").unwrap();
         let mut stored = Stored::read(&folder);
-        stored.tabs = vec!["new".into()];
+        stored.tabs = vec![ProjectTab::of("new")];
         assert!(stored.save().is_err());
         assert_eq!(std::fs::read(&file).unwrap(), b"\xff");
         std::fs::remove_dir_all(folder.join("window-unreadable.json")).unwrap();

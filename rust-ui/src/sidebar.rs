@@ -9,6 +9,7 @@ use crate::model::{Group, ModelSelection, Status, Thread};
 use crate::motion;
 use crate::pages::Sheet;
 use crate::rows::Place;
+use crate::stored::ProjectTab;
 use crate::theme::{self, ICON, Icon, MUTED, TEXT, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Sense, Ui, pos2, vec2};
 use serde_json::json;
@@ -40,7 +41,7 @@ pub struct ProjectDrag {
     grab: f32,
     /// Order before the drag, for Escape.
     before_sidebar: Vec<String>,
-    before_tabs: Vec<String>,
+    before_tabs: Vec<ProjectTab>,
 }
 
 fn look(group: Group) -> (Icon, Color32) {
@@ -147,8 +148,8 @@ impl App {
             open.push(laptop.clone());
         }
         for tab in &self.stored.tabs {
-            if !open.contains(tab) {
-                open.push(tab.clone());
+            if !open.contains(&tab.project) {
+                open.push(tab.project.clone());
             }
         }
         if self.stored.sidebar_order.is_empty() {
@@ -172,10 +173,19 @@ impl App {
     pub fn set_sidebar_order(&mut self, order: Vec<String>) {
         self.stored.sidebar_order = order.clone();
         let laptop = self.laptop.as_deref();
-        let mut next_tabs: Vec<String> =
-            order.into_iter().filter(|id| Some(id.as_str()) != laptop && self.stored.tabs.contains(id)).collect();
+        let mut next_tabs: Vec<ProjectTab> = Vec::with_capacity(self.stored.tabs.len());
+        for id in order {
+            if Some(id.as_str()) == laptop {
+                continue;
+            }
+            for tab in &self.stored.tabs {
+                if tab.project == id && !next_tabs.iter().any(|kept| kept.id == tab.id) {
+                    next_tabs.push(tab.clone());
+                }
+            }
+        }
         for tab in &self.stored.tabs {
-            if !next_tabs.contains(tab) {
+            if !next_tabs.iter().any(|kept| kept.id == tab.id) {
                 next_tabs.push(tab.clone());
             }
         }
@@ -188,18 +198,24 @@ impl App {
             return;
         }
         let laptop = self.laptop.clone();
-        let mut tabs = self.stored.tabs.iter().cloned();
+        let mut unique_projects = Vec::new();
+        for tab in &self.stored.tabs {
+            if !unique_projects.contains(&tab.project) {
+                unique_projects.push(tab.project.clone());
+            }
+        }
+        let mut projects = unique_projects.into_iter();
         let mut next = Vec::new();
         for id in &self.stored.sidebar_order {
             if laptop.as_ref() == Some(id) {
                 next.push(id.clone());
-            } else if self.stored.tabs.contains(id)
-                && let Some(tab) = tabs.next()
+            } else if self.stored.has_project(id)
+                && let Some(project) = projects.next()
             {
-                next.push(tab);
+                next.push(project);
             }
         }
-        next.extend(tabs);
+        next.extend(projects);
         self.stored.sidebar_order = next;
     }
 
@@ -215,8 +231,15 @@ impl App {
         }
         self.stored.sidebar_order = restored;
         let tabs_now = std::mem::take(&mut self.stored.tabs);
-        self.stored.tabs = drag.before_tabs.into_iter().filter(|tab| tabs_now.contains(tab)).collect();
-        let new_tabs: Vec<String> = tabs_now.into_iter().filter(|tab| !self.stored.tabs.contains(tab)).collect();
+        self.stored.tabs = drag
+            .before_tabs
+            .into_iter()
+            .filter_map(|tab| tabs_now.iter().find(|cur| cur.id == tab.id).cloned())
+            .collect();
+        let new_tabs: Vec<ProjectTab> = tabs_now
+            .into_iter()
+            .filter(|tab| !self.stored.tabs.iter().any(|kept| kept.id == tab.id))
+            .collect();
         self.stored.tabs.extend(new_tabs);
         true
     }
@@ -742,9 +765,16 @@ impl App {
                 let cursor = if can_drag { CursorIcon::Grab } else { CursorIcon::PointingHand };
                 ui.ctx().set_cursor_icon(cursor);
             }
-            if !is_home {
+            if !is_home
+                && let Some(tab_id) = self
+                    .stored
+                    .tabs
+                    .iter()
+                    .find(|tab| tab.project == project)
+                    .map(|tab| tab.id.clone())
+            {
                 let menu = egui::Popup::context_menu(&head_resp);
-                menu.frame(crate::title_menu::frame()).show(|ui| self.tab_menu(ui, &project));
+                menu.frame(crate::title_menu::frame()).show(|ui| self.tab_menu(ui, &tab_id));
             }
         });
 
@@ -1032,14 +1062,23 @@ impl App {
 
     /// Switches to this project and opens a new draft thread in it.
     fn show_project_draft(&mut self, project: &str) {
-        let target = (!self.is_laptop(project)).then(|| project.to_owned());
-        if let Some(id) = &target {
-            if !self.stored.tabs.contains(id) {
-                self.stored.tabs.push(id.clone());
-            }
-            self.stored.used.insert(id.clone(), self.now);
+        if self.is_laptop(project) {
+            self.stored.active = None;
+        } else {
+            let tab_id = if self.stored.active_project() == Some(project) {
+                self.stored.active.clone()
+            } else if let Some(existing) =
+                self.stored.tabs.iter().find(|tab| tab.project == project).map(|tab| tab.id.clone())
+            {
+                Some(existing)
+            } else {
+                let id = self.next_tab_id(project);
+                self.stored.tabs.push(ProjectTab::with_id(id.clone(), project, None));
+                Some(id)
+            };
+            self.stored.used.insert(project.to_owned(), self.now);
+            self.stored.active = tab_id;
         }
-        self.stored.active = target;
         self.choosing = false;
         self.show_draft();
     }
@@ -1503,7 +1542,7 @@ mod tests {
             crate::theme::install(&app.ctx);
             let first = app.shell.projects[0].clone();
             app.shell.projects.push(Project { id: "r".into(), title: "r".into(), ..first });
-            app.stored.tabs = vec!["p".into(), "q".into(), "r".into()];
+            app.stored.tabs = vec![ProjectTab::of("p"), ProjectTab::of("q"), ProjectTab::of("r")];
             app.stored.collapsed_projects.extend(["p".into(), "q".into(), "r".into()]);
             app.shell.loaded = true;
             let mut mouse = Mouse { time: 1.0 };
@@ -1517,7 +1556,7 @@ mod tests {
             mouse.draw(&mut app, 0.1, vec![Event::PointerMoved(pos2(100.0, from.y + 2.0 * step + 10.0))]);
             mouse.draw(&mut app, 0.1, vec![Event::PointerMoved(pos2(100.0, from.y + 2.0 * step + 12.0))]);
             assert_eq!(app.sidebar_projects(), ["q", "r", "p"]);
-            assert_eq!(app.stored.tabs, ["q", "r", "p"]);
+            assert_eq!(app.stored.tab_projects(), ["q", "r", "p"]);
             // Drag it back up to the middle.
             mouse.draw(&mut app, 0.1, vec![Event::PointerMoved(pos2(100.0, from.y + step))]);
             mouse.draw(&mut app, 0.1, vec![Event::PointerMoved(pos2(100.0, from.y + step))]);
@@ -1536,7 +1575,7 @@ mod tests {
             mouse.draw(&mut app, 0.1, Vec::new());
             let wanted = if escapes { ["p", "q", "r"] } else { ["q", "p", "r"] };
             assert_eq!(app.sidebar_projects(), wanted);
-            assert_eq!(app.stored.tabs, wanted);
+            assert_eq!(app.stored.tab_projects(), wanted);
             assert!(app.project_drag.is_none());
         }
     }
@@ -1548,9 +1587,9 @@ mod tests {
         assert_eq!(app.sidebar_projects(), ["home", "p", "q"]);
         app.set_sidebar_order(vec!["q".into(), "home".into(), "p".into()]);
         assert_eq!(app.sidebar_projects(), ["q", "home", "p"]);
-        assert_eq!(app.stored.tabs, ["q", "p"]);
+        assert_eq!(app.stored.tab_projects(), ["q", "p"]);
         // Reordering top tabs keeps Home at its vertical slot in the sidebar.
-        app.stored.tabs = vec!["p".into(), "q".into()];
+        app.stored.tabs = vec![ProjectTab::of("p"), ProjectTab::of("q")];
         app.sync_sidebar_from_tabs();
         assert_eq!(app.sidebar_projects(), ["p", "home", "q"]);
     }

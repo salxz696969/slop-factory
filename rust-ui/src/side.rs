@@ -64,13 +64,14 @@ impl App {
 
     /// The words, the files and the model go along at once, so what is typed afterwards is another message.
     fn start_side(&mut self) {
+        let Some(parent) = self.open.clone() else { return };
         let files = match self.files_to_send() {
             Ok(files) => files,
             Err(why) => return self.say(why),
         };
-        let (parent, model) = (self.draft_key(), self.chosen_model());
-        let whole = self.stored.draft(&parent).to_owned();
-        let unsent = self.take_draft(&parent, &whole);
+        let (key, model) = (self.draft_key(), self.chosen_model());
+        let whole = self.stored.draft(&key).to_owned();
+        let unsent = self.take_draft(&key, &whole);
         // The copy has the access that its thread has then.
         let held = Held { unsent, files, model, queued: false, kind: Kind::Side(false) };
         if let Some(Held { unsent, files, model, .. }) = self.composer.hold(&parent, held) {
