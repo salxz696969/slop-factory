@@ -434,9 +434,7 @@ impl App {
             && let Some((_, _, local_x)) = drag.target
         {
             let max_x = (cursor_x - drag.tab_width - 4.0).max(left);
-            let target_x = (local_x - drag.grab_x).clamp(left, max_x);
-            let ghost_id = egui::Id::unique(("incoming ghost tab", my_viewport));
-            let ghost_x = crate::motion::toward(ui.ctx(), ghost_id, target_x, crate::motion::FAST);
+            let ghost_x = (local_x - drag.grab_x).clamp(left, max_x);
             let ghost = place(ghost_x, drag.tab_width);
             let shade = Shades::of(drag.color).strip_front;
             theme::fill(ui.painter(), ghost, 8.0, shade);
@@ -447,7 +445,6 @@ impl App {
             if drag.copy {
                 icons::PLUS.draw(ui.painter(), pos2(ghost.right() - 12.0, ghost.center().y), 12.0, theme::INFO_TEXT);
             }
-            ui.ctx().request_repaint_of(my_viewport);
         }
         left = cursor_x;
         if choosing {

@@ -52,7 +52,7 @@ pub struct Windows {
     restored: bool,
     quitting: bool,
     preview_open: bool,
-    preview_pos: Option<egui::Pos2>,
+    preview_copy: bool,
     noted: i64,
     notices: Notices,
 }
@@ -72,7 +72,7 @@ impl Windows {
             restored: false,
             quitting: false,
             preview_open: false,
-            preview_pos: None,
+            preview_copy: false,
             noted: 0,
             notices,
         }
@@ -287,21 +287,12 @@ impl Windows {
         let active = self.main.cross_drag.lock().unwrap_or_else(PoisonError::into_inner).active.clone();
         let id = drag_preview_id();
         let Some(drag) = active.filter(|drag| drag.target.is_none()) else {
-            self.preview_pos = None;
             if std::mem::replace(&mut self.preview_open, false) {
                 ctx.send_viewport_cmd_to(id, ViewportCommand::Close);
             }
             return;
         };
-        let target = pos2((drag.screen_points.x - drag.grab_x).max(0.0), (drag.screen_points.y - 16.0).max(0.0));
-        let pos = match self.preview_pos {
-            Some(prev) => {
-                let delta = target - prev;
-                if delta.length_sq() < 0.5 { target } else { prev + delta * 0.55 }
-            }
-            None => target,
-        };
-        self.preview_pos = Some(pos);
+        let pos = pos2(drag.screen_points.x - drag.grab_x, drag.screen_points.y - 16.0);
         let tab_w = drag.tab_width.clamp(100.0, 260.0);
         let size = vec2(tab_w, 32.0);
         let builder = ViewportBuilder::default()
@@ -315,17 +306,15 @@ impl Windows {
             .with_position(pos);
         if self.preview_open {
             ctx.send_viewport_cmd_to(id, ViewportCommand::OuterPosition(pos));
-            ctx.send_viewport_cmd_to(id, ViewportCommand::InnerSize(size));
+        }
+        if !self.preview_open || self.preview_copy != drag.copy {
+            ctx.request_repaint_of(id);
         }
         self.preview_open = true;
-        let preview = drag.clone();
+        self.preview_copy = drag.copy;
         ctx.show_viewport_deferred(id, builder, move |ui, _| {
-            paint_tear_off_tab(ui, &preview);
+            paint_tear_off_tab(ui, &drag);
         });
-        ctx.request_repaint_of(id);
-        if (target - pos).length_sq() >= 0.5 {
-            ctx.request_repaint_of(ViewportId::ROOT);
-        }
     }
 }
 
