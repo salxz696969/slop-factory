@@ -21,8 +21,6 @@ pub const MIN_PANE_WIDTH: f32 = 340.0;
 pub const MIN_PANE_HEIGHT: f32 = 380.0;
 /// Height of each pane's own header bar in multi-thread mode.
 const PANE_HEADER: f32 = 40.0;
-/// Height of the compact thread navigator strip shown when the multi-thread grid scrolls.
-const MULTI_STRIP: f32 = 34.0;
 
 /// Computed VS Code-style docking target while dragging a thread over the main chat.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -114,20 +112,17 @@ fn simulate_drop(threads: &[String], id: &str, index: usize, replace: bool) -> (
     (list, slot)
 }
 
-/// The grid for `count` panes inside `chat`, and the area it fills below the navigator strip when it scrolls.
-///
 /// A grid that scrolls leaves this much at its right for the scroll bar, which floats and would else lie over the
 /// buttons of the right column.
 const BAR_GUTTER: f32 = 8.0;
 
+/// The grid for `count` panes inside `chat`, and the area it fills.
 fn grid_in(count: usize, chat: Rect) -> (GridLayout, Rect) {
     let base = GridLayout::compute(count, chat);
     if !base.scrollable {
         return (base, chat);
     }
-    let area = chat.with_min_y(chat.top() + MULTI_STRIP);
-    let layout = GridLayout::compute(count, area.with_max_x(area.right() - BAR_GUTTER));
-    (layout, area)
+    (GridLayout::compute(count, chat.with_max_x(chat.right() - BAR_GUTTER)), chat)
 }
 
 /// Words for slot `index` of `layout`, as the person sees it: "Open top right", "Open on the left".
@@ -484,122 +479,6 @@ impl App {
         Id::unique(("multi_chat_scroll_offset", self.active_tab_key()))
     }
 
-    /// Compact top strip shown when the multi-thread grid scrolls (e.g. many panes or narrow chat
-    /// beside the browser/files viewer). Clicking a pill or arrow jumps directly to that thread.
-    fn draw_multi_strip(
-        &mut self,
-        ui: &mut Ui,
-        strip: Rect,
-        threads: &[String],
-        active_pane: Option<&str>,
-    ) -> (Option<String>, Option<String>, f32) {
-        let painter = ui.painter().clone();
-        theme::fill(&painter, strip, 0.0, theme::SURFACE);
-        theme::rule(&painter, strip.left(), strip.right(), strip.bottom() - 1.0, theme::BORDER);
-
-        let mut jump_to: Option<String> = None;
-        let mut close_req: Option<String> = None;
-        let mut wheel_delta = 0.0;
-
-        let current_idx = active_pane
-            .and_then(|id| threads.iter().position(|t| t == id))
-            .or_else(|| self.focused_pane.as_deref().and_then(|id| threads.iter().position(|t| t == id)))
-            .unwrap_or(0);
-
-        // Right-side controls: prev arrow, "i / n" counter, next arrow.
-        let cy = strip.center().y;
-        let next_rect = square(strip.right() - 28.0, cy - 11.0, 22.0);
-        let counter_text = format!("{} / {}", current_idx + 1, threads.len());
-        let counter_galley = xs(MUTED).weight(500.0).lay(&painter, &counter_text, 60.0);
-        let counter_x = next_rect.left() - counter_galley.size().x - 8.0;
-        painter.galley(pos2(counter_x, cy - counter_galley.size().y / 2.0), counter_galley, MUTED);
-        let prev_rect = square(counter_x - 28.0, cy - 11.0, 22.0);
-
-        if icon_control(ui, prev_rect, "Previous thread pane", icons::ARROW_LEFT, 13.0, MUTED)
-            .on_hover_text("Previous thread")
-            .clicked()
-        {
-            let prev = if current_idx == 0 { threads.len() - 1 } else { current_idx - 1 };
-            jump_to = Some(threads[prev].clone());
-        }
-        if icon_control(ui, next_rect, "Next thread pane", icons::ARROW_RIGHT, 13.0, MUTED)
-            .on_hover_text("Next thread")
-            .clicked()
-        {
-            let next = (current_idx + 1) % threads.len();
-            jump_to = Some(threads[next].clone());
-        }
-
-        // Scrollable pill row for every open thread in the grid.
-        let pills_right = (prev_rect.left() - 6.0).max(strip.left() + 6.0);
-        let pills_area =
-            Rect::from_min_max(pos2(strip.left() + 6.0, strip.top() + 3.0), pos2(pills_right, strip.bottom() - 4.0));
-        if ui.rect_contains_pointer(strip) {
-            wheel_delta = ui.input(|input| input.smooth_scroll_delta().y);
-        }
-        let mut pills_ui = ui.new_child(egui::UiBuilder::new().max_rect(pills_area).id_salt("multi_strip_pills"));
-        egui::ScrollArea::horizontal()
-            .id_salt(("multi_strip_scroll", self.active_tab_key()))
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-            .show(&mut pills_ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    for thread_id in threads {
-                        let thread = self.shell.threads.get(thread_id);
-                        let project_id =
-                            thread.map(|t| t.project_id.clone()).or_else(|| self.project_id()).unwrap_or_default();
-                        let title = thread
-                            .map(|t| t.title.clone())
-                            .filter(|t| !t.is_empty())
-                            .unwrap_or_else(|| "Thread".to_owned());
-                        let accent = self.project_accent_color(&project_id);
-                        let is_sel = active_pane == Some(thread_id.as_str())
-                            || (active_pane.is_none() && self.focused_pane.as_deref() == Some(thread_id.as_str()));
-
-                        let label_w = xs(TEXT).lay(ui.painter(), &title, 120.0).size().x.min(120.0);
-                        let pill_w = label_w + 42.0;
-                        let (pill, resp) = ui.allocate_exact_size(vec2(pill_w, pills_area.height()), Sense::click());
-                        let hovered = resp.hovered();
-                        let bg = if is_sel {
-                            tint(accent, 0.22)
-                        } else if hovered {
-                            theme::HOVER
-                        } else {
-                            Color32::TRANSPARENT
-                        };
-                        if bg != Color32::TRANSPARENT {
-                            theme::fill(ui.painter(), pill, 6.0, bg);
-                        }
-                        if is_sel {
-                            theme::outline(ui.painter(), pill, 6.0, tint(accent, 0.70));
-                        }
-                        ui.painter().circle_filled(pos2(pill.left() + 10.0, pill.center().y), 3.5, accent);
-                        let text_color = if is_sel { TEXT } else { tint(TEXT, 0.80) };
-                        xs(text_color).weight(if is_sel { 600.0 } else { 500.0 }).within(
-                            ui.painter(),
-                            pos2(pill.left() + 18.0, pill.center().y - 6.5),
-                            &title,
-                            label_w + 2.0,
-                        );
-                        let x_rect = square(pill.right() - 18.0, pill.center().y - 8.0, 16.0);
-                        let x_resp = ui.interact(x_rect, ui.scope_id().with(("strip_x", thread_id)), Sense::click());
-                        if is_sel || hovered || x_resp.hovered() {
-                            let x_col = if x_resp.hovered() { TEXT } else { MUTED };
-                            icons::X.draw(ui.painter(), x_rect.center(), 10.0, x_col);
-                        }
-                        if x_resp.clicked() {
-                            close_req = Some(thread_id.clone());
-                        } else if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                            jump_to = Some(thread_id.clone());
-                        }
-                    }
-                });
-            });
-
-        (jump_to, close_req, wheel_delta)
-    }
-
-    /// Draws the multi-thread main chat grid inside `chat`, with vertical scrolling when rows overflow.
     /// Commits or cancels a finished thread drag before the chat area is laid out for this frame.
     pub fn finish_thread_drag(&mut self, ui: &Ui, chat: Rect) {
         let Some(drag) = self.thread_drag.clone() else { return };
@@ -654,7 +533,6 @@ impl App {
         };
         let multi_project = self.has_multi_project_chat();
         let (layout, grid_area) = grid_in(display_threads.len(), chat);
-        let strip_rect = layout.scrollable.then(|| chat.with_max_y(grid_area.top()));
         let max_scroll = (layout.total_height - grid_area.height()).max(0.0);
         let scroll_data_id = self.multi_scroll_id();
         let mut scroll_offset =
@@ -735,33 +613,6 @@ impl App {
         });
 
         let mut close_request: Option<String> = None;
-
-        // Draw top navigator strip when the grid overflows (many threads or narrow chat beside browser/files).
-        if let Some(strip) = strip_rect {
-            let preview_active = if live_drag.is_none()
-                && self.area == Area::Chat
-                && !self.browser.has_keyboard()
-                && !self.is_covered(ui.ctx())
-                && ui.input(|input| input.focused)
-                && !other_widget_focused
-            {
-                keyboard_pane.clone()
-            } else {
-                None
-            };
-            let (jump_to, strip_close, strip_wheel) =
-                self.draw_multi_strip(ui, strip, &real_threads, preview_active.as_deref());
-            if let Some(id) = jump_to {
-                self.focus_thread_pane(&id);
-            }
-            if let Some(id) = strip_close {
-                close_request = Some(id);
-            }
-            if strip_wheel.abs() > 0.0 && max_scroll > 0.0 {
-                scroll_offset = (scroll_offset - strip_wheel).clamp(0.0, max_scroll);
-                scroll_override = true;
-            }
-        }
 
         // Allow wheel scrolling over any pane header bar (or Alt+wheel anywhere in the grid) so inner
         // timelines never trap the user from scrolling through threads.
