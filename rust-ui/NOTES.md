@@ -662,6 +662,23 @@ of a page can fail. The tabs of a new thread that was never sent are gone when a
 Memory on the laptop: 61 MB before the first page, about 242 MB with one page together with the processes
 `msedgewebview2.exe`, which are the large part, as in the Tauri version.
 
+### Agents, accounts and the screen (29 December)
+
+- **A profile per account.** An agent's tabs get the profile `account-<id>`, named as its account, made the first time
+  (`account_profile` in `browser.rs`, the server adds the account in `agent_tools/browser.rs`). Sign-ins of two accounts
+  never mix, and the person can open that profile from "New tab in profile" to sign in once by hand.
+- **Inside or outside the app.** Settings, card "Browser": `agentBrowserPlace` is `app` or `outside`, and
+  `threadAgentBrowserPlace` holds the choice of single threads (the bar above a page that an agent uses switches it).
+  Outside, Claude starts with `--chrome` and gets no in-app browser tools; inside, with `--no-chrome`. Words about Chrome
+  in an account's own launch arguments win. `Launch` in `core/claude.rs` holds the choice, so Claude starts again by
+  itself at the next message. Codex follows when its session starts again.
+- **The screen.** `screen_view`, `_click`, `_scroll`, `_type`, `_keys`, `_focus`, `_release` for every agent on Windows
+  (`agent_tools/screen.rs`; the calls of Windows are in the crate `rust/screen`, because they need `unsafe`). One thread
+  holds the screen at a time and lets go after 60 s without a step. Each thread asks first with a card of the window
+  (`screen_card.rs`, question `screen-ask`); a physical Esc (a low-level hook ignores injected keys) or Stop in the bar
+  takes the screen back, and the thread asks again. `agentScreenControl: "off"` turns it off. `slop desktop status|stop`.
+  Not tried on a real Windows desktop yet.
+
 ### The browser on the laptop
 
 1. Take `slop-factory.exe` from the run of the workflow "Build" on GitHub, compare its SHA-256 with `VERSION.txt`, and start it as
