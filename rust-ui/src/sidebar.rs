@@ -310,7 +310,7 @@ impl App {
         self.search_field(ui, area, &projects);
         self.action_row(
             ui,
-            Rect::from_min_size(pos2(8.0, band + 2.0), vec2(area.width() - 16.0, 28.0)),
+            Rect::from_min_size(pos2(8.0, band + 6.0), vec2(area.width() - 16.0, 28.0)),
             icons::SQUARE_PEN,
             "New thread",
             "chat.new",
