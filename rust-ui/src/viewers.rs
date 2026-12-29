@@ -25,6 +25,7 @@ const ADDED: Color32 = rgb(0x00d492);
 pub enum View {
     Files,
     Changes,
+    Repo,
     File(String),
     /// Asks for the browser. What is open are its pages.
     Browser,
@@ -39,6 +40,7 @@ impl View {
         match self {
             View::Files => (icons::FOLDER, "Files".into()),
             View::Changes => (icons::FILE_DIFF, "Diff".into()),
+            View::Repo => (icons::GIT_BRANCH, "Repo".into()),
             View::Browser | View::Page(_) => (icons::GLOBE, "Browser".into()),
             View::Side(_) => (icons::MESSAGES_SQUARE, "Side chat".into()),
             View::File(path) => (icons::FILE_TEXT, path.rsplit('/').next().unwrap_or(path).to_owned()),
@@ -333,6 +335,7 @@ impl App {
         self.viewers.folder = folder;
         self.refresh_views();
         self.branches();
+        self.inspect_repo();
     }
 
     /// Opens a view, or closes it when it is the one on screen.
@@ -419,6 +422,7 @@ impl App {
                 self.viewers.find_file = true;
             }
             View::Changes => self.load_changes(),
+            View::Repo => self.load_repo_view(),
             View::File(path) => {
                 let external = crate::links::absolute(&path);
                 if !external && path.len() <= 400 {
@@ -531,6 +535,9 @@ impl App {
         self.viewers.opening = None;
         if self.viewers.tabs.contains(&View::Changes) {
             self.load_changes();
+        }
+        if self.viewers.tabs.contains(&View::Repo) {
+            self.load_repo_view();
         }
         let has_tree = |tab: &View| matches!(tab, View::Files | View::File(_));
         if self.viewers.tabs.iter().any(has_tree) && self.viewers.folders.is_empty() {
@@ -764,8 +771,12 @@ impl App {
             for (view, icon, name, command) in [
                 (View::Files, icons::FOLDER, "Files", "layout.files"),
                 (View::Changes, icons::FILE_DIFF, "Diff", "diff.toggle"),
+                (View::Repo, icons::GIT_BRANCH, "Repo", "repo.toggle"),
             ] {
                 if view == View::Changes && !self.has_git() {
+                    continue;
+                }
+                if view == View::Repo && !self.has_repo_remote() {
                     continue;
                 }
                 if crate::title_menu::line(ui, icon, name, &self.shortcuts.label(command), false) {
@@ -834,6 +845,7 @@ impl App {
             }
             Some(View::Files) => self.file_tree(ui, body, None),
             Some(View::Changes) => self.change_list(ui, body),
+            Some(View::Repo) => self.repo_view(ui, body),
             Some(View::File(path)) => {
                 let body = if crate::links::absolute(&path) { body } else { self.tree_beside(ui, body, Some(&path)) };
                 self.file_view(ui, body, &path);

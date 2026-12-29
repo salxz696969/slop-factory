@@ -518,6 +518,8 @@ impl App {
             "view.reopenClosed" => return self.reopen_closed(),
             "diff.toggle" if !self.has_git() && !self.viewers.tabs.contains(&View::Changes) => {}
             "diff.toggle" => self.toggle_view(View::Changes),
+            "repo.toggle" if !self.has_repo_remote() && !self.viewers.tabs.contains(&View::Repo) => {}
+            "repo.toggle" => self.toggle_view(View::Repo),
             "layout.files" => self.toggle_view(View::Files),
             "layout.chat" => {
                 self.uncover_chat();

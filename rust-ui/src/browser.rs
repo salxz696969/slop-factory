@@ -450,7 +450,7 @@ impl Browser {
 
 /// The keys that belong to the app also while a page has the keyboard, by their commands. A page gets all
 /// others, such as Ctrl+P.
-const OVER_PAGE: [&str; 44] = [
+const OVER_PAGE: [&str; 45] = [
     "idea.write",
     "layout.chat",
     "layout.files",
@@ -459,6 +459,7 @@ const OVER_PAGE: [&str; 44] = [
     "layout.terminalTaller",
     "layout.terminalShorter",
     "diff.toggle",
+    "repo.toggle",
     "side.toggle",
     "thread.first.done",
     "thread.first.input",

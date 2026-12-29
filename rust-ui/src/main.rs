@@ -77,6 +77,7 @@ mod project_icons;
 mod reading;
 mod recall;
 mod replies;
+mod repo;
 mod resets;
 mod review;
 mod rich;

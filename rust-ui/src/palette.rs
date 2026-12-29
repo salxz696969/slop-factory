@@ -253,9 +253,10 @@ impl App {
     }
 
     fn views_to_show(&self) -> Vec<Command> {
-        let mut all = self.actions(&["layout.files", "preview.toggle", "diff.toggle", "terminal.toggle", FLOAT]);
-        all[3].text = "Terminal".into();
-        all[4].text = "Floating chat".into();
+        let mut all =
+            self.actions(&["layout.files", "preview.toggle", "diff.toggle", "repo.toggle", "terminal.toggle", FLOAT]);
+        all[4].text = "Terminal".into();
+        all[5].text = "Floating chat".into();
         all.push(self.action("side.toggle"));
         all
     }

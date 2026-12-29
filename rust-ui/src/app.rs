@@ -230,6 +230,15 @@ pub enum Topic {
     /// Something the person did. A failure must be said.
     ProviderSwitch(String),
     Action(&'static str),
+    RepoInspect(String),
+    RepoOverview,
+    RepoBoard,
+    RepoPrDetail,
+    RepoCiJobs,
+    RepoCiLog,
+    RepoIssueDetail,
+    RepoSettings,
+    RepoAction(&'static str),
 }
 
 impl Topic {
@@ -280,7 +289,14 @@ impl Topic {
             | Topic::Changes(_)
             | Topic::Commits
             | Topic::Contents(_)
-            | Topic::Mention(_) => asked == now,
+            | Topic::Mention(_)
+            | Topic::RepoOverview
+            | Topic::RepoBoard
+            | Topic::RepoPrDetail
+            | Topic::RepoCiJobs
+            | Topic::RepoCiLog
+            | Topic::RepoIssueDetail
+            | Topic::RepoSettings => asked == now,
             _ => true,
         }
     }
@@ -446,6 +462,7 @@ pub struct App {
     pub attachments: Attachments,
     pub menu: Menu,
     pub branches: Branches,
+    pub repo: crate::repo::RepoState,
     pub runs: Runs,
     /// The picture shown over the window, and whether it is one of the message box.
     pub enlarged: Option<(String, bool)>,
@@ -626,6 +643,7 @@ impl App {
             attachments: Attachments::default(),
             menu: Menu::default(),
             branches: Branches::default(),
+            repo: crate::repo::RepoState::default(),
             runs: Runs::default(),
             enlarged: None,
             rewind: None,
@@ -1120,6 +1138,15 @@ impl App {
                 self.say(format!("The provider setting was not saved. {problem}"))
             }
             (Some(Topic::Action(what)), Err(problem)) => self.say(format!("{what}. {problem}")),
+            (Some(Topic::RepoInspect(folder)), outcome) => self.hear_repo_inspect(&folder, outcome),
+            (Some(Topic::RepoOverview), outcome) => self.hear_repo_overview(outcome),
+            (Some(Topic::RepoBoard), outcome) => self.hear_repo_board(outcome),
+            (Some(Topic::RepoPrDetail), outcome) => self.hear_repo_pr_detail(outcome),
+            (Some(Topic::RepoCiJobs), outcome) => self.hear_repo_ci_jobs(outcome),
+            (Some(Topic::RepoCiLog), outcome) => self.hear_repo_ci_log(outcome),
+            (Some(Topic::RepoIssueDetail), outcome) => self.hear_repo_issue_detail(outcome),
+            (Some(Topic::RepoSettings), outcome) => self.hear_repo_settings(outcome),
+            (Some(Topic::RepoAction(refresh)), outcome) => self.hear_repo_action(refresh, outcome),
             (Some(Topic::Thread(_)), Err(problem)) if self.connected => {
                 self.stream = None;
                 self.say(problem);

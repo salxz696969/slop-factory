@@ -283,6 +283,14 @@ pub const ACTIONS: &[Action] = &[
         "diff git review show hide view",
         &[("ctrl+d", "!terminalFocus && !fileEditorFocus"), ("alt+shift+4", "")],
     ),
+    action(
+        "repo.toggle",
+        Views,
+        "Repo",
+        GIT_BRANCH,
+        "git github gitlab gitea forgejo kanban board pr issues ci settings view",
+        &[("alt+shift+5", "")],
+    ),
     action("side.toggle", Views, "Side chat", MESSAGES_SQUARE, "beside question btw show hide", &[]),
     action(
         crate::floating::COMMAND,
@@ -549,7 +557,7 @@ pub const FIXED: [(&str, &str, &str); 14] = [
     ("Copy, cut, paste, select all", "Ctrl+C, X, V, A", "in text"),
     ("Save a comment on a changed line", "Ctrl+Enter", "in the comment"),
     ("Add the folder that is shown", "Ctrl+Enter", "in the list of folders"),
-    ("Open a view with its letter", "B, F, D, S", "in the empty panel beside the chat"),
+    ("Open a view with its letter", "B, F, D, G, S", "in the empty panel beside the chat"),
     ("Move an account up or down", "Alt+Up, Alt+Down", "in the list of accounts"),
 ];
 
@@ -640,6 +648,10 @@ impl App {
             "diff.toggle" => {
                 let shown = self.viewers.tabs.contains(&View::Changes);
                 no(!self.has_git() && !shown, "The project has no Git repository")
+            }
+            "repo.toggle" => {
+                let shown = self.viewers.tabs.contains(&View::Repo);
+                no(!self.has_repo_remote() && !shown, "The repository has no remote URL")
             }
             "layout.files" | "filePicker.toggle" | "projectSearch.toggle" => {
                 no(self.view_folder().is_empty(), "No project is open")
