@@ -149,11 +149,13 @@ impl App {
     }
 
     fn plan_with_keys(&self, painter: &Painter, right: f32, line: f32, most_left: f32) -> (f32, String) {
-        let gap =
-            crate::bar::cap(painter, right, line + 8.0, right - most_left - 135.0, &self.shortcuts.label("usage.open"));
-        let (left, about) = self.plan_rings(painter, right - gap, line, most_left);
-        if gap > 0.0
-            && left - most_left > 60.0
+        let (left, mut about) = self.plan_rings(painter, right, line, most_left);
+        let keys = self.shortcuts.label("usage.open");
+        if !keys.is_empty() {
+            about.push('\n');
+            about.push_str(&keys);
+        }
+        if left - most_left > 60.0
             && self.config.provider(&self.chosen_model().instance_id).is_some_and(|p| !p["usageLimits"].is_null())
         {
             let label = xs(MUTED).weight(500.0).lay(painter, "Usage", 58.0);

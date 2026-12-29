@@ -287,19 +287,14 @@ impl App {
         }
 
         self.search_field(ui, area, &projects);
-        self.keyed_button(
+        self.action_row(
             ui,
-            Rect::from_min_size(pos2(36.0, band + 2.0), vec2(area.width() - 44.0, 28.0)),
+            Rect::from_min_size(pos2(8.0, band + 2.0), vec2(area.width() - 16.0, 28.0)),
+            icons::SQUARE_PEN,
             "New thread",
             "chat.new",
+            false,
         );
-        if icon_control(ui, square(8.0, band + 2.0, 28.0), "New thread", icons::SQUARE_PEN, 16.0, ICON)
-            .on_hover_text(self.with_keys("New thread", "chat.new"))
-            .clicked()
-        {
-            self.log_command("chat.new", None);
-            self.show_draft();
-        }
 
         for (left, sheet, icon, command) in [
             (10.0, Sheet::Settings, icons::SETTINGS, "settings.open"),
@@ -692,31 +687,7 @@ impl App {
             let title_color = if block.active || hovered || is_dragged { TEXT } else { tint(TEXT, 0.85) };
             let weight = if block.active || is_dragged { 600.0 } else { 500.0 };
             let title_w = (right_edge - left_x).max(20.0);
-            let used = sm(title_color).weight(weight).within(&painter, pos2(left_x, head.top() + 8.0), &name, title_w);
-            if block.active
-                && !self.stored.tabs.is_empty()
-                && self.is_box_empty(ui.ctx())
-                && !self.is_in_other_field(ui)
-                && !self.holds_now(ui, "terminalFocus", false)
-            {
-                let prev = self.shortcuts.label("project.previous");
-                let next = self.shortcuts.label("project.next");
-                let room = title_w - used - 5.0;
-                let y = head.center().y;
-                if prev == "Ctrl+Left" && next == "Ctrl+Right" {
-                    let ctrl = xs(MUTED).weight(500.0).lay(&painter, "Ctrl", title_w);
-                    let width = ctrl.size().x + 40.0;
-                    if room >= width {
-                        let cap = Rect::from_min_size(pos2(right_edge - width, y - 10.0), vec2(width, 20.0));
-                        theme::fill(&painter, cap, 4.0, tint(TEXT, 0.08));
-                        painter.galley(pos2(cap.left() + 4.0, y - ctrl.size().y / 2.0), ctrl, MUTED);
-                        icons::ARROW_LEFT.draw(&painter, pos2(right_edge - 25.0, y), 14.0, MUTED);
-                        icons::ARROW_RIGHT.draw(&painter, pos2(right_edge - 10.0, y), 14.0, MUTED);
-                    }
-                } else {
-                    crate::bar::cap(&painter, right_edge, y, room, format!("{prev}  {next}").trim());
-                }
-            }
+            sm(title_color).weight(weight).within(&painter, pos2(left_x, head.top() + 8.0), &name, title_w);
 
             let (enabled, open_now) = (ui.is_enabled(), !block.closed);
             let label = name.clone();
@@ -919,17 +890,25 @@ impl App {
         let name = sm(TEXT).weight(weight).at(&painter, panel.min + vec2(35.0, 10.0), group.name());
         let count = part.threads.len().to_string();
         let count_width = xs(tint(TEXT, 0.7)).weight(weight).at(&painter, panel.min + vec2(43.0 + name, 12.0), &count);
-        if !part.threads.is_empty()
-            && self.project_id().as_deref() == Some(project.as_str())
-            && !self.asks_question()
-            && let Some((command, _)) = crate::commands::FIRST.iter().find(|(_, g)| *g == group)
+        let group_keys = (!part.threads.is_empty() && self.project_id().as_deref() == Some(project.as_str()))
+            .then(|| {
+                crate::commands::FIRST
+                    .iter()
+                    .find(|(_, g)| *g == group)
+                    .map(|(command, _)| self.shortcuts.label(command))
+                    .filter(|keys| !keys.is_empty())
+            })
+            .flatten();
+        if response.hovered()
+            && let Some(keys) = group_keys.as_deref()
         {
-            crate::bar::cap(
+            crate::bar::keys(
                 &painter,
-                panel.right() - 34.0,
+                panel.right() - 36.0,
                 panel.top() + 20.0,
-                width - name - count_width - 82.0,
-                &self.shortcuts.label(command),
+                width - name - count_width - 84.0,
+                keys,
+                true,
             );
         }
         let arrow = Icon::settled(&painter, pos2(panel.right() - 21.0, panel.top() + 20.0), 14.0);
@@ -941,7 +920,10 @@ impl App {
             egui::WidgetInfo::selected(egui::Role::Button, enabled, open_now, name)
         });
         let verb = if part.closed { "Expand" } else { "Collapse" };
-        let hint = format!("{verb} {}", group.name());
+        let hint = match group_keys {
+            Some(keys) => format!("{verb} {}\n{keys} opens its first thread", group.name()),
+            None => format!("{verb} {}", group.name()),
+        };
         if response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(hint).clicked() {
             self.turn_group(&project, group);
         }

@@ -1253,12 +1253,13 @@ impl App {
                     let text = xs(MUTED).size(11.0, 16.0);
                     let response = response | title | text.fit(ui, pos2(left + 26.0, top + 22.0), about, room);
                     if place < 9 && has_keys {
-                        crate::bar::cap(
+                        crate::bar::keys(
                             &painter,
                             panel.right() - 19.0,
                             top + 10.0,
                             60.0,
                             &format!("Alt+{}", place + 1),
+                            near > 0.5 || chosen,
                         );
                     }
                     let number = [

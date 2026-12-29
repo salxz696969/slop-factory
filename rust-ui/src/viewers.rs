@@ -814,19 +814,25 @@ impl App {
         match self.viewers.tabs.get(self.viewers.active).cloned() {
             Some(View::Files) if crate::file_tree::has_tree_room(body) => {
                 let rest = self.tree_beside(ui, body, None);
-                if rest.width() >= 215.0 {
-                    let at = rest.center() - vec2(105.0, 38.0);
-                    self.keyed_button(
+                if rest.width() >= 200.0 {
+                    let width = 260.0_f32.min(rest.width() - 48.0);
+                    let at = pos2(rest.center().x - width / 2.0, rest.center().y - 33.0);
+                    let caps = width >= 220.0;
+                    self.action_row(
                         ui,
-                        Rect::from_min_size(at, vec2(210.0, 32.0)),
+                        Rect::from_min_size(at, vec2(width, 32.0)),
+                        icons::FILE_SEARCH,
                         "Go to file",
                         "filePicker.toggle",
+                        caps,
                     );
-                    self.keyed_button(
+                    self.action_row(
                         ui,
-                        Rect::from_min_size(at + vec2(0.0, 38.0), vec2(210.0, 32.0)),
+                        Rect::from_min_size(at + vec2(0.0, 34.0), vec2(width, 32.0)),
+                        icons::TEXT_SEARCH,
                         "Search in files",
                         "projectSearch.toggle",
+                        caps,
                     );
                 } else {
                     middle_words(ui, rest, "Choose a file from the list.");
@@ -1397,15 +1403,22 @@ fn middle_words(ui: &Ui, area: Rect, words: &str) {
     theme::selectable(ui, area.center() - text.size() / 2.0, text, MUTED, ui.scope_id().with(("file status", words)));
 }
 
+/// Where a picture sits inside `area`, never larger than it is.
+pub fn picture_rect(area: Rect, picture: Option<&Picture>) -> Option<Rect> {
+    let Some(Picture::Ready(texture)) = picture else { return None };
+    let size = texture.resolution_vec2();
+    let scale = (area.width() / size.x).min(area.height() / size.y).min(1.0);
+    Some(Rect::from_center_size(area.center(), size * scale))
+}
+
 /// A picture in the middle of its place, never larger than it is.
 pub fn draw_picture(ui: &Ui, area: Rect, picture: Option<&Picture>) {
     match picture {
         Some(Picture::Ready(texture)) => {
-            let size = texture.resolution_vec2();
-            let scale = (area.width() / size.x).min(area.height() / size.y).min(1.0);
-            let place = Rect::from_center_size(area.center(), size * scale);
-            let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-            ui.painter().image(texture.id(), place, whole, Color32::WHITE);
+            if let Some(place) = picture_rect(area, picture) {
+                let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                ui.painter().image(texture.id(), place, whole, Color32::WHITE);
+            }
         }
         Some(Picture::Broken(why)) => middle_words(ui, area, why),
         _ => middle_words(ui, area, "Loading…"),

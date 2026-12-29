@@ -16,6 +16,9 @@ pub const SIDEBAR: Color32 = rgb(0x08080b);
 pub const TEXT: Color32 = rgb(0xffffff);
 pub const MUTED: Color32 = rgb(0xa8aec9);
 pub const ICON: Color32 = rgb(0x8c91aa);
+/// Keys beside what they do, as the menus have them: white that takes the color of its ground.
+pub const KEYS: Color32 = Color32::from_rgba_premultiplied(115, 115, 115, 115);
+pub const KEYS_LIT: Color32 = Color32::from_rgba_premultiplied(191, 191, 191, 191);
 /// A thin line between parts. It is see-through, so it shows on black and on every gray.
 pub const BORDER: Color32 = Color32::from_rgba_premultiplied(22, 22, 22, 22);
 /// Lies over what is below it, for the same reason.

@@ -849,25 +849,49 @@ impl App {
             let (rect, response) = ui.allocate_exact_size(area.size() - vec2(48.0, 48.0), Sense::click());
             let frame = rect.with_min_y(rect.top() + 40.0);
             crate::viewers::draw_picture(ui, frame, picture);
+            let drawn = crate::viewers::picture_rect(frame, picture).unwrap_or(frame);
             if let Some(i) = index {
-                let label = format!("{} / {}", i + 1, gallery.len());
-                let words = xs(MUTED).weight(500.0).lay(ui.painter(), &label, 90.0);
-                ui.painter().galley(pos2(rect.right() - 48.0 - words.size().x, rect.top() + 8.0), words, MUTED);
-                for (target, x, icon, key, hint) in [
-                    (i.checked_sub(1), frame.left() + 20.0, icons::ARROW_LEFT, egui::Key::ArrowLeft, "Previous photo"),
+                let left_margin = (drawn.left() - frame.left()).max(0.0);
+                let right_margin = (frame.right() - drawn.right()).max(0.0);
+                let left_at = if left_margin >= 64.0 {
+                    (frame.left() + left_margin / 2.0, Color32::TRANSPARENT)
+                } else {
+                    ((drawn.left() + 36.0).min(frame.right() - 20.0), tint(Color32::BLACK, 0.45))
+                };
+                let right_at = if right_margin >= 64.0 {
+                    (drawn.right() + right_margin / 2.0, Color32::TRANSPARENT)
+                } else {
+                    ((drawn.right() - 36.0).max(frame.left() + 20.0), tint(Color32::BLACK, 0.45))
+                };
+                for (target, (x, ground), icon, key, hint) in [
+                    (i.checked_sub(1), left_at, icons::ARROW_LEFT, egui::Key::ArrowLeft, "Previous photo (\u{2190})"),
                     (
                         (i + 1 < gallery.len()).then_some(i + 1),
-                        frame.right() - 20.0,
+                        right_at,
                         icons::ARROW_RIGHT,
                         egui::Key::ArrowRight,
-                        "Next photo",
+                        "Next photo (\u{2192})",
                     ),
                 ] {
-                    let Some(target) = target else { continue };
-                    let button = square(x - 18.0, frame.center().y - 18.0, 36.0);
-                    theme::fill(ui.painter(), button, 10.0, tint(theme::CONTROL, 0.94));
-                    theme::outline(ui.painter(), button, 10.0, tint(TEXT, 0.14));
-                    if icon_button(ui, button, hint, icon, 20.0, TEXT).clicked()
+                    let center = pos2(x, frame.center().y);
+                    let Some(target) = target else {
+                        if ground != Color32::TRANSPARENT {
+                            ui.painter().circle_filled(center, 20.0, ground.gamma_multiply(0.4));
+                        }
+                        icon.draw(ui.painter(), center, 20.0, tint(TEXT, 0.25));
+                        continue;
+                    };
+                    let button = Rect::from_center_size(center, vec2(40.0, 40.0));
+                    let nav = ui.interact(button, ui.scope_id().with(("photo nav", hint)), Sense::click());
+                    let near = crate::motion::lit(ui, &nav, nav.hovered());
+                    if ground != Color32::TRANSPARENT {
+                        ui.painter().circle_filled(center, 20.0, ground);
+                    }
+                    if near > 0.0 {
+                        ui.painter().circle_filled(center, 20.0, tint(TEXT, 0.12 * near));
+                    }
+                    icon.draw(ui.painter(), center, 20.0, crate::motion::blend(tint(TEXT, 0.7), TEXT, near));
+                    if nav.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked()
                         || ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key))
                     {
                         next = Some(target);
@@ -875,15 +899,16 @@ impl App {
                 }
             }
 
+            let count = index.map(|i| format!(" \u{00b7} {} of {}", i + 1, gallery.len()));
+            let count_galley = count.as_deref().map(|s| xs(theme::KEYS).lay(ui.painter(), s, 120.0));
+            let count_w = count_galley.as_ref().map_or(0.0, |g| g.size().x);
             let look = sm(tint(Color32::WHITE, 0.9)).weight(500.0);
-            look.within(
-                ui.painter(),
-                rect.min + vec2(0.0, 6.0),
-                &name,
-                rect.width() - if index.is_some() { 148.0 } else { 48.0 },
-            );
+            let name_w = look.within(ui.painter(), rect.min + vec2(0.0, 6.0), &name, rect.width() - 48.0 - count_w);
+            if let Some(galley) = count_galley {
+                ui.painter().galley(rect.min + vec2(name_w, 8.0), galley, theme::KEYS);
+            }
             let close = square(rect.right() - 32.0, rect.top(), 32.0);
-            icon_button(ui, close, "Close picture", icons::X, 18.0, TEXT).clicked() || response.clicked()
+            icon_button(ui, close, "Close (Esc)", icons::X, 18.0, TEXT).clicked() || response.clicked()
         });
         if let Some(target) = next {
             let (key, resource) = gallery[target].clone();

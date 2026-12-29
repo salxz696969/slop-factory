@@ -195,18 +195,7 @@ impl App {
         let top = head.center().y - 12.0;
         let line = top + 4.0;
         let narrow = self.is_narrow();
-        let gap = if narrow {
-            crate::bar::cap(
-                &painter,
-                head.right() - 115.0,
-                top + 12.0,
-                head.width() - 300.0,
-                &self.shortcuts.label(crate::to_box::COMMAND),
-            )
-        } else {
-            0.0
-        };
-        let taken = if narrow { 226.0 + gap } else { 198.0 };
+        let taken = if narrow { 226.0 } else { 198.0 };
         self.side_name(ui, pos2(head.left() + 12.0, line), id, &title, head.width() - taken);
         let place = |right: f32| square(head.right() - right, top, 24.0);
         let done = icon_control(ui, place(28.0), "Close side chat", icons::X, 14.0, MUTED);
