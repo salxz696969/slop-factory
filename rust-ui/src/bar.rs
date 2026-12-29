@@ -540,9 +540,7 @@ impl App {
             }
             return None;
         }
-        let Some(mouse) = mouse else {
-            return None;
-        };
+        let mouse = mouse?;
         let detached = mouse.y < area.top() - 12.0
             || mouse.y > area.bottom() + 24.0
             || mouse.x < area.left() - 16.0
@@ -560,17 +558,7 @@ impl App {
                 let mut cross = self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner);
                 let prev = cross.active.as_ref().and_then(|a| a.target.map(|(v, _)| v));
                 let target = cross.find_target(my_viewport, screen_phys);
-                cross.active = Some(ActiveCrossDrag {
-                    source: my_viewport,
-                    tab_id: drag.tab_id.clone(),
-                    project: tabs[number].project.clone(),
-                    label: labels[number].0.clone(),
-                    grab_x: drag.grab,
-                    copy,
-                    screen_phys,
-                    detached: true,
-                    target,
-                });
+                cross.active = Some(ActiveCrossDrag { source: my_viewport, copy, screen_phys, target });
                 (target, prev)
             };
             if let Some(prev) = prev_target
@@ -613,15 +601,7 @@ impl App {
     }
 
     /// Floating pill preview shown while dragging a tab outside the strip to detach or merge it.
-    fn draw_drag_preview(
-        &self,
-        ui: &mut Ui,
-        mouse: egui::Pos2,
-        project: &str,
-        label: &str,
-        copy: bool,
-        merging: bool,
-    ) {
+    fn draw_drag_preview(&self, ui: &mut Ui, mouse: egui::Pos2, project: &str, label: &str, copy: bool, merging: bool) {
         let painter =
             ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, ui.scope_id().with("tab drag preview")));
         let badge = if copy {
@@ -748,6 +728,7 @@ impl App {
     }
 
     /// Closes a tab matching `project_or_id` (by tab id first, then by project id).
+    #[cfg(test)]
     pub fn close_tab(&mut self, project_or_id: &str) {
         if let Some(id) = self
             .stored

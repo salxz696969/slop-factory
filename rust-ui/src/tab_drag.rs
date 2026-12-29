@@ -30,13 +30,8 @@ pub struct WindowMetrics {
 #[derive(Clone, Debug)]
 pub struct ActiveCrossDrag {
     pub source: ViewportId,
-    pub tab_id: String,
-    pub project: String,
-    pub label: String,
-    pub grab_x: f32,
     pub copy: bool,
     pub screen_phys: Pos2,
-    pub detached: bool,
     /// If hovering over another window's tab bar: which window and which insertion index.
     pub target: Option<(ViewportId, usize)>,
 }
