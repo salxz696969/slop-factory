@@ -273,16 +273,9 @@ impl App {
         let title = side.side_title();
         icons::PICTURE_IN_PICTURE_2.at(&painter, head.min + vec2(12.0, 11.0), 14.0, MUTED);
         let line = pos2(head.left() + 34.0, head.top() + 10.0);
-        let gap = crate::bar::cap(
-            &painter,
-            head.right() - 63.0,
-            head.top() + 18.0,
-            head.width() - 220.0,
-            &self.shortcuts.label(COMMAND),
-        );
-        self.side_name(ui, line, id, &title, head.width() - 34.0 - 100.0 - gap);
+        self.side_name(ui, line, id, &title, head.width() - 34.0 - 100.0);
         theme::rule(&painter, head.left(), head.right(), head.bottom() - 1.0, theme::BORDER);
-        let beside = icon_button(ui, button(88.0 + gap), "Show beside the chat", icons::PANEL_RIGHT, 14.0, MUTED);
+        let beside = icon_button(ui, button(88.0), "Show beside the chat", icons::PANEL_RIGHT, 14.0, MUTED);
         let beside = beside.clicked();
         let aside = icon_control(ui, button(60.0), "Put the floating chat aside", icons::MINUS, 14.0, MUTED);
         let aside = aside.on_hover_text(self.with_keys("Put aside", COMMAND)).clicked();
@@ -304,13 +297,9 @@ impl App {
         }
     }
 
-    fn float_gap(&self, p: &egui::Painter, width: f32) -> f32 {
-        let w = crate::bar::cap_width(p, &self.shortcuts.label(COMMAND));
-        if w > 0.0 && w <= width - 220.0 { w + 6.0 } else { 0.0 }
-    }
     /// Moves the panel by its head and resizes it at its edges and corners. Gives where it is to be.
     fn drag_float(&mut self, ui: &Ui, place: Rect, room: Rect) -> Option<Rect> {
-        let end = place.right() - 92.0 - self.float_gap(ui.painter(), place.width());
+        let end = place.right() - 92.0;
         let head = Rect::from_min_max(place.min + vec2(6.0, 6.0), pos2(end, place.top() + HEAD));
         let mut to = None;
         let response = ui.interact(head, ui.scope_id().with("float head"), Sense::drag());
@@ -666,8 +655,7 @@ mod tests {
         let (mut app, mut wire, id) = floating();
         write(&mut app, "words");
         let place = app.float.place.unwrap();
-        let gap = app.float_gap(&app.ctx.debug_painter(), place.width());
-        click(&mut app, pos2(place.right() - 76.0 - gap, place.top() + 18.0));
+        click(&mut app, pos2(place.right() - 76.0, place.top() + 18.0));
         assert!(app.floats().is_none() && app.column() == Some(&id));
         assert_eq!(draft(&app, &id), "words");
         app.float_side(&id);

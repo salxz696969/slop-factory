@@ -173,6 +173,18 @@ impl App {
         if let Some((what, command)) = pressed {
             self.press_button(what, command);
         }
+        if self.reveals_keys() {
+            let mut items = vec![
+                (icons::MESSAGE_CIRCLE_QUESTION_MARK, self.shortcuts.label("shortcuts.open")),
+                (icons::LIGHTBULB, self.shortcuts.label("idea.write")),
+            ];
+            for (what, icon, _, command) in BUTTONS {
+                if self.is_missing(what).is_none() || self.is_open_now(what) {
+                    items.push((icon, self.shortcuts.label(command)));
+                }
+            }
+            crate::bar::key_strip(ui, area.right() - 6.0, shortcuts.bottom() + 4.0, &items);
+        }
         shortcuts.left()
     }
 
