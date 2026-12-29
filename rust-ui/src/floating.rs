@@ -304,9 +304,14 @@ impl App {
         }
     }
 
+    fn float_gap(&self, p: &egui::Painter, width: f32) -> f32 {
+        let w = crate::bar::cap_width(p, &self.shortcuts.label(COMMAND));
+        if w > 0.0 && w <= width - 220.0 { w + 6.0 } else { 0.0 }
+    }
     /// Moves the panel by its head and resizes it at its edges and corners. Gives where it is to be.
     fn drag_float(&mut self, ui: &Ui, place: Rect, room: Rect) -> Option<Rect> {
-        let head = Rect::from_min_max(place.min + vec2(6.0, 6.0), pos2(place.right() - 92.0, place.top() + HEAD));
+        let end = place.right() - 92.0 - self.float_gap(ui.painter(), place.width());
+        let head = Rect::from_min_max(place.min + vec2(6.0, 6.0), pos2(end, place.top() + HEAD));
         let mut to = None;
         let response = ui.interact(head, ui.scope_id().with("float head"), Sense::drag());
         if let Some((start, way)) = self.follow_mouse(ui, &response, place) {
@@ -661,7 +666,7 @@ mod tests {
         let (mut app, mut wire, id) = floating();
         write(&mut app, "words");
         let place = app.float.place.unwrap();
-        let gap = crate::bar::cap_width(&app.ctx.debug_painter(), &app.shortcuts.label(COMMAND)) + 6.0;
+        let gap = app.float_gap(&app.ctx.debug_painter(), place.width());
         click(&mut app, pos2(place.right() - 76.0 - gap, place.top() + 18.0));
         assert!(app.floats().is_none() && app.column() == Some(&id));
         assert_eq!(draft(&app, &id), "words");

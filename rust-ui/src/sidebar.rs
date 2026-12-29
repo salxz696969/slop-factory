@@ -701,11 +701,21 @@ impl App {
             {
                 let prev = self.shortcuts.label("project.previous");
                 let next = self.shortcuts.label("project.next");
-                let keys = match (prev.strip_prefix("Ctrl+"), next.strip_prefix("Ctrl+")) {
-                    (Some("Left"), Some("Right")) => "Ctrl ← →".to_owned(),
-                    _ => format!("{prev}  {next}").trim().to_owned(),
-                };
-                crate::bar::cap(&painter, right_edge, head.center().y, title_w - used - 5.0, &keys);
+                let room = title_w - used - 5.0;
+                let y = head.center().y;
+                if prev == "Ctrl+Left" && next == "Ctrl+Right" {
+                    let ctrl = xs(MUTED).weight(500.0).lay(&painter, "Ctrl", title_w);
+                    let width = ctrl.size().x + 40.0;
+                    if room >= width {
+                        let cap = Rect::from_min_size(pos2(right_edge - width, y - 10.0), vec2(width, 20.0));
+                        theme::fill(&painter, cap, 4.0, tint(TEXT, 0.08));
+                        painter.galley(pos2(cap.left() + 4.0, y - ctrl.size().y / 2.0), ctrl, MUTED);
+                        icons::ARROW_LEFT.draw(&painter, pos2(right_edge - 25.0, y), 14.0, MUTED);
+                        icons::ARROW_RIGHT.draw(&painter, pos2(right_edge - 10.0, y), 14.0, MUTED);
+                    }
+                } else {
+                    crate::bar::cap(&painter, right_edge, y, room, format!("{prev}  {next}").trim());
+                }
             }
 
             let (enabled, open_now) = (ui.is_enabled(), !block.closed);

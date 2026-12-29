@@ -74,6 +74,8 @@ impl App {
         let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, ui.scope_id().with("toolbar keys")));
         let screen = ui.ctx().content_rect();
         let mut right = rect.right().min(screen.right() - 4.0);
+        let background = p.add(egui::Shape::Noop);
+        let end = right;
         for &(icon, command) in items.iter().rev() {
             let keys = self.shortcuts.label(command);
             let w = cap_width(&p, &keys);
@@ -81,10 +83,14 @@ impl App {
                 continue;
             }
             let cell = Rect::from_min_size(pos2(right - w - 36.0, rect.bottom() + 3.0), vec2(w + 36.0, 30.0));
-            theme::fill(&p, cell, 4.0, theme::POPUP_CONTROL);
+
             icon.draw(&p, pos2(cell.left() + 14.0, cell.center().y), 14.0, MUTED);
             cap(&p, right - 6.0, cell.center().y, w, &keys);
             right = cell.left() - 2.0;
+        }
+        if right < end {
+            let strip = Rect::from_min_max(pos2(right, rect.bottom() + 3.0), pos2(end, rect.bottom() + 33.0));
+            p.set(background, egui::Shape::rect_filled(strip, 7.0, theme::POPUP_CONTROL));
         }
     }
 }

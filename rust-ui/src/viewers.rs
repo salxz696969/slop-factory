@@ -700,8 +700,14 @@ impl App {
         theme::fill(&painter, area.with_min_y(area.top() + HEADER), 0.0, theme::CANVAS);
         let shades = self.shades();
         let top = area.top() + 14.0;
-        let chat = if area.width() > 660.0 { 171.0 } else { 0.0 };
-        let room = Rect::from_min_max(pos2(area.left() + 8.0, top), pos2(area.right() - 141.0 - chat, top + 24.0));
+        let actions = if area.width() > 800.0 && !self.is_narrow() {
+            407.0
+        } else if area.width() > 540.0 {
+            150.0
+        } else {
+            0.0
+        };
+        let room = Rect::from_min_max(pos2(area.left() + 8.0, top), pos2(area.right() - 141.0 - actions, top + 24.0));
         let strip = Strip::begin(ui, "views", room);
         let painter = ui.painter().clone();
         let mut left = strip.left();
@@ -759,13 +765,21 @@ impl App {
         if !self.viewers.shown() {
             return;
         }
-        if chat > 0.0 {
-            self.keyed_button(
-                ui,
-                Rect::from_min_size(pos2(area.right() - 110.0 - chat, top - 2.0), vec2(chat, 28.0)),
-                "Chat",
-                "layout.chat",
-            );
+        if actions > 0.0 {
+            let start = area.right() - if actions > 150.0 { 48.0 } else { 110.0 } - actions;
+            let slot = |offset, w| Rect::from_min_size(pos2(start + offset, top - 2.0), vec2(w, 28.0));
+            self.keyed_button(ui, slot(0.0, 150.0), "Chat", "layout.chat");
+            if actions > 150.0 {
+                let name = if self.views_cover_chat() { "Restore" } else { "Expand" };
+                self.keyed_button(ui, slot(150.0, 128.0), name, "rightPanel.toggleMaximized");
+                if !self.viewers.tabs.is_empty() && !self.holds_now(ui, "terminalFocus", false) && !self.is_in_browser()
+                {
+                    self.keyed_button(ui, slot(278.0, 129.0), "Close", "rightPanel.close");
+                    if !self.viewers.shown() {
+                        return;
+                    }
+                }
+            }
         }
         let plus = icon_button(ui, square(left, top, 24.0), "Open a view", icons::PLUS, 14.0, MUTED);
         egui::Popup::menu(&plus).show(|ui| {
@@ -784,11 +798,6 @@ impl App {
             }
         });
         let right = area.right();
-        self.hover_keys(
-            ui,
-            Rect::from_min_size(pos2(right - 110.0, top - 2.0), vec2(108.0, 28.0)),
-            &[(icons::MAXIMIZE_2, "rightPanel.toggleMaximized"), (icons::X, "rightPanel.close")],
-        );
         let full = self.views_cover_chat();
         let narrow = self.is_narrow();
         for (from_right, name, icon, on) in [
@@ -797,7 +806,7 @@ impl App {
             (41.0, "Close the views", icons::PANEL_RIGHT, true),
         ] {
             // Where the chat has no room beside the views, they always have the full width.
-            if narrow && icon == icons::MAXIMIZE_2 {
+            if (narrow && icon == icons::MAXIMIZE_2) || (actions > 150.0 && icon != icons::PANEL_RIGHT) {
                 continue;
             }
             let place = square(

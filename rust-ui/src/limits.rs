@@ -127,15 +127,7 @@ impl App {
     pub fn plan_button(&mut self, ui: &Ui, right: f32, line: f32, most_left: f32) {
         let painter = ui.painter();
         let behind = painter.add(egui::Shape::Noop);
-        let (left, about) = self.plan_rings(painter, right, line, most_left);
-        let left = if left - most_left > 140.0 {
-            let keys = self.shortcuts.label("usage.open");
-            let w = crate::bar::cap(painter, left - 10.0, line + 8.0, left - most_left - 62.0, &keys);
-            let used = crate::theme::xs(crate::theme::MUTED).at(painter, pos2(left - w - 50.0, line), "Usage");
-            left - w - used - 18.0
-        } else {
-            left
-        };
+        let (left, about) = self.plan_with_keys(painter, right, line, most_left);
         let button = Rect::from_min_max(pos2(left - 8.0, line - 5.0), pos2(right + 8.0, line + 21.0));
         let response = ui.interact(button, ui.scope_id().with("usage"), Sense::click());
         let near = crate::motion::lit(ui, &response, response.hovered());
@@ -153,7 +145,24 @@ impl App {
     pub fn plan_left(&self, painter: &Painter, right: f32, line: f32) -> f32 {
         let mut unseen = painter.clone();
         unseen.set_invisible();
-        self.plan_rings(&unseen, right, line, right - 10_000.0).0 - 8.0
+        self.plan_with_keys(&unseen, right, line, right - 10_000.0).0 - 8.0
+    }
+
+    fn plan_with_keys(&self, painter: &Painter, right: f32, line: f32, most_left: f32) -> (f32, String) {
+        let gap =
+            crate::bar::cap(painter, right, line + 8.0, right - most_left - 135.0, &self.shortcuts.label("usage.open"));
+        let (left, about) = self.plan_rings(painter, right - gap, line, most_left);
+        if gap > 0.0
+            && left - most_left > 60.0
+            && self.config.provider(&self.chosen_model().instance_id).is_some_and(|p| !p["usageLimits"].is_null())
+        {
+            let label = xs(MUTED).weight(500.0).lay(painter, "Usage", 58.0);
+            let x = left - label.size().x - 8.0;
+            painter.galley(pos2(x, line), label, MUTED);
+            (x, about)
+        } else {
+            (left, about)
+        }
     }
 
     /// Gives where the words begin, and what they say in full.

@@ -119,9 +119,7 @@ impl App {
     pub fn surface_buttons(&mut self, ui: &Ui, area: Rect, lit: Color32) -> f32 {
         let begin = area.right() - 6.0 - BUTTONS.len() as f32 * 32.0;
         let shortcuts = square(begin - 64.0, 8.5, 28.0);
-        if icon_control(ui, shortcuts, "Keyboard shortcuts", icons::MESSAGE_CIRCLE_QUESTION_MARK, 16.0, MUTED)
-            .on_hover_text(self.with_keys("Keyboard shortcuts", "shortcuts.open"))
-            .clicked()
+        if icon_control(ui, shortcuts, "Keyboard shortcuts", icons::MESSAGE_CIRCLE_QUESTION_MARK, 16.0, MUTED).clicked()
         {
             self.log_command("shortcuts.open", None);
             self.open_shortcut_page();
@@ -131,10 +129,7 @@ impl App {
             theme::fill(ui.painter(), ideas, 8.0, lit);
         }
         let color = if self.idea.open { TEXT } else { MUTED };
-        if icon_control(ui, ideas, "Ideas", icons::LIGHTBULB, 16.0, color)
-            .on_hover_text(self.with_keys("Ideas", "idea.write"))
-            .clicked()
-        {
+        if icon_control(ui, ideas, "Ideas", icons::LIGHTBULB, 16.0, color).clicked() {
             self.log_command("idea.write", None);
             self.open_ideas();
         }
@@ -165,9 +160,10 @@ impl App {
                 response.on_hover_text(format!("{name}\n{why}"));
                 continue;
             }
-            let hint = self.with_keys(name, command);
-            let color = if on { TEXT } else { MUTED };
-            if icon_control(ui, place, name, icon, 16.0, color).on_hover_text(hint).clicked() {
+            let response = icon_control(ui, place, name, icon, 16.0, if on { TEXT } else { MUTED });
+            let response =
+                if self.shortcuts.labels(command).is_empty() { response.on_hover_text(name) } else { response };
+            if response.clicked() {
                 pressed = Some((what, command));
             }
         }
