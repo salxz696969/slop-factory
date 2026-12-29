@@ -245,7 +245,9 @@ impl App {
         }
         // A new tab covers the thread, and has nothing to open beside it.
         let end = if choosing { area.right() } else { self.surface_buttons(ui, area, front_color) };
-        let new_width = if end > 540.0 && !choosing { 121.0 } else { 0.0 };
+        let keys = self.shortcuts.label("tab.new");
+        let key_width = cap_width(ui.painter(), &keys);
+        let new_width = if !choosing && key_width > 0.0 && end > 400.0 + key_width { key_width + 10.0 } else { 0.0 };
         let room = Rect::from_min_max(pos2(46.0, area.top()), pos2(end - new_width - 36.0, area.bottom() - 1.0));
         let strip = Strip::begin(ui, "projects", room);
         let mut left = strip.left();
@@ -323,15 +325,29 @@ impl App {
             left = tab.right() + 4.0;
         }
         let left = strip.end(ui, left, front);
-        let plus = icon_button(ui, square(left, 8.5, 28.0), "Open a project", icons::PLUS, 16.0, MUTED);
+        let new = place(left, new_width + 28.0);
         if new_width > 0.0 {
-            self.keyed_button(
-                ui,
-                Rect::from_min_size(pos2(left + 30.0, 8.5), vec2(new_width, 28.0)),
-                "New tab",
-                "tab.new",
-            );
+            theme::fill(ui.painter(), new, 8.0, front_color);
+            theme::outline(ui.painter(), new, 8.0, tint(TEXT, 0.14));
+            let target = new.with_max_x(left + new_width);
+            let response = ui.interact(target, ui.scope_id().with("new project tab"), Sense::click());
+            let color = if response.hovered() { TEXT } else { tint(TEXT, 0.85) };
+            let words = xs(color).weight(500.0).lay(ui.painter(), &keys, key_width);
+            ui.painter().galley(pos2(left + 9.0, target.center().y - words.size().y / 2.0), words, color);
+            crate::keyboard::ring(ui.painter(), &response, 8.0);
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("New tab").clicked() {
+                self.log_command("tab.new", None);
+                self.new_tab();
+            }
         }
+        let plus = icon_button(
+            ui,
+            square(left + new_width, 8.5, 28.0),
+            "Open a project",
+            icons::PLUS,
+            16.0,
+            if new_width > 0.0 { TEXT } else { MUTED },
+        );
         let menu = egui::Popup::menu(&plus).frame(crate::title_menu::frame());
         menu.show(|ui| self.project_menu(ui));
     }

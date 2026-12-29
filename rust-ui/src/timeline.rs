@@ -114,6 +114,8 @@ pub enum Row {
 /// What the person opened, and what was laid out for the screen.
 #[derive(Default)]
 pub struct Timeline {
+    /// Only the addresses are kept. Stepping to an offscreen photo loads it on demand.
+    pub gallery: Vec<(String, Value)>,
     pub opened: HashSet<String>,
     /// The texts near the screen, each with its version and its width.
     documents: HashMap<String, (u64, f32, Document)>,
@@ -1211,6 +1213,33 @@ impl App {
         self.open != self.composer.ready
     }
 
+    fn open_chat_photo(&mut self, key: String) {
+        let mut photos = Vec::new();
+        let mut seen = HashSet::new();
+        for entry in &self.conversation.items {
+            if entry.kind == "user_message" {
+                for file in entry.more.get("attachments").and_then(Value::as_array).into_iter().flatten() {
+                    if file["type"] == "image" && file["id"].is_string() {
+                        let id = picture_key(file);
+                        if seen.insert(id.clone()) {
+                            photos.push((id, json!({"_tag":"attachment","attachmentId":file["id"]})));
+                        }
+                    }
+                }
+            } else if entry.kind == "assistant_message" && entry.text.contains("![") {
+                let text = if entry.streaming { settled(&entry.text) } else { entry.text.as_str() };
+                for (_, path) in pictures_of(text, &self.config.home) {
+                    let id = shown_key(&entry.id, &path);
+                    if seen.insert(id.clone()) {
+                        photos.push((id, json!({"_tag":"media-file","threadId":self.open,"path":path})));
+                    }
+                }
+            }
+        }
+        self.timeline.gallery = photos;
+        self.enlarged = Some((key, false));
+    }
+
     /// Loads the pictures that a reply shows, and gives how large those are that were here once, by their address. The
     /// others are links.
     fn reply_pictures(&mut self, item: usize) -> markdown::Known {
@@ -1253,7 +1282,7 @@ impl App {
             theme::outline(ui.painter(), place, 8.0, tint(TEXT, 0.08));
             let response = ui.interact(place, ui.scope_id().with(("picture", id, number)), Sense::click());
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                self.enlarged = Some((key, false));
+                self.open_chat_photo(key);
             }
         }
     }
@@ -1540,7 +1569,7 @@ impl App {
             theme::outline(ui.painter(), place, 16.0, tint(TEXT, 0.08));
             let response = ui.interact(place, ui.scope_id().with(&key), Sense::click());
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name).clicked() {
-                self.enlarged = Some((key, false));
+                self.open_chat_photo(key);
             }
         }
     }
@@ -2559,6 +2588,21 @@ mod tests {
             output.platform_output.cursor_icon == egui::CursorIcon::PointingHand
         });
         assert!(hands.count() >= 9);
+    }
+
+    #[test]
+    fn gallery_follows_messages_and_skips_non_images_and_remote_links() {
+        let (mut app, _wire) = crate::app::fake::window();
+        let items = json!([
+        {"id":"u","ordinal":0,"type":"user_message","status":"completed","text":"Photos","attachments":[{"type":"image","id":"one"},{"type":"file","id":"skip"},{"type":"image","id":"two"}]},
+        {"id":"r","ordinal":1,"type":"assistant_message","status":"completed","text":"![a](C:/out/a.png)\n\n![external](https://example.org/b.jpg)"}
+        ]);
+        let projection = json!({"thread":{"id":"a","projectId":"p","lineage":{}},"turnItems":items});
+        let _ = app.conversation.apply(json!({"kind":"snapshot","snapshotSequence":1,"projection":projection}));
+        app.open_chat_photo("attachment:two".into());
+        let keys: Vec<_> = app.timeline.gallery.iter().map(|(key, _)| key.as_str()).collect();
+        assert_eq!(keys, ["attachment:one", "attachment:two", "attachment:r/C:/out/a.png"]);
+        assert_eq!(app.timeline.gallery[2].1["threadId"], "a");
     }
 
     #[test]

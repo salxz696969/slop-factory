@@ -736,6 +736,15 @@ impl App {
             self.leave_out(&draft, file);
         }
         if let Some(key) = shown {
+            self.timeline.gallery = self
+                .attachments
+                .all
+                .get(&draft)
+                .into_iter()
+                .flatten()
+                .filter(|f| f.picture)
+                .map(|f| (f.key.clone(), Value::Null))
+                .collect();
             self.enlarged = Some((key, true));
         }
         if let Some(key) = again {
@@ -832,16 +841,59 @@ impl App {
         let picture = if own { self.attachments.previews.get(&key) } else { self.pictures.get(&key) };
         let area = ui.ctx().content_rect();
         let name = self.picture_name(&key, own);
+        let gallery = &self.timeline.gallery;
+        let index = gallery.iter().position(|(id, _)| *id == key).filter(|_| gallery.len() > 1);
+        let mut next = None;
         let modal = egui::Modal::new(egui::Id::unique("enlarged")).frame(egui::Frame::NONE);
         let shown = modal.backdrop_color(tint(Color32::BLACK, 0.82)).show(ui.ctx(), |ui| {
             let (rect, response) = ui.allocate_exact_size(area.size() - vec2(48.0, 48.0), Sense::click());
-            crate::viewers::draw_picture(ui, rect.with_min_y(rect.top() + 40.0), picture);
+            let frame = rect.with_min_y(rect.top() + 40.0);
+            crate::viewers::draw_picture(ui, frame, picture);
+            if let Some(i) = index {
+                let label = format!("{} / {}", i + 1, gallery.len());
+                let words = xs(MUTED).weight(500.0).lay(ui.painter(), &label, 90.0);
+                ui.painter().galley(pos2(rect.right() - 48.0 - words.size().x, rect.top() + 8.0), words, MUTED);
+                for (target, x, icon, key, hint) in [
+                    (i.checked_sub(1), frame.left() + 20.0, icons::ARROW_LEFT, egui::Key::ArrowLeft, "Previous photo"),
+                    (
+                        (i + 1 < gallery.len()).then_some(i + 1),
+                        frame.right() - 20.0,
+                        icons::ARROW_RIGHT,
+                        egui::Key::ArrowRight,
+                        "Next photo",
+                    ),
+                ] {
+                    let Some(target) = target else { continue };
+                    let button = square(x - 18.0, frame.center().y - 18.0, 36.0);
+                    theme::fill(ui.painter(), button, 10.0, tint(theme::CONTROL, 0.94));
+                    theme::outline(ui.painter(), button, 10.0, tint(TEXT, 0.14));
+                    if icon_button(ui, button, hint, icon, 20.0, TEXT).clicked()
+                        || ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key))
+                    {
+                        next = Some(target);
+                    }
+                }
+            }
+
             let look = sm(tint(Color32::WHITE, 0.9)).weight(500.0);
-            look.within(ui.painter(), rect.min + vec2(0.0, 6.0), &name, rect.width() - 48.0);
+            look.within(
+                ui.painter(),
+                rect.min + vec2(0.0, 6.0),
+                &name,
+                rect.width() - if index.is_some() { 148.0 } else { 48.0 },
+            );
             let close = square(rect.right() - 32.0, rect.top(), 32.0);
             icon_button(ui, close, "Close picture", icons::X, 18.0, TEXT).clicked() || response.clicked()
         });
-        if shown.inner || shown.should_close() {
+        if let Some(target) = next {
+            let (key, resource) = gallery[target].clone();
+            if !own {
+                self.load_picture(key.clone(), resource);
+            }
+            self.enlarged = Some((key, own));
+            ui.ctx().request_repaint();
+        } else if shown.inner || shown.should_close() {
+            self.timeline.gallery.clear();
             self.enlarged = None;
         }
     }

@@ -119,7 +119,9 @@ impl App {
     pub fn surface_buttons(&mut self, ui: &Ui, area: Rect, lit: Color32) -> f32 {
         let begin = area.right() - 6.0 - BUTTONS.len() as f32 * 32.0;
         let shortcuts = square(begin - 64.0, 8.5, 28.0);
-        if icon_control(ui, shortcuts, "Keyboard shortcuts", icons::MESSAGE_CIRCLE_QUESTION_MARK, 16.0, MUTED).clicked()
+        if icon_control(ui, shortcuts, "Keyboard shortcuts", icons::MESSAGE_CIRCLE_QUESTION_MARK, 16.0, MUTED)
+            .on_hover_text(self.with_keys("Keyboard shortcuts", "shortcuts.open"))
+            .clicked()
         {
             self.log_command("shortcuts.open", None);
             self.open_shortcut_page();
@@ -129,22 +131,13 @@ impl App {
             theme::fill(ui.painter(), ideas, 8.0, lit);
         }
         let color = if self.idea.open { TEXT } else { MUTED };
-        if icon_control(ui, ideas, "Ideas", icons::LIGHTBULB, 16.0, color).clicked() {
+        if icon_control(ui, ideas, "Ideas", icons::LIGHTBULB, 16.0, color)
+            .on_hover_text(self.with_keys("Ideas", "idea.write"))
+            .clicked()
+        {
             self.log_command("idea.write", None);
             self.open_ideas();
         }
-        self.hover_keys(
-            ui,
-            Rect::from_min_max(shortcuts.min, pos2(area.right(), shortcuts.bottom())),
-            &[
-                (icons::MESSAGE_CIRCLE_QUESTION_MARK, "shortcuts.open"),
-                (icons::LIGHTBULB, "idea.write"),
-                (icons::FOLDER, "layout.files"),
-                (icons::GLOBE, "preview.toggle"),
-                (icons::FILE_DIFF, "diff.toggle"),
-                (icons::SQUARE_TERMINAL, "terminal.toggle"),
-            ],
-        );
         let mut pressed = None;
         for (number, (what, icon, name, command)) in BUTTONS.into_iter().enumerate() {
             let place = square(begin + number as f32 * 32.0, 8.5, 28.0);
@@ -160,10 +153,9 @@ impl App {
                 response.on_hover_text(format!("{name}\n{why}"));
                 continue;
             }
-            let response = icon_control(ui, place, name, icon, 16.0, if on { TEXT } else { MUTED });
-            let response =
-                if self.shortcuts.labels(command).is_empty() { response.on_hover_text(name) } else { response };
-            if response.clicked() {
+            let hint = self.with_keys(name, command);
+            let color = if on { TEXT } else { MUTED };
+            if icon_control(ui, place, name, icon, 16.0, color).on_hover_text(hint).clicked() {
                 pressed = Some((what, command));
             }
         }
