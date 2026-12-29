@@ -2571,7 +2571,7 @@ pub mod tests {
             let input = egui::RawInput { screen_rect: Some(area), time: Some(time), events, ..Default::default() };
             app.ctx.clone().run_ui(input, |ui| app.window(ui)).textures_delta.clear();
         };
-        let click = |pos: Pos2, pressed: bool| {
+        let click = |pos: egui::Pos2, pressed: bool| {
             let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);
             egui::Event::PointerButton { pos, button, pressed, modifiers }
         };
