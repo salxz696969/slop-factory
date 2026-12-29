@@ -387,6 +387,12 @@ impl App {
             let vp = input.viewport();
             (vp.inner_rect, vp.minimized.unwrap_or(false))
         });
+        let end = left + widths.iter().map(|width| width + 4.0).sum::<f32>();
+        let marker = |slot: usize| {
+            let x = base_starts.get(slot).copied().unwrap_or(end) - 2.0;
+            let x = x.clamp(room.left() + 1.0, (room.right() - 1.0).max(room.left() + 1.0));
+            pos2(x - 1.0, 8.5)
+        };
         if let Some(inner) = inner_rect {
             let tab_centers_phys = base_starts
                 .iter()
