@@ -744,6 +744,27 @@ fn fade_below_heading(painter: &egui::Painter, area: Rect, ground: Color32) {
     painter.add(mesh);
 }
 
+/// Text fades out at the bottom while "Scroll to end" shows, so the button never lies over words that can be read.
+fn fade_above_end(painter: &egui::Painter, area: Rect, ground: Color32) {
+    const HIGH: f32 = 56.0;
+    let bottom = area.bottom() + 4.0;
+    let steps = [(0.0, 0.0), (0.3, 0.35), (0.55, 0.75), (0.75, 0.95), (1.0, 1.0)];
+    let mut mesh = egui::Mesh::default();
+    // The scroll bar stays as it is.
+    let right = area.right() - 6.0;
+    for (number, (down, dark)) in (0u32..).zip(steps) {
+        let color = tint(ground, dark);
+        mesh.colored_vertex(pos2(area.left(), bottom - HIGH + HIGH * down), color);
+        mesh.colored_vertex(pos2(right, bottom - HIGH + HIGH * down), color);
+        if number > 0 {
+            let last = number * 2;
+            mesh.add_triangle(last - 2, last - 1, last);
+            mesh.add_triangle(last - 1, last, last + 1);
+        }
+    }
+    painter.add(mesh);
+}
+
 impl App {
     /// The folder the open thread works in.
     pub fn root(&self) -> String {
@@ -932,8 +953,12 @@ impl App {
         self.timeline.seen = (self.timeline.offset, self.timeline.offset + area.height());
         let far = total + self.timeline.end - self.timeline.seen.1 > 40.0;
         let button = ui.scope_id().with(("to the end of", &id));
+        // The message box of the last picture: the button rests just above it, on text that fades out.
+        let rest = self.composer.place.filter(|it| it.top() > area.top() + 80.0 && it.top() <= whole.bottom());
+        let end_area = rest.map_or(area, |it| area.with_max_y(it.top() - 4.0));
         motion::passing(&mut inside, button, (far, false), (motion::COLORS, 4.0), |ui, down| {
-            self.scroll_to_end(ui, area.translate(vec2(0.0, down)));
+            fade_above_end(ui.painter(), end_area, self.ground);
+            self.scroll_to_end(ui, end_area.translate(vec2(0.0, down)));
         });
         // It may be further up, in a part that is still to be loaded.
         let may_come =

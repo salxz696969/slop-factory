@@ -115,10 +115,62 @@ fn simulate_drop(threads: &[String], id: &str, index: usize, replace: bool) -> (
 }
 
 /// The grid for `count` panes inside `chat`, and the area it fills below the navigator strip when it scrolls.
+///
+/// A grid that scrolls leaves this much at its right for the scroll bar, which floats and would else lie over the
+/// buttons of the right column.
+const BAR_GUTTER: f32 = 8.0;
+
 fn grid_in(count: usize, chat: Rect) -> (GridLayout, Rect) {
     let base = GridLayout::compute(count, chat);
-    let area = if base.scrollable { chat.with_min_y(chat.top() + MULTI_STRIP) } else { chat };
-    (GridLayout::compute(count, area), area)
+    if !base.scrollable {
+        return (base, chat);
+    }
+    let area = chat.with_min_y(chat.top() + MULTI_STRIP);
+    let layout = GridLayout::compute(count, area.with_max_x(area.right() - BAR_GUTTER));
+    (layout, area)
+}
+
+/// Words for slot `index` of `layout`, as the person sees it: "Open top right", "Open on the left".
+fn slot_words(layout: &GridLayout, index: usize) -> &'static str {
+    #[derive(Clone, Copy)]
+    enum Place {
+        None,
+        Start,
+        Middle,
+        End,
+    }
+    let place = |at: usize, of: usize| match (of, at) {
+        (0 | 1, _) => Place::None,
+        (_, 0) => Place::Start,
+        (of, at) if at + 1 >= of => Place::End,
+        _ => Place::Middle,
+    };
+    let (row, col) = (index / layout.cols.max(1), index % layout.cols.max(1));
+    let in_row = layout.count.saturating_sub(row * layout.cols).min(layout.cols);
+    match (place(row, layout.rows), place(col, in_row)) {
+        (Place::None, Place::None) => "Open in main chat",
+        (Place::None, Place::Start) => "Open on the left",
+        (Place::None, Place::End) => "Open on the right",
+        (Place::Start, Place::None) => "Open at the top",
+        (Place::End, Place::None) => "Open at the bottom",
+        (Place::Start, Place::Start) => "Open top left",
+        (Place::Start, Place::Middle) => "Open top middle",
+        (Place::Start, Place::End) => "Open top right",
+        (Place::End, Place::Start) => "Open bottom left",
+        (Place::End, Place::Middle) => "Open bottom middle",
+        (Place::End, Place::End) => "Open bottom right",
+        (Place::Middle, Place::Start) => "Open middle left",
+        (Place::Middle, Place::End) => "Open middle right",
+        (Place::None | Place::Middle, Place::Middle) | (Place::Middle, Place::None) => "Open in the middle",
+    }
+}
+
+/// Text scrolls on behind the message box, and a pane ends a little below the box: the pane's ground covers that
+/// strip so no line of text shows under the box, above the next pane.
+fn cover_below_box(ui: &Ui, body: Rect, frame: Option<Rect>) {
+    let Some(frame) = frame.filter(|it| body.contains(it.center()) && it.bottom() < body.bottom()) else { return };
+    let strip = Rect::from_min_max(pos2(body.left(), frame.bottom()), body.max);
+    theme::fill(ui.painter(), strip, 0.0, theme::CANVAS);
 }
 
 /// Where a pane that is just coming in starts: folded flat against the outer edge of its slot.
@@ -601,14 +653,8 @@ impl App {
             (real_threads.clone(), None)
         };
         let multi_project = self.has_multi_project_chat();
-        let base_layout = GridLayout::compute(display_threads.len(), chat);
-        let (strip_rect, grid_area) = if base_layout.scrollable {
-            let (s, g) = chat.split_top_bottom_at_y(chat.top() + MULTI_STRIP);
-            (Some(s), g)
-        } else {
-            (None, chat)
-        };
-        let layout = GridLayout::compute(display_threads.len(), grid_area);
+        let (layout, grid_area) = grid_in(display_threads.len(), chat);
+        let strip_rect = layout.scrollable.then(|| chat.with_max_y(grid_area.top()));
         let max_scroll = (layout.total_height - grid_area.height()).max(0.0);
         let scroll_data_id = self.multi_scroll_id();
         let mut scroll_offset =
@@ -746,7 +792,7 @@ impl App {
             scroll_override = true;
         }
 
-        let rects = self.gliding_panes(ui, &display_threads, &real_threads, &layout, grid_area);
+        let rects = self.gliding_panes(ui, &display_threads, &layout, grid_area);
 
         let mut grid_ui = ui.new_child(egui::UiBuilder::new().max_rect(grid_area).id_salt("multi_chat_grid"));
         let bar_vis = if layout.scrollable {
@@ -834,28 +880,35 @@ impl App {
 
     /// Where each shown pane is drawn this frame, relative to the top-left of the grid canvas. Panes glide from
     /// where they were to their slot, as VS Code and macOS move windows, instead of jumping there. A pane that
-    /// comes in unfolds from the outer edge of its slot, and the panes of the grid before it start where they
-    /// stood in it.
-    fn gliding_panes(
-        &self,
-        ui: &Ui,
-        shown: &[String],
-        before: &[String],
-        layout: &GridLayout,
-        grid_area: Rect,
-    ) -> Vec<Rect> {
+    /// comes in unfolds from the outer edge of its slot, and a thread that filled the single view a picture ago
+    /// starts over the whole chat, whether a drag or a click in the list split it. A grid that only shows up,
+    /// such as on another tab, does not move.
+    fn gliding_panes(&self, ui: &Ui, shown: &[String], layout: &GridLayout, grid_area: Rect) -> Vec<Rect> {
         let ctx = ui.ctx();
         let tab = self.active_tab_key();
-        let earlier = GridLayout::compute(before.len().max(1), grid_area);
+        let pass = ctx.cumulative_pass_nr();
+        let settle_id = Id::unique(("multi panes settle", &tab));
+        let last_grid = ui
+            .data(|data| data.get_temp::<(u64, Vec<String>, bool)>(settle_id))
+            .filter(|(drawn, _, _)| drawn + 1 >= pass)
+            .map(|(_, ids, _)| ids);
+        let single = ui
+            .data(|data| data.get_temp::<(u64, Option<String>)>(Id::unique(("multi single view", &tab))))
+            .filter(|(drawn, _)| drawn + 1 >= pass)
+            .and_then(|(_, id)| id);
+        let whole = GridLayout::compute(1, grid_area).pane_rect(Pos2::ZERO, 0);
         let mut moving = false;
         let rects = shown
             .iter()
             .enumerate()
             .map(|(index, id)| {
                 let goal = layout.pane_rect(Pos2::ZERO, index);
-                let first = match before.iter().position(|it| it == id) {
-                    Some(at) => earlier.pane_rect(Pos2::ZERO, at),
-                    None => entering(goal, layout.width, layout.total_height),
+                let first = match (&last_grid, &single) {
+                    (Some(ids), _) if ids.contains(id) => goal,
+                    (Some(_), _) => entering(goal, layout.width, layout.total_height),
+                    (None, Some(open)) if open == id => whole,
+                    (None, Some(_)) => entering(goal, layout.width, layout.total_height),
+                    (None, None) => goal,
                 };
                 let mut side = |part: usize, first: f32, goal: f32| {
                     let key = Id::unique(("multi pane glides", &tab, id.as_str(), part));
@@ -868,9 +921,16 @@ impl App {
                 Rect::from_min_max(min, max.max(min))
             })
             .collect();
-        let pass = ctx.cumulative_pass_nr();
-        ui.data_mut(|data| data.insert_temp(Id::unique(("multi panes settle", &tab)), (pass, shown.len(), moving)));
+        ui.data_mut(|data| data.insert_temp(settle_id, (pass, shown.to_vec(), moving)));
         rects
+    }
+
+    /// Remembers that the single thread view showed `open` in this picture, so a split that comes next glides
+    /// out of it.
+    pub fn note_single_view(&self, ui: &Ui) {
+        let id = Id::unique(("multi single view", self.active_tab_key()));
+        let pass = ui.ctx().cumulative_pass_nr();
+        ui.data_mut(|data| data.insert_temp(id, (pass, self.open.clone())));
     }
 
     /// True while the grid still moves, and in the picture after it lost a pane, so its last pane can glide back
@@ -881,8 +941,8 @@ impl App {
         let pass = ui.ctx().cumulative_pass_nr();
         count > 0
             && ui
-                .data(|data| data.get_temp::<(u64, usize, bool)>(id))
-                .is_some_and(|(drawn, shown, moving)| drawn + 1 >= pass && (moving || shown > count))
+                .data(|data| data.get_temp::<(u64, Vec<String>, bool)>(id))
+                .is_some_and(|(drawn, shown, moving)| drawn + 1 >= pass && (moving || shown.len() > count))
     }
 
     fn draw_drop_slot(&mut self, ui: &Ui, rect: Rect, drag: &ThreadDrag, label: &str) {
@@ -1001,7 +1061,10 @@ impl App {
             self.timeline(&mut inside, body.with_max_y(box_top), self.room);
             self.run_clicked();
             self.room = self.composer(&mut inside, body);
-            self.turn_map(&mut inside, body);
+            cover_below_box(&inside, body, self.composer.place);
+            if crate::minimap::fits(body) {
+                self.turn_map(&mut inside, body);
+            }
             self.broken_bar(&mut inside, body);
             self.agent_note(&mut inside, body);
             if toggle_side {
@@ -1048,7 +1111,10 @@ impl App {
         self.timeline(ui, area.with_max_y(area.bottom() - self.room), self.room);
         self.run_clicked();
         self.room = self.composer(ui, area);
-        self.turn_map(ui, area);
+        cover_below_box(ui, area, self.composer.place);
+        if crate::minimap::fits(area) {
+            self.turn_map(ui, area);
+        }
         self.broken_bar(ui, area);
         self.floating_chat(ui, area, area);
         self.show_notice(ui, area);
@@ -1114,18 +1180,7 @@ impl App {
                 .unwrap_or(count)
         });
 
-        // Words for where it goes, seen from the pane under the mouse.
-        let near = unit(&old, hovered.unwrap_or(count - 1));
-        let slot = unit(&new, index);
-        let dx = (slot.center().x - near.center().x) / near.width().max(0.001);
-        let dy = (slot.center().y - near.center().y) / near.height().max(0.001);
-        let vertical = if new.rows > old.rows { dy.abs() + 0.001 >= dx.abs() } else { dy.abs() > dx.abs() };
-        let label = match (vertical, dx < 0.0, dy < 0.0) {
-            (true, _, true) => "Add above",
-            (true, _, false) => "Add below",
-            (false, true, _) => "Split left",
-            (false, false, _) => "Split right",
-        };
+        let label = slot_words(&new, index);
         DropTarget { index, replace: false, label }
     }
 
@@ -1298,7 +1353,7 @@ mod tests {
 
         // 3 -> 4 panes: dragging t4 to bottom-left splits into 2x2 with t4 in bottom-left (slot 2).
         let target = app.compute_drop_target("t4", chat, pos2(450.0, 810.0), 0.0);
-        assert_eq!((target.index, target.replace, target.label), (2, false, "Add below"));
+        assert_eq!((target.index, target.replace, target.label), (2, false, "Open bottom left"));
         let (preview, landed) = simulate_drop(&app.main_threads(), "t4", target.index, target.replace);
         app.insert_thread_pane("t4", target.index, target.replace);
         assert_eq!(app.main_threads(), preview);
@@ -1402,30 +1457,35 @@ mod tests {
         let drag = ThreadDrag { thread_id: "t2".into(), title: "t2".into(), project_id: "p1".into() };
         app.thread_drag = Some(drag.clone());
         draw(&mut app, 0.01, vec![egui::Event::PointerMoved(left_half), pointer(left_half, true)]);
+        draw(&mut app, 0.6, vec![]);
         let split = bounds(&app);
         assert!(split.width() < full.width(), "{full:?} -> {split:?} at {left_half:?}");
         assert!(bounds(&app).center().x > full.center().x);
-        draw(&mut app, 0.02, vec![egui::Event::PointerMoved(right_half)]);
+        draw(&mut app, 0.7, vec![egui::Event::PointerMoved(right_half)]);
+        draw(&mut app, 1.3, vec![]);
         assert!(bounds(&app).center().x < full.center().x);
         assert!(app.cancel_thread_drag());
-        draw(&mut app, 0.03, vec![pointer(right_half, false)]);
+        draw(&mut app, 1.4, vec![pointer(right_half, false)]);
         assert_eq!(app.main_threads(), vec!["t1"]);
+        for step in 1..=12 {
+            draw(&mut app, 1.4 + f64::from(step) * 0.05, vec![]);
+        }
         assert_eq!(bounds(&app).width(), full.width());
 
         app.thread_drag = Some(drag.clone());
-        draw(&mut app, 0.04, vec![pointer(right_half, true)]);
+        draw(&mut app, 2.04, vec![pointer(right_half, true)]);
         let outside = pos2(10.0, 400.0);
-        draw(&mut app, 0.05, vec![egui::Event::PointerMoved(outside), pointer(outside, false)]);
+        draw(&mut app, 2.05, vec![egui::Event::PointerMoved(outside), pointer(outside, false)]);
         assert!(app.thread_drag.is_none());
         assert_eq!(app.main_threads(), vec!["t1"]);
 
         app.thread_drag = Some(drag);
-        draw(&mut app, 0.1, vec![egui::Event::PointerMoved(right_half), pointer(right_half, true)]);
+        draw(&mut app, 2.1, vec![egui::Event::PointerMoved(right_half), pointer(right_half, true)]);
         assert_eq!(app.main_threads(), vec!["t1"]);
         assert!(app.thread_drag.is_some());
 
         // Releasing commits the split immediately and focuses t2.
-        draw(&mut app, 0.2, vec![pointer(right_half, false)]);
+        draw(&mut app, 2.2, vec![pointer(right_half, false)]);
         assert!(app.thread_drag.is_none());
         assert_eq!(app.main_threads(), vec!["t1", "t2"]);
         assert_eq!(app.focused_thread(), Some("t2"));
@@ -1493,8 +1553,10 @@ mod tests {
             app.insert_thread_pane(id, at, false);
         }
         assert_eq!(app.main_threads().len(), 3);
+        let corner = app.compute_drop_target("new", chat, pos2(280.0, 830.0), 0.0);
+        assert_eq!((corner.index, corner.label), (2, "Open bottom left"));
         let target = app.compute_drop_target("new", chat, pos2(1440.0, 70.0), 0.0);
-        assert_eq!((target.index, target.replace), (1, false));
+        assert_eq!((target.index, target.replace, target.label), (1, false, "Open top right"));
         let (next, landed) = simulate_drop(&app.main_threads(), "new", target.index, target.replace);
         let layout = GridLayout::compute(next.len(), chat);
         assert!(layout.pane_rect(chat.min, landed).contains(pos2(1440.0, 70.0)));
@@ -1522,20 +1584,22 @@ mod tests {
         };
         draw(&mut app, 0.0, vec![]);
         let width = |app: &App| app.composer.place.unwrap().width();
+        let middle_of = |app: &App| app.composer.place.unwrap().center().x;
         let full = width(&app);
+        let whole = middle_of(&app);
         let right = pos2(app.composer.place.unwrap().center().x + 200.0, 400.0);
         app.thread_drag = Some(ThreadDrag { thread_id: "t2".into(), title: "t2".into(), project_id: "p1".into() });
         draw(&mut app, 1.0, vec![egui::Event::PointerMoved(right), pointer(right, true)]);
-        let first = width(&app);
-        draw(&mut app, 1.05, vec![]);
-        let middle = width(&app);
+        let first = middle_of(&app);
+        draw(&mut app, 1.1, vec![]);
+        let middle = middle_of(&app);
         draw(&mut app, 1.6, vec![]);
-        let settled = width(&app);
+        let (settled, left) = (width(&app), middle_of(&app));
         draw(&mut app, 1.7, vec![]);
         assert_eq!(width(&app), settled);
         assert!(settled < full * 0.6, "{full} -> {settled}");
-        assert!(first > settled && first < full, "first frame {first} between {full} and {settled}");
-        assert!(middle < first && middle > settled, "{first} -> {middle} -> {settled}");
+        assert!(first > left && first < whole, "first frame {first} between {whole} and {left}");
+        assert!(middle < first && middle > left, "{first} -> {middle} -> {left}");
 
         // Let go: the new pane stays where its slot was, nothing jumps.
         draw(&mut app, 1.8, vec![pointer(right, false)]);
@@ -1545,11 +1609,130 @@ mod tests {
         // Closing it lets t1 glide back over the whole chat before the single view takes over.
         app.close_thread_pane("t2");
         draw(&mut app, 2.0, vec![]);
-        let growing = width(&app);
-        assert!(growing > settled && growing < full, "{settled} -> {growing} -> {full}");
+        let growing = middle_of(&app);
+        assert!(growing > left && growing < whole, "{left} -> {growing} -> {whole}");
         for step in 1..=20 {
             draw(&mut app, 2.0 + f64::from(step) * 0.05, vec![]);
         }
         assert_eq!(width(&app), full);
+    }
+
+    #[test]
+    fn a_pane_added_from_the_list_glides_out_of_the_single_view() {
+        let (mut app, _wire) = fake::window();
+        theme::install(&app.ctx);
+        for id in ["t1", "t2", "t3"] {
+            let thread = json!({ "id": id, "projectId": "p1", "title": id, "createdAt": "2026-12-29T00:00:00Z" });
+            app.shell.threads.insert(id.into(), serde_json::from_value(thread).unwrap());
+        }
+        app.shell.loaded = true;
+        app.show_thread("t1");
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0));
+        let draw = |app: &mut App, time: f64| {
+            let mut input = egui::RawInput::default();
+            (input.screen_rect, input.time, input.focused) = (Some(area), Some(time), true);
+            app.ctx.clone().run_ui(input, |ui| app.window(ui)).textures_delta.clear();
+            app.pane_apps.values_mut().for_each(|pane| pane.page = Page::Main);
+        };
+        let width = |app: &App| app.composer.place.unwrap().width();
+        let middle_of = |app: &App| app.composer.place.unwrap().center().x;
+        draw(&mut app, 0.0);
+        draw(&mut app, 0.1);
+        let (full, whole) = (width(&app), middle_of(&app));
+        app.add_thread_pane("t2");
+        draw(&mut app, 1.0);
+        let first = middle_of(&app);
+        for step in 1..=12 {
+            draw(&mut app, 1.0 + f64::from(step) * 0.05);
+        }
+        let (settled, left) = (width(&app), middle_of(&app));
+        assert!(settled < full * 0.6, "{full} -> {settled}");
+        assert!(first < whole && first > left, "first picture {first} between {whole} and {left}");
+
+        // A third pane clicked in while the grid shows glides in too: t1 gets shorter as a second row comes.
+        let bottom = |app: &App| app.composer.place.unwrap().bottom();
+        let tall = bottom(&app);
+        app.add_thread_pane("t3");
+        draw(&mut app, 2.0);
+        let moving = bottom(&app);
+        for step in 1..=12 {
+            draw(&mut app, 2.0 + f64::from(step) * 0.05);
+        }
+        let short = bottom(&app);
+        assert!(moving < tall && moving > short, "{tall} -> {moving} -> {short}");
+    }
+
+    #[test]
+    fn every_pane_keeps_its_buttons_clear_of_the_scroll_bar() {
+        for size in [vec2(1340.0, 820.0), vec2(640.0, 820.0)] {
+            let chat = Rect::from_min_size(pos2(260.0, 46.0), size);
+            for count in 1..=9 {
+                let (layout, area) = grid_in(count, chat);
+                for index in 0..count {
+                    let pane = layout.pane_rect(area.min, index);
+                    let room = if layout.scrollable { BAR_GUTTER } else { 0.0 };
+                    assert!(pane.right() <= area.right() - room + 0.01, "{count} panes in {size:?}: {pane:?}");
+                    assert!(pane.left() >= area.left() - 0.01);
+                }
+            }
+        }
+    }
+
+    /// Pictures of the split view with seven panes, wide and narrow:
+    /// `SHOTS=folder cargo test split_shots -- --ignored`.
+    #[test]
+    #[ignore = "makes pictures to look at"]
+    fn split_shots() {
+        let (mut app, _wire) = fake::window();
+        theme::install(&app.ctx);
+        for place in 1..=7 {
+            let id = format!("t{place}");
+            let title = format!("Thread number {place} with a longer title");
+            let thread = json!({ "id": id, "projectId": "p1", "title": title, "createdAt": "2026-12-29T00:00:00Z" });
+            app.shell.threads.insert(id, serde_json::from_value(thread).unwrap());
+        }
+        app.shell.loaded = true;
+        app.show_thread("t1");
+        for place in 2..=7 {
+            let at = app.main_threads().len();
+            app.insert_thread_pane(&format!("t{place}"), at, false);
+        }
+        let words = "A reply with enough words in it to wrap over several lines of a narrow pane, so that the \
+            pane has text to scroll through and the button that goes to the end shows up above the box.";
+        let items: Vec<_> = (0..24)
+            .map(|place| {
+                let kind = if place % 2 == 0 { "user_message" } else { "assistant_message" };
+                json!({ "id": format!("i{place}"), "runId": format!("r{}", place / 2), "ordinal": place, "type": kind,
+                    "status": "completed", "text": format!("{place}. {words}") })
+            })
+            .collect();
+        let runs: Vec<_> = (0..12)
+            .map(|place| {
+                json!({ "id": format!("r{place}"), "ordinal": place + 1, "status": "completed",
+                    "startedAt": "2026-01-01T00:00:00.000Z", "completedAt": "2026-01-01T00:00:01.500Z" })
+            })
+            .collect();
+        let projection =
+            json!({ "thread": { "id": "t1", "projectId": "p1", "lineage": {} }, "runs": runs, "turnItems": items });
+        let _ = app.conversation.apply(json!({ "kind": "snapshot", "snapshotSequence": 1, "projection": projection }));
+        app.conversation.loaded = true;
+        let ctx = app.ctx.clone();
+        let mut camera = crate::shots::Camera::default();
+        for (size, name) in [(vec2(1600.0, 900.0), "wide"), (vec2(900.0, 800.0), "narrow")] {
+            let _ = camera.take(&ctx, size, 1.0, 8, |ui| app.window(ui));
+            let over = app.composer.place.map_or(pos2(400.0, 200.0), |it| it.center() - vec2(0.0, 120.0));
+            camera.events = vec![
+                egui::Event::PointerMoved(over),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, 300.0),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: egui::Modifiers::NONE,
+                    source: egui::MouseWheelSource::Wheel,
+                },
+            ];
+            let picture = camera.take(&ctx, size, 1.0, 10, |ui| app.window(ui));
+            crate::shots::save(&picture, &format!("split-{name}"));
+        }
     }
 }
