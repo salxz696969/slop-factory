@@ -27,9 +27,6 @@ Stop bar), switch in the Browser card, `slop desktop status|stop`. Notes: "Agent
   permission bar, full screen video, DevTools, print; `--chrome` / `--no-chrome` with real Claude accounts; screen tools
   with a real agent (DPI and several screens, `SetForegroundWindow` refusals, the Esc hook).
 - Codex and Antigravity have no browser outside the app except the screen tools.
-- The owner asked on 30 December, 01:41, to "remove the bar thing"; it was not settled whether that is the agent bar above
-  pages or the row of thread tabs from the split-pane work. Asked in the task's thread.
-
 ## Build and test
 
 - Linux: `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings` in `rust` and `rust-ui`.
