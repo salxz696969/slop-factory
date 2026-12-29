@@ -1496,11 +1496,15 @@ impl Deciding<'_> {
         let same_agent = active
             .as_ref()
             .is_some_and(|run| run["providerInstanceId"] == selection["instanceId"]);
+        let can_steer = match &active {
+            Some(run) => self.can_steer(run)?,
+            None => false,
+        };
         let runs_now = active
             .as_ref()
             .is_some_and(|run| run["status"] == "running");
         let restart = active.is_some() && (mode == "restart_active" || intent == "restart");
-        let steers = mode == "steer_active" || matches!(intent, "auto" | "steer");
+        let steers = can_steer && (mode == "steer_active" || matches!(intent, "auto" | "steer"));
         let mut then = Vec::new();
         if !self.is("lastVisitedAt") {
             // Seen until now, so that the answer counts as unread.
@@ -1689,6 +1693,22 @@ impl Deciding<'_> {
 
     fn stop_asked(&self, run: &Value) -> Result<bool, Failure> {
         super::recovery::stop_asked(self.tx, text(run, "id"))
+    }
+
+    /// Whether the active run's agent can read a message mid-turn without ending the turn first.
+    fn can_steer(&self, run: &Value) -> Result<bool, Failure> {
+        let driver = get(
+            self.tx,
+            Table::ProviderThreads,
+            text(run, "providerThreadId"),
+        )?
+        .and_then(|thread| thread["driver"].as_str().map(str::to_owned));
+        let driver = driver
+            .as_deref()
+            .or_else(|| super::accounts::driver_of(self.accounts, text(run, "providerInstanceId")));
+        Ok(driver.is_some_and(|driver| {
+            super::providers::capabilities(driver)["turns"]["supportsActiveSteering"] == true
+        }))
     }
 
     fn folder(&self) -> Result<String, Failure> {
@@ -1881,6 +1901,13 @@ impl Deciding<'_> {
                 let active = self
                     .active_run()?
                     .filter(|active| active["id"] == target.as_str());
+                if let Some(active) = &active
+                    && !self.can_steer(active)?
+                {
+                    queued.insert(0, run);
+                    self.renumber(queued, true);
+                    return self.stop(None, "Stopped to send a new message", false);
+                }
                 if let Some(active) = &active
                     && matches!(text(active, "status"), "preparing" | "starting")
                     && !self.stop_asked(active)?
