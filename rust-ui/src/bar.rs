@@ -316,9 +316,9 @@ impl App {
         // The tab under the mouse is drawn last, so it lies over the others.
         let mut order: Vec<usize> = (0..tabs.len()).collect();
         order.sort_by_key(|number| moved.is_some_and(|(it, _)| it == *number));
-        let starts: Vec<f32> =
+        let base_starts: Vec<f32> =
             widths.iter().scan(left, |at, width| Some(std::mem::replace(at, *at + width + 4.0))).collect();
-        // Publish this window's tab-bar geometry in physical screen pixels for cross-window merge hit testing.
+        // Publish this window's unshifted tab-bar geometry in physical screen pixels for stable hit testing.
         let my_viewport = ui.ctx().viewport_id();
         let ppp = ui.ctx().pixels_per_point();
         let (inner_rect, minimized) = ui.input(|input| {
@@ -326,8 +326,11 @@ impl App {
             (vp.inner_rect, vp.minimized.unwrap_or(false))
         });
         if let Some(inner) = inner_rect {
-            let tab_centers_phys =
-                starts.iter().zip(&widths).map(|(start, width)| (inner.min.x + start + width / 2.0) * ppp).collect();
+            let tab_centers_phys = base_starts
+                .iter()
+                .zip(&widths)
+                .map(|(start, width)| (inner.min.x + start + width / 2.0) * ppp)
+                .collect();
             let metrics = WindowMetrics {
                 inner_phys: Rect::from_min_max(
                     pos2(inner.min.x * ppp, inner.min.y * ppp),
@@ -340,62 +343,67 @@ impl App {
             };
             self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner).windows.insert(my_viewport, metrics);
         }
-        let incoming_insert = self
+        let incoming = self
             .cross_drag
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .active
             .as_ref()
-            .and_then(|drag| drag.target.filter(|(target, _)| *target == my_viewport).map(|(_, idx)| idx));
+            .filter(|drag| drag.target.is_some_and(|(target, _, _)| target == my_viewport))
+            .cloned();
         let detached_index = self
             .tab_drag
             .as_ref()
             .filter(|drag| drag.detached && !drag.copy)
             .and_then(|drag| tabs.iter().position(|tab| tab.id == drag.tab_id));
+        // Compute animated visual positions: collapse a detached tab in the source window, and open a
+        // full tab-width gap in a target window so existing tabs smoothly glide apart like Chrome.
+        let mut visual_starts = Vec::with_capacity(tabs.len());
+        let mut cursor_x = left;
+        let incoming_slot = incoming.as_ref().and_then(|d| d.target.map(|(_, idx, _)| idx));
+        let incoming_gap = incoming.as_ref().map_or(0.0, |d| d.tab_width + 4.0);
+        for (i, &w) in widths.iter().enumerate() {
+            if incoming_slot == Some(i) {
+                cursor_x += incoming_gap;
+            }
+            visual_starts.push(cursor_x);
+            if detached_index != Some(i) {
+                cursor_x += w + 4.0;
+            }
+        }
+        if incoming_slot == Some(tabs.len()) {
+            cursor_x += incoming_gap;
+        }
         for number in order {
+            if detached_index == Some(number) {
+                continue;
+            }
             let (tab, (name, tooltip, waiting), width) = (&tabs[number], &labels[number], widths[number]);
             if shown[number] {
-                front = Some((number + 1, place(starts[number], width)));
+                front = Some((number + 1, place(visual_starts[number], width)));
             }
             // Tabs move aside smoothly, and scrolling the row is no such movement.
             let id = egui::Id::unique(("place of a tab", &tab.id)).with(my_viewport);
             let from = strip.left();
             let at = match moved.filter(|(it, _)| *it == number) {
                 Some((_, at)) => from + crate::motion::hold(ui.ctx(), id, at - from),
-                None => from + crate::motion::toward(ui.ctx(), id, starts[number] - from, crate::motion::COLORS),
+                None => from + crate::motion::toward(ui.ctx(), id, visual_starts[number] - from, crate::motion::COLORS),
             };
             let held = moved.is_some_and(|(it, _)| it == number);
             if held && !shown[number] {
                 theme::fill(ui.painter(), place(at, width), 8.0, fill.blend(theme::HOVER));
             }
-            let fading = detached_index == Some(number);
-            let (response, _) = if fading {
-                let mut faded = ui.new_child(egui::UiBuilder::new().max_rect(place(at, width)));
-                faded.set_opacity(0.35);
-                self.tab(
-                    &mut faded,
-                    at,
-                    true,
-                    &tab.id,
-                    &tab.project,
-                    name,
-                    tooltip,
-                    *waiting,
-                    shown[number].then_some(front_color),
-                )
-            } else {
-                self.tab(
-                    ui,
-                    at,
-                    true,
-                    &tab.id,
-                    &tab.project,
-                    name,
-                    tooltip,
-                    *waiting,
-                    shown[number].then_some(front_color),
-                )
-            };
+            let (response, _) = self.tab(
+                ui,
+                at,
+                true,
+                &tab.id,
+                &tab.project,
+                name,
+                tooltip,
+                *waiting,
+                shown[number].then_some(front_color),
+            );
             let close = format!("Close {name}");
             let hint = if shown[number] { self.with_keys(&close, "project.close") } else { close.clone() };
             let cross = tab_cross(ui, place(at, width), &tab.id, &close, TEXT).on_hover_text(hint);
@@ -421,17 +429,24 @@ impl App {
             let menu = egui::Popup::context_menu(&response.union(cross));
             menu.frame(crate::title_menu::frame()).show(|ui| self.tab_menu(ui, &tab.id));
         }
-        // Draw Chrome-style insertion indicator when another window is dragging a tab into this bar.
-        if let Some(insert_at) = incoming_insert {
-            let x = if let Some(&start) = starts.get(insert_at) {
-                start - 2.0
-            } else {
-                starts.last().zip(widths.last()).map_or(left, |(start, width)| start + width + 2.0)
-            };
-            let bar = Rect::from_min_size(pos2(x - 1.5, 6.0), vec2(3.0, 33.0));
-            theme::fill(ui.painter(), bar, 1.5, theme::PRIMARY);
+        // Draw the live incoming ghost tab directly inside the opened gap in this tab strip, tracking the cursor.
+        if let Some(drag) = incoming
+            && let Some((_, _, local_x)) = drag.target
+        {
+            let max_x = (cursor_x - drag.tab_width - 4.0).max(left);
+            let ghost_x = (local_x - drag.grab_x).clamp(left, max_x);
+            let ghost = place(ghost_x, drag.tab_width);
+            let shade = Shades::of(drag.color).strip_front;
+            theme::fill(ui.painter(), ghost, 8.0, shade);
+            theme::outline(ui.painter(), ghost, 8.0, tint(TEXT, 0.28));
+            self.project_icon(ui, square(ghost_x + 10.0, 22.5 - 10.0, 20.0), &drag.project);
+            let text = sm(TEXT).weight(600.0).lay(ui.painter(), &drag.label, 240.0);
+            ui.painter().galley(pos2(ghost_x + 36.0, 12.5), text, TEXT);
+            if drag.copy {
+                icons::PLUS.draw(ui.painter(), pos2(ghost.right() - 12.0, ghost.center().y), 12.0, theme::INFO_TEXT);
+            }
         }
-        left = starts.last().zip(widths.last()).map_or(left, |(start, width)| start + width + 4.0);
+        left = cursor_x;
         if choosing {
             let words = sm(TEXT).weight(600.0).lay(ui.painter(), "New tab", 100.0);
             let tab = place(left, words.size().x + 44.0);
@@ -512,7 +527,7 @@ impl App {
                 let mut cross = self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner);
                 let active = cross.active.take().filter(|a| a.source == my_viewport);
                 if let Some(active) = active {
-                    if let Some((target, insert_at)) = active.target {
+                    if let Some((target, insert_at, _)) = active.target {
                         cross.pending = Some(PendingDrop::Merge {
                             source: my_viewport,
                             target,
@@ -523,8 +538,8 @@ impl App {
                         ui.ctx().request_repaint_of(target);
                     } else {
                         let pos_points = pos2(
-                            (active.screen_phys.x / ppp - drag.grab).max(0.0),
-                            (active.screen_phys.y / ppp - 22.0).max(0.0),
+                            (active.screen_points.x - drag.grab - 76.0).max(0.0),
+                            (active.screen_points.y - 22.0).max(0.0),
                         );
                         cross.pending = Some(PendingDrop::Detach {
                             source: my_viewport,
@@ -541,8 +556,8 @@ impl App {
             return None;
         }
         let mouse = mouse?;
-        let detached = mouse.y < area.top() - 12.0
-            || mouse.y > area.bottom() + 24.0
+        let detached = mouse.y < area.top() - 18.0
+            || mouse.y > area.bottom() + 26.0
             || mouse.x < area.left() - 16.0
             || mouse.x > area.right() + 16.0;
         if let Some(drag) = self.tab_drag.as_mut() {
@@ -554,22 +569,38 @@ impl App {
         if detached {
             let screen_phys =
                 inner_rect.map_or(pos2(mouse.x * ppp, mouse.y * ppp), |inner| to_screen_phys(inner, mouse, ppp));
+            let screen_points = inner_rect.map_or(mouse, |inner| inner.min + mouse.to_vec2());
+            let color = self
+                .shell
+                .project(&tabs[number].project)
+                .map_or(theme::PRIMARY, |project| self.project_color(project));
             let (target, prev_target) = {
                 let mut cross = self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner);
-                let prev = cross.active.as_ref().and_then(|a| a.target.map(|(v, _)| v));
+                let prev = cross.active.as_ref().and_then(|a| a.target.map(|(v, _, _)| v));
                 let target = cross.find_target(my_viewport, screen_phys);
-                cross.active = Some(ActiveCrossDrag { source: my_viewport, copy, screen_phys, target });
+                cross.active = Some(ActiveCrossDrag {
+                    source: my_viewport,
+                    project: tabs[number].project.clone(),
+                    label: labels[number].0.clone(),
+                    color,
+                    tab_width: widths[number],
+                    grab_x: drag.grab,
+                    copy,
+                    screen_phys,
+                    screen_points,
+                    target,
+                });
                 (target, prev)
             };
             if let Some(prev) = prev_target
-                && target.map(|(v, _)| v) != Some(prev)
+                && target.map(|(v, _, _)| v) != Some(prev)
             {
                 ui.ctx().request_repaint_of(prev);
             }
-            if let Some((target_vp, _)) = target {
+            if let Some((target_vp, _, _)) = target {
                 ui.ctx().request_repaint_of(target_vp);
             }
-            self.draw_drag_preview(ui, mouse, &tabs[number].project, &labels[number].0, copy, target.is_some());
+            ui.ctx().request_repaint_of(ViewportId::ROOT);
             return None;
         }
         self.clear_cross_drag(ui.ctx());
@@ -600,40 +631,12 @@ impl App {
         Some((number, at))
     }
 
-    /// Floating pill preview shown while dragging a tab outside the strip to detach or merge it.
-    fn draw_drag_preview(&self, ui: &mut Ui, mouse: egui::Pos2, project: &str, label: &str, copy: bool, merging: bool) {
-        let painter =
-            ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, ui.scope_id().with("tab drag preview")));
-        let badge = if copy {
-            "+ Copy"
-        } else if merging {
-            "Merge"
-        } else {
-            "New window"
-        };
-        let text = sm(TEXT).weight(600.0).lay(&painter, label, 200.0);
-        let tag = xs(theme::INFO_TEXT).weight(500.0).lay(&painter, badge, 100.0);
-        let width = 36.0 + text.size().x + 12.0 + tag.size().x + 14.0;
-        let screen = ui.ctx().content_rect();
-        let pos = pos2(
-            (mouse.x - 20.0).clamp(screen.left() + 6.0, (screen.right() - width - 6.0).max(screen.left() + 6.0)),
-            (mouse.y + 14.0).clamp(screen.top() + 6.0, (screen.bottom() - 40.0).max(screen.top() + 6.0)),
-        );
-        let rect = Rect::from_min_size(pos, vec2(width, 32.0));
-        theme::float(&painter, rect, 10.0);
-        let child = ui.new_child(egui::UiBuilder::new().layer_id(painter.layer_id()).max_rect(rect));
-        self.project_icon(&child, square(rect.left() + 8.0, rect.center().y - 9.0, 18.0), project);
-        let x = rect.left() + 32.0;
-        painter.galley(pos2(x, rect.center().y - text.size().y / 2.0), text.clone(), TEXT);
-        painter.galley(pos2(x + text.size().x + 12.0, rect.center().y - tag.size().y / 2.0), tag, theme::INFO_TEXT);
-    }
-
     fn clear_cross_drag(&self, ctx: &egui::Context) {
         let my_viewport = ctx.viewport_id();
         let prev_target = {
             let mut cross = self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner);
             if cross.active.as_ref().is_some_and(|a| a.source == my_viewport) {
-                cross.active.take().and_then(|a| a.target.map(|(v, _)| v))
+                cross.active.take().and_then(|a| a.target.map(|(v, _, _)| v))
             } else {
                 None
             }
@@ -641,6 +644,7 @@ impl App {
         if let Some(prev) = prev_target {
             ctx.request_repaint_of(prev);
         }
+        ctx.request_repaint_of(ViewportId::ROOT);
     }
 
     /// Escape puts a tab back that is being moved. Gives whether there was one.

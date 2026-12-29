@@ -5,8 +5,8 @@ use crate::app::App;
 use crate::composer::take_shortcut;
 use crate::notices::Notices;
 use crate::stored::Stored;
-use crate::tab_drag::{PendingDrop, TabTransfer};
-use crate::theme::{self, MUTED, TEXT, icons, sm};
+use crate::tab_drag::{ActiveCrossDrag, PendingDrop, TabTransfer};
+use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -34,6 +34,11 @@ pub fn answered(ctx: &egui::Context) -> impl Fn() + Send + 'static {
 /// Windows that were closed in so short a time were closed as one, so they come back together.
 const TOGETHER: i64 = 120_000;
 
+/// Floating borderless preview window that tracks the cursor while dragging a tab outside any tab bar.
+fn drag_preview_id() -> ViewportId {
+    ViewportId::from_hash_of("tab-drag-preview")
+}
+
 /// All windows. The first one is that of the program; it lives as long as any of them.
 pub struct Windows {
     pub control: crate::control::Control,
@@ -46,6 +51,7 @@ pub struct Windows {
     /// The windows of the last time are open again.
     restored: bool,
     quitting: bool,
+    preview_open: bool,
     noted: i64,
     notices: Notices,
 }
@@ -64,6 +70,7 @@ impl Windows {
             closed: Vec::new(),
             restored: false,
             quitting: false,
+            preview_open: false,
             noted: 0,
             notices,
         }
@@ -271,6 +278,82 @@ impl Windows {
         app.update = self.main.update.share();
         self.open(ctx, app, near);
     }
+
+    /// Shows a live floating miniature window following the cursor while a tab is dragged outside any tab strip.
+    /// Automatically hides when the tab snaps into another window's tab bar or when the drag ends.
+    fn show_drag_preview(&mut self, ctx: &egui::Context) {
+        let active = self.main.cross_drag.lock().unwrap_or_else(PoisonError::into_inner).active.clone();
+        let id = drag_preview_id();
+        let Some(drag) = active.filter(|drag| drag.target.is_none()) else {
+            if std::mem::replace(&mut self.preview_open, false) {
+                ctx.send_viewport_cmd_to(id, ViewportCommand::Close);
+            }
+            return;
+        };
+        let pos = pos2((drag.screen_points.x - drag.grab_x - 76.0).max(0.0), (drag.screen_points.y - 22.0).max(0.0));
+        let size = vec2(380.0, 240.0);
+        let builder = ViewportBuilder::default()
+            .with_decorations(false)
+            .with_always_on_top()
+            .with_mouse_passthrough(true)
+            .with_taskbar(false)
+            .with_active(false)
+            .with_resizable(false)
+            .with_inner_size(size)
+            .with_position(pos);
+        if self.preview_open {
+            ctx.send_viewport_cmd_to(id, ViewportCommand::OuterPosition(pos));
+        }
+        self.preview_open = true;
+        let preview = drag.clone();
+        ctx.show_viewport_deferred(id, builder, move |ui, _| {
+            paint_tear_off_preview(ui, &preview);
+        });
+    }
+}
+
+fn paint_tear_off_preview(ui: &Ui, drag: &ActiveCrossDrag) {
+    let area = ui.max_rect();
+    let p = ui.painter();
+    let shades = crate::bar::Shades::of(drag.color);
+    // Window body
+    theme::fill(p, area, 10.0, theme::CANVAS);
+    // Project-colored top tab strip
+    let strip = area.with_max_y(area.top() + 42.0);
+    theme::fill(p, strip, 0.0, shades.strip);
+    theme::rule(p, strip.left(), strip.right(), strip.bottom() - 1.0, shades.strip_line);
+    // Home tab stub
+    let home = Rect::from_min_size(pos2(area.left() + 14.0, area.top() + 7.0), vec2(58.0, 28.0));
+    xs(MUTED).weight(500.0).at(p, home.min + vec2(10.0, 6.0), "Home");
+    // Dragged tab highlighted directly under the cursor
+    let tab_w = drag.tab_width.clamp(96.0, 210.0);
+    let tab = Rect::from_min_size(pos2(area.left() + 76.0, area.top() + 7.0), vec2(tab_w, 28.0));
+    theme::fill(p, tab, 8.0, shades.strip_front);
+    p.circle_filled(pos2(tab.left() + 18.0, tab.center().y), 6.0, drag.color);
+    sm(TEXT).weight(600.0).within(p, pos2(tab.left() + 30.0, tab.top() + 4.0), &drag.label, tab_w - 40.0);
+    // Secondary band
+    let band = Rect::from_min_size(pos2(area.left(), strip.bottom()), vec2(area.width(), 28.0));
+    theme::fill(p, band, 0.0, shades.band);
+    theme::rule(p, band.left(), band.right(), band.bottom() - 1.0, shades.band_line);
+    // Miniature sidebar + composer skeleton so it reads as a real window
+    let side = Rect::from_min_max(pos2(area.left(), band.bottom()), pos2(area.left() + 92.0, area.bottom()));
+    theme::fill(p, side, 0.0, theme::SIDEBAR);
+    theme::rule(p, side.right(), side.right(), side.top(), theme::BORDER);
+    for row in 0..3 {
+        let top = side.top() + 12.0 + row as f32 * 34.0;
+        let card = Rect::from_min_size(pos2(side.left() + 10.0, top), vec2(72.0, 24.0));
+        theme::fill(p, card, 6.0, tint(TEXT, 0.06));
+    }
+    let composer =
+        Rect::from_min_size(pos2(side.right() + 20.0, area.bottom() - 62.0), vec2(area.width() - 132.0, 42.0));
+    theme::fill(p, composer, 10.0, theme::COMPOSER);
+    // Subtle action badge in bottom-right corner
+    let badge_text = if drag.copy { "+ Copy to new window" } else { "New window" };
+    let badge = xs(theme::INFO_TEXT).weight(600.0).lay(p, badge_text, 180.0);
+    let badge_pos = pos2(area.right() - badge.size().x - 14.0, band.center().y - badge.size().y / 2.0);
+    p.galley(badge_pos, badge, theme::INFO_TEXT);
+    // Crisp window outline
+    theme::outline(p, area.shrink(0.5), 10.0, tint(drag.color, 0.55));
 }
 
 impl eframe::App for Windows {
@@ -374,6 +457,7 @@ impl eframe::App for Windows {
         if reopen_window {
             self.reopen_closed_window(&ctx, near);
         }
+        self.show_drag_preview(&ctx);
         for app in wanted {
             self.open(&ctx, app, near);
         }
