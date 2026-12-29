@@ -15,6 +15,7 @@ use serde_json::json;
 
 /// Recently done starts this short, so that the groups below stay in view.
 const SHOWN_DONE: usize = 4;
+const NEW_THREAD_HEIGHT: f32 = 34.0;
 const HEAD: f32 = 36.0;
 const ROW: f32 = 56.0;
 const MORE: f32 = 34.0;
@@ -272,7 +273,7 @@ impl App {
 
     pub fn sidebar(&mut self, ui: &mut Ui, area: Rect) {
         let (band, foot) = (area.top() + HEADER, area.bottom() - FOOTER);
-        let list = Rect::from_min_max(pos2(area.left(), band + 34.0), pos2(area.right() - 1.0, foot));
+        let list = Rect::from_min_max(pos2(area.left(), band + NEW_THREAD_HEIGHT), pos2(area.right() - 1.0, foot));
         let shades = self.shades();
         theme::fill(ui.painter(), area, 0.0, theme::SIDEBAR);
         // Over the chat it covers what is below it, and beside it this is the same once more.
@@ -285,7 +286,6 @@ impl App {
             return;
         }
 
-        let top = area.top();
         self.search_field(ui, area, &projects);
         self.keyed_button(
             ui,
@@ -1272,7 +1272,7 @@ impl App {
 
 #[cfg(test)]
 pub fn first_thread_y() -> f32 {
-    crate::app::BAR + HEADER + 6.0 + PROJECT_HEAD + HEAD + ROW / 2.0
+    crate::app::BAR + HEADER + NEW_THREAD_HEIGHT + 6.0 + PROJECT_HEAD + HEAD + ROW / 2.0
 }
 
 #[cfg(test)]
@@ -1343,7 +1343,7 @@ mod tests {
     }
 
     fn list_top() -> f32 {
-        crate::app::BAR + HEADER + 6.0
+        crate::app::BAR + HEADER + NEW_THREAD_HEIGHT + 6.0
     }
 
     #[test]

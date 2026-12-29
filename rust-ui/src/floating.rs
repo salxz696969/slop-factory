@@ -661,7 +661,8 @@ mod tests {
         let (mut app, mut wire, id) = floating();
         write(&mut app, "words");
         let place = app.float.place.unwrap();
-        click(&mut app, pos2(place.right() - 76.0, place.top() + 18.0));
+        let gap = crate::bar::cap_width(&app.ctx.debug_painter(), &app.shortcuts.label(COMMAND)) + 6.0;
+        click(&mut app, pos2(place.right() - 76.0 - gap, place.top() + 18.0));
         assert!(app.floats().is_none() && app.column() == Some(&id));
         assert_eq!(draft(&app, &id), "words");
         app.float_side(&id);

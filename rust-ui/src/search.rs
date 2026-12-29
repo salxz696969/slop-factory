@@ -194,7 +194,7 @@ impl App {
         let ground = self.shades().on;
         theme::fill(ui.painter(), field, 6.0, ground);
         icons::SEARCH.at(ui.painter(), icon, 16.0, theme::readable(ICON, ground, theme::FOR_ICONS));
-        let place = Rect::from_min_size(pos2(40.0, top + 6.0), vec2(139.0, 20.0));
+        let place = Rect::from_min_size(pos2(40.0, top + 6.0), vec2(field.width() - 64.0, 20.0));
         let edit = egui::TextEdit::singleline(&mut self.search.text).frame(egui::Frame::NONE);
         let edit = edit.id(field_id(ui, "search"));
         let edit = ui.put(place, edit.margin(egui::Margin::ZERO).font(sm(TEXT).weight(500.0).format().font_id));
@@ -210,7 +210,7 @@ impl App {
         if edit.changed() {
             self.search.place = 0;
         }
-        let shut = square(183.0, top + 6.0, 20.0);
+        let shut = square(field.right() - 28.0, top + 6.0, 20.0);
         let cleared =
             !self.search.text.is_empty() && icon_button(ui, shut, "Clear the search", icons::X, 12.0, MUTED).clicked();
         let enter = edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
