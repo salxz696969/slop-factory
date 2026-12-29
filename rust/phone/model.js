@@ -737,9 +737,7 @@ export function timeLeft(ms) {
   return `${Math.floor(minutes / 1440)}d`;
 }
 
-/** The session limit, then the weekly one; the first two for agents that have neither. */
-export function readings(limits, now) {
-  const windows = limits?.windows ?? [];
+function pickReadings(windows, now) {
   const kind = (name) => windows.find((one) => one.kind === name);
   const weekly = windows.find((one) => one.id === "seven_day") ?? kind("weekly");
   let shown = [kind("session"), weekly].filter(Boolean);
@@ -755,6 +753,34 @@ export function readings(limits, now) {
   });
 }
 
+/** The session limit, then the weekly one; the first two for agents that have neither. */
+export function readings(limits, now) {
+  return pickReadings(limits?.windows ?? [], now);
+}
+
+/** Limits grouped by model pool when an account reports more than one. */
+export function readingGroups(limits, now) {
+  const windows = limits?.windows ?? [];
+  const names = [];
+  for (const one of windows) {
+    const name = typeof one.group === "string" ? one.group.trim() : "";
+    if (name && !names.includes(name)) names.push(name);
+  }
+  if (names.length > 1) {
+    return names
+      .map((name) => ({
+        name,
+        readings: pickReadings(
+          windows.filter((one) => (typeof one.group === "string" ? one.group.trim() : "") === name),
+          now,
+        ),
+      }))
+      .filter((group) => group.readings.length);
+  }
+  const list = pickReadings(windows, now);
+  return list.length ? [{ name: "", readings: list }] : [];
+}
+
 /** Why an account shows no limits. */
 export function noLimits(limits) {
   const { reason, message } = limits?.unavailable ?? {};
@@ -762,21 +788,32 @@ export function noLimits(limits) {
   return reason === "probeFailed" ? (message ?? "Could not read limits.") : "No limits reported.";
 }
 
-/** Whether an account has used so much of what counts for a model. The rule of `is_used` in `core/accounts.rs`. */
+/** Whether an account has used so much of what counts for a model. The rule of `is_used` in `core/limited.rs`. */
 export function isUsed(provider, model, most, now) {
   const windows = provider?.usageLimits?.windows ?? [];
   const has = (...ids) => windows.some((one) => ids.includes(one.id));
   const claude = provider?.driver === "claudeAgent";
+  const google = provider?.driver === "antigravity";
   const plan = claude ? has("five_hour", "seven_day") : provider?.driver === "codex" && has("primary", "secondary");
   const token = model.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  const googleGemini = model.toLowerCase().startsWith("gemini");
   return windows.some((one) => {
     const id = one.id ?? "";
     const ofModel = claude && id.startsWith("seven_day_") ? id.slice("seven_day_".length) : "";
     const over = at(one.resetsAt);
+    let googleMatch = true;
+    if (google && model) {
+      const group = (one.group ?? "").toLowerCase();
+      const idLower = id.toLowerCase();
+      const isGeminiWindow = group.includes("gemini") || idLower.startsWith("gemini");
+      const isOtherWindow = (group && !group.includes("gemini")) || idLower.startsWith("3p");
+      googleMatch = googleGemini ? !isOtherWindow : !isGeminiWindow;
+    }
     return (
       (one.usedPercent ?? 0) >= most &&
       !(plan && id === (claude ? "monthly_spend" : "individual")) &&
       token.includes(ofModel) &&
+      googleMatch &&
       (over === null || over > now)
     );
   });

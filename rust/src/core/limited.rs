@@ -294,6 +294,7 @@ pub fn is_used(provider: &Value, model: &str, most: f64, now: i64) -> bool {
     let has = |ids: [&str; 2]| windows.iter().any(|it| ids.contains(&text(it, "id")));
     let claude = provider["driver"] == "claudeAgent";
     let codex = provider["driver"] == "codex";
+    let google = provider["driver"] == accounts::GOOGLE;
     // The money of an account counts only when it has no plan.
     let (money, plan) = if claude {
         ("monthly_spend", has(["five_hour", "seven_day"]))
@@ -308,13 +309,29 @@ pub fn is_used(provider: &Value, model: &str, most: f64, now: i64) -> bool {
             _ => token.push('_'),
         }
     }
+    let google_gemini = model.to_ascii_lowercase().starts_with("gemini");
     windows.iter().any(|window| {
         let id = text(window, "id");
         let of_model = id.strip_prefix("seven_day_").filter(|_| claude);
         let over = window["resetsAt"].as_str().and_then(time::millis);
+        let google_match = if google && !model.is_empty() {
+            let group = text(window, "group").to_ascii_lowercase();
+            let id_lower = id.to_ascii_lowercase();
+            let is_gemini_window = group.contains("gemini") || id_lower.starts_with("gemini");
+            let is_other_window =
+                (!group.is_empty() && !group.contains("gemini")) || id_lower.starts_with("3p");
+            if google_gemini {
+                !is_other_window
+            } else {
+                !is_gemini_window
+            }
+        } else {
+            true
+        };
         window["usedPercent"].as_f64().unwrap_or(0.0) >= most
             && !(plan && id == money)
             && of_model.is_none_or(|name| token.contains(name))
+            && google_match
             && over.is_none_or(|over| over > now)
     })
 }
@@ -457,6 +474,22 @@ mod tests {
         ));
         let over = json!({ "id": "seven_day", "usedPercent": 100, "resetsAt": "1970-01-01T00:00:04.000Z" });
         assert!(!used(over, 95.0));
+
+        let google = json!({
+            "instanceId": "antigravity",
+            "driver": accounts::GOOGLE,
+            "enabled": true,
+            "installed": true,
+            "auth": { "status": "authenticated" },
+            "usageLimits": {
+                "windows": [
+                    { "id": "gemini-5h", "group": "Gemini Models", "usedPercent": 10 },
+                    { "id": "3p-5h", "group": "Claude and GPT models", "usedPercent": 100 }
+                ]
+            }
+        });
+        assert!(!is_used(&google, "gemini-4-neon-high", 95.0, 5000));
+        assert!(is_used(&google, "claude-opus-5-5-high", 95.0, 5000));
     }
 
     #[test]

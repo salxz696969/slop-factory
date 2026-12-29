@@ -2387,11 +2387,8 @@ const SHEETS = {
   usage() {
     const activeId = S.open ? chosen(S.open)?.instanceId : newModel(S.project === "all" ? laptop : S.project)?.instanceId;
     let newest = 0;
-    const cards = accounts().map((one) => {
-      const [name, rest] = titleOf(one.instanceId);
-      const limits = model.readings(one.usageLimits, Date.now());
-      if (limits.length) newest = Math.max(newest, at(one.usageLimits?.checkedAt) ?? 0);
-      const bars = limits
+    const renderBars = (list) =>
+      list
         .map(({ name: what, used, left }) => {
           const col = usageColor(used);
           return `<div class="metric">
@@ -2404,6 +2401,17 @@ const SHEETS = {
           </div>`;
         })
         .join("");
+    const cards = accounts().map((one) => {
+      const [name, rest] = titleOf(one.instanceId);
+      const groups = model.readingGroups(one.usageLimits, Date.now());
+      if (groups.length) newest = Math.max(newest, at(one.usageLimits?.checkedAt) ?? 0);
+      const body = groups
+        .map((group) =>
+          group.name
+            ? `<div class="metric-group"><div class="metric-group-title">${esc(group.name)}</div>${renderBars(group.readings)}</div>`
+            : renderBars(group.readings),
+        )
+        .join("");
       const inUse = one.instanceId === activeId ? `<span class="in-use-tag">In use</span>` : "";
       return `<div class="acct-card">
         <div class="acct-head">
@@ -2411,7 +2419,7 @@ const SHEETS = {
           <span class="acct-name cut">${esc(name)}${rest ? ` · ${esc(rest)}` : ""}</span>
           ${inUse}
         </div>
-        ${bars || `<p class="subtle" style="margin:0;font-size:13.5px">${esc(model.noLimits(one.usageLimits))}</p>`}
+        ${body || `<p class="subtle" style="margin:0;font-size:13.5px">${esc(model.noLimits(one.usageLimits))}</p>`}
       </div>`;
     });
     const ago = newest ? model.ago(newest, Date.now()) : "";

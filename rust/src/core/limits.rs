@@ -288,44 +288,62 @@ pub fn of_codex(answer: &Value) -> Value {
 
 // --- Google Antigravity ---
 
+fn is_gemini_group(group: &Value) -> bool {
+    group["name"]
+        .as_str()
+        .is_some_and(|name| name.to_ascii_lowercase().contains("gemini"))
+}
+
 /// The answer to `agy usage --json`, or `None` when it could not be read.
 pub fn of_google(answer: Option<&Value>) -> Value {
     let Some(groups) = answer.and_then(|value| value["command"]["data"]["groups"].as_array())
     else {
         return unavailable("probeFailed", None);
     };
-    let group = groups
+    let ordered = groups
         .iter()
-        .find(|group| {
-            group["name"]
-                .as_str()
-                .is_some_and(|name| name.to_ascii_lowercase().contains("gemini"))
-        })
-        .or_else(|| groups.first());
-    let Some(buckets) = group.and_then(|group| group["buckets"].as_array()) else {
-        return unavailable("probeFailed", None);
-    };
+        .filter(|group| is_gemini_group(group))
+        .chain(groups.iter().filter(|group| !is_gemini_group(group)));
     let mut windows = Vec::new();
-    for (index, bucket) in buckets.iter().enumerate() {
-        let Some(remaining) = bucket["remaining_fraction"].as_f64() else {
+    let mut saw_buckets = false;
+    for (group_index, group) in ordered.enumerate() {
+        let Some(buckets) = group["buckets"].as_array() else {
             continue;
         };
-        let used = ((1.0 - remaining) * 100.0).clamp(0.0, 100.0);
-        let id = bucket["id"]
+        saw_buckets = true;
+        let group_name = group["name"]
             .as_str()
-            .filter(|id| !id.is_empty())
-            .map_or_else(|| format!("google-{index}"), str::to_owned);
-        let name = bucket["name"].as_str().unwrap_or("Limit");
-        let (kind, label, minutes) = match bucket["window"].as_str() {
-            Some("5h") => ("session", "Session", Some(SESSION)),
-            Some("weekly") => ("weekly", "Weekly", Some(WEEK)),
-            Some("monthly") => ("monthly", "Monthly", Some(MONTH)),
-            _ => ("other", name, None),
-        };
-        let one = window(&id, kind, label, minutes, used);
-        windows.push(resets(one, from_text(&bucket["reset_time"])));
+            .map(str::trim)
+            .filter(|name| !name.is_empty());
+        let mut group_windows = Vec::new();
+        for (index, bucket) in buckets.iter().enumerate() {
+            let Some(remaining) = bucket["remaining_fraction"].as_f64() else {
+                continue;
+            };
+            let used = ((1.0 - remaining) * 100.0).clamp(0.0, 100.0);
+            let id = bucket["id"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .map_or_else(|| format!("google-{group_index}-{index}"), str::to_owned);
+            let name = bucket["name"].as_str().unwrap_or("Limit");
+            let (kind, label, minutes) = match bucket["window"].as_str() {
+                Some("5h") => ("session", "Session", Some(SESSION)),
+                Some("weekly") => ("weekly", "Weekly", Some(WEEK)),
+                Some("monthly") => ("monthly", "Monthly", Some(MONTH)),
+                _ => ("other", name, None),
+            };
+            let mut one = window(&id, kind, label, minutes, used);
+            if let Some(group_name) = group_name {
+                one["group"] = json!(group_name);
+            }
+            group_windows.push(resets(one, from_text(&bucket["reset_time"])));
+        }
+        windows.extend(in_order(group_windows));
     }
-    json!({ "checkedAt": time::now(), "windows": in_order(windows) })
+    if !saw_buckets {
+        return unavailable("probeFailed", None);
+    }
+    json!({ "checkedAt": time::now(), "windows": windows })
 }
 
 /// Whether this Codex uses the plan of the account it is signed in with, and not another service.
@@ -659,7 +677,20 @@ mod tests {
                         {
                             "name": "Claude and GPT models",
                             "buckets": [
-                                { "id": "3p-5h", "window": "5h", "remaining_fraction": 1.0 }
+                                {
+                                    "id": "3p-weekly",
+                                    "name": "Weekly Limit Remaining",
+                                    "window": "weekly",
+                                    "remaining_fraction": 0.25,
+                                    "reset_time": "2027-01-04T15:01:47Z"
+                                },
+                                {
+                                    "id": "3p-5h",
+                                    "name": "Five Hour Limit Remaining",
+                                    "window": "5h",
+                                    "remaining_fraction": 0.45,
+                                    "reset_time": "2026-12-29T12:47:57Z"
+                                }
                             ]
                         }
                     ]
@@ -668,14 +699,25 @@ mod tests {
         });
         let read = of_google(Some(&answer));
         let windows = read["windows"].as_array().unwrap();
-        assert_eq!(windows.len(), 2);
+        assert_eq!(windows.len(), 4);
         assert_eq!(windows[0]["id"], "gemini-5h");
         assert_eq!(windows[0]["kind"], "session");
+        assert_eq!(windows[0]["group"], "Gemini Models");
         assert!((windows[0]["usedPercent"].as_f64().unwrap() - 15.0).abs() < 1e-6);
         assert_eq!(windows[0]["resetsAt"], "2026-12-28T14:57:16.000Z");
         assert_eq!(windows[1]["id"], "gemini-weekly");
         assert_eq!(windows[1]["kind"], "weekly");
+        assert_eq!(windows[1]["group"], "Gemini Models");
         assert!((windows[1]["usedPercent"].as_f64().unwrap() - 4.0).abs() < 1e-6);
+        assert_eq!(windows[2]["id"], "3p-5h");
+        assert_eq!(windows[2]["kind"], "session");
+        assert_eq!(windows[2]["group"], "Claude and GPT models");
+        assert!((windows[2]["usedPercent"].as_f64().unwrap() - 55.0).abs() < 1e-6);
+        assert_eq!(windows[2]["resetsAt"], "2026-12-29T12:47:57.000Z");
+        assert_eq!(windows[3]["id"], "3p-weekly");
+        assert_eq!(windows[3]["kind"], "weekly");
+        assert_eq!(windows[3]["group"], "Claude and GPT models");
+        assert!((windows[3]["usedPercent"].as_f64().unwrap() - 75.0).abs() < 1e-6);
         assert_eq!(of_google(None)["unavailable"]["reason"], "probeFailed");
     }
 }

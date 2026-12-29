@@ -87,8 +87,17 @@ impl App {
         accounts.iter().find_map(|id| self.usual_model(id)).map(|usual| usual.model).unwrap_or_default()
     }
 
+    fn row_height(&self, id: &str, model: &str) -> f32 {
+        let wanted = ModelSelection { instance_id: id.to_owned(), model: model.to_owned(), options: None };
+        if self.model_entry(&wanted).is_none() {
+            return ROW;
+        }
+        let groups = self.groups_of(id);
+        if groups.len() > 1 { ROW + (groups.len() - 1) as f32 * 20.0 } else { ROW }
+    }
+
     /// Puts the dragged account where the mouse has it. Gives it with its top.
-    fn follow_account(&mut self, ui: &Ui, top: f32, ids: &mut Vec<String>) -> Option<(String, f32)> {
+    fn follow_account(&mut self, ui: &Ui, top: f32, ids: &mut Vec<String>, model: &str) -> Option<(String, f32)> {
         let (id, grab) = self.composer.picker.held.clone()?;
         let stops = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
         let mouse = ui.input(|input| input.pointer.interact_pos()).filter(|_| !stops);
@@ -97,8 +106,9 @@ impl App {
             return None;
         };
         ids.remove(from);
-        let others = vec![ROW; ids.len()];
-        let at = (mouse.y - grab - top).clamp(0.0, ROW * ids.len() as f32);
+        let others: Vec<f32> = ids.iter().map(|other| self.row_height(other, model)).collect();
+        let total: f32 = others.iter().sum();
+        let at = (mouse.y - grab - top).clamp(0.0, total);
         let to = slot_at(&others, at);
         ids.insert(to, id.clone());
         if !ui.input(|input| input.pointer.primary_down()) {
@@ -132,8 +142,16 @@ impl App {
         let list = Rect::from_min_max(area.min + vec2(-4.0, 24.0), area.max + vec2(4.0, 0.0));
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
         egui::ScrollArea::vertical().id_salt(("accounts", driver)).auto_shrink(false).show(&mut inside, |ui| {
-            let (all, _) = ui.allocate_exact_size(vec2(list.width(), ROW * ids.len() as f32), Sense::hover());
-            let held = self.follow_account(ui, all.top(), &mut ids);
+            let total: f32 = ids.iter().map(|id| self.row_height(id, model)).sum();
+            let (all, _) = ui.allocate_exact_size(vec2(list.width(), total), Sense::hover());
+            let held = self.follow_account(ui, all.top(), &mut ids, model);
+            let heights: Vec<f32> = ids.iter().map(|id| self.row_height(id, model)).collect();
+            let mut tops = Vec::with_capacity(ids.len());
+            let mut cursor = 0.0;
+            for height in &heights {
+                tops.push(cursor);
+                cursor += *height;
+            }
             let first = ids.iter().position(|id| id == chosen).unwrap_or(0);
             let is_held = |id: &str| held.as_ref().is_some_and(|(known, _)| known == id);
             // What is dragged lies over the others.
@@ -144,9 +162,9 @@ impl App {
                 let moving = Id::unique(("account in the list of models", id));
                 let top = match &held {
                     Some((known, top)) if known == id => motion::hold(ui.ctx(), moving, *top),
-                    _ => motion::toward(ui.ctx(), moving, place as f32 * ROW, FOLD),
+                    _ => motion::toward(ui.ctx(), moving, tops[place], FOLD),
                 };
-                let row = Rect::from_min_size(all.min + vec2(0.0, top), vec2(all.width(), ROW - 2.0));
+                let row = Rect::from_min_size(all.min + vec2(0.0, top), vec2(all.width(), heights[place] - 2.0));
                 let look = Look { chosen: id == chosen, held: is_held(id), sorts, focus: focus && place == first };
                 if let Some(by_key) = self.account_row(ui, row, id, model, &look) {
                     out = Some((id.clone(), by_key));
@@ -208,18 +226,38 @@ impl App {
         painter.galley(pos2(end, row.top() + 10.0), plan, MUTED);
         sm(TEXT).within(&painter, pos2(left, row.top() + 8.0), &name, end - 8.0 - left);
 
-        let readings = self.readings_of(id);
+        let groups = self.groups_of(id);
         let line = Rect::from_min_max(pos2(left, row.top() + 32.0), pos2(row.right() - 12.0, row.top() + 48.0));
-        let full = readings.iter().rev().find(|reading| reading.used >= 100.0);
         if !has_model {
             xs(small).within(&painter, line.min, "This account does not have this model.", line.width());
-        } else if let Some(full) = full {
-            let words = full.left.as_ref().map_or("Used up".to_owned(), |left| format!("Used up, resets in {left}"));
-            xs(theme::ERROR_TEXT).within(&painter, line.min, &words, line.width());
-        } else if readings.is_empty() {
+        } else if groups.is_empty() {
             xs(small).within(&painter, line.min, &self.no_limits(id), line.width());
+        } else if groups.len() == 1 && groups[0].name.is_none() {
+            let readings = &groups[0].readings;
+            let full = readings.iter().rev().find(|reading| reading.used >= 100.0);
+            if let Some(full) = full {
+                xs(theme::ERROR_TEXT).within(&painter, line.min, &used_up(full), line.width());
+            } else {
+                bars(&painter, line, readings, small);
+            }
         } else {
-            bars(&painter, line, &readings, small);
+            let label_width = 72.0_f32.min(line.width() * 0.32);
+            for (index, group) in groups.iter().enumerate() {
+                let y = row.top() + 32.0 + index as f32 * 20.0;
+                let group_line = Rect::from_min_max(pos2(left, y), pos2(row.right() - 12.0, y + 16.0));
+                let bars_line = if let Some(short) = group.short() {
+                    xs(small).within(&painter, group_line.min, short, label_width);
+                    Rect::from_min_max(pos2(left + label_width + 6.0, y), group_line.max)
+                } else {
+                    group_line
+                };
+                let full = group.readings.iter().rev().find(|reading| reading.used >= 100.0);
+                if let Some(full) = full {
+                    xs(theme::ERROR_TEXT).within(&painter, bars_line.min, &used_up(full), bars_line.width());
+                } else {
+                    bars(&painter, bars_line, &group.readings, small);
+                }
+            }
         }
 
         let by_key = !response.clicked_by(PointerButton::Primary);
@@ -227,9 +265,12 @@ impl App {
         if look.held {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
         } else {
-            let resets = readings.iter().filter_map(|reading| {
-                let left = reading.left.as_ref()?;
-                Some(format!("\n{}: {:.0}% used, resets in {left}", reading.short(), reading.used))
+            let resets = groups.iter().flat_map(|group| {
+                let prefix = group.short().map(|short| format!("{short} · ")).unwrap_or_default();
+                group.readings.iter().filter_map(move |reading| {
+                    let left = reading.left.as_ref()?;
+                    Some(format!("\n{prefix}{}: {:.0}% used, resets in {left}", reading.short(), reading.used))
+                })
             });
             let about = account + &resets.collect::<String>();
             // With the keyboard it would lie over the next account, and with the models open over them.
@@ -239,6 +280,10 @@ impl App {
         }
         clicked.then_some(by_key)
     }
+}
+
+fn used_up(reading: &Reading) -> String {
+    reading.left.as_ref().map_or("Used up".to_owned(), |left| format!("Used up, resets in {left}"))
 }
 
 /// How much of each limit is used, beside each other.
@@ -252,9 +297,11 @@ fn bars(painter: &egui::Painter, line: Rect, readings: &[Reading], small: egui::
         let number = xs(TEXT).weight(500.0).lay(painter, &format!("{:.0}%", reading.used), 40.0);
         painter.galley(pos2(left + wide - number.size().x, line.top()), number, TEXT);
         let track = Rect::from_min_max(pos2(from, line.top() + 6.0), pos2(left + wide - 34.0, line.top() + 10.0));
-        theme::fill(painter, track, 2.0, tint(TEXT, 0.12));
-        let used = track.with_max_x(track.left() + track.width() * reading.used / 100.0);
-        theme::fill(painter, used, 2.0, color_in_popup(reading.used));
+        if track.width() > 2.0 {
+            theme::fill(painter, track, 2.0, tint(TEXT, 0.12));
+            let used = track.with_max_x(track.left() + track.width() * reading.used / 100.0);
+            theme::fill(painter, used, 2.0, color_in_popup(reading.used));
+        }
     }
 }
 

@@ -51,15 +51,34 @@ pub fn time_left(milliseconds: i64) -> String {
     }
 }
 
-/// The session limit, then the weekly one; the first two for agents that have neither.
-pub fn readings(limits: &Value, now: i64) -> Vec<Reading> {
-    let windows = limits["windows"].as_array().map(Vec::as_slice).unwrap_or_default();
-    let kind = |kind: &str| windows.iter().find(|window| window["kind"] == kind);
+#[derive(Debug, PartialEq)]
+pub struct Group {
+    pub name: Option<String>,
+    pub readings: Vec<Reading>,
+}
+
+impl Group {
+    /// Short name where there is little room, such as the bottom bar or the list of accounts.
+    pub fn short(&self) -> Option<&str> {
+        let name = self.name.as_deref()?;
+        let lower = name.to_ascii_lowercase();
+        if lower.contains("gemini") {
+            Some("Gemini")
+        } else if lower.contains("claude") && lower.contains("gpt") {
+            Some("Claude/GPT")
+        } else {
+            Some(name.strip_suffix(" Models").or_else(|| name.strip_suffix(" models")).unwrap_or(name))
+        }
+    }
+}
+
+fn readings_from(windows: &[&Value], now: i64) -> Vec<Reading> {
+    let kind = |kind: &str| windows.iter().copied().find(|window| window["kind"] == kind);
     // Claude also has weekly limits for one model. This is the general one.
-    let weekly = windows.iter().find(|window| window["id"] == "seven_day").or_else(|| kind("weekly"));
+    let weekly = windows.iter().copied().find(|window| window["id"] == "seven_day").or_else(|| kind("weekly"));
     let mut shown: Vec<&Value> = [kind("session"), weekly].into_iter().flatten().collect();
     if shown.is_empty() {
-        shown = windows.iter().take(2).collect();
+        shown = windows.iter().copied().take(2).collect();
     }
     let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     let read = |window: &Value| {
@@ -73,6 +92,43 @@ pub fn readings(limits: &Value, now: i64) -> Vec<Reading> {
         }
     };
     shown.into_iter().map(read).collect()
+}
+
+/// The session limit, then the weekly one; the first two for agents that have neither.
+#[cfg(test)]
+pub fn readings(limits: &Value, now: i64) -> Vec<Reading> {
+    let windows: Vec<&Value> = limits["windows"].as_array().into_iter().flatten().collect();
+    readings_from(&windows, now)
+}
+
+/// Limits grouped by model pool when an account reports more than one. Single-pool accounts return one unnamed group.
+pub fn groups(limits: &Value, now: i64) -> Vec<Group> {
+    let windows: Vec<&Value> = limits["windows"].as_array().into_iter().flatten().collect();
+    let mut names: Vec<&str> = Vec::new();
+    for window in &windows {
+        if let Some(name) = window["group"].as_str().map(str::trim).filter(|name| !name.is_empty())
+            && !names.contains(&name)
+        {
+            names.push(name);
+        }
+    }
+    if names.len() > 1 {
+        let mut out = Vec::new();
+        for name in names {
+            let group_windows: Vec<&Value> = windows
+                .iter()
+                .copied()
+                .filter(|window| window["group"].as_str().map(str::trim) == Some(name))
+                .collect();
+            let readings = readings_from(&group_windows, now);
+            if !readings.is_empty() {
+                out.push(Group { name: Some(name.to_owned()), readings });
+            }
+        }
+        return out;
+    }
+    let readings = readings_from(&windows, now);
+    if readings.is_empty() { Vec::new() } else { vec![Group { name: None, readings }] }
 }
 
 /// Why an account shows no limits.
@@ -178,13 +234,13 @@ impl App {
         };
         let limits = &provider["usageLimits"];
         let name = self.config.account_name(&instance);
-        let readings = readings(limits, self.now);
+        let groups = groups(limits, self.now);
         // The logo says which agent it is, and the email which account. Without one its name does.
         let email = provider["auth"]["email"].as_str().map(str::trim).filter(|email| !email.is_empty());
         let (account, color) = email.map_or((name.as_str(), TEXT), |email| (email, MUTED));
         let mut x = right;
         let mut about = Vec::new();
-        if readings.is_empty() {
+        if groups.is_empty() {
             let text = xs(MUTED).lay(painter, notice(limits), (room(right) - 30.0).max(0.0));
             x -= text.size().x;
             painter.galley(pos2(x, line), text, MUTED);
@@ -193,28 +249,62 @@ impl App {
         }
         let number = |reading: &Reading| xs(TEXT).lay(painter, &format!("{:.0}%", reading.used), 60.0);
         let resets_in = |reading: &Reading| reading.left.as_ref().map(|left| xs(MUTED).lay(painter, left, 80.0));
+        let multi = groups.len() > 1;
         // With little room the times go first, and then what is left over. The words of the mouse still say all.
-        let rings: f32 = readings.iter().map(|reading| number(reading).size().x + 36.0).sum();
-        let times: f32 = readings.iter().filter_map(resets_in).map(|words| words.size().x + 6.0).sum();
-        let has_times = rings + times <= room(right);
-        for reading in readings.iter().rev() {
-            let resets = reading.left.as_ref().map(|left| format!(", resets in {left}")).unwrap_or_default();
-            about.insert(0, format!("{}: {:.0}% used{resets}", reading.label, reading.used));
-            let words = number(reading);
-            if room(x) < words.size().x + 22.0 {
-                continue;
-            }
-            if let Some(words) = resets_in(reading).filter(|_| has_times) {
+        let has_times = if multi {
+            false
+        } else {
+            let flat = groups.first().map(|group| group.readings.as_slice()).unwrap_or_default();
+            let rings: f32 = flat.iter().map(|reading| number(reading).size().x + 36.0).sum();
+            let times: f32 = flat.iter().filter_map(resets_in).map(|words| words.size().x + 6.0).sum();
+            rings + times <= room(right)
+        };
+        for (group_index, group) in groups.iter().enumerate().rev() {
+            let mut group_about = Vec::new();
+            let mut drew_group = false;
+            for reading in group.readings.iter().rev() {
+                let resets = reading.left.as_ref().map(|left| format!(", resets in {left}")).unwrap_or_default();
+                let prefix = if group.name.is_some() { "  " } else { "" };
+                group_about.insert(0, format!("{prefix}{}: {:.0}% used{resets}", reading.label, reading.used));
+                let words = number(reading);
+                if room(x) < words.size().x + 22.0 {
+                    continue;
+                }
+                drew_group = true;
+                if let Some(words) = resets_in(reading).filter(|_| has_times) {
+                    x -= words.size().x;
+                    painter.galley(pos2(x, line), words, MUTED);
+                    x -= 6.0;
+                }
                 x -= words.size().x;
-                painter.galley(pos2(x, line), words, MUTED);
-                x -= 6.0;
+                painter.galley(pos2(x, line), words, TEXT);
+                x -= 14.0;
+                ring(painter, pos2(x, line + 8.0), reading.used);
+                x -= 8.0;
+                x -= if multi { 10.0 } else { 14.0 };
             }
-            x -= words.size().x;
-            painter.galley(pos2(x, line), words, TEXT);
-            x -= 14.0;
-            ring(painter, pos2(x, line + 8.0), reading.used);
-            x -= 8.0;
-            x -= 14.0;
+            if drew_group && let Some(short) = group.short() {
+                let label = xs(MUTED).lay(painter, short, 90.0);
+                if room(x + 4.0) >= label.size().x + 6.0 {
+                    x += 4.0;
+                    x -= label.size().x;
+                    painter.galley(pos2(x, line), label, MUTED);
+                    x -= if group_index > 0 { 10.0 } else { 12.0 };
+                }
+            }
+            if group_index > 0 && drew_group && room(x) >= 12.0 {
+                painter.line_segment(
+                    [pos2(x, line + 2.0), pos2(x, line + 14.0)],
+                    egui::Stroke::new(1.0, tint(TEXT, 0.16)),
+                );
+                x -= 10.0;
+            }
+            if let Some(group_name) = &group.name {
+                group_about.insert(0, group_name.clone());
+            }
+            for entry in group_about.into_iter().rev() {
+                about.insert(0, entry);
+            }
         }
         about.insert(0, email.map_or_else(|| name.clone(), |email| format!("{name} ({email})")));
         if room(x) < 24.0 {
@@ -263,15 +353,26 @@ impl App {
         }
     }
 
-    pub fn readings_of(&self, id: &str) -> Vec<Reading> {
+    pub fn groups_of(&self, id: &str) -> Vec<Group> {
         let provider = self.config.provider(id).filter(|provider| provider["enabled"] != false);
-        provider.map(|provider| readings(&provider["usageLimits"], self.now)).unwrap_or_default()
+        provider.map(|provider| groups(&provider["usageLimits"], self.now)).unwrap_or_default()
+    }
+
+    fn limits_body_height(groups: &[Group]) -> f32 {
+        if groups.is_empty() {
+            return 84.0;
+        }
+        if groups.len() == 1 && groups[0].name.is_none() {
+            return 146.0;
+        }
+        let count = groups.len() as f32;
+        52.0 + count * 92.0 + (count - 1.0) * 24.0 + 18.0
     }
 
     pub fn limits_card_height(&self, id: &str) -> f32 {
         let resets = self.resets_height(id);
         let end = if resets > 0.0 { 8.0 } else { 0.0 };
-        (if self.readings_of(id).is_empty() { 84.0 } else { 146.0 }) + resets + end
+        Self::limits_body_height(&self.groups_of(id)) + resets + end
     }
 
     /// What the usage page calls an account: its email, and then its own name and its plan. Without an email the name comes first.
@@ -292,7 +393,7 @@ impl App {
         let mut drawn = Drawn::default();
         let painter = ui.painter().clone();
         let (title, rest) = self.title_of(&one.id);
-        let readings = self.readings_of(&one.id);
+        let groups = self.groups_of(&one.id);
         if let Some(number) = number {
             sm(MUTED).at(&painter, pos2(card.left() + 28.0, card.top() + 20.0), &number.to_string());
         }
@@ -307,30 +408,53 @@ impl App {
         if end - rest_at > 30.0 {
             sm(MUTED).fit(ui, pos2(rest_at, card.top() + 20.0), &rest, end - rest_at - 8.0);
         }
-        if readings.is_empty() {
+        if groups.is_empty() {
             let at = pos2(left, card.top() + 48.0);
             xs(MUTED).fit(ui, at, &self.no_limits(&one.id), card.width() - 66.0);
         }
         let half = (card.width() - 80.0) / 2.0;
-        for (place, reading) in readings.iter().enumerate() {
-            let at = card.min + vec2(20.0 + place as f32 * (half + 40.0), 56.0);
-            let used = sm(MUTED).lay(&painter, "used", 60.0);
-            let number = sm(TEXT).size(24.0, 32.0).weight(600.0).lay(&painter, &format!("{:.0}%", reading.used), 90.0);
-            let x = at.x + half - used.size().x;
-            let room = x - 15.0 - number.size().x - at.x;
-            sm(MUTED).fit(ui, at + vec2(0.0, 9.0), reading.name(), room);
-            theme::label(ui, pos2(x - 5.0 - number.size().x, at.y - 1.0), number, TEXT);
-            theme::label(ui, pos2(x, at.y + 9.0), used, MUTED);
-            let track = Rect::from_min_size(at + vec2(0.0, 40.0), vec2(half, 8.0));
-            theme::fill(&painter, track, 4.0, tint(TEXT, 0.1));
-            let id = Id::unique(("used", &one.id, place));
-            let part = motion::toward(ui.ctx(), id, reading.used, motion::SLOWER);
-            theme::fill(&painter, track.with_max_x(track.left() + half * part / 100.0), 4.0, color_in_popup(part));
-            if let Some(left) = &reading.left {
-                xs(MUTED).label(ui, at + vec2(0.0, 56.0), &format!("Resets in {left}"));
+        let named = groups.len() > 1 || groups.first().is_some_and(|group| group.name.is_some());
+        for (group_index, group) in groups.iter().enumerate() {
+            let bars_top = if named {
+                let heading_top = 52.0 + group_index as f32 * 116.0;
+                if group_index > 0 {
+                    theme::rule(
+                        &painter,
+                        card.left() + 20.0,
+                        card.right() - 20.0,
+                        card.top() + heading_top - 12.0,
+                        tint(TEXT, 0.08),
+                    );
+                }
+                if let Some(group_name) = &group.name {
+                    let at = card.min + vec2(20.0, heading_top);
+                    xs(MUTED).weight(500.0).fit(ui, at, group_name, card.width() - 40.0);
+                }
+                heading_top + 20.0
+            } else {
+                56.0
+            };
+            for (place, reading) in group.readings.iter().enumerate() {
+                let at = card.min + vec2(20.0 + place as f32 * (half + 40.0), bars_top);
+                let used = sm(MUTED).lay(&painter, "used", 60.0);
+                let percent = format!("{:.0}%", reading.used);
+                let number = sm(TEXT).size(24.0, 32.0).weight(600.0).lay(&painter, &percent, 90.0);
+                let x = at.x + half - used.size().x;
+                let room = x - 15.0 - number.size().x - at.x;
+                sm(MUTED).fit(ui, at + vec2(0.0, 9.0), reading.name(), room);
+                theme::label(ui, pos2(x - 5.0 - number.size().x, at.y - 1.0), number, TEXT);
+                theme::label(ui, pos2(x, at.y + 9.0), used, MUTED);
+                let track = Rect::from_min_size(at + vec2(0.0, 40.0), vec2(half, 8.0));
+                theme::fill(&painter, track, 4.0, tint(TEXT, 0.1));
+                let id = Id::unique(("used", &one.id, group_index, place));
+                let part = motion::toward(ui.ctx(), id, reading.used, motion::SLOWER);
+                theme::fill(&painter, track.with_max_x(track.left() + half * part / 100.0), 4.0, color_in_popup(part));
+                if let Some(left) = &reading.left {
+                    xs(MUTED).label(ui, at + vec2(0.0, 56.0), &format!("Resets in {left}"));
+                }
             }
         }
-        let start = card.top() + if readings.is_empty() { 76.0 } else { 138.0 };
+        let start = card.top() + Self::limits_body_height(&groups) - 8.0;
         let area = Rect::from_min_max(pos2(card.left() + 20.0, start), pos2(card.right() - 20.0, card.bottom()));
         drawn.buttons.extend(self.reset_lines(ui, area, &one.id));
         drawn
@@ -349,7 +473,7 @@ impl App {
             if provider["enabled"] == false || limits.is_null() {
                 continue;
             }
-            if !readings(limits, self.now).is_empty() {
+            if !groups(limits, self.now).is_empty() {
                 newest = newest.max(limits["checkedAt"].as_str().and_then(clock::parse).unwrap_or(0));
             }
             let silent = limits["unavailable"]["reason"] == "unsupported" && limits["unavailable"]["message"].is_null();
@@ -493,5 +617,32 @@ mod tests {
         ];
         assert_eq!(shown, wanted);
         assert_eq!((color(0.0), color(50.0)), (Color32::from_rgb(0, 188, 125), Color32::from_rgb(255, 185, 0)));
+    }
+
+    #[test]
+    fn groups_multiple_model_pools_and_shows_both_in_the_bar() {
+        let limits = json!({ "windows": [
+            { "id": "gemini-5h", "kind": "session", "label": "Session", "group": "Gemini Models", "usedPercent": 17.4, "resetsAt": "1970-01-01T04:46:00Z" },
+            { "id": "gemini-weekly", "kind": "weekly", "label": "Weekly", "group": "Gemini Models", "usedPercent": 6.2, "resetsAt": "1970-01-07T00:00:00Z" },
+            { "id": "3p-5h", "kind": "session", "label": "Session", "group": "Claude and GPT models", "usedPercent": 54.9, "resetsAt": "1970-01-01T04:55:00Z" },
+            { "id": "3p-weekly", "kind": "weekly", "label": "Weekly", "group": "Claude and GPT models", "usedPercent": 77.4, "resetsAt": "1970-01-07T00:00:00Z" },
+        ]});
+        let grouped = groups(&limits, 0);
+        assert_eq!(grouped.len(), 2);
+        assert_eq!(grouped[0].name.as_deref(), Some("Gemini Models"));
+        assert_eq!(grouped[0].short(), Some("Gemini"));
+        assert_eq!(grouped[0].readings.len(), 2);
+        assert_eq!(grouped[1].name.as_deref(), Some("Claude and GPT models"));
+        assert_eq!(grouped[1].short(), Some("Claude/GPT"));
+        assert_eq!(grouped[1].readings.len(), 2);
+
+        let mut app = with_accounts();
+        app.now = 0;
+        app.config.providers[0]["usageLimits"] = limits;
+        assert_eq!(app.limits_card_height("i"), 278.0);
+        assert_eq!(
+            bar_words(&mut app),
+            "First\nGemini Models\n  Session: 17% used, resets in 4h46m\n  Weekly: 6% used, resets in 6d\nClaude and GPT models\n  Session: 55% used, resets in 4h55m\n  Weekly: 77% used, resets in 6d"
+        );
     }
 }
