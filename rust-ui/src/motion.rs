@@ -91,7 +91,8 @@ pub const ROOM: Motion = motion(130, POPUP);
 /// Words that say something for some seconds.
 pub const NOTE: Motion = motion(200, TAILWIND_OUT);
 /// Panes of the main chat making room for a thread that is dragged in, and settling where it was let go.
-pub const PANES: Motion = motion(240, POPUP);
+/// Slower than a popup and with a soft landing, like a window that Windows snaps to a side.
+pub const PANES: Motion = motion(340, Curve(0.25, 1.0, 0.5, 1.0));
 /// The thumb of a switch.
 pub const THUMB: Motion = motion(150, EASE);
 /// The mark beside the chosen account of the model picker.
