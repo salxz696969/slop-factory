@@ -156,7 +156,7 @@ impl Page {
             "title": state["title"],
             "loading": state["loading"],
             "profiles": state["profiles"],
-            "defaultProfileId": "default",
+            "defaultProfileId": account_profile(&call.caller.provider_instance_id),
             "tabs": tabs_of(&self.tabs, &call.caller.thread_id),
         });
         if state["visible"] != true {
@@ -166,6 +166,30 @@ impl Page {
             status["loadError"] = json!({ "url": state["url"], "code": -2, "description": reason });
         }
         Ok(status)
+    }
+}
+
+/// Each account of an agent has a browser profile of its own, so that the sign-ins of two accounts never mix. The
+/// window makes it the first time, named as the account.
+fn add_account(call: &ToolCall, question: &mut Value) {
+    let id = &call.caller.provider_instance_id;
+    if id.is_empty() {
+        return;
+    }
+    let accounts = crate::core::accounts::all(&call.app.settings.get());
+    let name = accounts
+        .iter()
+        .find(|account| account.id == *id)
+        .map_or_else(|| id.clone(), |account| account.name.clone());
+    question["account"] = json!({ "id": id, "name": name });
+}
+
+/// The profile that the tabs of this account get when no other is named. The window names it so too.
+fn account_profile(account: &str) -> String {
+    if account.is_empty() {
+        "default".to_owned()
+    } else {
+        format!("account-{account}")
     }
 }
 
@@ -308,8 +332,9 @@ pub async fn open(call: ToolCall) -> Answer {
         }
         None => {
             let tabs = call.app.shared::<Tabs>();
-            let question =
+            let mut question =
                 json!({ "url": url, "profileId": call.arguments["profileId"], "show": shows });
+            add_account(&call, &mut question);
             let opened = tabs.open_page(&call.caller.thread_id, question).await;
             let opened = or_refuse!(opened.map_err(failed));
             Page {

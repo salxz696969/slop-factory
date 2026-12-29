@@ -5,6 +5,7 @@ mod accounts;
 mod actions;
 mod activity;
 mod addresses;
+mod agent_browser;
 mod app;
 mod attach;
 mod bar;

@@ -100,6 +100,7 @@ impl App {
             let width = (area.width() - 40.0).min(848.0);
             let left = area.center().x - width / 2.0;
             let bottom = self.priority_card(ui, left, width, bottom + 32.0);
+            let bottom = self.browser_card(ui, left, width, bottom + 32.0);
             let bottom = self.machine_page(ui, left, width, bottom + 32.0);
             let bottom = if self.update.is_able() { self.update_line(ui, left, width, bottom + 32.0) } else { bottom };
             let bottom = self.upstream_line(ui, left, width, bottom + 32.0);

@@ -330,7 +330,7 @@ fn apply(file: &mut Map<String, Value>, patch: &Value) -> Result<(), Refused> {
             | "setProviderModelOrder"
             | "migrateModelPreferences" => {}
             "projectSettingsOverrides" => projects(file, value)?,
-            "usagePriceOverrides" | "usageModelAliases" => {
+            "usagePriceOverrides" | "usageModelAliases" | "threadAgentBrowserPlace" => {
                 let mut record = now(file, name);
                 replace_entries(&mut record, value);
                 set(file, name, record);

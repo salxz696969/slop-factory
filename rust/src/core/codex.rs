@@ -423,7 +423,8 @@ pub async fn begin(
         }
     }
     let project = plan.thread["projectId"].as_str().unwrap_or_default();
-    let browser = crate::previews::is_allowed(app, project);
+    let browser = !crate::previews::outside(app, &plan.turn.thread)
+        && crate::previews::is_allowed(app, project);
     let issued =
         app.shared::<Credentials>()
             .issue(&plan.turn.thread, &plan.turn.instance, false, browser);
