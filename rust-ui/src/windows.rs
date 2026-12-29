@@ -280,8 +280,7 @@ impl Windows {
 
 impl App {
     /// Keep the preview on the dragging window's repaint cycle, including drags from secondary windows.
-    /// Shows a floating tab rectangle following the cursor while a tab is dragged outside any tab strip.
-    /// Automatically hides when the tab snaps into another window's tab bar or when the drag ends.
+    /// The target only opens a gap. Keep the same preview even if that window hasn't repainted yet.
     pub fn show_drag_preview(&mut self, ctx: &egui::Context) {
         if self.tab_drag.is_none() && self.preview_copy.is_none() {
             return;
@@ -289,7 +288,7 @@ impl App {
         let source = ctx.viewport_id();
         let active = self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner).active.clone();
         let id = drag_preview_id();
-        let Some(drag) = active.filter(|drag| drag.source == source && drag.target.is_none()) else {
+        let Some(drag) = active.filter(|drag| drag.source == source) else {
             if self.preview_copy.take().is_some() {
                 ctx.send_viewport_cmd_to(id, ViewportCommand::Close);
             }
@@ -319,7 +318,7 @@ impl App {
     }
 }
 
-pub fn paint_drag_tab(p: &egui::Painter, area: Rect, drag: &ActiveCrossDrag) {
+fn paint_drag_tab(p: &egui::Painter, area: Rect, drag: &ActiveCrossDrag) {
     let shades = crate::bar::Shades::of(drag.color);
     theme::fill(p, area, 8.0, shades.strip_front);
     theme::outline(p, area.shrink(0.5), 8.0, tint(TEXT, 0.30));

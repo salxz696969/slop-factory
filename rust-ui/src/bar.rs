@@ -349,7 +349,7 @@ impl App {
             .unwrap_or_else(PoisonError::into_inner)
             .active
             .as_ref()
-            .filter(|drag| drag.target.is_some_and(|(target, _, _)| target == my_viewport))
+            .filter(|drag| drag.target.is_some_and(|(target, _)| target == my_viewport))
             .cloned();
         let detached_index = self
             .tab_drag
@@ -360,7 +360,7 @@ impl App {
         // full tab-width gap in a target window so existing tabs smoothly glide apart like Chrome.
         let mut visual_starts = Vec::with_capacity(tabs.len());
         let mut cursor_x = left;
-        let incoming_slot = incoming.as_ref().and_then(|d| d.target.map(|(_, idx, _)| idx));
+        let incoming_slot = incoming.as_ref().and_then(|d| d.target.map(|(_, idx)| idx));
         let incoming_gap = incoming.as_ref().map_or(0.0, |d| d.tab_width + 4.0);
         for (i, &w) in widths.iter().enumerate() {
             if incoming_slot == Some(i) {
@@ -428,14 +428,6 @@ impl App {
             }
             let menu = egui::Popup::context_menu(&response.union(cross));
             menu.frame(crate::title_menu::frame()).show(|ui| self.tab_menu(ui, &tab.id));
-        }
-        // The merge zone extends over the toolbar, beyond the scrolling strip's clip rectangle.
-        if let Some(drag) = incoming
-            && let Some((_, _, local_x)) = drag.target
-        {
-            let x = (local_x - drag.grab_x).clamp(area.left(), (area.right() - drag.tab_width).max(area.left()));
-            let layer = egui::LayerId::new(egui::Order::Tooltip, ui.scope_id().with("incoming tab"));
-            crate::windows::paint_drag_tab(&ui.ctx().layer_painter(layer), place(x, drag.tab_width), &drag);
         }
         left = cursor_x;
         if choosing {
@@ -518,7 +510,7 @@ impl App {
                 let mut cross = self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner);
                 let active = cross.active.take().filter(|a| a.source == my_viewport);
                 if let Some(active) = active {
-                    if let Some((target, insert_at, _)) = active.target {
+                    if let Some((target, insert_at)) = active.target {
                         cross.pending = Some(PendingDrop::Merge {
                             source: my_viewport,
                             target,
@@ -571,7 +563,7 @@ impl App {
                 self.shell.project(&tabs[number].project).map_or(theme::PRIMARY, |project| self.project_color(project));
             let (target, prev_target) = {
                 let mut cross = self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner);
-                let prev = cross.active.as_ref().and_then(|a| a.target.map(|(v, _, _)| v));
+                let prev = cross.active.as_ref().and_then(|a| a.target.map(|(v, _)| v));
                 let target = cross.find_target(my_viewport, screen_phys);
                 cross.active = Some(ActiveCrossDrag {
                     source: my_viewport,
@@ -586,11 +578,11 @@ impl App {
                 (target, prev)
             };
             if let Some(prev) = prev_target
-                && target.map(|(v, _, _)| v) != Some(prev)
+                && target.map(|(v, _)| v) != Some(prev)
             {
                 ui.ctx().request_repaint_of(prev);
             }
-            if let Some((target_vp, _, _)) = target {
+            if let Some((target_vp, _)) = target {
                 ui.ctx().request_repaint_of(target_vp);
             }
             ui.ctx().request_repaint();
@@ -629,7 +621,7 @@ impl App {
         let prev_target = {
             let mut cross = self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner);
             if cross.active.as_ref().is_some_and(|a| a.source == my_viewport) {
-                cross.active.take().and_then(|a| a.target.map(|(v, _, _)| v))
+                cross.active.take().and_then(|a| a.target.map(|(v, _)| v))
             } else {
                 None
             }

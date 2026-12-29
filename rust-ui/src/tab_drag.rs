@@ -37,8 +37,8 @@ pub struct ActiveCrossDrag {
     pub copy: bool,
     /// Pointer position in logical desktop points for positioning the floating tear-off preview window.
     pub screen_points: Pos2,
-    /// If hovering over another window's tab bar: (target window, insertion index, local pointer X in points).
-    pub target: Option<(ViewportId, usize, f32)>,
+    /// If hovering over another window's tab bar: (target window, insertion index).
+    pub target: Option<(ViewportId, usize)>,
 }
 
 /// Completed cross-window drop waiting for `Windows::ui` to execute.
@@ -59,7 +59,7 @@ pub struct CrossDrag {
 impl CrossDrag {
     /// Finds the non-minimized window (other than `source`) whose tab bar drop zone contains `screen_phys`,
     /// along with the exact tab insertion index and pointer X in the target window's local points.
-    pub fn find_target(&self, source: ViewportId, screen_phys: Pos2) -> Option<(ViewportId, usize, f32)> {
+    pub fn find_target(&self, source: ViewportId, screen_phys: Pos2) -> Option<(ViewportId, usize)> {
         for (&id, metrics) in &self.windows {
             if id == source || metrics.minimized {
                 continue;
@@ -70,8 +70,7 @@ impl CrossDrag {
             let right = metrics.inner_phys.right() + 12.0 * metrics.ppp;
             if screen_phys.x >= left && screen_phys.x <= right && screen_phys.y >= top && screen_phys.y <= bottom {
                 let index = insertion_index(&metrics.tab_centers_phys, screen_phys.x);
-                let local_x = (screen_phys.x - metrics.inner_phys.left()) / metrics.ppp;
-                return Some((id, index, local_x));
+                return Some((id, index));
             }
         }
         None
@@ -84,7 +83,7 @@ impl CrossDrag {
             self.active = None;
         }
         if let Some(drag) = self.active.as_mut()
-            && drag.target.is_some_and(|(target, _, _)| target == id)
+            && drag.target.is_some_and(|(target, _)| target == id)
         {
             drag.target = None;
         }
@@ -417,9 +416,9 @@ mod tests {
             },
         );
         // Dragging from first window to the middle of second window's tab bar
-        assert_eq!(cross.find_target(first, pos2(2200.0, 30.0)).map(|(v, i, _)| (v, i)), Some((second, 1)));
-        assert_eq!(cross.find_target(first, pos2(2600.0, 30.0)).map(|(v, i, _)| (v, i)), Some((second, 3)));
-        assert_eq!(cross.find_target(first, pos2(2000.0, 30.0)).map(|(v, i, _)| (v, i)), Some((second, 0)));
+        assert_eq!(cross.find_target(first, pos2(2200.0, 30.0)), Some((second, 1)));
+        assert_eq!(cross.find_target(first, pos2(2600.0, 30.0)), Some((second, 3)));
+        assert_eq!(cross.find_target(first, pos2(2000.0, 30.0)), Some((second, 0)));
         // Below the tab bar drop zone -> no merge target (would detach)
         assert_eq!(cross.find_target(first, pos2(2200.0, 200.0)), None);
         // Never targets the source window itself
