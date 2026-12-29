@@ -272,7 +272,7 @@ impl App {
 
     pub fn sidebar(&mut self, ui: &mut Ui, area: Rect) {
         let (band, foot) = (area.top() + HEADER, area.bottom() - FOOTER);
-        let list = Rect::from_min_max(pos2(area.left(), band), pos2(area.right() - 1.0, foot));
+        let list = Rect::from_min_max(pos2(area.left(), band + 34.0), pos2(area.right() - 1.0, foot));
         let shades = self.shades();
         theme::fill(ui.painter(), area, 0.0, theme::SIDEBAR);
         // Over the chat it covers what is below it, and beside it this is the same once more.
@@ -287,7 +287,13 @@ impl App {
 
         let top = area.top();
         self.search_field(ui, area, &projects);
-        if icon_control(ui, square(219.0, top + 12.0, 28.0), "New thread", icons::SQUARE_PEN, 16.0, ICON)
+        self.keyed_button(
+            ui,
+            Rect::from_min_size(pos2(36.0, band + 2.0), vec2(area.width() - 44.0, 28.0)),
+            "New thread",
+            "chat.new",
+        );
+        if icon_control(ui, square(8.0, band + 2.0, 28.0), "New thread", icons::SQUARE_PEN, 16.0, ICON)
             .on_hover_text(self.with_keys("New thread", "chat.new"))
             .clicked()
         {
@@ -686,7 +692,21 @@ impl App {
             let title_color = if block.active || hovered || is_dragged { TEXT } else { tint(TEXT, 0.85) };
             let weight = if block.active || is_dragged { 600.0 } else { 500.0 };
             let title_w = (right_edge - left_x).max(20.0);
-            sm(title_color).weight(weight).within(&painter, pos2(left_x, head.top() + 8.0), &name, title_w);
+            let used = sm(title_color).weight(weight).within(&painter, pos2(left_x, head.top() + 8.0), &name, title_w);
+            if block.active
+                && !self.stored.tabs.is_empty()
+                && self.is_box_empty(ui.ctx())
+                && !self.is_in_other_field(ui)
+                && !self.holds_now(ui, "terminalFocus", false)
+            {
+                let prev = self.shortcuts.label("project.previous");
+                let next = self.shortcuts.label("project.next");
+                let keys = match (prev.strip_prefix("Ctrl+"), next.strip_prefix("Ctrl+")) {
+                    (Some("Left"), Some("Right")) => "Ctrl ← →".to_owned(),
+                    _ => format!("{prev}  {next}").trim().to_owned(),
+                };
+                crate::bar::cap(&painter, right_edge, head.center().y, title_w - used - 5.0, &keys);
+            }
 
             let (enabled, open_now) = (ui.is_enabled(), !block.closed);
             let label = name.clone();
@@ -888,7 +908,20 @@ impl App {
         let weight = if selected { 600.0 } else { 500.0 };
         let name = sm(TEXT).weight(weight).at(&painter, panel.min + vec2(35.0, 10.0), group.name());
         let count = part.threads.len().to_string();
-        xs(tint(TEXT, 0.7)).weight(weight).at(&painter, panel.min + vec2(43.0 + name, 12.0), &count);
+        let count_width = xs(tint(TEXT, 0.7)).weight(weight).at(&painter, panel.min + vec2(43.0 + name, 12.0), &count);
+        if !part.threads.is_empty()
+            && self.project_id().as_deref() == Some(project.as_str())
+            && !self.asks_question()
+            && let Some((command, _)) = crate::commands::FIRST.iter().find(|(_, g)| *g == group)
+        {
+            crate::bar::cap(
+                &painter,
+                panel.right() - 34.0,
+                panel.top() + 20.0,
+                width - name - count_width - 82.0,
+                &self.shortcuts.label(command),
+            );
+        }
         let arrow = Icon::settled(&painter, pos2(panel.right() - 21.0, panel.top() + 20.0), 14.0);
         motion::chevron(&painter, arrow, 14.0, MUTED, part.open);
         let (enabled, open_now) = (ui.is_enabled(), !part.closed);

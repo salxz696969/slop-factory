@@ -128,6 +128,14 @@ impl App {
         let painter = ui.painter();
         let behind = painter.add(egui::Shape::Noop);
         let (left, about) = self.plan_rings(painter, right, line, most_left);
+        let left = if left - most_left > 140.0 {
+            let keys = self.shortcuts.label("usage.open");
+            let w = crate::bar::cap(painter, left - 10.0, line + 8.0, left - most_left - 62.0, &keys);
+            let used = crate::theme::xs(crate::theme::MUTED).at(painter, pos2(left - w - 50.0, line), "Usage");
+            left - w - used - 18.0
+        } else {
+            left
+        };
         let button = Rect::from_min_max(pos2(left - 8.0, line - 5.0), pos2(right + 8.0, line + 21.0));
         let response = ui.interact(button, ui.scope_id().with("usage"), Sense::click());
         let near = crate::motion::lit(ui, &response, response.hovered());

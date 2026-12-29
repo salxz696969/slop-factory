@@ -273,9 +273,16 @@ impl App {
         let title = side.side_title();
         icons::PICTURE_IN_PICTURE_2.at(&painter, head.min + vec2(12.0, 11.0), 14.0, MUTED);
         let line = pos2(head.left() + 34.0, head.top() + 10.0);
-        self.side_name(ui, line, id, &title, head.width() - 34.0 - 100.0);
+        let gap = crate::bar::cap(
+            &painter,
+            head.right() - 63.0,
+            head.top() + 18.0,
+            head.width() - 220.0,
+            &self.shortcuts.label(COMMAND),
+        );
+        self.side_name(ui, line, id, &title, head.width() - 34.0 - 100.0 - gap);
         theme::rule(&painter, head.left(), head.right(), head.bottom() - 1.0, theme::BORDER);
-        let beside = icon_button(ui, button(88.0), "Show beside the chat", icons::PANEL_RIGHT, 14.0, MUTED);
+        let beside = icon_button(ui, button(88.0 + gap), "Show beside the chat", icons::PANEL_RIGHT, 14.0, MUTED);
         let beside = beside.clicked();
         let aside = icon_control(ui, button(60.0), "Put the floating chat aside", icons::MINUS, 14.0, MUTED);
         let aside = aside.on_hover_text(self.with_keys("Put aside", COMMAND)).clicked();

@@ -169,7 +169,7 @@ impl App {
     /// The field over the list, or its name while it is not used.
     pub fn search_field(&mut self, ui: &mut Ui, area: Rect, projects: &[String]) {
         let top = area.top() + 10.0;
-        let field = Rect::from_min_size(pos2(8.0, top), vec2(203.0, 32.0));
+        let field = Rect::from_min_size(pos2(8.0, top), vec2(area.width() - 16.0, 32.0));
         let icon = pos2(16.0, top + 8.0);
         if !self.search.open {
             let response = ui.interact(field, ui.scope_id().with("search"), Sense::click());
@@ -177,6 +177,13 @@ impl App {
             let color = if response.hovered() { TEXT } else { MUTED };
             icons::SEARCH.at(ui.painter(), icon, 16.0, ICON);
             sm(color).weight(500.0).at(ui.painter(), pos2(40.0, top + 6.5), "Search");
+            crate::bar::cap(
+                ui.painter(),
+                field.right() - 8.0,
+                field.center().y,
+                field.width() - 108.0,
+                &self.shortcuts.label("threadSearch.focus"),
+            );
             let hint = self.with_keys("Search threads", "threadSearch.focus");
             if response.on_hover_cursor(egui::CursorIcon::Text).on_hover_text(hint).clicked() {
                 self.log_command("threadSearch.focus", None);

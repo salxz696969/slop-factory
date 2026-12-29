@@ -1253,13 +1253,13 @@ impl App {
                     let text = xs(MUTED).size(11.0, 16.0);
                     let response = response | title | text.fit(ui, pos2(left + 26.0, top + 22.0), about, room);
                     if place < 9 && has_keys {
-                        let keys = xs(MUTED).weight(500.0).lay(&painter, &format!("Alt+{}", place + 1), 80.0);
-                        let cap = Rect::from_min_size(
-                            pos2(panel.right() - 19.0 - keys.size().x - 6.0, top),
-                            vec2(keys.size().x + 6.0, 20.0),
+                        crate::bar::cap(
+                            &painter,
+                            panel.right() - 19.0,
+                            top + 10.0,
+                            60.0,
+                            &format!("Alt+{}", place + 1),
                         );
-                        theme::fill(&painter, cap, 4.0, tint(TEXT, 0.07));
-                        painter.galley(cap.min + vec2(3.0, 2.0), keys, MUTED);
                     }
                     let number = [
                         Key::Num1,

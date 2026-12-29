@@ -355,6 +355,17 @@ impl App {
         if text.is_empty() {
             sm(MUTED).within(ui.painter(), inside.min, "Search or enter URL", inside.width());
         }
+        if !edit.has_focus() && !had_focus && !self.browser.to_address {
+            let shown = if text.is_empty() { "Search or enter URL" } else { text.as_str() };
+            let used = sm(TEXT).lay(ui.painter(), shown, inside.width()).size().x;
+            crate::bar::cap(
+                ui.painter(),
+                inside.right(),
+                field.center().y,
+                inside.width() - used - 12.0,
+                &self.shortcuts.label("preview.focusUrl"),
+            );
+        }
         let hint = self.with_keys("Search or enter URL", "preview.focusUrl");
         let edit = edit.on_hover_text(hint);
         let to_address = std::mem::take(&mut self.browser.to_address);

@@ -700,7 +700,8 @@ impl App {
         theme::fill(&painter, area.with_min_y(area.top() + HEADER), 0.0, theme::CANVAS);
         let shades = self.shades();
         let top = area.top() + 14.0;
-        let room = Rect::from_min_max(pos2(area.left() + 8.0, top), pos2(area.right() - 141.0, top + 24.0));
+        let chat = if area.width() > 660.0 { 171.0 } else { 0.0 };
+        let room = Rect::from_min_max(pos2(area.left() + 8.0, top), pos2(area.right() - 141.0 - chat, top + 24.0));
         let strip = Strip::begin(ui, "views", room);
         let painter = ui.painter().clone();
         let mut left = strip.left();
@@ -758,6 +759,14 @@ impl App {
         if !self.viewers.shown() {
             return;
         }
+        if chat > 0.0 {
+            self.keyed_button(
+                ui,
+                Rect::from_min_size(pos2(area.right() - 110.0 - chat, top - 2.0), vec2(chat, 28.0)),
+                "Chat",
+                "layout.chat",
+            );
+        }
         let plus = icon_button(ui, square(left, top, 24.0), "Open a view", icons::PLUS, 14.0, MUTED);
         egui::Popup::menu(&plus).show(|ui| {
             ui.set_width(200.0);
@@ -775,6 +784,11 @@ impl App {
             }
         });
         let right = area.right();
+        self.hover_keys(
+            ui,
+            Rect::from_min_size(pos2(right - 110.0, top - 2.0), vec2(108.0, 28.0)),
+            &[(icons::MAXIMIZE_2, "rightPanel.toggleMaximized"), (icons::X, "rightPanel.close")],
+        );
         let full = self.views_cover_chat();
         let narrow = self.is_narrow();
         for (from_right, name, icon, on) in [
@@ -814,7 +828,23 @@ impl App {
         match self.viewers.tabs.get(self.viewers.active).cloned() {
             Some(View::Files) if crate::file_tree::has_tree_room(body) => {
                 let rest = self.tree_beside(ui, body, None);
-                middle_words(ui, rest, "Choose a file from the list.");
+                if rest.width() >= 215.0 {
+                    let at = rest.center() - vec2(105.0, 38.0);
+                    self.keyed_button(
+                        ui,
+                        Rect::from_min_size(at, vec2(210.0, 32.0)),
+                        "Go to file",
+                        "filePicker.toggle",
+                    );
+                    self.keyed_button(
+                        ui,
+                        Rect::from_min_size(at + vec2(0.0, 38.0), vec2(210.0, 32.0)),
+                        "Search in files",
+                        "projectSearch.toggle",
+                    );
+                } else {
+                    middle_words(ui, rest, "Choose a file from the list.");
+                }
             }
             Some(View::Files) => self.file_tree(ui, body, None),
             Some(View::Changes) => self.change_list(ui, body),

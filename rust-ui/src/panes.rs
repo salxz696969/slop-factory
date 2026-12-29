@@ -88,6 +88,17 @@ const BUTTONS: [(&str, Icon, Wish, &str); 5] = [
 ];
 
 fn buttons(app: &App, ui: &Ui, right: f32, top: f32, lines: bool) -> Option<Wish> {
+    if app.holds_now(ui, "terminalFocus", false) {
+        app.hover_keys(
+            ui,
+            Rect::from_min_size(pos2(right - 110.0, top), vec2(110.0, 22.0)),
+            &[
+                (icons::PLUS, "terminal.new"),
+                (icons::SQUARE_SPLIT_HORIZONTAL, "terminal.split"),
+                (icons::SQUARE_SPLIT_VERTICAL, "terminal.splitVertical"),
+            ],
+        );
+    }
     let mut wish = None;
     for (place, (name, icon, it, command)) in BUTTONS.into_iter().enumerate() {
         let left = right - (BUTTONS.len() - place) as f32 * 22.0;

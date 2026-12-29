@@ -321,7 +321,18 @@ impl App {
             self.viewers.glance.take_if(|glance| glance == path);
             let words = if edit.saving.is_some() { "Saving…" } else { "Not saved" };
             let words = xs(MUTED).lay(&painter, words, 80.0);
-            painter.galley(pos2(save.left() - 6.0 - words.size().x, area.top() + 6.0), words, MUTED);
+            let gap = if edit.saving.is_none() {
+                crate::bar::cap(
+                    &painter,
+                    save.left() - 4.0,
+                    save.center().y,
+                    110.0 - words.size().x,
+                    &self.shortcuts.label("file.save"),
+                )
+            } else {
+                0.0
+            };
+            painter.galley(pos2(save.left() - gap - 6.0 - words.size().x, area.top() + 6.0), words, MUTED);
         }
         wanted
     }

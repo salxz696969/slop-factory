@@ -22,6 +22,73 @@ pub struct TabDrag {
     before: Vec<String>,
 }
 
+/// Use the same typography and padding as the keys in the command menu.
+pub fn cap_width(p: &egui::Painter, keys: &str) -> f32 {
+    if keys.is_empty() {
+        return 0.0;
+    }
+    (xs(MUTED).weight(500.0).lay(p, keys, f32::INFINITY).size().x + 8.0).max(20.0)
+}
+
+pub fn cap(p: &egui::Painter, right: f32, y: f32, room: f32, keys: &str) -> f32 {
+    let width = cap_width(p, keys);
+    if width == 0.0 || width > room {
+        return 0.0;
+    }
+    let rect = Rect::from_min_size(pos2(right - width, y - 10.0), vec2(width, 20.0));
+    theme::fill(p, rect, 4.0, tint(TEXT, 0.08));
+    let words = xs(MUTED).weight(500.0).lay(p, keys, width);
+    p.galley(rect.center() - words.size() / 2.0, words, MUTED);
+    width + 6.0
+}
+
+impl App {
+    pub fn keyed_button(&mut self, ui: &Ui, rect: Rect, name: &str, command: &str) {
+        let response = ui.interact(rect, ui.scope_id().with(("shortcut", command)), Sense::click());
+        let p = ui.painter();
+        if response.hovered() {
+            theme::fill(p, rect, 6.0, theme::HOVER);
+        }
+        let width = xs(TEXT).weight(500.0).within(
+            p,
+            rect.min + vec2(8.0, rect.height() / 2.0 - 8.0),
+            name,
+            rect.width() - 16.0,
+        );
+        cap(p, rect.right() - 8.0, rect.center().y, rect.width() - width - 22.0, &self.shortcuts.label(command));
+        crate::keyboard::ring(p, &response, 6.0);
+        if response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(self.with_keys(name, command))
+            .clicked()
+            && self.run_command(ui, command)
+        {
+            self.log_command(command, None);
+        }
+    }
+
+    pub fn hover_keys(&self, ui: &Ui, rect: Rect, items: &[(Icon, &str)]) {
+        if !ui.rect_contains_pointer(rect) {
+            return;
+        }
+        let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, ui.scope_id().with("toolbar keys")));
+        let screen = ui.ctx().content_rect();
+        let mut right = rect.right().min(screen.right() - 4.0);
+        for &(icon, command) in items.iter().rev() {
+            let keys = self.shortcuts.label(command);
+            let w = cap_width(&p, &keys);
+            if w == 0.0 || right - w - 36.0 < screen.left() {
+                continue;
+            }
+            let cell = Rect::from_min_size(pos2(right - w - 36.0, rect.bottom() + 3.0), vec2(w + 36.0, 30.0));
+            theme::fill(&p, cell, 4.0, theme::POPUP_CONTROL);
+            icon.draw(&p, pos2(cell.left() + 14.0, cell.center().y), 14.0, MUTED);
+            cap(&p, right - 6.0, cell.center().y, w, &keys);
+            right = cell.left() - 2.0;
+        }
+    }
+}
+
 /// A square button without a frame, as `ghost` in the web app.
 pub fn icon_button(ui: &Ui, rect: Rect, name: &str, icon: Icon, size: f32, color: Color32) -> Response {
     icon_control(ui, rect, name, icon, size, color).on_hover_text(name)
@@ -176,7 +243,8 @@ impl App {
         }
         // A new tab covers the thread, and has nothing to open beside it.
         let end = if choosing { area.right() } else { self.surface_buttons(ui, area, front_color) };
-        let room = Rect::from_min_max(pos2(46.0, area.top()), pos2(end - 36.0, area.bottom() - 1.0));
+        let new_width = if end > 540.0 && !choosing { 142.0 } else { 0.0 };
+        let room = Rect::from_min_max(pos2(46.0, area.top()), pos2(end - new_width - 36.0, area.bottom() - 1.0));
         let strip = Strip::begin(ui, "projects", room);
         let mut left = strip.left();
         let laptop = self.laptop.clone().unwrap_or_default();
@@ -254,6 +322,14 @@ impl App {
         }
         let left = strip.end(ui, left, front);
         let plus = icon_button(ui, square(left, 8.5, 28.0), "Open a project", icons::PLUS, 16.0, MUTED);
+        if new_width > 0.0 {
+            self.keyed_button(
+                ui,
+                Rect::from_min_size(pos2(left + 30.0, 8.5), vec2(new_width, 28.0)),
+                "New tab",
+                "tab.new",
+            );
+        }
         let menu = egui::Popup::menu(&plus).frame(crate::title_menu::frame());
         menu.show(|ui| self.project_menu(ui));
     }

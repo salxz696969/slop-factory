@@ -138,6 +138,18 @@ impl App {
             self.log_command("idea.write", None);
             self.open_ideas();
         }
+        self.hover_keys(
+            ui,
+            Rect::from_min_max(shortcuts.min, pos2(area.right(), shortcuts.bottom())),
+            &[
+                (icons::MESSAGE_CIRCLE_QUESTION_MARK, "shortcuts.open"),
+                (icons::LIGHTBULB, "idea.write"),
+                (icons::FOLDER, "layout.files"),
+                (icons::GLOBE, "preview.toggle"),
+                (icons::FILE_DIFF, "diff.toggle"),
+                (icons::SQUARE_TERMINAL, "terminal.toggle"),
+            ],
+        );
         let mut pressed = None;
         for (number, (what, icon, name, command)) in BUTTONS.into_iter().enumerate() {
             let place = square(begin + number as f32 * 32.0, 8.5, 28.0);
@@ -203,6 +215,13 @@ impl App {
         let painter = ui.painter().clone();
         let title = sm(TEXT).weight(500.0).lay(&painter, "Open a surface", width);
         painter.galley(pos2(area.center().x - title.size().x / 2.0, corner.y), title, TEXT);
+        if area.height() > height + 64.0 && width >= 220.0 {
+            let at = corner + vec2(10.0, height + 12.0);
+            let x = key_cap(ui, at, "↑ ↓", MUTED);
+            crate::theme::xs(MUTED).at(&painter, pos2(x + 6.0, at.y + 2.0), "Move");
+            let x = key_cap(ui, pos2(x + 60.0, at.y), "Enter", MUTED);
+            crate::theme::xs(MUTED).at(&painter, pos2(x + 6.0, at.y + 2.0), "Open");
+        }
         let mut number = 0;
         let mut chosen = None;
         for (place, (what, icon, name, key)) in ALL.into_iter().enumerate() {
