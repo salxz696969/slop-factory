@@ -6,8 +6,8 @@ use crate::clock;
 use crate::keyboard::field_id;
 use crate::motion;
 use crate::theme::{
-    self, BORDER, CANVAS, CODE, CONTROL, EDGE, ERROR_TEXT, FIELD, FOCUS, HOVER, INFO_TEXT, Icon, MUTED, POPUP,
-    POPUP_CARD, PRIMARY, PRIMARY_HOVER, SUCCESS, TEXT, WARNING_TEXT, icons, rgb, sm, tint, xs,
+    self, BORDER, CANVAS, CODE, EDGE, ERROR_TEXT, FOCUS, HOVER, INFO_TEXT, Icon, MUTED, POPUP, POPUP_CARD, SUCCESS,
+    TEXT, WARNING_TEXT, icons, rgb, sm, tint, xs,
 };
 use crate::viewers::View;
 use eframe::egui::{self, Color32, CornerRadius, Margin, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
@@ -298,6 +298,47 @@ fn parse_board(v: &Value) -> BoardData {
             .collect(),
         columns,
     }
+}
+
+/// The colors of the Repo workplace, taken from the bars of the open project, as the rest of the window is:
+/// panels a little of its color over the black, lines and the header of a panel a little more, and the main button
+/// in the color of an open tab.
+#[derive(Clone, Copy)]
+struct Paint {
+    panel: Color32,
+    head: Color32,
+    line: Color32,
+    main: Color32,
+    main_hover: Color32,
+    control: Color32,
+    control_hover: Color32,
+    field: Color32,
+    accent: Color32,
+}
+
+impl Paint {
+    fn of(shades: crate::bar::Shades) -> Self {
+        Paint {
+            panel: theme::mix(shades.band, 0.55, CANVAS),
+            head: theme::mix(shades.band, 0.9, CANVAS),
+            line: theme::mix(shades.band_line, 0.55, CANVAS),
+            main: shades.front,
+            main_hover: theme::mix(TEXT, 0.12, shades.front),
+            control: theme::mix(shades.band_line, 0.75, CANVAS),
+            control_hover: shades.band_line,
+            field: theme::mix(shades.band, 0.25, CANVAS),
+            accent: theme::mix(TEXT, 0.35, shades.front),
+        }
+    }
+}
+
+fn paint_id() -> egui::Id {
+    egui::Id::unique("repo-paint")
+}
+
+/// The colors that `repo_view` set for this picture.
+fn paint(ui: &Ui) -> Paint {
+    ui.ctx().data(|data| data.get_temp(paint_id())).unwrap_or_else(|| Paint::of(crate::bar::Shades::GRAY))
 }
 
 /// What the forge calls a pull request, many and one, and its runs.
@@ -678,6 +719,8 @@ impl App {
             self.inspect_repo();
             self.load_repo_view();
         }
+        let colors = Paint::of(self.shades());
+        ui.ctx().data_mut(|data| data.insert_temp(paint_id(), colors));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
         child.set_clip_rect(area);
         child.spacing_mut().item_spacing = vec2(8.0, 8.0);
@@ -756,7 +799,7 @@ impl App {
                 let title = if repo.remote_path.is_empty() { "Repository" } else { &repo.remote_path };
                 ui.label(egui::RichText::new(title).color(TEXT).strong().size(14.5));
             }
-            pill_tag(ui, kind_label(&repo.remote_kind), INFO_TEXT);
+            pill_tag(ui, kind_label(&repo.remote_kind), MUTED);
             if !repo.branch.is_empty() {
                 branch_chip(ui, &repo.branch);
             }
@@ -770,8 +813,7 @@ impl App {
                              toggle_auth: &mut bool| {
             // Segmented Git sync pill: Fetch | Pull | Push
             egui::Frame::NONE
-                .fill(POPUP)
-                .stroke(Stroke::new(1.0, BORDER))
+                .fill(paint(ui).panel)
                 .corner_radius(CornerRadius::same(8))
                 .inner_margin(Margin::same(2))
                 .show(ui, |ui| {
@@ -841,8 +883,7 @@ impl App {
                     }
                     ui.add_space(4.0);
                     egui::Frame::NONE
-                        .fill(POPUP)
-                        .stroke(Stroke::new(1.0, BORDER))
+                        .fill(paint(ui).panel)
                         .corner_radius(CornerRadius::same(8))
                         .inner_margin(Margin::same(2))
                         .show(ui, |ui| {
@@ -1090,7 +1131,7 @@ impl App {
             let left = motion::toward(ui.ctx(), id.with("l"), rect.left() + 6.0, motion::FOLD);
             let right = motion::toward(ui.ctx(), id.with("r"), rect.right() - 6.0, motion::FOLD);
             let bar = Rect::from_min_max(pos2(left, bottom - 2.0), pos2(right, bottom));
-            theme::fill(ui.painter(), bar, 1.0, PRIMARY);
+            theme::fill(ui.painter(), bar, 1.0, paint(ui).accent);
         }
         ui.add_space(2.0);
         if let Some(tab) = next_tab {
@@ -1633,7 +1674,7 @@ impl App {
                     branch_chip(ui, &branch);
                 });
                 let line = ui.cursor().top() + 4.0;
-                theme::rule(ui.painter(), ui.min_rect().left(), ui.max_rect().right(), line, EDGE);
+                theme::rule(ui.painter(), ui.min_rect().left(), ui.max_rect().right(), line, paint(ui).line);
                 ui.add_space(14.0);
                 let body = detail["body"].as_str().unwrap_or_default();
                 comment_box(&mut self.repo.markdown, ui, &format!("pr-{number}"), &author, None, body);
@@ -1781,7 +1822,7 @@ impl App {
                                                 gh_label(ui, label);
                                             }
                                             if is_current {
-                                                pill_tag(ui, "Your branch", INFO_TEXT);
+                                                pill_tag(ui, "Your branch", MUTED);
                                             }
                                         });
                                         ui.horizontal_wrapped(|ui| {
@@ -1836,6 +1877,7 @@ impl App {
         let mut send_prompt: Option<String> = None;
         let mut open_url: Option<String> = None;
         let mut copy_log: Option<String> = None;
+        let mut close_log = false;
 
         if let Some(err) = self.repo.ci_error.clone() {
             self.repo_banner(ui, icons::TRIANGLE_ALERT, &err, WARNING_TEXT, false);
@@ -1873,7 +1915,7 @@ impl App {
                     for (place, run) in self.repo.runs.iter().enumerate() {
                         let selected = self.repo.selected_run_id.as_deref() == Some(&run.id);
                         let (icon, color, status_text, live) = status_visual(&run.status, &run.conclusion);
-                        let row = gh_row(ui, place == 0, selected, |ui| {
+                        let row = gh_row(ui, place == 0, false, |ui| {
                             ui.horizontal_top(|ui| {
                                 if live {
                                     spin_ring(ui, 15.0, color);
@@ -1909,45 +1951,6 @@ impl App {
                                     }
                                 });
                             });
-                            if selected {
-                                ui.add_space(4.0);
-                                if self.repo.ci_jobs_loading {
-                                    crate::light::loading_band(ui, 44.0, "Loading jobs…");
-                                } else if self.repo.ci_jobs.is_empty() {
-                                    ui.label(
-                                        egui::RichText::new("This run has no jobs to show.").color(MUTED).size(12.0),
-                                    );
-                                } else {
-                                    for job in &self.repo.ci_jobs {
-                                        let job_sel = self.repo.selected_job_id.as_deref() == Some(&job.id);
-                                        let (jicon, jcolor, jtext, jlive) = status_visual(&job.status, &job.conclusion);
-                                        let back = ui.painter().add(egui::Shape::Noop);
-                                        let job_row = ui.horizontal(|ui| {
-                                            ui.add_space(22.0);
-                                            if jlive {
-                                                spin_ring(ui, 13.0, jcolor);
-                                            } else {
-                                                draw_icon_inline(ui, jicon, 13.5, jcolor);
-                                            }
-                                            ui.label(egui::RichText::new(&job.name).color(TEXT).size(12.5));
-                                            if !job.stage.is_empty() {
-                                                ui.label(egui::RichText::new(&job.stage).color(MUTED).size(12.0));
-                                            }
-                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                if action_btn(ui, Some(icons::TERMINAL), "Log", job_sel).clicked() {
-                                                    load_log = Some((job.id.clone(), job.name.clone()));
-                                                }
-                                                ui.label(egui::RichText::new(jtext).color(jcolor).size(12.0));
-                                            });
-                                        });
-                                        if job_sel {
-                                            let rect = job_row.response.rect.expand2(vec2(6.0, 2.0));
-                                            ui.painter()
-                                                .set(back, egui::Shape::rect_filled(rect, 6.0, tint(PRIMARY, 0.12)));
-                                        }
-                                    }
-                                }
-                            }
                         });
                         if row.clicked() {
                             if selected {
@@ -1956,65 +1959,65 @@ impl App {
                                 load_jobs = Some(run.id.clone());
                             }
                         }
+                        if !selected {
+                            continue;
+                        }
+                        // The jobs of the open run, each with its log right below it, as on GitHub's page of a run.
+                        egui::Frame::NONE.inner_margin(Margin { left: 30, right: 10, top: 0, bottom: 10 }).show(
+                            ui,
+                            |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                if self.repo.ci_jobs_loading {
+                                    crate::light::loading_band(ui, 36.0, "Loading jobs…");
+                                    return;
+                                }
+                                if self.repo.ci_jobs.is_empty() {
+                                    ui.label(
+                                        egui::RichText::new("This run has no jobs to show.").color(MUTED).size(12.0),
+                                    );
+                                    return;
+                                }
+                                for job in &self.repo.ci_jobs {
+                                    let open = self.repo.selected_job_id.as_deref() == Some(&job.id);
+                                    if job_row(ui, job, open).clicked() {
+                                        if open {
+                                            close_log = true;
+                                        } else {
+                                            load_log = Some((job.id.clone(), job.name.clone()));
+                                        }
+                                    }
+                                    if !open {
+                                        continue;
+                                    }
+                                    if self.repo.ci_log_loading {
+                                        crate::light::loading_band(ui, 36.0, "Loading the log…");
+                                    } else if let Some(log) = &self.repo.ci_log {
+                                        match log_panel(ui, &job.id, log) {
+                                            Some(LogAsk::Copy) => copy_log = Some(log.clone()),
+                                            Some(LogAsk::Diagnose) => {
+                                                let lines: Vec<&str> = log.lines().collect();
+                                                let tail = lines[lines.len().saturating_sub(80)..].join("\n");
+                                                send_prompt = Some(format!(
+                                                    "Diagnose and fix this CI failure in job `{}`:\n```\n{tail}\n```",
+                                                    job.name
+                                                ));
+                                            }
+                                            None => {}
+                                        }
+                                    }
+                                }
+                            },
+                        );
                     }
                 },
             );
-
-            if self.repo.ci_log_loading {
-                loading_here(ui, "Loading the log…");
-            } else if let Some(log) = self.repo.ci_log.clone() {
-                ui.add_space(8.0);
-                let mut close = false;
-                gh_box(
-                    ui,
-                    |ui| {
-                        draw_icon_inline(ui, icons::TERMINAL, 14.0, MUTED);
-                        ui.label(egui::RichText::new(&self.repo.selected_job_name).color(TEXT).strong().size(12.5));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            if ghost_icon_btn(ui, icons::X, "Close the log", false).clicked() {
-                                close = true;
-                            }
-                            if ghost_icon_btn(ui, icons::COPY, "Copy the log", false).clicked() {
-                                copy_log = Some(log.clone());
-                            }
-                            if action_btn(ui, Some(icons::MESSAGE_SQUARE), "Diagnose in chat", true).clicked() {
-                                let lines: Vec<&str> = log.lines().collect();
-                                let tail = lines[lines.len().saturating_sub(80)..].join("\n");
-                                send_prompt = Some(format!(
-                                    "Diagnose and fix this CI failure in job `{}`:\n```\n{tail}\n```",
-                                    self.repo.selected_job_name
-                                ));
-                            }
-                        });
-                    },
-                    |ui| {
-                        egui::Frame::NONE
-                            .fill(LOG_BG)
-                            .corner_radius(CornerRadius { nw: 0, ne: 0, sw: 8, se: 8 })
-                            .inner_margin(Margin::symmetric(14, 10))
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                egui::ScrollArea::vertical().id_salt("repo-ci-log-text").max_height(320.0).show(
-                                    ui,
-                                    |ui| {
-                                        ui.add(
-                                            egui::Label::new(
-                                                egui::RichText::new(&log).monospace().color(TEXT).size(11.5),
-                                            )
-                                            .wrap()
-                                            .selectable(true),
-                                        );
-                                    },
-                                );
-                            });
-                    },
-                );
-                if close {
-                    self.repo.ci_log = None;
-                }
-            }
         });
+
+        if close_log {
+            self.repo.selected_job_id = None;
+            self.repo.ci_log = None;
+        }
 
         if collapse_jobs {
             self.repo.selected_run_id = None;
@@ -2172,7 +2175,7 @@ impl App {
                     }
                 });
                 let line = ui.cursor().top() + 4.0;
-                theme::rule(ui.painter(), ui.min_rect().left(), ui.max_rect().right(), line, EDGE);
+                theme::rule(ui.painter(), ui.min_rect().left(), ui.max_rect().right(), line, paint(ui).line);
                 ui.add_space(14.0);
                 comment_box(&mut self.repo.markdown, ui, &format!("issue-{number}"), &author, None, &body);
                 for (place, c) in comments.iter().enumerate() {
@@ -2595,21 +2598,20 @@ fn spin_ring_at(ui: &Ui, center: Pos2, radius: f32, color: Color32) {
 }
 
 fn pulse_chip(ui: &mut Ui, icon: Icon, color: Color32, text: &str, live: bool) -> egui::Response {
-    let galley = xs(TEXT).weight(500.0).lay(ui.painter(), text, 260.0);
-    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 30.0, 24.0), Sense::click());
+    // One quiet look for every chip: the panel of the workplace, with only its icon in color.
+    let colors = paint(ui);
+    let galley = xs(TEXT).weight(500.0).lay(ui.painter(), text, 520.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 32.0, 26.0), Sense::click());
     let lit = motion::lit(ui, &response, response.hovered());
-    let fill_a = 0.09 + 0.08 * lit;
-    let stroke_a = 0.24 + 0.22 * lit;
-    theme::fill(ui.painter(), rect, 12.0, tint(color, fill_a));
-    theme::outline(ui.painter(), rect, 12.0, tint(color, stroke_a));
-    let icon_pos = pos2(rect.left() + 13.0, rect.center().y);
+    theme::fill(ui.painter(), rect, 13.0, motion::blend(colors.panel, colors.head, lit));
+    let icon_pos = pos2(rect.left() + 14.0, rect.center().y);
     if live {
         spin_ring_at(ui, icon_pos, 5.0, color);
     } else {
         icon.draw(ui.painter(), icon_pos, 12.5, color);
     }
-    let fg = motion::blend(tint(TEXT, 0.88), TEXT, lit);
-    ui.painter().galley(pos2(rect.left() + 23.0, rect.center().y - galley.size().y / 2.0), galley, fg);
+    let fg = motion::blend(MUTED, TEXT, lit);
+    ui.painter().galley(pos2(rect.left() + 25.0, rect.center().y - galley.size().y / 2.0), galley, fg);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -2669,7 +2671,7 @@ fn seg_btn(ui: &mut Ui, icon: Option<Icon>, text: &str, active: bool) -> egui::R
     let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + icon_w + 16.0, 24.0), Sense::click());
     let hover = motion::lit(ui, &response, response.hovered());
     if active {
-        theme::fill(ui.painter(), rect, 6.0, CONTROL);
+        theme::fill(ui.painter(), rect, 6.0, paint(ui).control);
     } else if hover > 0.0 {
         theme::fill(ui.painter(), rect, 6.0, tint(HOVER, hover));
     }
@@ -2689,7 +2691,8 @@ fn action_btn(ui: &mut Ui, icon: Option<Icon>, text: &str, primary: bool) -> egu
     let galley = sm(TEXT).weight(500.0).lay(ui.painter(), text, 220.0);
     let icon_w = if icon.is_some() { 18.0 } else { 0.0 };
     let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + icon_w + 22.0, 28.0), Sense::click());
-    let (fill, over) = if primary { (PRIMARY, PRIMARY_HOVER) } else { theme::controls(ui.painter()) };
+    let colors = paint(ui);
+    let (fill, over) = if primary { (colors.main, colors.main_hover) } else { (colors.control, colors.control_hover) };
     theme::fill(ui.painter(), rect, 8.0, motion::near(ui, &response, fill, over));
     let mut x = rect.left() + 11.0;
     if let Some(icon) = icon {
@@ -2714,11 +2717,13 @@ fn dot_btn(ui: &mut Ui, dot: Color32, text: &str) -> egui::Response {
 }
 
 fn ghost_icon_btn(ui: &mut Ui, icon: Icon, tip: &str, active: bool) -> egui::Response {
-    let (rect, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
+    let (rect, place) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
     if active {
         theme::fill(ui.painter(), rect, 8.0, theme::ACTIVE);
     }
-    crate::bar::icon_button(ui, rect, tip, icon, 14.0, if active { TEXT } else { MUTED })
+    // Under the id of its own place, so that two buttons with the same words in one list do not share an id.
+    let color = if active { TEXT } else { MUTED };
+    ui.push_id(place.id, |ui| crate::bar::icon_button(ui, rect, tip, icon, 14.0, color)).inner
 }
 
 fn empty_column_placeholder(ui: &mut Ui, color: Color32) -> egui::Response {
@@ -2763,7 +2768,7 @@ fn search_input(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, widt
     let focused = ui.memory(|m| m.has_focus(id));
     let stroke = if focused { Stroke::new(1.0, FOCUS) } else { Stroke::NONE };
     egui::Frame::NONE
-        .fill(theme::CONTROL)
+        .fill(paint(ui).field)
         .stroke(stroke)
         .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin::symmetric(8, 5))
@@ -2794,7 +2799,7 @@ fn text_input_enter(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, 
     let stroke = if focused { Stroke::new(1.0, FOCUS) } else { Stroke::NONE };
     let mut submitted = false;
     egui::Frame::NONE
-        .fill(theme::CONTROL)
+        .fill(paint(ui).field)
         .stroke(stroke)
         .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin::symmetric(8, 5))
@@ -2821,7 +2826,7 @@ fn multiline_input(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, w
     let focused = ui.memory(|m| m.has_focus(id));
     let stroke = if focused { Stroke::new(1.0, FOCUS) } else { Stroke::NONE };
     egui::Frame::NONE
-        .fill(theme::CONTROL)
+        .fill(paint(ui).field)
         .stroke(stroke)
         .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin::symmetric(8, 6))
@@ -2848,8 +2853,9 @@ fn check_box(ui: &mut Ui, checked: &mut bool, label: &str, color: Color32) {
     }
     let hover = motion::lit(ui, &response, response.hovered());
     let box_rect = Rect::from_center_size(Pos2::new(rect.left() + 8.0, rect.center().y), vec2(15.0, 15.0));
-    let fill = if *checked { PRIMARY } else { FIELD };
-    let stroke = if *checked { PRIMARY } else { motion::blend(BORDER, MUTED, hover) };
+    let colors = paint(ui);
+    let fill = if *checked { colors.main } else { colors.field };
+    let stroke = if *checked { colors.main } else { motion::blend(BORDER, MUTED, hover) };
     theme::fill(ui.painter(), box_rect, 4.0, fill);
     theme::outline(ui.painter(), box_rect, 4.0, stroke);
     if *checked {
@@ -2867,30 +2873,28 @@ fn check_box(ui: &mut Ui, checked: &mut bool, label: &str, color: Color32) {
 /// A box with a thin line around it and rows inside, as GitHub lists pull requests. `header` stands on a lighter
 /// gray above the rows.
 fn gh_box(ui: &mut Ui, header: impl FnOnce(&mut Ui), body: impl FnOnce(&mut Ui)) {
-    egui::Frame::NONE.stroke(Stroke::new(1.0, EDGE)).corner_radius(CornerRadius::same(8)).show(ui, |ui| {
+    let colors = paint(ui);
+    egui::Frame::NONE.fill(colors.panel).corner_radius(CornerRadius::same(12)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 0.0;
         egui::Frame::NONE
-            .fill(CODE)
-            .corner_radius(CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 })
-            .inner_margin(Margin::symmetric(14, 9))
+            .fill(colors.head)
+            .corner_radius(CornerRadius { nw: 12, ne: 12, sw: 0, se: 0 })
+            .inner_margin(Margin::symmetric(16, 10))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
                 ui.horizontal(header);
             });
-        let line = ui.cursor().top();
-        theme::rule(ui.painter(), ui.min_rect().left(), ui.min_rect().right(), line, EDGE);
         body(ui);
     });
+    ui.add_space(4.0);
 }
 
-/// One row of a `gh_box`, lit under the mouse and with a line above it unless it is the first. The whole row can
-/// be clicked; what is in it can still be clicked by itself.
 fn gh_row(ui: &mut Ui, first: bool, selected: bool, body: impl FnOnce(&mut Ui)) -> egui::Response {
     let backdrop = ui.painter().add(egui::Shape::Noop);
     let inner = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
-        egui::Frame::NONE.inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
+        egui::Frame::NONE.inner_margin(Margin::symmetric(16, 11)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing = vec2(6.0, 5.0);
             body(ui);
@@ -2899,10 +2903,10 @@ fn gh_row(ui: &mut Ui, first: bool, selected: bool, body: impl FnOnce(&mut Ui)) 
     let response = inner.response;
     let rect = response.rect;
     let lit = motion::lit(ui, &response, response.contains_pointer());
-    let fill = if selected { tint(PRIMARY, 0.10) } else { tint(HOVER, lit) };
+    let fill = if selected { paint(ui).head } else { tint(HOVER, lit) };
     ui.painter().set(backdrop, egui::Shape::rect_filled(rect, 0.0, fill));
     if !first {
-        theme::rule(ui.painter(), rect.left(), rect.right(), rect.top(), EDGE);
+        theme::rule(ui.painter(), rect.left() + 14.0, rect.right() - 14.0, rect.top(), paint(ui).line);
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -2926,14 +2930,14 @@ fn gh_label(ui: &mut Ui, name: &str) {
 
 /// The state of a pull request or issue on its page, as GitHub's "Open" badge.
 fn state_badge(ui: &mut Ui, icon: Icon, text: &str, color: Color32) {
-    let galley = sm(TEXT).weight(500.0).lay(ui.painter(), text, 160.0);
-    let (rect, _) = ui.allocate_exact_size(vec2(galley.size().x + 40.0, 28.0), Sense::hover());
-    theme::fill(ui.painter(), rect, 14.0, theme::mix(color, 0.55, CANVAS));
-    icon.draw(ui.painter(), pos2(rect.left() + 16.0, rect.center().y), 14.0, TEXT);
-    ui.painter().galley(pos2(rect.left() + 28.0, rect.center().y - galley.size().y / 2.0), galley, TEXT);
+    let words = theme::readable(color, CANVAS.blend(tint(color, 0.16)), theme::FOR_WORDS);
+    let galley = sm(words).weight(600.0).lay(ui.painter(), text, 160.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(galley.size().x + 38.0, 28.0), Sense::hover());
+    theme::fill(ui.painter(), rect, 14.0, tint(color, 0.16));
+    icon.draw(ui.painter(), pos2(rect.left() + 16.0, rect.center().y), 14.0, words);
+    ui.painter().galley(pos2(rect.left() + 28.0, rect.center().y - galley.size().y / 2.0), galley, words);
 }
 
-/// The icon, color and word of a pull request.
 fn pull_state(draft: bool, state: &str) -> (Icon, Color32, &'static str) {
     match state {
         "merged" => (icons::GIT_MERGE, rgb(0xa684ff), "Merged"),
@@ -3006,6 +3010,80 @@ fn comment_box(
             );
         });
     });
+}
+
+/// What the buttons of a log ask for.
+enum LogAsk {
+    Copy,
+    Diagnose,
+}
+
+/// A job of an open run: an arrow that turns when its log is open, its state, name and stage.
+fn job_row(ui: &mut Ui, job: &CiJob, open: bool) -> egui::Response {
+    let (icon, color, words, live) = status_visual(&job.status, &job.conclusion);
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+    let lit = motion::lit(ui, &response, response.hovered());
+    theme::fill(ui.painter(), rect, 8.0, if open { paint(ui).head } else { tint(HOVER, lit) });
+    let middle = rect.center().y;
+    let turned = motion::shows(ui.ctx(), response.id.with("turned"), open, motion::FOLD);
+    let arrow = if turned > 0.5 { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT };
+    arrow.draw(ui.painter(), pos2(rect.left() + 14.0, middle), 12.0, MUTED);
+    let at = pos2(rect.left() + 34.0, middle);
+    if live {
+        spin_ring_at(ui, at, 5.5, color);
+    } else {
+        icon.draw(ui.painter(), at, 13.5, color);
+    }
+    let name = sm(TEXT).weight(500.0).lay(ui.painter(), &job.name, (rect.width() - 200.0).max(40.0));
+    let name_w = name.size().x;
+    ui.painter().galley(pos2(rect.left() + 48.0, middle - name.size().y / 2.0), name, TEXT);
+    if !job.stage.is_empty() {
+        let stage = xs(MUTED).lay(ui.painter(), &job.stage, 160.0);
+        ui.painter().galley(pos2(rect.left() + 56.0 + name_w, middle - stage.size().y / 2.0), stage, MUTED);
+    }
+    let state = xs(MUTED).lay(ui.painter(), words, 120.0);
+    ui.painter().galley(pos2(rect.right() - 12.0 - state.size().x, middle - state.size().y / 2.0), state, MUTED);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// The log of a job under its row, dark as code, with a few quiet buttons over its top right corner.
+fn log_panel(ui: &mut Ui, id: &str, log: &str) -> Option<LogAsk> {
+    let mut ask = None;
+    egui::Frame::NONE
+        .fill(LOG_BG)
+        .stroke(Stroke::new(1.0, EDGE))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin { left: 14, right: 6, top: 6, bottom: 10 })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let lines = log.lines().count();
+                let words = if lines == 1 { "1 line".to_owned() } else { format!("{lines} lines") };
+                ui.label(egui::RichText::new(words).color(MUTED).size(11.5));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    if ghost_icon_btn(ui, icons::MESSAGE_SQUARE_PLUS, "Diagnose in chat", false).clicked() {
+                        ask = Some(LogAsk::Diagnose);
+                    }
+                    if ghost_icon_btn(ui, icons::COPY, "Copy the log", false).clicked() {
+                        ask = Some(LogAsk::Copy);
+                    }
+                });
+            });
+            egui::ScrollArea::vertical().id_salt(("repo-ci-log", id)).max_height(360.0).stick_to_bottom(true).show(
+                ui,
+                |ui| {
+                    ui.set_width(ui.available_width() - 8.0);
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(log).monospace().color(theme::MUTED).size(11.5))
+                            .wrap()
+                            .selectable(true),
+                    );
+                },
+            );
+        });
+    ui.add_space(4.0);
+    ask
 }
 
 /// A line of buttons at the right end, as high as a button.
