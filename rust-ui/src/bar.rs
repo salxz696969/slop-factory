@@ -387,7 +387,7 @@ impl App {
             let from = strip.left();
             let at = match moved.filter(|(it, _)| *it == number) {
                 Some((_, at)) => from + crate::motion::hold(ui.ctx(), id, at - from),
-                None => from + crate::motion::toward(ui.ctx(), id, visual_starts[number] - from, 0.11),
+                None => from + crate::motion::toward(ui.ctx(), id, visual_starts[number] - from, crate::motion::TABS),
             };
             let held = moved.is_some_and(|(it, _)| it == number);
             if held && !shown[number] {
@@ -436,7 +436,7 @@ impl App {
             let max_x = (cursor_x - drag.tab_width - 4.0).max(left);
             let target_x = (local_x - drag.grab_x).clamp(left, max_x);
             let ghost_id = egui::Id::unique(("incoming ghost tab", my_viewport));
-            let ghost_x = crate::motion::toward(ui.ctx(), ghost_id, target_x, 0.05);
+            let ghost_x = crate::motion::toward(ui.ctx(), ghost_id, target_x, crate::motion::FAST);
             let ghost = place(ghost_x, drag.tab_width);
             let shade = Shades::of(drag.color).strip_front;
             theme::fill(ui.painter(), ghost, 8.0, shade);
