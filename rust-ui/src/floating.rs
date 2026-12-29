@@ -620,8 +620,8 @@ mod tests {
         let place = |app: &App| app.float.place.unwrap();
         let before = place(&app);
         let head = before.min + vec2(80.0, 16.0);
-        drag(&mut app, head, head - vec2(200.0, 100.0));
-        assert_eq!(place(&app), before.translate(vec2(-200.0, -100.0)));
+        drag(&mut app, head, head - vec2(200.0, 50.0));
+        assert_eq!(place(&app), before.translate(vec2(-200.0, -50.0)));
         let before = place(&app);
         drag(&mut app, before.left_center(), before.left_center() - vec2(60.0, 0.0));
         assert_eq!((place(&app).left(), place(&app).right()), (before.left() - 60.0, before.right()));
