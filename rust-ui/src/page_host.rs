@@ -170,7 +170,8 @@ impl App {
             return Ok(Some(Value::Null));
         }
         let url = question["url"].as_str().map(|url| self.address_for_agent(url)).transpose()?.unwrap_or_default();
-        let named = question["profileId"].as_str().unwrap_or(DEFAULT);
+        let own = self.account_profile(&question["account"]);
+        let named = question["profileId"].as_str().or(own.as_deref()).unwrap_or(DEFAULT);
         let profiles = self.browser_profiles();
         let profile = profiles.iter().find(|(id, name)| id == named || name.eq_ignore_ascii_case(named));
         let Some((profile, _)) = profile.cloned() else {
@@ -360,6 +361,32 @@ mod tests {
         app.finish(number, Err("unknown".into()));
         app.offer_tabs();
         assert_eq!(wire.asked("preview.open").1["url"], "http://localhost:5173/");
+    }
+
+    #[test]
+    fn each_account_of_an_agent_has_its_own_profile() {
+        webview::pretend();
+        let (mut app, mut wire) = fake::window();
+        app.browser.window.store(1, std::sync::atomic::Ordering::Relaxed);
+        for (number, account) in [(1, "claude-work"), (2, "codex-home"), (3, "claude-work")] {
+            let open = json!({
+                "id": number, "do": "open", "threadId": "b", "url": "example.com", "anywhere": true,
+                "account": { "id": account, "name": format!("{account} name") },
+            });
+            app.hear_page_question(&open);
+            let (id, offer) = wire.asked("preview.open");
+            assert_eq!(offer["profileId"], format!("account-{account}"));
+            app.finish(id, Ok(json!({ "tabId": format!("tab_{number}"), "threadId": "b" })));
+            wire.asked("previewHost.answer");
+        }
+        let profiles = app.browser_profiles();
+        let own: Vec<_> = profiles.iter().filter(|(id, _)| id.starts_with("account-")).collect();
+        assert_eq!(own.len(), 2, "one profile per account, made once");
+        // A profile that the agent names still wins.
+        let open = json!({ "id": 4, "do": "open", "threadId": "b", "anywhere": true, "profileId": "default",
+            "account": { "id": "claude-work", "name": "Work" } });
+        app.hear_page_question(&open);
+        assert_eq!(wire.asked("preview.open").1["profileId"], "default");
     }
 
     #[test]
