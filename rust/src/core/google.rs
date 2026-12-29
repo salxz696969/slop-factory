@@ -1032,6 +1032,8 @@ struct Active {
     tools: HashMap<String, ToolState>,
     plan_id: Option<(String, String)>,
     window: i64,
+    /// Latest per-call context window usage reported by `usage_update`, kept separate from cumulative turn totals.
+    context_used: Option<i64>,
     last_usage: Value,
     turn_input: i64,
     turn_cached: i64,
@@ -1051,6 +1053,7 @@ impl Active {
             tools: HashMap::new(),
             plan_id: None,
             window: GEMINI_WINDOW,
+            context_used: None,
             last_usage: Value::Null,
             turn_input: 0,
             turn_cached: 0,
@@ -1122,7 +1125,11 @@ impl Active {
         if let Some(size) = size.filter(|n| *n > 0) {
             self.window = size;
         }
-        if let Some(counted) = counted_usage(usage, self.window, used) {
+        if let Some(used) = used.filter(|n| *n > 0) {
+            self.context_used = Some(used);
+        }
+        let context_used = self.context_used;
+        if let Some(counted) = counted_usage(usage, self.window, context_used) {
             self.has_usage = true;
             self.turn_input = counted.input_total;
             self.turn_cached = counted.cached;
@@ -1134,7 +1141,7 @@ impl Active {
                 "model": self.model,
             }))];
         }
-        if let Some(used) = used.filter(|n| *n > 0) {
+        if let Some(used) = context_used {
             let token_usage = json!({
                 "usedTokens": used,
                 "maxTokens": self.window,
@@ -2043,6 +2050,39 @@ claude-opus-5-5-high\tClaude Opus 5.5 (High)
         assert_eq!(counted.thinking, 177);
         assert_eq!(counted.token_usage["usedTokens"], 12_181);
         assert_eq!(counted.token_usage["maxTokens"], 1_048_576);
+    }
+
+    #[test]
+    fn final_turn_usage_keeps_context_window_from_usage_update() {
+        let mut active = Active::new(sample_turn(), Mode::Paragraphs, "gemini-4-neon".to_owned());
+        active.record_usage(
+            Some(42_000),
+            Some(1_048_576),
+            &json!({
+                "inputTokens": 30_000,
+                "cachedReadTokens": 10_000,
+                "outputTokens": 2_000,
+                "thoughtTokens": 500
+            }),
+        );
+        // Prompt result carries cumulative turn totals across multiple tool calls without `used`.
+        active.record_usage(
+            None,
+            None,
+            &json!({
+                "inputTokens": 180_000,
+                "cachedReadTokens": 420_000,
+                "outputTokens": 12_000,
+                "thoughtTokens": 4_000
+            }),
+        );
+        let (_, turn_fields, conversation) = active.finish("completed");
+        assert_eq!(turn_fields["tokenUsage"]["usedTokens"], 42_000);
+        assert_eq!(turn_fields["tokenUsage"]["maxTokens"], 1_048_576);
+        assert_eq!(conversation["contextUsage"]["usedTokens"], 42_000);
+        assert_eq!(turn_fields["turnTokenUsage"]["inputTokens"], 600_000);
+        assert_eq!(turn_fields["turnTokenUsage"]["cachedInputTokens"], 420_000);
+        assert_eq!(turn_fields["turnTokenUsage"]["outputTokens"], 12_000);
     }
 
     #[test]

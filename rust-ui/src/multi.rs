@@ -236,17 +236,10 @@ impl App {
                 self.focus_thread_pane(id);
                 return;
             }
-            let mut slot = index;
             if let Some(existing) = list.iter().position(|it| it == id) {
-                list.remove(existing);
-                if existing < slot {
-                    slot = slot.saturating_sub(1);
-                }
-            }
-            if slot < list.len() {
-                list[slot] = id.to_owned();
+                list.swap(existing, index);
             } else {
-                list.push(id.to_owned());
+                list[index] = id.to_owned();
             }
         } else {
             let mut slot = index;
@@ -761,6 +754,30 @@ impl App {
             .on_hover_text("Remove from main chat")
             .clicked();
 
+        // Dragging a pane's header rearranges or swaps it anywhere in the grid.
+        let drag_rect = head.with_max_x((side_rect.left() - 4.0).max(head.left()));
+        let head_resp =
+            ui.interact(drag_rect, ui.scope_id().with(("pane_head_drag", thread_id)), Sense::click_and_drag());
+        if head_resp.hovered() && self.thread_drag.is_none() {
+            ui.ctx().set_cursor_icon(CursorIcon::Grab);
+        }
+        if head_resp.dragged() && self.thread_drag.is_none() {
+            let moved = ui.input(|input| {
+                input
+                    .pointer
+                    .press_origin()
+                    .zip(input.pointer.interact_pos())
+                    .is_some_and(|(from, to)| from.distance(to) > 6.0)
+            });
+            if moved {
+                self.thread_drag = Some(ThreadDrag {
+                    thread_id: thread_id.to_owned(),
+                    title: title.clone(),
+                    project_id: project_id.clone(),
+                });
+            }
+        }
+
         // Body: draw either the primary chat or a nested pane App, plus its confined side chat popup.
         let body = body.shrink2(vec2(1.0, 1.0));
         if is_primary {
@@ -946,8 +963,11 @@ impl App {
             );
 
             let already = self.is_thread_in_main(&drag.thread_id);
-            let msg = if already && target.replace {
-                "Focus pane"
+            let same_slot = self.main_threads().get(target.index).map(String::as_str) == Some(drag.thread_id.as_str());
+            let msg = if already && target.replace && same_slot {
+                "Keep here"
+            } else if already && target.replace {
+                "Swap panes"
             } else if already {
                 "Move here"
             } else {
