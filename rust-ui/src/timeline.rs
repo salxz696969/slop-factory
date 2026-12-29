@@ -1682,7 +1682,7 @@ impl App {
             if !keys.is_empty() && !self.has_text() {
                 about.push_str(&format!(" · {keys} to stop"));
             }
-            about.push_str(")");
+            about.push(')');
             (end, about)
         };
         let room = (rect.width() - 32.0 - end - 8.0).max(20.0);
