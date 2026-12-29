@@ -280,15 +280,34 @@ impl Windows {
 
 impl App {
     /// Keep the preview on the dragging window's repaint cycle, including drags from secondary windows.
-    /// The target draws only the insertion line. Keep the same preview even if that window hasn't repainted yet.
+    /// An unfocused window can stop repainting, so the source also moves the remote insertion line.
     pub fn show_drag_preview(&mut self, ctx: &egui::Context) {
         if self.tab_drag.is_none() && self.preview_copy.is_none() {
             return;
         }
         let source = ctx.viewport_id();
-        let active = self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner).active.clone();
+        let (active, marker) = {
+            let cross = self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner);
+            let active = cross.active.clone().filter(|drag| drag.source == source);
+            let marker = active.as_ref().and_then(|drag| {
+                let (target, slot) = drag.target?;
+                if target == source {
+                    return None;
+                }
+                cross.windows.get(&target)?.markers.get(slot).copied()
+            });
+            (active, marker)
+        };
+        if let Some(at) = marker {
+            let line = ViewportId::from_hash_of(("drop line", source));
+            let builder = preview_window(at, vec2(2.0, 28.0));
+            ctx.show_viewport_deferred(line, builder, |ui, _| {
+                theme::fill(ui.painter(), ui.max_rect(), 0.0, theme::INFO_TEXT);
+            });
+            ctx.send_viewport_cmd_to(line, ViewportCommand::OuterPosition(at));
+        }
         let id = drag_preview_id();
-        let Some(drag) = active.filter(|drag| drag.source == source) else {
+        let Some(drag) = active else {
             if self.preview_copy.take().is_some() {
                 ctx.send_viewport_cmd_to(id, ViewportCommand::Close);
             }
@@ -297,15 +316,7 @@ impl App {
         let pos = drag.screen_points;
         let tab_w = drag.tab_width.clamp(100.0, 260.0);
         let size = vec2(tab_w, 32.0);
-        let builder = ViewportBuilder::default()
-            .with_decorations(false)
-            .with_always_on_top()
-            .with_mouse_passthrough(true)
-            .with_taskbar(false)
-            .with_active(false)
-            .with_resizable(false)
-            .with_inner_size(size)
-            .with_position(pos);
+        let builder = preview_window(pos, size);
         if self.preview_copy.is_some() {
             ctx.send_viewport_cmd_to(id, ViewportCommand::OuterPosition(pos));
         }
@@ -316,6 +327,18 @@ impl App {
             paint_drag_tab(ui.painter(), ui.max_rect(), &drag);
         });
     }
+}
+
+fn preview_window(pos: egui::Pos2, size: egui::Vec2) -> ViewportBuilder {
+    ViewportBuilder::default()
+        .with_decorations(false)
+        .with_always_on_top()
+        .with_mouse_passthrough(true)
+        .with_taskbar(false)
+        .with_active(false)
+        .with_resizable(false)
+        .with_inner_size(size)
+        .with_position(pos)
 }
 
 fn paint_drag_tab(p: &egui::Painter, area: Rect, drag: &ActiveCrossDrag) {

@@ -401,6 +401,7 @@ impl App {
                 bar_phys_bottom: (inner.min.y + area.bottom()) * ppp,
                 ppp,
                 tab_centers_phys,
+                markers: (0..=tabs.len()).map(|i| inner.min + marker(i).to_vec2()).collect(),
                 minimized,
             };
             self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner).windows.insert(my_viewport, metrics);
@@ -439,17 +440,16 @@ impl App {
             let menu = egui::Popup::context_menu(&response.union(cross));
             menu.frame(crate::title_menu::frame()).show(|ui| self.tab_menu(ui, &tab.id));
         }
-        left += widths.iter().map(|width| width + 4.0).sum::<f32>();
+        left = end;
         let target = {
             let cross = self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner);
-            cross.active.as_ref().and_then(|drag| drag.target)
+            cross.active.as_ref().filter(|drag| drag.source == my_viewport).and_then(|drag| drag.target)
         };
         if let Some((id, slot)) = target
             && id == my_viewport
         {
-            let x = base_starts.get(slot).copied().unwrap_or(left) - 2.0;
-            let x = x.clamp(room.left() + 1.0, (room.right() - 1.0).max(room.left() + 1.0));
-            theme::fill(ui.painter(), place(x - 1.0, 2.0), 0.0, theme::INFO_TEXT);
+            let line = Rect::from_min_size(marker(slot), vec2(2.0, 28.0));
+            theme::fill(ui.painter(), line, 0.0, theme::INFO_TEXT);
         }
         if choosing {
             let words = sm(TEXT).weight(600.0).lay(ui.painter(), "New tab", 100.0);
