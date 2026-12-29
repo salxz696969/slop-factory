@@ -990,7 +990,11 @@ impl App {
                                 (true, false) => "The rest of this large file is not shown.",
                             };
                             let (row, _) = ui.allocate_exact_size(vec2(320.0, CODE_LINE), Sense::hover());
-                            xs(MUTED).at(ui.painter(), row.min + vec2(16.0, 2.0), words);
+                            if loads && *cut {
+                                crate::light::loading_at(ui, row.min + vec2(16.0, 2.0), xs(MUTED), words);
+                            } else {
+                                xs(MUTED).at(ui.painter(), row.min + vec2(16.0, 2.0), words);
+                            }
                             continue;
                         };
                         let galley = ui.painter().layout_job(code_line(text, line, colors, base));
@@ -1005,7 +1009,7 @@ impl App {
                 });
             }
             Some(Content::Problem(problem)) => middle_words(ui, body, problem),
-            Some(Content::Loading) | None => middle_words(ui, body, "Loading…"),
+            Some(Content::Loading) | None => crate::light::loading(ui, body, "Loading…"),
         }
     }
 
@@ -1048,7 +1052,7 @@ impl App {
             (Some(typed), _) => typed,
             (None, Some(Content::Code { text, .. })) => text.clone(),
             (None, Some(Content::Problem(problem))) => return middle_words(ui, body, problem),
-            _ => return middle_words(ui, body, "Loading…"),
+            _ => return crate::light::loading(ui, body, "Loading…"),
         };
         let (keys, sizes) = self.markdown_pictures(path, &text);
         let margin = (body.width() * 0.06).clamp(12.0, 40.0);
@@ -1116,7 +1120,7 @@ impl App {
             Some(Ok(files)) if files.is_empty() => return middle_words(ui, body, "No changes"),
             Some(Ok(files)) => files,
             Some(Err(problem)) => return middle_words(ui, body, problem),
-            None => return middle_words(ui, body, "Loading…"),
+            None => return crate::light::loading(ui, body, "Loading…"),
         };
         // In a narrow panel the changes need the room.
         let tree = Some(body.with_min_x(body.right() - crate::change_tree::WIDE));
@@ -1445,7 +1449,7 @@ pub fn draw_picture(ui: &Ui, area: Rect, picture: Option<&Picture>) {
             }
         }
         Some(Picture::Broken(why)) => middle_words(ui, area, why),
-        _ => middle_words(ui, area, "Loading…"),
+        _ => crate::light::loading(ui, area, "Loading…"),
     }
 }
 

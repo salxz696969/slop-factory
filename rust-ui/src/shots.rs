@@ -1,0 +1,174 @@
+//! Pictures of what the window draws, made on the processor, to look at a change in the cloud where no graphics card
+//! is: `SHOTS=/some/folder cargo test shots -- --ignored`. Not part of the program.
+
+use eframe::egui::{
+    self, ColorImage, Context, ImageData, RawInput, Rect, TextureId, Ui, Vec2, epaint::Primitive, pos2,
+};
+use std::collections::HashMap;
+
+/// The textures that the window has asked for, kept from picture to picture.
+#[derive(Default)]
+pub struct Camera {
+    textures: HashMap<TextureId, ColorImage>,
+    time: f64,
+}
+
+impl Camera {
+    /// Draws `frames` pictures 50 ms apart, so that motion settles, and returns the last one, `scale` pixels a point.
+    pub fn take(
+        &mut self,
+        ctx: &Context,
+        size: Vec2,
+        scale: f32,
+        frames: usize,
+        mut draw: impl FnMut(&mut Ui),
+    ) -> image::RgbaImage {
+        ctx.set_pixels_per_point(scale);
+        let mut last = None;
+        for _ in 0..frames.max(1) {
+            self.time += 0.05;
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), size)),
+                time: Some(self.time),
+                predicted_dt: 0.05,
+                ..RawInput::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| draw(ui));
+            for (id, deltas) in &output.textures_delta.set {
+                for delta in deltas {
+                    let ImageData::Color(image) = &delta.image;
+                    match delta.pos {
+                        None => {
+                            self.textures.insert(*id, (**image).clone());
+                        }
+                        Some([x, y]) => {
+                            if let Some(whole) = self.textures.get_mut(id) {
+                                for row in 0..image.height() {
+                                    for col in 0..image.width() {
+                                        whole[(x + col, y + row)] = image[(col, row)];
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            output.textures_delta.clear();
+            last = Some(output.shapes);
+        }
+        let meshes = ctx.tessellate(last.unwrap_or_default(), scale);
+        let (wide, high) = ((size.x * scale) as u32, (size.y * scale) as u32);
+        let mut picture = vec![[0.0f32; 3]; (wide * high) as usize];
+        for clipped in meshes {
+            let Primitive::Mesh(mesh) = clipped.primitive else { continue };
+            let clip = clipped.clip_rect;
+            let texture = self.textures.get(&mesh.texture_id);
+            for corners in mesh.indices.as_chunks::<3>().0 {
+                let [a, b, c] = [0, 1, 2].map(|it| mesh.vertices[corners[it] as usize]);
+                let point = |at: egui::Pos2| pos2(at.x * scale, at.y * scale);
+                let (pa, pb, pc) = (point(a.pos), point(b.pos), point(c.pos));
+                let area = (pb.x - pa.x) * (pc.y - pa.y) - (pc.x - pa.x) * (pb.y - pa.y);
+                if area.abs() < 1e-6 {
+                    continue;
+                }
+                let left = pa.x.min(pb.x).min(pc.x).max(clip.left() * scale).max(0.0).floor() as i32;
+                let right = pa.x.max(pb.x).max(pc.x).min(clip.right() * scale).min(wide as f32).ceil() as i32;
+                let top = pa.y.min(pb.y).min(pc.y).max(clip.top() * scale).max(0.0).floor() as i32;
+                let bottom = pa.y.max(pb.y).max(pc.y).min(clip.bottom() * scale).min(high as f32).ceil() as i32;
+                for y in top..bottom {
+                    for x in left..right {
+                        let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                        let wa = ((pb.x - px) * (pc.y - py) - (pc.x - px) * (pb.y - py)) / area;
+                        let wb = ((pc.x - px) * (pa.y - py) - (pa.x - px) * (pc.y - py)) / area;
+                        let wc = 1.0 - wa - wb;
+                        if wa < -1e-4 || wb < -1e-4 || wc < -1e-4 {
+                            continue;
+                        }
+                        let mix = |f: &dyn Fn(egui::epaint::Vertex) -> f32| wa * f(a) + wb * f(b) + wc * f(c);
+                        let color: [f32; 4] =
+                            [0, 1, 2, 3].map(|ch| mix(&|v: egui::epaint::Vertex| f32::from(v.color[ch]) / 255.0));
+                        let mut cover = [color[3]; 3];
+                        let mut paint = [color[0], color[1], color[2]];
+                        if let Some(texture) = texture {
+                            let u = mix(&|v: egui::epaint::Vertex| v.uv.x) * texture.width() as f32;
+                            let v = mix(&|v: egui::epaint::Vertex| v.uv.y) * texture.height() as f32;
+                            let at = ((u as usize).min(texture.width() - 1), (v as usize).min(texture.height() - 1));
+                            let texel = texture[at].to_array().map(|it| f32::from(it) / 255.0);
+                            if texel[3] == 0.0 && texel[0] + texel[1] + texel[2] > 0.0 {
+                                // ClearType: a cover for each channel.
+                                for ch in 0..3 {
+                                    cover[ch] = texel[ch] * color[3];
+                                    paint[ch] = color[ch] / color[3].max(1e-4) * cover[ch];
+                                }
+                            } else {
+                                cover = [texel[3] * color[3]; 3];
+                                paint = [0, 1, 2].map(|ch| texel[ch] * color[ch]);
+                            }
+                        }
+                        let pixel = &mut picture[(y as u32 * wide + x as u32) as usize];
+                        for ch in 0..3 {
+                            pixel[ch] = paint[ch] + pixel[ch] * (1.0 - cover[ch]);
+                        }
+                    }
+                }
+            }
+        }
+        image::RgbaImage::from_fn(wide, high, |x, y| {
+            let [r, g, b] = picture[(y * wide + x) as usize].map(|it| (it.clamp(0.0, 1.0) * 255.0).round() as u8);
+            image::Rgba([r, g, b, 255])
+        })
+    }
+}
+
+/// Where pictures go, or nothing when nobody asked for them.
+pub fn folder() -> Option<std::path::PathBuf> {
+    std::env::var_os("SHOTS").map(std::path::PathBuf::from)
+}
+
+/// Saves a picture under `name` in the folder that `SHOTS` names.
+pub fn save(picture: &image::RgbaImage, name: &str) {
+    if let Some(folder) = folder() {
+        std::fs::create_dir_all(&folder).unwrap();
+        picture.save(folder.join(format!("{name}.png"))).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::fake;
+    use crate::pages::Sheet;
+    use crate::viewers::View;
+
+    /// What each page and view shows before the server has answered: `SHOTS=folder cargo test waiting_shots -- --ignored`.
+    #[test]
+    #[ignore = "makes pictures to look at"]
+    fn waiting_shots() {
+        let mut camera = Camera::default();
+        let take = |camera: &mut Camera, app: &mut crate::app::App, name: &str| {
+            let ctx = app.ctx.clone();
+            let picture = camera.take(&ctx, Vec2::new(1400.0, 900.0), 1.0, 12, |ui| app.window(ui));
+            save(&picture, &format!("waiting-{name}"));
+        };
+        for (sheet, name) in [
+            (Sheet::Usage, "usage"),
+            (Sheet::Activity, "activity"),
+            (Sheet::Upstream, "upstream"),
+            (Sheet::Settings, "settings"),
+        ] {
+            let (mut app, _wire) = fake::window();
+            crate::theme::install(&app.ctx);
+            app.open_sheet(sheet);
+            take(&mut camera, &mut app, name);
+        }
+        for (view, name) in [(View::Files, "files"), (View::Changes, "changes"), (View::Repo, "repo")] {
+            let (mut app, _wire) = fake::window();
+            crate::theme::install(&app.ctx);
+            app.open_view(view);
+            take(&mut camera, &mut app, name);
+        }
+        let (mut app, _wire) = fake::window();
+        crate::theme::install(&app.ctx);
+        take(&mut camera, &mut app, "thread");
+    }
+}

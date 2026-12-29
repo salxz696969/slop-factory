@@ -460,6 +460,10 @@ impl App {
     }
 
     pub fn usage_page(&mut self, ui: &mut Ui, area: Rect) {
+        // The settings of the server, with its agents, are not there yet.
+        if self.config.providers.is_empty() && self.config.version.is_empty() {
+            return crate::light::loading(ui, area, "Loading your limits…");
+        }
         let width = (area.width() - 48.0).min(720.0);
         let left = area.center().x - width / 2.0;
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area));
