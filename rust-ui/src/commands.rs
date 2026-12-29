@@ -173,7 +173,7 @@ pub const ACTIONS: &[Action] = &[
         "Stop the reply",
         CIRCLE_STOP,
         "agent cancel interrupt end",
-        &[("escape", "!terminalFocus && composerEmpty")],
+        &[("ctrl+.", "!terminalFocus && !previewFocus && composerEmpty && !otherFieldFocus")],
     ),
     action("thread.delete", Open, "Delete thread...", TRASH_2, "remove clear", &[]),
     action(

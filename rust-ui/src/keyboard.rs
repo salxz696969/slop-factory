@@ -629,8 +629,9 @@ mod tests {
         press(&mut app, Key::Escape);
         assert!(app.find.is_none());
         assert!(!wire.has_asked("orchestration.dispatchCommand", "thread.stop"));
-        // The next one is for the reply.
         press(&mut app, Key::Escape);
+        assert!(!wire.has_asked("orchestration.dispatchCommand", "thread.stop"));
+        draw(&mut app, vec![key(Key::Period, Modifiers::CTRL)]);
         assert!(wire.has_asked("orchestration.dispatchCommand", "thread.stop"));
     }
 
@@ -646,9 +647,8 @@ mod tests {
         press(&mut app, Key::Escape);
         assert!(app.enlarged.is_none());
         assert!(!wire.has_asked("orchestration.dispatchCommand", "thread.stop"));
-        // The next Escape stops the running reply.
         press(&mut app, Key::Escape);
-        assert!(wire.has_asked("orchestration.dispatchCommand", "thread.stop"));
+        assert!(!wire.has_asked("orchestration.dispatchCommand", "thread.stop"));
     }
 
     #[test]

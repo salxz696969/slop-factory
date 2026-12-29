@@ -215,7 +215,7 @@ impl App {
         let cleared =
             !self.search.text.is_empty() && icon_button(ui, shut, "Clear the search", icons::X, 12.0, MUTED).clicked();
         let enter = edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-        // Only the field with the focus takes Escape, because it also stops a reply.
+        // Only the focused field takes Escape.
         let escape = edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Escape));
         let left = edit.lost_focus() && self.search.text.is_empty();
         if cleared || escape || left {
