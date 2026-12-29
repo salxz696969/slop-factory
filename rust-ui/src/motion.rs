@@ -90,6 +90,8 @@ pub const PAGE: Motion = motion(100, USUAL);
 pub const ROOM: Motion = motion(130, POPUP);
 /// Words that say something for some seconds.
 pub const NOTE: Motion = motion(200, TAILWIND_OUT);
+/// Panes of the main chat making room for a thread that is dragged in, and settling where it was let go.
+pub const PANES: Motion = motion(240, POPUP);
 /// The thumb of a switch.
 pub const THUMB: Motion = motion(150, EASE);
 /// The mark beside the chosen account of the model picker.

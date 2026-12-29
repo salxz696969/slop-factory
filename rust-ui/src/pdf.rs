@@ -160,8 +160,8 @@ impl Pdf {
 
     fn draw(&mut self, ui: &mut Ui, area: Rect) {
         if self.sizes.is_empty() {
-            let words = self.problem.as_deref().unwrap_or("Loading…");
-            let words = sm(MUTED).wrap(ui.painter(), words, (area.width() - 40.0).max(80.0));
+            let Some(problem) = self.problem.as_deref() else { return crate::light::loading(ui, area, "Loading…") };
+            let words = sm(MUTED).wrap(ui.painter(), problem, (area.width() - 40.0).max(80.0));
             ui.painter().galley(area.center() - words.size() / 2.0, words, MUTED);
             return;
         }

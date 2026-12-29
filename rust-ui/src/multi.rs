@@ -114,6 +114,24 @@ fn simulate_drop(threads: &[String], id: &str, index: usize, replace: bool) -> (
     (list, slot)
 }
 
+/// The grid for `count` panes inside `chat`, and the area it fills below the navigator strip when it scrolls.
+fn grid_in(count: usize, chat: Rect) -> (GridLayout, Rect) {
+    let base = GridLayout::compute(count, chat);
+    let area = if base.scrollable { chat.with_min_y(chat.top() + MULTI_STRIP) } else { chat };
+    (GridLayout::compute(count, area), area)
+}
+
+/// Where a pane that is just coming in starts: folded flat against the outer edge of its slot.
+fn entering(goal: Rect, width: f32, height: f32) -> Rect {
+    if goal.width() < width - 0.5 {
+        if goal.center().x > width / 2.0 { goal.with_min_x(goal.right()) } else { goal.with_max_x(goal.left()) }
+    } else if goal.center().y > height / 2.0 {
+        goal.with_min_y(goal.bottom())
+    } else {
+        goal.with_max_y(goal.top())
+    }
+}
+
 impl App {
     /// Key under which the current tab's extra panes are remembered in `Stored`.
     pub fn active_tab_key(&self) -> String {
@@ -728,6 +746,8 @@ impl App {
             scroll_override = true;
         }
 
+        let rects = self.gliding_panes(ui, &display_threads, &real_threads, &layout, grid_area);
+
         let mut grid_ui = ui.new_child(egui::UiBuilder::new().max_rect(grid_area).id_salt("multi_chat_grid"));
         let bar_vis = if layout.scrollable {
             egui::scroll_area::ScrollBarVisibility::AlwaysVisible
@@ -745,7 +765,7 @@ impl App {
             let (canvas, _) = ui.allocate_exact_size(vec2(layout.width, layout.total_height), Sense::hover());
             if let Some(pos) = click_pos {
                 for (index, thread_id) in display_threads.iter().enumerate() {
-                    if layout.pane_rect(canvas.min, index).contains(pos) {
+                    if rects[index].translate(canvas.min.to_vec2()).contains(pos) {
                         self.focused_pane = Some(thread_id.clone());
                         self.area = Area::Chat;
                         if keyboard_pane.as_deref() != Some(thread_id.as_str()) {
@@ -773,7 +793,7 @@ impl App {
             let active_pane = if has_active_focus { keyboard_pane.clone() } else { None };
 
             for (index, thread_id) in display_threads.iter().enumerate() {
-                let pane_rect = layout.pane_rect(canvas.min, index);
+                let pane_rect = rects[index].translate(canvas.min.to_vec2());
                 if let Some((slot_idx, drag, label)) = drop_slot
                     && slot_idx == index
                 {
@@ -812,11 +832,72 @@ impl App {
         }
     }
 
+    /// Where each shown pane is drawn this frame, relative to the top-left of the grid canvas. Panes glide from
+    /// where they were to their slot, as VS Code and macOS move windows, instead of jumping there. A pane that
+    /// comes in unfolds from the outer edge of its slot, and the panes of the grid before it start where they
+    /// stood in it.
+    fn gliding_panes(
+        &self,
+        ui: &Ui,
+        shown: &[String],
+        before: &[String],
+        layout: &GridLayout,
+        grid_area: Rect,
+    ) -> Vec<Rect> {
+        let ctx = ui.ctx();
+        let tab = self.active_tab_key();
+        let earlier = GridLayout::compute(before.len().max(1), grid_area);
+        let mut moving = false;
+        let rects = shown
+            .iter()
+            .enumerate()
+            .map(|(index, id)| {
+                let goal = layout.pane_rect(Pos2::ZERO, index);
+                let first = match before.iter().position(|it| it == id) {
+                    Some(at) => earlier.pane_rect(Pos2::ZERO, at),
+                    None => entering(goal, layout.width, layout.total_height),
+                };
+                let mut side = |part: usize, first: f32, goal: f32| {
+                    let key = Id::unique(("multi pane glides", &tab, id.as_str(), part));
+                    let value = crate::motion::ahead_from(ctx, key, first, goal, crate::motion::PANES, false);
+                    moving |= (value - goal).abs() > 0.5;
+                    value.round()
+                };
+                let min = pos2(side(0, first.left(), goal.left()), side(1, first.top(), goal.top()));
+                let max = pos2(side(2, first.right(), goal.right()), side(3, first.bottom(), goal.bottom()));
+                Rect::from_min_max(min, max.max(min))
+            })
+            .collect();
+        let pass = ctx.cumulative_pass_nr();
+        ui.data_mut(|data| data.insert_temp(Id::unique(("multi panes settle", &tab)), (pass, shown.len(), moving)));
+        rects
+    }
+
+    /// True while the grid still moves, and in the picture after it lost a pane, so its last pane can glide back
+    /// over the whole chat before the single thread view takes over.
+    pub fn panes_settling(&self, ui: &Ui) -> bool {
+        let id = Id::unique(("multi panes settle", self.active_tab_key()));
+        let count = self.main_threads().len();
+        let pass = ui.ctx().cumulative_pass_nr();
+        count > 0
+            && ui
+                .data(|data| data.get_temp::<(u64, usize, bool)>(id))
+                .is_some_and(|(drawn, shown, moving)| drawn + 1 >= pass && (moving || shown > count))
+    }
+
     fn draw_drop_slot(&mut self, ui: &Ui, rect: Rect, drag: &ThreadDrag, label: &str) {
         let painter = ui.painter().clone();
         theme::fill(&painter, rect, 0.0, theme::CANVAS);
         let inset = rect.shrink(6.0);
         theme::outline(&painter, rect, 0.0, theme::BORDER);
+        let accent = self.project_accent_color(&drag.project_id);
+        if inset.width() > 12.0 && inset.height() > 12.0 {
+            theme::fill(&painter, inset, 8.0, tint(accent, 0.08));
+            theme::outline(&painter, inset, 8.0, tint(accent, 0.45));
+        }
+        if inset.width() < 120.0 {
+            return;
+        }
 
         let max_text = (inset.width() - 56.0).max(40.0);
         let action = sm(TEXT).weight(600.0).lay(&painter, label, max_text);
@@ -978,86 +1059,74 @@ impl App {
         self.put_sides_away(|id| kept.iter().any(|kept| kept == id));
     }
 
-    /// Computes the VS Code-style docking zone under `mouse` inside `chat`, always using the stable
+    /// Computes where a dragged thread goes when let go at `mouse` inside `chat`, always from the stable
     /// pre-drag layout so live-splitting never oscillates.
+    ///
+    /// A pane that is already shown swaps with the pane under the mouse. The middle of a pane replaces it.
+    /// Anywhere else a new pane lands in the slot under the mouse of the grid it makes, so it lands where it
+    /// was aimed: top right stays top right however the panes reflow around it.
     fn compute_drop_target(&self, drag_id: &str, chat: Rect, mouse: Pos2, scroll_offset: f32) -> DropTarget {
         let threads = self.main_threads();
-        let (index, replace, label) = if threads.is_empty() {
-            (0, false, "Open in main chat")
-        } else if threads.len() == 1 {
-            if threads[0] == drag_id {
-                (0, true, "Keep here")
-            } else if chat.width() >= MIN_PANE_WIDTH * 2.0 {
-                if mouse.x < chat.center().x { (0, false, "Split left") } else { (1, false, "Split right") }
-            } else if mouse.y < chat.center().y {
-                (0, false, "Add above")
-            } else {
-                (1, false, "Add below")
-            }
-        } else {
-            let base_layout = GridLayout::compute(threads.len(), chat);
-            let grid_area = if base_layout.scrollable { chat.with_min_y(chat.top() + MULTI_STRIP) } else { chat };
-            let layout = GridLayout::compute(threads.len(), grid_area);
-            let origin = pos2(grid_area.left(), grid_area.top() - scroll_offset);
+        if threads.is_empty() {
+            return DropTarget { index: 0, replace: false, label: "Open in main chat" };
+        }
+        let count = threads.len();
+        let (old, old_area) = grid_in(count, chat);
+        let old_origin = pos2(old_area.left(), old_area.top() - scroll_offset);
+        let hovered = (0..count).find(|index| old.pane_rect(old_origin, *index).intersect(old_area).contains(mouse));
 
-            let mut hovered = None;
-            for index in 0..threads.len() {
-                let rect = layout.pane_rect(origin, index).intersect(grid_area);
-                if rect.width() > 0.0 && rect.height() > 0.0 && rect.contains(mouse) {
-                    hovered = Some((index, rect));
-                    break;
-                }
+        if let Some(from) = threads.iter().position(|it| it == drag_id) {
+            let index = hovered.unwrap_or(from);
+            let label = if index == from { "Keep here" } else { "Move here" };
+            return DropTarget { index, replace: true, label };
+        }
+        if count >= 2
+            && let Some(index) = hovered
+        {
+            let rect = old.pane_rect(old_origin, index);
+            let rel_x = (mouse.x - rect.left()) / rect.width().max(1.0);
+            let rel_y = (mouse.y - rect.top()) / rect.height().max(1.0);
+            if (0.3..=0.7).contains(&rel_x) && (0.3..=0.7).contains(&rel_y) {
+                return DropTarget { index, replace: true, label: "Replace pane" };
             }
-            let (index, rect) = hovered.unwrap_or_else(|| {
-                let last = threads.len() - 1;
-                let r = layout.pane_rect(origin, last).intersect(grid_area);
-                (last, if r.width() > 0.0 && r.height() > 0.0 { r } else { grid_area })
-            });
+        }
 
-            if threads.iter().any(|it| it == drag_id) {
-                let label = if threads[index] == drag_id { "Keep here" } else { "Move here" };
-                (index, true, label)
-            } else if layout.cols == 1 {
-                let rel_y = ((mouse.y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0);
-                if rel_y < 0.35 {
-                    (index, false, "Add above")
-                } else if rel_y > 0.65 {
-                    (index + 1, false, "Add below")
-                } else {
-                    (index, true, "Replace pane")
-                }
-            } else {
-                let rel_x = ((mouse.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0);
-                let rel_y = ((mouse.y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0);
-                if (0.25..=0.75).contains(&rel_x) && (0.25..=0.75).contains(&rel_y) {
-                    (index, true, "Replace pane")
-                } else {
-                    let min_x = rel_x.min(1.0 - rel_x);
-                    let min_y = rel_y.min(1.0 - rel_y);
-                    if min_y < min_x && threads.len() >= layout.cols {
-                        let row = index / layout.cols;
-                        let row_start = row * layout.cols;
-                        let items_in_row = (threads.len() - row_start).min(layout.cols);
-                        if threads.len() == 3 && layout.cols == 3 {
-                            let column = usize::from(mouse.x >= grid_area.center().x);
-                            if rel_y <= 0.5 { (column, false, "Add above") } else { (2 + column, false, "Add below") }
-                        } else if rel_y <= 0.5 {
-                            (row_start, false, "Add above")
-                        } else if threads.len() == 3 && mouse.x < grid_area.center().x {
-                            (2, false, "Add below")
-                        } else {
-                            ((row_start + items_in_row).min(threads.len()), false, "Add below")
-                        }
-                    } else if rel_x <= 0.5 {
-                        (index, false, "Split left")
-                    } else {
-                        (index + 1, false, "Split right")
-                    }
-                }
-            }
+        // The same point as a part of the canvas, so the new grid's own height and scrolling don't matter.
+        let part = vec2(
+            ((mouse.x - old_area.left()) / old_area.width().max(1.0)).clamp(0.0, 0.999),
+            ((mouse.y - old_origin.y) / old.total_height.max(1.0)).clamp(0.0, 0.999),
+        );
+        let (new, _) = grid_in(count + 1, chat);
+        let unit = |layout: &GridLayout, index: usize| {
+            let rect = layout.pane_rect(Pos2::ZERO, index);
+            let (width, height) = (layout.width.max(1.0), layout.total_height.max(1.0));
+            Rect::from_min_max(
+                pos2(rect.left() / width, rect.top() / height),
+                pos2(rect.right() / width, rect.bottom() / height),
+            )
         };
+        let index = (0..=count).find(|index| unit(&new, *index).contains(part.to_pos2())).unwrap_or_else(|| {
+            (0..=count)
+                .min_by(|a, b| {
+                    let far = |index: usize| unit(&new, index).center().distance_sq(part.to_pos2());
+                    far(*a).total_cmp(&far(*b))
+                })
+                .unwrap_or(count)
+        });
 
-        DropTarget { index, replace, label }
+        // Words for where it goes, seen from the pane under the mouse.
+        let near = unit(&old, hovered.unwrap_or(count - 1));
+        let slot = unit(&new, index);
+        let dx = (slot.center().x - near.center().x) / near.width().max(0.001);
+        let dy = (slot.center().y - near.center().y) / near.height().max(0.001);
+        let vertical = if new.rows > old.rows { dy.abs() + 0.001 >= dx.abs() } else { dy.abs() > dx.abs() };
+        let label = match (vertical, dx < 0.0, dy < 0.0) {
+            (true, _, true) => "Add above",
+            (true, _, false) => "Add below",
+            (false, true, _) => "Split left",
+            (false, false, _) => "Split right",
+        };
+        DropTarget { index, replace: false, label }
     }
 
     /// Paints the floating drag ghost chip following the cursor while a thread drag is active.
@@ -1074,7 +1143,12 @@ impl App {
         let layer = LayerId::new(Order::Tooltip, Id::unique("thread drag ghost"));
         let painter = ui.ctx().layer_painter(layer);
         let title = sm(TEXT).weight(500.0).lay(&painter, &drag.title, 220.0);
-        let chip = Rect::from_min_size(mouse + vec2(14.0, 10.0), vec2(title.size().x + 42.0, 32.0));
+        let size = vec2(title.size().x + 42.0, 32.0);
+        let screen = ui.ctx().content_rect();
+        // Near the right or bottom edge the chip goes to the other side of the mouse, so it is never cut off.
+        let x = if mouse.x + 14.0 + size.x > screen.right() - 4.0 { mouse.x - 14.0 - size.x } else { mouse.x + 14.0 };
+        let y = if mouse.y + 10.0 + size.y > screen.bottom() - 4.0 { mouse.y - 10.0 - size.y } else { mouse.y + 10.0 };
+        let chip = Rect::from_min_size(pos2(x, y), size);
         theme::float(&painter, chip, 8.0);
         let child = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(chip));
         self.project_icon(&child, square(chip.left() + 10.0, chip.center().y - 7.0, 14.0), &drag.project_id);
@@ -1361,5 +1435,121 @@ mod tests {
         app.close_thread_pane("t1");
         assert_eq!(app.main_threads(), vec!["t2"]);
         assert_eq!(app.stored.draft("t2"), "unsent reply");
+    }
+
+    #[test]
+    fn a_new_pane_lands_in_the_slot_under_the_mouse() {
+        let (mut app, _wire) = fake::window();
+        for id in ["t1", "t2", "t3", "t4", "t5", "t6", "new"] {
+            let thread = json!({ "id": id, "projectId": "p1", "title": id, "createdAt": "2026-12-29T00:00:00Z" });
+            app.shell.threads.insert(id.into(), serde_json::from_value(thread).unwrap());
+        }
+        app.shell.loaded = true;
+        app.show_thread("t1");
+        for chat in [
+            Rect::from_min_size(pos2(260.0, 46.0), vec2(1200.0, 800.0)),
+            Rect::from_min_size(pos2(260.0, 46.0), vec2(600.0, 800.0)),
+        ] {
+            for count in 1..=5 {
+                while app.main_threads().len() < count {
+                    let next = format!("t{}", app.main_threads().len() + 1);
+                    let at = app.main_threads().len();
+                    app.insert_thread_pane(&next, at, false);
+                }
+                let (layout, area) = grid_in(count + 1, chat);
+                for step_x in 0..24 {
+                    for step_y in 0..16 {
+                        let mouse = pos2(
+                            chat.left() + (step_x as f32 + 0.5) * chat.width() / 24.0,
+                            chat.top() + (step_y as f32 + 0.5) * chat.height() / 16.0,
+                        );
+                        let target = app.compute_drop_target("new", chat, mouse, 0.0);
+                        if target.replace {
+                            assert_eq!(target.label, "Replace pane");
+                            continue;
+                        }
+                        if layout.scrollable {
+                            continue;
+                        }
+                        let landed = layout.pane_rect(area.min, target.index);
+                        assert!(
+                            landed.expand(1.0).contains(mouse),
+                            "{count} panes in {chat:?}: {mouse:?} went to slot {} {landed:?} ({})",
+                            target.index,
+                            target.label
+                        );
+                    }
+                }
+            }
+            for id in ["t2", "t3", "t4", "t5"] {
+                app.close_thread_pane(id);
+            }
+        }
+
+        // Three panes side by side, aiming at the top right corner: the new pane goes top right of the 2x2 grid.
+        let chat = Rect::from_min_size(pos2(260.0, 46.0), vec2(1200.0, 800.0));
+        for id in ["t2", "t3"] {
+            let at = app.main_threads().len();
+            app.insert_thread_pane(id, at, false);
+        }
+        assert_eq!(app.main_threads().len(), 3);
+        let target = app.compute_drop_target("new", chat, pos2(1440.0, 70.0), 0.0);
+        assert_eq!((target.index, target.replace), (1, false));
+        let (next, landed) = simulate_drop(&app.main_threads(), "new", target.index, target.replace);
+        let layout = GridLayout::compute(next.len(), chat);
+        assert!(layout.pane_rect(chat.min, landed).contains(pos2(1440.0, 70.0)));
+    }
+
+    #[test]
+    fn panes_glide_into_place_instead_of_jumping() {
+        let (mut app, _wire) = fake::window();
+        theme::install(&app.ctx);
+        for id in ["t1", "t2"] {
+            let thread = json!({ "id": id, "projectId": "p1", "title": id, "createdAt": "2026-12-29T00:00:00Z" });
+            app.shell.threads.insert(id.into(), serde_json::from_value(thread).unwrap());
+        }
+        app.shell.loaded = true;
+        app.show_thread("t1");
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0));
+        let draw = |app: &mut App, time: f64, events: Vec<egui::Event>| {
+            let mut input = egui::RawInput::default();
+            (input.screen_rect, input.time, input.focused, input.events) = (Some(area), Some(time), true, events);
+            app.ctx.clone().run_ui(input, |ui| app.window(ui)).textures_delta.clear();
+        };
+        let pointer = |pos: Pos2, pressed: bool| {
+            let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);
+            egui::Event::PointerButton { pos, button, pressed, modifiers }
+        };
+        draw(&mut app, 0.0, vec![]);
+        let width = |app: &App| app.composer.place.unwrap().width();
+        let full = width(&app);
+        let right = pos2(app.composer.place.unwrap().center().x + 200.0, 400.0);
+        app.thread_drag = Some(ThreadDrag { thread_id: "t2".into(), title: "t2".into(), project_id: "p1".into() });
+        draw(&mut app, 1.0, vec![egui::Event::PointerMoved(right), pointer(right, true)]);
+        let first = width(&app);
+        draw(&mut app, 1.05, vec![]);
+        let middle = width(&app);
+        draw(&mut app, 1.6, vec![]);
+        let settled = width(&app);
+        draw(&mut app, 1.7, vec![]);
+        assert_eq!(width(&app), settled);
+        assert!(settled < full * 0.6, "{full} -> {settled}");
+        assert!(first > settled && first < full, "first frame {first} between {full} and {settled}");
+        assert!(middle < first && middle > settled, "{first} -> {middle} -> {settled}");
+
+        // Let go: the new pane stays where its slot was, nothing jumps.
+        draw(&mut app, 1.8, vec![pointer(right, false)]);
+        assert_eq!(app.main_threads(), vec!["t1", "t2"]);
+        assert_eq!(width(&app), settled);
+
+        // Closing it lets t1 glide back over the whole chat before the single view takes over.
+        app.close_thread_pane("t2");
+        draw(&mut app, 2.0, vec![]);
+        let growing = width(&app);
+        assert!(growing > settled && growing < full, "{settled} -> {growing} -> {full}");
+        for step in 1..=20 {
+            draw(&mut app, 2.0 + f64::from(step) * 0.05, vec![]);
+        }
+        assert_eq!(width(&app), full);
     }
 }

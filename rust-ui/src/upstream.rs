@@ -425,6 +425,8 @@ impl App {
                 let words = "The updates could not be read. Close this page and open it again.";
                 let words = sm(MUTED).wrap(ui.painter(), words, width);
                 theme::label(ui, pos2(left, area.top() + 24.0), words, MUTED);
+            } else {
+                crate::light::loading(ui, area, "Loading the updates…");
             }
             return;
         };
