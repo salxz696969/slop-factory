@@ -391,6 +391,11 @@ impl App {
         };
         // The tab it was in shows something else the next time.
         self.stored.open.retain(|_, open| open != id);
+        for tab in &mut self.stored.tabs {
+            if tab.thread.as_deref() == Some(id) {
+                tab.thread = None;
+            }
+        }
         // The list can come a moment later than this answer.
         let project = answer["projectId"].as_str().unwrap_or_default().to_owned();
         let own = answer["cwd"].as_str().filter(|_| self.is_laptop(&project)).map(str::to_owned);
