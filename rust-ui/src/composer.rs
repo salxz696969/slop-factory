@@ -1400,12 +1400,7 @@ impl App {
         let space = (room - 44.0 - more - effort.size().x).clamp(0.0, 260.0);
         let label = if choice.model.is_empty() { "No agent found" } else { &name };
         let name = sm(TEXT).weight(500.0).lay(&painter, label, space);
-        let key_label =
-            if choice.model.is_empty() { String::new() } else { self.shortcuts.label("modelPicker.toggle") };
-        let key_w = crate::bar::keys_width(&painter, &key_label);
-        let base_width = 31.0 + name.size().x + 4.0 + effort.size().x + more + 9.0;
-        let show_key = key_w > 0.0 && base_width + key_w + 10.0 <= room;
-        let width = base_width + if show_key { key_w + 10.0 } else { 0.0 };
+        let width = 31.0 + name.size().x + 4.0 + effort.size().x + more + 9.0;
         let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
         let response = ui.interact(rect, ui.scope_id().with("model"), Sense::click());
         // With full access the choice of it is only there.
@@ -1434,9 +1429,9 @@ impl App {
         let after = name.size().x;
         painter.galley(rect.min + vec2(31.0, 4.0), name, TEXT);
         painter.galley(rect.min + vec2(35.0 + after, 4.0), effort, MUTED);
-        if show_key {
-            let key_right = rect.right() - if ultracode { 26.0 } else { 9.0 };
-            crate::bar::keys(&painter, key_right, line + 14.0, key_w, &key_label, near > 0.5);
+        if self.reveals_keys() && !choice.model.is_empty() {
+            let at = pos2(rect.center().x, rect.top() - 24.0);
+            crate::bar::key_tag(ui, at, 0.5, &self.shortcuts.label("modelPicker.toggle"));
         }
         if ultracode {
             icons::WORKFLOW.draw(&painter, pos2(rect.right() - 15.0, line + 14.0), 12.0, MUTED);
@@ -1447,7 +1442,7 @@ impl App {
             .frame(theme::frame(12))
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| self.model_picker(ui, &choice));
-        let hint = self.with_keys("Choose the model", "modelPicker.toggle");
+        let hint = "Choose the model";
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() {
             self.log_command("modelPicker.toggle", None);
         }
