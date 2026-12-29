@@ -528,7 +528,15 @@ unsafe fn act_on(id: PageId, live: &Live, action: Action) -> Result<()> {
             Action::DevTools => webview.OpenDevToolsWindow(),
             Action::Print => webview.cast::<ICoreWebView2_16>()?.ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER),
             Action::Protocol { number, method, parameters } => {
+                // Hidden tabs stop painting, so wake the compositor off-screen for screenshots.
+                let wake = method == "Page.captureScreenshot" && with(id, |page| !page.place.shown).unwrap_or(false);
+                if wake {
+                    let _ = controller.SetIsVisible(true);
+                }
                 let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, answer| {
+                    if wake {
+                        let _ = arrange(id);
+                    }
                     // The answer says what was wrong when the command failed.
                     let outcome = match result {
                         Ok(()) => Ok(answer),
