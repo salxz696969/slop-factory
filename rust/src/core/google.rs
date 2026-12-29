@@ -939,6 +939,9 @@ pub async fn begin(app: &App, plan: &Plan) -> Result<Arc<Session>, Failure> {
                 text
             };
             ("failed", Some(classify_error(&detail)))
+        } else if let Some(limit) = quota_notice(&tracker.said, time::now_ms()) {
+            // Antigravity ends a turn at its quota as if it were done, with a warning as its reply.
+            ("failed", Some(limit))
         } else {
             ("completed", None)
         };
@@ -1040,7 +1043,12 @@ struct Active {
     turn_output: i64,
     turn_thinking: i64,
     has_usage: bool,
+    /// What the agent wrote in this turn, up to `SAID`, to see whether it only says that a limit is reached.
+    said: String,
 }
+
+/// How much of a reply is kept to read a notice of a limit in it.
+const SAID: usize = 600;
 
 impl Active {
     fn new(turn: Turn, mode: Mode, model: String) -> Self {
@@ -1060,6 +1068,7 @@ impl Active {
             turn_output: 0,
             turn_thinking: 0,
             has_usage: false,
+            said: String::new(),
         }
     }
 
@@ -1163,6 +1172,9 @@ impl Active {
                 let delta = chunk_text(&update["content"]);
                 if delta.is_empty() {
                     return events;
+                }
+                if self.said.len() < SAID {
+                    self.said.push_str(delta);
                 }
                 let id = text(update, "messageId");
                 let key = if id.is_empty() { "reply" } else { id };
@@ -1669,6 +1681,47 @@ fn counted_usage(usage: &Value, window: i64, used: Option<i64>) -> Option<Counte
     })
 }
 
+/// A reply that only says that the quota is reached, such as "⚠️ Individual quota reached. … Resets in 2h8m55s.",
+/// as the failure of a limit, with its reset time when it gives one.
+fn quota_notice(said: &str, now_ms: i64) -> Option<Value> {
+    let words = said
+        .trim()
+        .trim_start_matches(|letter: char| !letter.is_alphanumeric())
+        .trim();
+    let lower = words.to_ascii_lowercase();
+    let quota = lower.contains("quota reached")
+        || lower.contains("quota exceeded")
+        || lower.contains("quota exhausted");
+    if !quota || words.len() > 400 || words.contains("```") {
+        return None;
+    }
+    let mut limit = failure("usage_limit", Some("rate_limit"), words);
+    if let Some(after) = lower.split("resets in").nth(1) {
+        let (mut seconds, mut number) = (0i64, None::<i64>);
+        for letter in after.trim_start().chars() {
+            match letter {
+                '0'..='9' => {
+                    number = Some(number.unwrap_or(0) * 10 + i64::from(letter as u8 - b'0'))
+                }
+                'h' | 'm' | 's' if number.is_some() => {
+                    let unit = match letter {
+                        'h' => 3600,
+                        'm' => 60,
+                        _ => 1,
+                    };
+                    seconds += number.take().unwrap_or(0) * unit;
+                }
+                ' ' => {}
+                _ => break,
+            }
+        }
+        if seconds > 0 {
+            limit["resetAt"] = json!(time::iso(now_ms + seconds * 1000));
+        }
+    }
+    Some(limit)
+}
+
 fn classify_error(message: &str) -> Value {
     let lower = message.to_ascii_lowercase();
     if lower.contains("rate limit")
@@ -1892,6 +1945,25 @@ fn tool_fields(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reply_that_only_says_the_quota_is_reached_is_a_limit() {
+        let said = "⚠️ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h8m55s.";
+        let limit = quota_notice(said, 1_000).unwrap();
+        assert_eq!(limit["class"], "usage_limit");
+        assert_eq!(
+            limit["resetAt"],
+            json!(time::iso(1_000 + (2 * 3600 + 8 * 60 + 55) * 1000))
+        );
+        assert!(
+            limit["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("Individual quota reached.")
+        );
+        assert!(quota_notice("I checked the quota code and fixed it.", 0).is_none());
+        assert!(quota_notice("Quota reached.", 0).unwrap()["resetAt"].is_null());
+    }
 
     fn sample_turn() -> Turn {
         Turn {

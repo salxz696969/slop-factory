@@ -266,8 +266,11 @@ impl App {
         }
         theme::rule(&painter, card.left(), card.right(), y, theme::BORDER);
         if !self.machine.known {
-            let words = if self.machine.refused { "The clients could not be read." } else { "Loading…" };
-            xs(MUTED).label(ui, pos2(card.left() + 17.0, y + 14.0), words);
+            let at = pos2(card.left() + 17.0, y + 14.0);
+            match self.machine.refused {
+                true => drop(xs(MUTED).label(ui, at, "The clients could not be read.")),
+                false => crate::light::loading_at(ui, at, xs(MUTED), "Loading…"),
+            }
             return y + 44.0;
         }
         let row = |y: f32, dot: Color32, name: &str, about: &str| {

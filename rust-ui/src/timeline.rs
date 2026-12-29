@@ -942,16 +942,15 @@ impl App {
             self.timeline.goto = goto;
         }
         if self.timeline.older.is_some() && self.timeline.offset < 60.0 {
-            let text = xs(MUTED).lay(ui.painter(), "Loading older messages…", 200.0);
-            ui.painter().galley(pos2(area.center().x - text.size().x / 2.0, area.top() + 4.0), text, MUTED);
+            let words = "Loading older messages…";
+            let wide = xs(MUTED).lay(ui.painter(), words, 200.0).size().x;
+            crate::light::loading_at(ui, pos2(area.center().x - wide / 2.0, area.top() + 4.0), xs(MUTED), words);
         }
         let empty = !self.conversation.loaded && self.conversation.items.is_empty();
         let waits = empty && self.open.is_some() && !left_over;
         let shown = motion::shows(ui.ctx(), ui.scope_id().with(("loading", &id)), waits, motion::COLORS);
-        if waits {
-            let text = sm(MUTED).lay(ui.painter(), "Loading…", 200.0);
-            let color = tint(MUTED, shown);
-            ui.painter().galley_with_override_text_color(area.center() - text.size() / 2.0, text, color);
+        if waits && shown > 0.0 {
+            crate::light::loading(ui, area, "Loading…");
         }
     }
 

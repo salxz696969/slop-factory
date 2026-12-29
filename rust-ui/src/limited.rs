@@ -26,10 +26,13 @@ pub fn is_limit(item: &Item) -> bool {
 
 /// The agent says in its own words that a limit is reached. The bar says the same.
 fn is_notice(text: &str) -> bool {
-    let text = text.trim().replace('’', "'");
-    let known = ["You've hit your ", "You're out of extra usage", "Claude AI usage limit reached"];
+    // Antigravity puts a warning sign before its own.
+    let text = text.trim().trim_start_matches(|letter: char| !letter.is_alphanumeric()).replace('’', "'");
+    let known =
+        ["You've hit your ", "You're out of extra usage", "Claude AI usage limit reached", "Individual quota reached"];
     let starts = known.iter().any(|start| text.starts_with(start));
-    starts && text.len() < 120 && !text.contains(['\n', '|']) && (text.contains("limit") || text.contains("usage"))
+    let about = text.contains("limit") || text.contains("usage") || text.contains("quota");
+    starts && text.len() < 160 && !text.contains(['\n', '|']) && about
 }
 
 impl Conversation {
@@ -212,6 +215,14 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_quota_warning_of_antigravity_is_a_notice_of_the_limit() {
+        let said =
+            "⚠️ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h8m55s.";
+        assert!(is_notice(said));
+        assert!(!is_notice("Individual quota reached.\n\nHere is the plan:"));
+    }
 
     #[test]
     fn a_reached_limit_is_said_once() {
