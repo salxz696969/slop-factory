@@ -1648,6 +1648,20 @@ impl App {
         rect.top() - 8.0
     }
 
+    fn starting_logo(ui: &Ui) -> egui::TextureHandle {
+        let id = egui::Id::unique("starting logo");
+        if let Some(logo) = ui.data(|data| data.get_temp(id)) {
+            return logo;
+        }
+        let bytes = include_bytes!("../../assets/prod/slop-black-web-apple-touch-180.png");
+        let logo = image::load_from_memory(bytes).expect("the logo is a picture").into_rgba8();
+        let size = [logo.width() as usize, logo.height() as usize];
+        let image = egui::ColorImage::from_rgba_unmultiplied(size, logo.as_raw());
+        let logo = ui.ctx().load_texture("starting logo", image, egui::TextureOptions::LINEAR);
+        ui.data_mut(|data| data.insert_temp(id, logo.clone()));
+        logo
+    }
+
     fn sign_in_page(&mut self, ui: &mut Ui) {
         if let Page::SignIn { problem, answer, .. } = &mut self.page
             && let Some(outcome) = answer.as_ref().and_then(|answer| answer.try_recv().ok())
@@ -1808,8 +1822,25 @@ impl App {
                 Some(problem) => (format!("The server could not start. {problem}"), theme::ERROR_TEXT),
                 None => ("Starting…".to_owned(), theme::MUTED),
             };
-            let text = theme::sm(color).wrap(ui.painter(), &words, 520.0);
-            ui.painter().galley(area.center() - text.size() / 2.0, text, color);
+            let width = (area.width() - 32.0).clamp(1.0, 520.0);
+            let text = theme::sm(color).wrap(ui.painter(), &words, width);
+            let center = area.center();
+            let title = theme::sm(theme::TEXT).size(20.0, 28.0).weight(600.0);
+            let title = title.lay(ui.painter(), "Slop Factory", width);
+            let size = egui::vec2(72.0, 72.0);
+            let height = size.y + 18.0 + title.size().y + 8.0 + text.size().y;
+            let mut top = center.y - text.size().y / 2.0;
+            if area.height() >= height {
+                let logo = Self::starting_logo(ui);
+                top = center.y - height / 2.0;
+                let rect = Rect::from_min_size(pos2(center.x - size.x / 2.0, top), size);
+                egui::Image::new((logo.id(), size)).corner_radius(12).paint_at(ui, rect);
+                top = rect.bottom() + 18.0;
+                let at = pos2(center.x - title.size().x / 2.0, top);
+                top += title.size().y + 8.0;
+                ui.painter().galley(at, title, theme::TEXT);
+            }
+            ui.painter().galley(pos2(center.x - text.size().x / 2.0, top), text, color);
             self.hide_pages();
             return;
         }
