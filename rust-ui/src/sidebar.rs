@@ -236,10 +236,8 @@ impl App {
             .into_iter()
             .filter_map(|tab| tabs_now.iter().find(|cur| cur.id == tab.id).cloned())
             .collect();
-        let new_tabs: Vec<ProjectTab> = tabs_now
-            .into_iter()
-            .filter(|tab| !self.stored.tabs.iter().any(|kept| kept.id == tab.id))
-            .collect();
+        let new_tabs: Vec<ProjectTab> =
+            tabs_now.into_iter().filter(|tab| !self.stored.tabs.iter().any(|kept| kept.id == tab.id)).collect();
         self.stored.tabs.extend(new_tabs);
         true
     }
@@ -766,12 +764,8 @@ impl App {
                 ui.ctx().set_cursor_icon(cursor);
             }
             if !is_home
-                && let Some(tab_id) = self
-                    .stored
-                    .tabs
-                    .iter()
-                    .find(|tab| tab.project == project)
-                    .map(|tab| tab.id.clone())
+                && let Some(tab_id) =
+                    self.stored.tabs.iter().find(|tab| tab.project == project).map(|tab| tab.id.clone())
             {
                 let menu = egui::Popup::context_menu(&head_resp);
                 menu.frame(crate::title_menu::frame()).show(|ui| self.tab_menu(ui, &tab_id));

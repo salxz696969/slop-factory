@@ -346,11 +346,9 @@ impl App {
                     self.cli_rpc(ui, method, payload, first, answer);
                     return;
                 }
-                Action::Screen
-                | Action::Input { .. }
-                | Action::Windows
-                | Action::Window { .. }
-                | Action::NewWindow => Err("This action needs an active desktop frame.".into()),
+                Action::Screen | Action::Input { .. } | Action::Windows | Action::Window { .. } | Action::NewWindow => {
+                    Err("This action needs an active desktop frame.".into())
+                }
             };
         let _ = answer.send(reply);
     }

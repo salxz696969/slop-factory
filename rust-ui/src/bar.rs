@@ -326,11 +326,8 @@ impl App {
             (vp.inner_rect, vp.minimized.unwrap_or(false))
         });
         if let Some(inner) = inner_rect {
-            let tab_centers_phys = starts
-                .iter()
-                .zip(&widths)
-                .map(|(start, width)| (inner.min.x + start + width / 2.0) * ppp)
-                .collect();
+            let tab_centers_phys =
+                starts.iter().zip(&widths).map(|(start, width)| (inner.min.x + start + width / 2.0) * ppp).collect();
             let metrics = WindowMetrics {
                 inner_phys: Rect::from_min_max(
                     pos2(inner.min.x * ppp, inner.min.y * ppp),
@@ -350,9 +347,11 @@ impl App {
             .active
             .as_ref()
             .and_then(|drag| drag.target.filter(|(target, _)| *target == my_viewport).map(|(_, idx)| idx));
-        let detached_index = self.tab_drag.as_ref().filter(|drag| drag.detached && !drag.copy).and_then(|drag| {
-            tabs.iter().position(|tab| tab.id == drag.tab_id)
-        });
+        let detached_index = self
+            .tab_drag
+            .as_ref()
+            .filter(|drag| drag.detached && !drag.copy)
+            .and_then(|drag| tabs.iter().position(|tab| tab.id == drag.tab_id));
         for number in order {
             let (tab, (name, tooltip, waiting), width) = (&tabs[number], &labels[number], widths[number]);
             if shown[number] {
@@ -482,7 +481,7 @@ impl App {
     #[allow(clippy::too_many_arguments)]
     fn dragged_tab(
         &mut self,
-        ui: &Ui,
+        ui: &mut Ui,
         tabs: &[ProjectTab],
         labels: &[(String, String, usize)],
         widths: &[f32],
@@ -555,8 +554,8 @@ impl App {
         let drag = self.tab_drag.as_ref()?;
         ui.ctx().set_cursor_icon(if copy { egui::CursorIcon::Copy } else { egui::CursorIcon::Grabbing });
         if detached {
-            let screen_phys = inner_rect
-                .map_or(pos2(mouse.x * ppp, mouse.y * ppp), |inner| to_screen_phys(inner, mouse, ppp));
+            let screen_phys =
+                inner_rect.map_or(pos2(mouse.x * ppp, mouse.y * ppp), |inner| to_screen_phys(inner, mouse, ppp));
             let (target, prev_target) = {
                 let mut cross = self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner);
                 let prev = cross.active.as_ref().and_then(|a| a.target.map(|(v, _)| v));
@@ -614,7 +613,15 @@ impl App {
     }
 
     /// Floating pill preview shown while dragging a tab outside the strip to detach or merge it.
-    fn draw_drag_preview(&self, ui: &Ui, mouse: egui::Pos2, project: &str, label: &str, copy: bool, merging: bool) {
+    fn draw_drag_preview(
+        &self,
+        ui: &mut Ui,
+        mouse: egui::Pos2,
+        project: &str,
+        label: &str,
+        copy: bool,
+        merging: bool,
+    ) {
         let painter =
             ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, ui.scope_id().with("tab drag preview")));
         let badge = if copy {
@@ -662,15 +669,10 @@ impl App {
         self.clear_cross_drag(&self.ctx);
         let now = std::mem::take(&mut self.stored.tabs);
         // Tabs can have come or gone meanwhile.
-        self.stored.tabs = drag
-            .before
-            .into_iter()
-            .filter_map(|tab| now.iter().find(|cur| cur.id == tab.id).cloned())
-            .collect();
-        let new = now
-            .into_iter()
-            .filter(|tab| !self.stored.tabs.iter().any(|kept| kept.id == tab.id))
-            .collect::<Vec<_>>();
+        self.stored.tabs =
+            drag.before.into_iter().filter_map(|tab| now.iter().find(|cur| cur.id == tab.id).cloned()).collect();
+        let new =
+            now.into_iter().filter(|tab| !self.stored.tabs.iter().any(|kept| kept.id == tab.id)).collect::<Vec<_>>();
         self.stored.tabs.extend(new);
         self.sync_sidebar_from_tabs();
         true
@@ -732,11 +734,8 @@ impl App {
         let mut removed = self.stored.tabs.remove(place);
         if self.stored.active.as_deref() == Some(tab_id) {
             removed.thread.clone_from(&self.open);
-            let next = self
-                .stored
-                .tabs
-                .get(place.min(self.stored.tabs.len().saturating_sub(1)))
-                .map(|tab| tab.id.clone());
+            let next =
+                self.stored.tabs.get(place.min(self.stored.tabs.len().saturating_sub(1))).map(|tab| tab.id.clone());
             // The page of a new tab stays in front.
             let choosing = self.choosing;
             self.show_tab(next);

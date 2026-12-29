@@ -26,7 +26,7 @@ use crate::search::Search;
 use crate::shortcuts::Shortcuts;
 use crate::status::Status;
 use crate::stored::{ProjectTab, Stored};
-use crate::tab_drag::{CrossDrag, TabTransfer};
+use crate::tab_drag::CrossDrag;
 use crate::terminal::{Terminals, Writes};
 use crate::timeline::{self, Timeline};
 use crate::viewers::{self, Viewers};
@@ -426,9 +426,9 @@ pub struct App {
     pub small: crate::room::Room,
     pub browser: Browser,
     /// The views of threads that are not on screen, without what they showed.
-    other_viewers: HashMap<String, Viewers>,
+    pub other_viewers: HashMap<String, Viewers>,
     /// Where the person left threads that they had scrolled.
-    places: HashMap<String, timeline::Place>,
+    pub places: HashMap<String, timeline::Place>,
     /// Files that can be changed, by their folder and path. A changed one stays until it is saved.
     pub edits: HashMap<String, Edit>,
     /// How many questions about changes were asked, so that no two have the same number.
@@ -1424,7 +1424,10 @@ impl App {
         if let Some(size) = size.map(|size| [size.x.round(), size.y.round()]) {
             self.stored.window = Some((before.filter(|_| full).unwrap_or(size), full));
         }
-        if !full && !minimized && let Some(pos) = pos {
+        if !full
+            && !minimized
+            && let Some(pos) = pos
+        {
             self.stored.window_pos = Some(pos);
         }
         // The picture after the last change comes at most a second later, and a window at rest asks for none.
