@@ -23,8 +23,6 @@ pub const MIN_PANE_HEIGHT: f32 = 380.0;
 const PANE_HEADER: f32 = 40.0;
 /// Height of the compact thread navigator strip shown when the multi-thread grid scrolls.
 const MULTI_STRIP: f32 = 34.0;
-/// Slightly grayer-than-black background for inactive panes while another pane has focus.
-const INACTIVE_PANE: Color32 = theme::rgb(0x18181e);
 
 /// Computed VS Code / Windows Snap-style docking target while dragging a thread over the main chat.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -86,6 +84,35 @@ impl GridLayout {
         let y = |line: usize| origin.y + line as f32 * self.pane_height;
         Rect::from_min_max(pos2(x(col), y(row)), pos2(x(col + 1), y(row + 1)))
     }
+}
+
+/// Simulates inserting, reordering, or replacing `id` in `threads` and returns `(next_threads, landed_index)`.
+fn simulate_drop(threads: &[String], id: &str, index: usize, replace: bool) -> (Vec<String>, usize) {
+    let mut list = threads.to_vec();
+    if list.is_empty() {
+        return (vec![id.to_owned()], 0);
+    }
+    if replace && index < list.len() {
+        if list[index] == id {
+            return (list, index);
+        }
+        if let Some(existing) = list.iter().position(|it| it == id) {
+            list.swap(existing, index);
+        } else {
+            list[index] = id.to_owned();
+        }
+        return (list, index);
+    }
+    let mut slot = index;
+    if let Some(existing) = list.iter().position(|it| it == id) {
+        list.remove(existing);
+        if existing < slot {
+            slot = slot.saturating_sub(1);
+        }
+    }
+    let slot = slot.min(list.len());
+    list.insert(slot, id.to_owned());
+    (list, slot)
 }
 
 impl App {
@@ -224,34 +251,8 @@ impl App {
     pub fn insert_thread_pane(&mut self, id: &str, index: usize, replace: bool) {
         self.choosing = false;
         self.leave_list();
-        let mut list = self.main_threads();
-        if list.is_empty() {
-            self.show_thread(id);
-            self.focused_pane = Some(id.to_owned());
-            self.sync_extra_threads_to_stored();
-            return;
-        }
-        if replace && index < list.len() {
-            if list[index] == id {
-                self.focus_thread_pane(id);
-                return;
-            }
-            if let Some(existing) = list.iter().position(|it| it == id) {
-                list.swap(existing, index);
-            } else {
-                list[index] = id.to_owned();
-            }
-        } else {
-            let mut slot = index;
-            if let Some(existing) = list.iter().position(|it| it == id) {
-                list.remove(existing);
-                if existing < slot {
-                    slot = slot.saturating_sub(1);
-                }
-            }
-            let slot = slot.min(list.len());
-            list.insert(slot, id.to_owned());
-        }
+        let current = self.main_threads();
+        let (mut list, _) = simulate_drop(&current, id, index, replace);
         let first = list.remove(0);
         if self.open.as_deref() != Some(first.as_str()) {
             self.show_thread(&first);
@@ -670,9 +671,7 @@ impl App {
                 }
                 let is_primary = self.open.as_deref() == Some(thread_id.as_str());
                 let is_active = active_pane.as_deref() == Some(thread_id.as_str());
-                let is_dimmed = active_pane.is_some() && !is_active;
-                let closed_pane =
-                    self.draw_grid_pane(ui, pane_rect, thread_id, is_primary, is_active, is_dimmed, multi_project);
+                let closed_pane = self.draw_grid_pane(ui, pane_rect, thread_id, is_primary, is_active, multi_project);
                 if closed_pane {
                     close_request = Some(thread_id.clone());
                 }
@@ -694,7 +693,6 @@ impl App {
         thread_id: &str,
         is_primary: bool,
         is_active: bool,
-        is_dimmed: bool,
         multi_project: bool,
     ) -> bool {
         let painter = ui.painter().clone();
@@ -705,9 +703,8 @@ impl App {
             thread.as_ref().map(|t| t.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "Thread".to_owned());
         let is_running = thread.as_ref().is_some_and(|t| t.group() == Group::Working);
         let accent = self.project_accent_color(&project_id);
-        let pane_bg = if is_dimmed { INACTIVE_PANE } else { theme::CANVAS };
 
-        theme::fill(&painter, rect, 0.0, pane_bg);
+        theme::fill(&painter, rect, 0.0, theme::CANVAS);
 
         let (head, body) = rect.split_top_bottom_at_y(rect.top() + PANE_HEADER);
         let shades = if self.is_laptop(&project_id) { Shades::GRAY } else { Shades::of(accent) };
@@ -738,12 +735,7 @@ impl App {
             x += xs(MUTED).at(&painter, pos2(x, top_y - 7.0), "/") + 6.0;
         }
         let rem = (side_rect.left() - x - 6.0).max(20.0);
-        sm(if is_active { TEXT } else { tint(TEXT, 0.85) }).weight(if is_active { 600.0 } else { 500.0 }).within(
-            &painter,
-            pos2(x, top_y - 8.0),
-            &title,
-            rem,
-        );
+        sm(TEXT).weight(500.0).within(&painter, pos2(x, top_y - 8.0), &title, rem);
 
         let toggle_side =
             icon_control(ui, side_rect, &format!("Toggle side chat for {title}"), icons::MESSAGES_SQUARE, 13.0, MUTED)
@@ -781,8 +773,6 @@ impl App {
         // Body: draw either the primary chat or a nested pane App, plus its confined side chat popup.
         let body = body.shrink2(vec2(1.0, 1.0));
         if is_primary {
-            let prev_ground = self.ground;
-            self.ground = pane_bg;
             self.composer_ring = is_active.then_some(accent);
             let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(body).id_salt(("pane_primary", thread_id)));
             inside.set_clip_rect(body.intersect(ui.clip_rect()));
@@ -797,11 +787,9 @@ impl App {
                 self.toggle_side();
             }
             self.floating_chat(&mut inside, body, body);
-            self.ground = prev_ground;
             self.composer_ring = None;
         } else {
             let mut pane = self.take_pane(ui, thread_id);
-            pane.ground = pane_bg;
             pane.composer_ring = is_active.then_some(accent);
             if toggle_side {
                 pane.toggle_side();
@@ -813,11 +801,7 @@ impl App {
             self.pane_apps.insert(thread_id.to_owned(), pane);
         }
 
-        if is_active {
-            theme::outline_of(&painter, rect, 0.0, 2.0, accent);
-        } else {
-            theme::outline(&painter, rect, 0.0, theme::BORDER);
-        }
+        theme::outline(&painter, rect, 0.0, theme::BORDER);
         closed
     }
 
@@ -852,68 +836,79 @@ impl App {
     }
 
     /// Computes the VS Code / Windows Snap-style docking zone under `mouse` inside `chat`.
-    fn compute_drop_target(&self, chat: Rect, mouse: Pos2, scroll_offset: f32) -> DropTarget {
+    /// The returned `preview` is always the exact rectangle where `drag_id` will land on drop.
+    fn compute_drop_target(&self, drag_id: &str, chat: Rect, mouse: Pos2, scroll_offset: f32) -> DropTarget {
         let threads = self.main_threads();
-        if threads.is_empty() {
-            return DropTarget { preview: chat, index: 0, replace: false, label: "Open in main chat" };
-        }
-        if threads.len() == 1 {
-            if chat.width() >= MIN_PANE_WIDTH * 2.0 {
-                let (preview, index, label) = if mouse.x < chat.center().x {
-                    (chat.with_max_x(chat.center().x), 0, "Split left")
-                } else {
-                    (chat.with_min_x(chat.center().x), 1, "Split right")
-                };
-                return DropTarget { preview, index, replace: false, label };
-            }
-            let (preview, index, label) = if mouse.y < chat.center().y {
-                (chat.with_max_y(chat.center().y), 0, "Add above")
+        let (index, replace, label) = if threads.is_empty() {
+            (0, false, "Open in main chat")
+        } else if threads.len() == 1 {
+            if threads[0] == drag_id {
+                (0, true, "Keep here")
+            } else if chat.width() >= MIN_PANE_WIDTH * 2.0 {
+                if mouse.x < chat.center().x { (0, false, "Split left") } else { (1, false, "Split right") }
+            } else if mouse.y < chat.center().y {
+                (0, false, "Add above")
             } else {
-                (chat.with_min_y(chat.center().y), 1, "Add below")
-            };
-            return DropTarget { preview, index, replace: false, label };
-        }
-
-        let base_layout = GridLayout::compute(threads.len(), chat);
-        let grid_area = if base_layout.scrollable { chat.with_min_y(chat.top() + MULTI_STRIP) } else { chat };
-        let layout = GridLayout::compute(threads.len(), grid_area);
-        let origin = pos2(grid_area.left(), grid_area.top() - scroll_offset);
-
-        let mut hovered = None;
-        for index in 0..threads.len() {
-            let rect = layout.pane_rect(origin, index).intersect(grid_area);
-            if rect.width() > 0.0 && rect.height() > 0.0 && rect.contains(mouse) {
-                hovered = Some((index, rect));
-                break;
-            }
-        }
-        let (index, rect) = hovered.unwrap_or_else(|| {
-            let last = threads.len() - 1;
-            let r = layout.pane_rect(origin, last).intersect(grid_area);
-            (last, if r.width() > 0.0 && r.height() > 0.0 { r } else { grid_area })
-        });
-
-        if layout.cols == 1 {
-            let rel_y = ((mouse.y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0);
-            if rel_y < 0.35 {
-                DropTarget { preview: rect.with_max_y(rect.center().y), index, replace: false, label: "Add above" }
-            } else if rel_y > 0.65 {
-                let preview = rect.with_min_y(rect.center().y);
-                DropTarget { preview, index: index + 1, replace: false, label: "Add below" }
-            } else {
-                DropTarget { preview: rect, index, replace: true, label: "Replace pane" }
+                (1, false, "Add below")
             }
         } else {
-            let rel_x = ((mouse.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0);
-            if rel_x < 0.35 {
-                DropTarget { preview: rect.with_max_x(rect.center().x), index, replace: false, label: "Split left" }
-            } else if rel_x > 0.65 {
-                let preview = rect.with_min_x(rect.center().x);
-                DropTarget { preview, index: index + 1, replace: false, label: "Split right" }
-            } else {
-                DropTarget { preview: rect, index, replace: true, label: "Replace pane" }
+            let base_layout = GridLayout::compute(threads.len(), chat);
+            let grid_area = if base_layout.scrollable { chat.with_min_y(chat.top() + MULTI_STRIP) } else { chat };
+            let layout = GridLayout::compute(threads.len(), grid_area);
+            let origin = pos2(grid_area.left(), grid_area.top() - scroll_offset);
+
+            let mut hovered = None;
+            for index in 0..threads.len() {
+                let rect = layout.pane_rect(origin, index).intersect(grid_area);
+                if rect.width() > 0.0 && rect.height() > 0.0 && rect.contains(mouse) {
+                    hovered = Some((index, rect));
+                    break;
+                }
             }
+            let (index, rect) = hovered.unwrap_or_else(|| {
+                let last = threads.len() - 1;
+                let r = layout.pane_rect(origin, last).intersect(grid_area);
+                (last, if r.width() > 0.0 && r.height() > 0.0 { r } else { grid_area })
+            });
+
+            if threads.iter().any(|it| it == drag_id) {
+                let label = if threads[index] == drag_id { "Keep here" } else { "Move here" };
+                (index, true, label)
+            } else if layout.cols == 1 {
+                let rel_y = ((mouse.y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0);
+                if rel_y < 0.35 {
+                    (index, false, "Add above")
+                } else if rel_y > 0.65 {
+                    (index + 1, false, "Add below")
+                } else {
+                    (index, true, "Replace pane")
+                }
+            } else {
+                let rel_x = ((mouse.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0);
+                if rel_x < 0.35 {
+                    (index, false, "Split left")
+                } else if rel_x > 0.65 {
+                    (index + 1, false, "Split right")
+                } else {
+                    (index, true, "Replace pane")
+                }
+            }
+        };
+
+        let (next_threads, landed) = simulate_drop(&threads, drag_id, index, replace);
+        let next_base = GridLayout::compute(next_threads.len(), chat);
+        let next_grid = if next_base.scrollable { chat.with_min_y(chat.top() + MULTI_STRIP) } else { chat };
+        let next_layout = GridLayout::compute(next_threads.len(), next_grid);
+        let next_max_scroll = (next_layout.total_height - next_grid.height()).max(0.0);
+        let next_scroll = scroll_offset.clamp(0.0, next_max_scroll);
+        let origin = pos2(next_grid.left(), next_grid.top() - next_scroll);
+        let mut preview = next_layout.pane_rect(origin, landed).intersect(next_grid);
+        if preview.width() <= 0.0 || preview.height() <= 0.0 {
+            let next_scroll = next_layout.pane_rect(Pos2::ZERO, landed).top().clamp(0.0, next_max_scroll);
+            let origin = pos2(next_grid.left(), next_grid.top() - next_scroll);
+            preview = next_layout.pane_rect(origin, landed).intersect(next_grid);
         }
+        DropTarget { preview, index, replace, label }
     }
 
     /// Handles an active thread drag from the left sidebar: paints a VS Code / Windows Snap-style
@@ -928,7 +923,7 @@ impl App {
                 && chat.width() > 0.0
                 && chat.contains(pos)
             {
-                let target = self.compute_drop_target(chat, pos, scroll_offset);
+                let target = self.compute_drop_target(&drag.thread_id, chat, pos, scroll_offset);
                 self.insert_thread_pane(&drag.thread_id, target.index, target.replace);
             }
             return;
@@ -939,7 +934,7 @@ impl App {
         // VS Code / Windows Snap-style docking block preview when dragging over main chat.
         let over_chat = chat.width() > 0.0 && chat.contains(mouse);
         if over_chat {
-            let target = self.compute_drop_target(chat, mouse, scroll_offset);
+            let target = self.compute_drop_target(&drag.thread_id, chat, mouse, scroll_offset);
             let ctx = ui.ctx();
             let anim_id = Id::unique("thread_drag_dock_rect");
             let left = crate::motion::ahead(ctx, anim_id.with("l"), target.preview.left(), crate::motion::FOLD, false);
@@ -962,18 +957,7 @@ impl App {
                 egui::StrokeKind::Inside,
             );
 
-            let already = self.is_thread_in_main(&drag.thread_id);
-            let same_slot = self.main_threads().get(target.index).map(String::as_str) == Some(drag.thread_id.as_str());
-            let msg = if already && target.replace && same_slot {
-                "Keep here"
-            } else if already && target.replace {
-                "Swap panes"
-            } else if already {
-                "Move here"
-            } else {
-                target.label
-            };
-            let text = sm(TEXT).weight(600.0).lay(&painter, msg, 220.0);
+            let text = sm(TEXT).weight(600.0).lay(&painter, target.label, 220.0);
             let pill = Rect::from_center_size(block.center(), vec2(text.size().x + 42.0, text.size().y + 16.0));
             theme::float(&painter, pill, 10.0);
             let child = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(pill));
@@ -1101,5 +1085,49 @@ mod tests {
         assert!(!app.is_multi_chat());
         assert!(!app.has_multi_project_chat());
         assert_eq!(app.main_threads(), vec!["t2"]);
+    }
+
+    #[test]
+    fn drop_preview_matches_actual_landing_rect() {
+        let (mut app, _wire) = fake::window();
+        for id in ["t1", "t2", "t3", "t4"] {
+            let thread = json!({ "id": id, "projectId": "p1", "title": id, "createdAt": "2026-12-29T00:00:00Z" });
+            app.shell.threads.insert(id.into(), serde_json::from_value(thread).unwrap());
+        }
+        app.shell.loaded = true;
+        app.show_thread("t1");
+        let chat = Rect::from_min_size(pos2(260.0, 46.0), vec2(1200.0, 800.0));
+
+        // 1 -> 2 panes: dragging t2 to left half highlights exact left half and lands there.
+        let target = app.compute_drop_target("t2", chat, pos2(400.0, 400.0), 0.0);
+        app.insert_thread_pane("t2", target.index, target.replace);
+        let threads = app.main_threads();
+        let landed = threads.iter().position(|id| id == "t2").unwrap();
+        let actual = GridLayout::compute(threads.len(), chat).pane_rect(chat.min, landed);
+        assert_eq!(target.preview, actual);
+
+        // 2 -> 3 panes: dragging t3 to left of pane 0 highlights exact column 0 of 3-column grid.
+        let target = app.compute_drop_target("t3", chat, pos2(300.0, 400.0), 0.0);
+        app.insert_thread_pane("t3", target.index, target.replace);
+        let threads = app.main_threads();
+        let landed = threads.iter().position(|id| id == "t3").unwrap();
+        let actual = GridLayout::compute(threads.len(), chat).pane_rect(chat.min, landed);
+        assert_eq!(target.preview, actual);
+
+        // 3 -> 4 panes: dragging t4 to right of pane 2 highlights exact bottom-right quadrant of 2x2 grid.
+        let target = app.compute_drop_target("t4", chat, pos2(1400.0, 400.0), 0.0);
+        app.insert_thread_pane("t4", target.index, target.replace);
+        let threads = app.main_threads();
+        let landed = threads.iter().position(|id| id == "t4").unwrap();
+        let actual = GridLayout::compute(threads.len(), chat).pane_rect(chat.min, landed);
+        assert_eq!(target.preview, actual);
+
+        // Rearranging existing pane t3 onto pane 3 highlights exact pane 3 and moves t3 there.
+        let target = app.compute_drop_target("t3", chat, pos2(1300.0, 700.0), 0.0);
+        app.insert_thread_pane("t3", target.index, target.replace);
+        let threads = app.main_threads();
+        let landed = threads.iter().position(|id| id == "t3").unwrap();
+        let actual = GridLayout::compute(threads.len(), chat).pane_rect(chat.min, landed);
+        assert_eq!(target.preview, actual);
     }
 }
