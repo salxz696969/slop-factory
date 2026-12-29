@@ -60,6 +60,12 @@ struct Download {
     deferral: ICoreWebView2Deferral,
 }
 
+/// A question of the page about the camera, the microphone, the place or the clipboard.
+struct Permission {
+    arguments: ICoreWebView2PermissionRequestedEventArgs,
+    deferral: ICoreWebView2Deferral,
+}
+
 struct Page {
     window: Window,
     /// Holds the page. Its place, shape and visibility are those of the page.
@@ -78,6 +84,7 @@ struct Page {
     /// The navigation that counts. An older one can still report its end.
     navigation: u64,
     downloads: HashMap<u64, Download>,
+    permissions: HashMap<u64, Permission>,
     /// The words that are looked for, and the session that looks for them.
     find: Option<ICoreWebView2Find>,
 }
@@ -220,6 +227,7 @@ fn open_page(window: Window, url: &str, profile: Profile, zoom: f64, asked: Opti
         state: state.clone(),
         navigation: 0,
         downloads: HashMap::new(),
+        permissions: HashMap::new(),
         find: None,
     };
     enum Next {
@@ -386,12 +394,15 @@ unsafe fn welcome(id: PageId, controller: ICoreWebView2Controller) -> Result<()>
 unsafe fn prepare(id: PageId, live: &Live, zoom: f64) -> Result<()> {
     unsafe {
         let settings = live.webview.Settings()?;
-        settings.SetAreDevToolsEnabled(false)?;
+        // As in Chrome: F12 opens the tools for developers, and passwords and addresses are offered and kept, each
+        // in the profile of the page. A private page keeps nothing after it closes.
+        settings.SetAreDevToolsEnabled(true)?;
         settings.SetAreHostObjectsAllowed(false)?;
         settings.SetIsWebMessageEnabled(false)?;
         let settings = settings.cast::<ICoreWebView2Settings4>()?;
-        settings.SetIsPasswordAutosaveEnabled(false)?;
-        settings.SetIsGeneralAutofillEnabled(false)?;
+        let keeps = with(id, |page| !page.profile.private).unwrap_or(false);
+        settings.SetIsPasswordAutosaveEnabled(keeps)?;
+        settings.SetIsGeneralAutofillEnabled(keeps)?;
         live.controller.SetZoomFactor(zoom)?;
         close_servers(&live.webview)?;
         follow(id, live)
@@ -508,6 +519,14 @@ unsafe fn act_on(id: PageId, live: &Live, action: Action) -> Result<()> {
                 Some(download) => answer(download, allowed),
                 None => Ok(()),
             },
+            Action::Permission { number, allowed } => {
+                match with(id, |page| page.permissions.remove(&number)).flatten() {
+                    Some(permission) => allow(permission, allowed),
+                    None => Ok(()),
+                }
+            }
+            Action::DevTools => webview.OpenDevToolsWindow(),
+            Action::Print => webview.cast::<ICoreWebView2_16>()?.ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER),
             Action::Protocol { number, method, parameters } => {
                 let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, answer| {
                     // The answer says what was wrong when the command failed.
@@ -531,6 +550,26 @@ unsafe fn answer(download: Download, allowed: bool) -> Result<()> {
         let told = download.arguments.SetCancel(!allowed);
         download.deferral.Complete()?;
         told
+    }
+}
+
+unsafe fn allow(permission: Permission, allowed: bool) -> Result<()> {
+    unsafe {
+        let state = if allowed { COREWEBVIEW2_PERMISSION_STATE_ALLOW } else { COREWEBVIEW2_PERMISSION_STATE_DENY };
+        let told = permission.arguments.SetState(state);
+        permission.deferral.Complete()?;
+        told
+    }
+}
+
+/// The name of a permission that the person is asked about, or none for those that are always refused.
+fn asked_permission(kind: COREWEBVIEW2_PERMISSION_KIND) -> Option<&'static str> {
+    match kind {
+        COREWEBVIEW2_PERMISSION_KIND_CAMERA => Some("camera"),
+        COREWEBVIEW2_PERMISSION_KIND_MICROPHONE => Some("microphone"),
+        COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION => Some("location"),
+        COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ => Some("clipboard"),
+        _ => None,
     }
 }
 
@@ -1298,12 +1337,38 @@ unsafe fn follow(id: PageId, live: &Live) -> Result<()> {
         }));
         webview.add_WindowCloseRequested(&closing, &mut token)?;
 
-        // Camera, microphone, place, messages, reading the clipboard: nobody is asked, all are off.
+        // Camera, microphone, place and reading the clipboard are asked about, as in Chrome, and a yes is kept for the
+        // site in the profile. Notifications and all others stay off: a page could pass for the app.
         let permission = PermissionRequestedEventHandler::create(Box::new(move |_, arguments| {
             let Some(arguments) = arguments else { return Ok(()) };
-            arguments.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)
+            let mut kind = COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION;
+            arguments.PermissionKind(&mut kind)?;
+            let Some(name) = asked_permission(kind) else {
+                return arguments.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY);
+            };
+            if let Ok(saves) = arguments.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
+                saves.SetSavesInProfile(true)?;
+            }
+            thread_local! {
+                static COUNT: Cell<u64> = const { Cell::new(0) };
+            }
+            COUNT.set(COUNT.get() + 1);
+            let number = COUNT.get();
+            let from = text(|out| arguments.Uri(out));
+            let permission = Permission { deferral: arguments.GetDeferral()?, arguments };
+            if with(id, |page| page.permissions.insert(number, permission)).is_some() {
+                tell(id, Event::Permission { number, kind: name.into(), from });
+            }
+            Ok(())
         }));
         webview.add_PermissionRequested(&permission, &mut token)?;
+
+        let full = ContainsFullScreenElementChangedEventHandler::create(Box::new(move |webview, _| {
+            let Some(webview) = webview else { return Ok(()) };
+            tell(id, Event::FullScreen(flag(|out| webview.ContainsFullScreenElement(out))));
+            Ok(())
+        }));
+        webview.add_ContainsFullScreenElementChanged(&full, &mut token)?;
 
         // Links such as `mailto:` start other programs. After a click WebView2 asks the person, and a page that
         // tries it by itself gets nothing.
@@ -1463,6 +1528,7 @@ mod tests {
             state,
             navigation: 0,
             downloads: HashMap::new(),
+            permissions: HashMap::new(),
             find: None,
         };
         host(|host| host.pages.insert(id, page));

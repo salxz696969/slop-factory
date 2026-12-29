@@ -633,7 +633,14 @@ field for finding words, see below.
   gone, its letters stay in the message box, but Enter sends them only after a pause of 1.5 seconds, and a notice says so.
 - Data of the pages: `<state folder>/browser`. No page gets to the server of the app or to the status port. Only
   http and https open. Other programs open only after a click, and then WebView2 asks once more. A file is saved
-  only after "Download". Camera, microphone, place, notifications and reading the clipboard are refused.
+  only after "Download". Camera, microphone, place and reading the clipboard are asked about in a bar above the page,
+  as in Chrome, and a yes is kept for the site in the profile. Notifications stay refused, because a page could pass for
+  the app.
+- **As in Chrome** (28 December): passwords and addresses are offered and kept in each profile, never in incognito; F12 and
+  Ctrl+Shift+I open the tools for developers in a window of their own; Ctrl+P prints; a video in full screen hides the
+  chat and the thread list until it ends; in a page Ctrl+T opens a new browser tab (elsewhere it is still a new project
+  tab) and Ctrl+PageDown, Ctrl+PageUp go through the browser tabs. Ctrl+Tab stays the list of threads. The menu with
+  three dots has "Open in your own browser". Not seen with a real WebView2 yet.
 - Hiding the views (Ctrl+Alt+B, Alt+Shift+2) keeps their tabs now, and the same key brings them back.
 
 - **Agents** use the same pages, with the Rust server only: `preview_status`, `_open`, `_navigate`, `_snapshot`, `_act`,

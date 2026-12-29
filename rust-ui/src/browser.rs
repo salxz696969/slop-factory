@@ -92,6 +92,8 @@ pub struct Wanted {
     pub number: u64,
     pub name: String,
     pub from: String,
+    /// A question about the camera, the microphone, the place or the clipboard, by that name, instead of a file.
+    pub permission: Option<String>,
 }
 
 #[derive(Default)]
@@ -245,6 +247,8 @@ pub struct Browser {
     pub open: bool,
     /// The browser takes the whole width of the window beside the thread list.
     pub full: bool,
+    /// A page shows a video in full screen: whether the chat was hidden and the list away before.
+    pub before_full_screen: Option<(bool, bool)>,
     /// Closed tabs, the last one at the end, for reopening.
     pub closed: Vec<KeptTab>,
     /// The window of the system, as soon as it was drawn once. It stays when windows change places.
@@ -282,6 +286,7 @@ impl Default for Browser {
             active_tab: 0,
             open: false,
             full: false,
+            before_full_screen: None,
             closed: Vec::new(),
             window: Arc::default(),
             shown: None,
@@ -450,7 +455,7 @@ impl Browser {
 
 /// The keys that belong to the app also while a page has the keyboard, by their commands. A page gets all
 /// others, such as Ctrl+P.
-const OVER_PAGE: [&str; 45] = [
+const OVER_PAGE: [&str; 48] = [
     "idea.write",
     "layout.chat",
     "layout.files",
@@ -486,6 +491,9 @@ const OVER_PAGE: [&str; 45] = [
     "preview.toggle",
     "preview.focusUrl",
     "preview.find",
+    "preview.newTab",
+    "preview.nextTab",
+    "preview.previousTab",
     "thread.copyReference",
     "thread.next",
     "thread.previous",
@@ -951,8 +959,12 @@ impl App {
                 }
             }
             Event::Download { number, name, from } => {
-                tab.wanted.push_back(Wanted { number, name, from });
+                tab.wanted.push_back(Wanted { number, name, from, permission: None });
             }
+            Event::Permission { number, kind, from } => {
+                tab.wanted.push_back(Wanted { number, name: String::new(), from, permission: Some(kind) });
+            }
+            Event::FullScreen(on) => self.page_full_screen(on),
             Event::Closed => {
                 let opener = tab.opener.clone();
                 if let Some(place) = self.browser.order.iter().position(|known| known == id) {
@@ -1035,6 +1047,21 @@ impl App {
                 self.take_keyboard_back();
                 self.browser.to_address = true;
             }
+            "preview.newTab" => {
+                let profile = self.browser.tabs.get(&tab).map_or(DEFAULT.to_owned(), |it| it.profile.clone());
+                let new = self.open_page_tab("", &profile);
+                self.focus_browser(&new);
+                self.take_keyboard_back();
+                self.browser.to_address = true;
+            }
+            "preview.nextTab" => self.next_page_tab(true),
+            "preview.previousTab" => self.next_page_tab(false),
+            "preview.print" => self.act_on_page(&tab, Action::Print),
+            "preview.devTools" => self.act_on_page(&tab, Action::DevTools),
+            "preview.openOutside" => {
+                let ctx = self.ctx.clone();
+                self.open_page_outside(&ctx, &tab);
+            }
             "preview.zoomIn" => self.zoom_page(&tab, 1),
             "preview.zoomOut" => self.zoom_page(&tab, -1),
             "preview.resetZoom" => self.zoom_page(&tab, 0),
@@ -1090,7 +1117,42 @@ impl App {
 
     pub fn answer_download(&mut self, id: &str, allowed: bool) {
         let Some(wanted) = self.browser.tabs.get_mut(id).and_then(|tab| tab.wanted.pop_front()) else { return };
-        self.browser.act(id, Action::Download { number: wanted.number, allowed });
+        let number = wanted.number;
+        let action = match wanted.permission {
+            Some(_) => Action::Permission { number, allowed },
+            None => Action::Download { number, allowed },
+        };
+        self.browser.act(id, action);
+    }
+
+    /// A video in full screen gets the whole window, as in Chrome: the chat and the thread list go away until it ends.
+    fn page_full_screen(&mut self, on: bool) {
+        match (on, self.browser.before_full_screen.take()) {
+            (true, before) => {
+                let before = before.unwrap_or((self.viewers.full, self.stored.sidebar_hidden));
+                self.browser.before_full_screen = Some(before);
+                (self.viewers.full, self.stored.sidebar_hidden) = (true, true);
+            }
+            (false, Some((full, hidden))) => (self.viewers.full, self.stored.sidebar_hidden) = (full, hidden),
+            (false, None) => {}
+        }
+    }
+
+    /// Opens the page in front in the person's own browser, as Chrome's "Open in" does.
+    pub fn open_page_outside(&mut self, ctx: &egui::Context, id: &str) {
+        match self.browser.tabs.get(id).map(|tab| tab.url.clone()).filter(|url| !url.is_empty()) {
+            Some(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
+            None => self.say("This tab has no page to open"),
+        }
+    }
+
+    /// Goes to the tab right or left of the one in front, around the ends, as Ctrl+PageDown does in Chrome.
+    fn next_page_tab(&mut self, forward: bool) {
+        let count = self.browser.order.len();
+        if count > 1 {
+            let at = self.browser.active_tab;
+            self.select_browser_tab(if forward { (at + 1) % count } else { (at + count - 1) % count });
+        }
     }
 
     pub fn is_own_server(&self, url: &str) -> bool {
@@ -2092,6 +2154,66 @@ mod tests {
             answers,
             [&Action::Download { number: 4, allowed: false }, &Action::Download { number: 5, allowed: true }]
         );
+    }
+
+    #[test]
+    fn a_page_asks_before_the_camera_and_hears_the_answer() {
+        let (mut app, _wire) = window();
+        app.open_page_tab("https://meet.example.com/", DEFAULT);
+        draw(&mut app);
+        let (tab, id) = front(&app);
+        let (kind, from) = ("camera".to_owned(), "https://meet.example.com/".to_owned());
+        say(id, Event::Permission { number: 7, kind, from });
+        draw(&mut app);
+        let wanted = app.browser.tabs[&tab].wanted.front().cloned().unwrap();
+        assert_eq!(wanted.permission.as_deref(), Some("camera"));
+        app.answer_download(&tab, true);
+        let asked = page(id).unwrap().asked;
+        assert!(asked.contains(&Action::Permission { number: 7, allowed: true }));
+        assert!(!asked.iter().any(|it| matches!(it, Action::Download { .. })));
+    }
+
+    #[test]
+    fn a_video_in_full_screen_takes_the_window_and_gives_it_back() {
+        let (mut app, _wire) = window();
+        app.open_page_tab("https://video.example.com/", DEFAULT);
+        draw(&mut app);
+        let (_, id) = front(&app);
+        let before = (app.viewers.full, app.stored.sidebar_hidden);
+        say(id, Event::FullScreen(true));
+        draw(&mut app);
+        assert!(app.viewers.full && app.stored.sidebar_hidden);
+        say(id, Event::FullScreen(false));
+        draw(&mut app);
+        assert_eq!((app.viewers.full, app.stored.sidebar_hidden), before);
+    }
+
+    #[test]
+    fn chrome_keys_open_and_go_through_tabs() {
+        let (mut app, _wire) = window();
+        app.open_page_tab("https://example.com/", DEFAULT);
+        draw(&mut app);
+        assert!(app.page_command("preview.newTab"));
+        assert_eq!(app.browser.order.len(), 2);
+        assert_eq!(app.browser.active_tab, 1);
+        assert!(app.page_command("preview.nextTab"));
+        assert_eq!(app.browser.active_tab, 0);
+        assert!(app.page_command("preview.previousTab"));
+        assert_eq!(app.browser.active_tab, 1);
+        let new = &app.browser.order[1];
+        assert!(app.browser.tabs[new].url.is_empty(), "a new tab shows the start page");
+    }
+
+    #[test]
+    fn print_and_developer_tools_reach_the_page() {
+        let (mut app, _wire) = window();
+        app.open_page_tab("https://example.com/", DEFAULT);
+        draw(&mut app);
+        let (_, id) = front(&app);
+        assert!(app.page_command("preview.print"));
+        assert!(app.page_command("preview.devTools"));
+        let asked = page(id).unwrap().asked;
+        assert!(asked.contains(&Action::Print) && asked.contains(&Action::DevTools));
     }
 
     #[test]

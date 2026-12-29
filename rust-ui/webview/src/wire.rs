@@ -98,6 +98,15 @@ pub enum Action {
         number: u64,
         allowed: bool,
     },
+    /// Opens the tools for developers of the page in a window of their own, as F12 does in Chrome.
+    DevTools,
+    /// Shows the print dialog of the page, as Ctrl+P does in Chrome.
+    Print,
+    /// The answer to `Event::Permission`. A yes is kept for the site in the profile, as in Chrome.
+    Permission {
+        number: u64,
+        allowed: bool,
+    },
     /// A command of the protocol for developers, with its parameters as JSON. Its answer has the same number.
     Protocol {
         number: u64,
@@ -167,6 +176,16 @@ pub enum Event {
         name: String,
         from: String,
     },
+    /// The page wants the camera, the microphone, the place or the clipboard. It waits for the answer.
+    Permission {
+        number: u64,
+        /// One of `camera`, `microphone`, `location` or `clipboard`.
+        kind: String,
+        /// The site that asks.
+        from: String,
+    },
+    /// A video or another part of the page went to full screen, or came back.
+    FullScreen(bool),
     /// The answer to `Action::Protocol` as JSON, or why there is none.
     Answer {
         number: u64,

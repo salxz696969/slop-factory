@@ -452,7 +452,7 @@ pub const ACTIONS: &[Action] = &[
         "folder directory browse clone remote repository repo git url",
         &[],
     ),
-    action("tab.new", Projects, "New tab", PLUS, "project choose open", &[("ctrl+t", "")]),
+    action("tab.new", Projects, "New tab", PLUS, "project choose open", &[("ctrl+t", "!previewFocus")]),
     action("tab.duplicate", Projects, "Duplicate tab", COPY, "project copy tab", &[]),
     action("project.next", Projects, "Next project tab", ARROW_RIGHT, "switch", &[("ctrl+arrowright", NOT_WRITING)]),
     action(
@@ -532,6 +532,35 @@ pub const ACTIONS: &[Action] = &[
         CLOCK,
         "usage page period quarter",
         &[("ctrl+shift+4", USAGE)],
+    ),
+    // Chrome's keys in a page. They come last, so that they win there over the keys of the app.
+    action("preview.newTab", Page, "New browser tab", PLUS, "browser page chrome", &[("ctrl+t", PAGE)]),
+    action(
+        "preview.nextTab",
+        Page,
+        "Next browser tab",
+        CHEVRON_RIGHT,
+        "browser page switch",
+        &[("ctrl+pagedown", PAGE)],
+    ),
+    action(
+        "preview.previousTab",
+        Page,
+        "Previous browser tab",
+        ARROW_LEFT,
+        "browser page switch",
+        &[("ctrl+pageup", PAGE)],
+    ),
+    // The page itself has Ctrl+P, F12 and Ctrl+Shift+I for these, as in Chrome.
+    action("preview.print", Page, "Print the page", FILE_TEXT, "browser printer pdf ctrl+p", &[]),
+    action("preview.devTools", Page, "Developer tools", CODE_XML, "browser inspect console f12", &[]),
+    action(
+        "preview.openOutside",
+        Page,
+        "Open the page in your own browser",
+        EXTERNAL_LINK,
+        "browser chrome edge system",
+        &[],
     ),
 ];
 

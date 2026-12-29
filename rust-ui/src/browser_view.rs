@@ -416,6 +416,19 @@ impl App {
         if line(ui, "Hard reload", &self.shortcuts.label("preview.hardReload"), live) {
             done = self.page_command("preview.hardReload");
         }
+        for (text, command, page_keys) in [
+            ("New tab", "preview.newTab", ""),
+            ("Print\u{2026}", "preview.print", "Ctrl+P"),
+            ("Developer tools", "preview.devTools", "F12"),
+            ("Open in your own browser", "preview.openOutside", ""),
+        ] {
+            let on = live || command == "preview.newTab";
+            let keys = if page_keys.is_empty() { self.shortcuts.label(command) } else { page_keys.to_owned() };
+            if line(ui, text, &keys, on) {
+                self.log_command(command, None);
+                done = self.page_command(command);
+            }
+        }
         divider(ui);
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
         let on = if live { TEXT } else { tint(TEXT, 0.64) };
@@ -598,14 +611,20 @@ impl App {
         theme::fill(&painter, bar, 8.0, theme::PANEL);
         icons::DOWNLOAD.at(&painter, bar.min + vec2(10.0, 10.0), 16.0, MUTED);
         let host = addresses::host(&wanted.from).filter(|host| !host.is_empty()).unwrap_or_else(|| "This page".into());
-        let words = format!("{host} wants to save \u{201c}{}\u{201d}", wanted.name);
+        let words = match wanted.permission.as_deref() {
+            Some("clipboard") => format!("{host} wants to see what you copied"),
+            Some("location") => format!("{host} wants to know your location"),
+            Some(kind) => format!("{host} wants to use your {kind}"),
+            None => format!("{host} wants to save \u{201c}{}\u{201d}", wanted.name),
+        };
         sm(TEXT).within(&painter, bar.min + vec2(34.0, 8.0), &words, bar.width() - 210.0);
         let at = |from_right: f32, wide: f32| {
             Rect::from_min_size(pos2(bar.right() - from_right, bar.top() + 4.0), vec2(wide, 28.0))
         };
-        if button(ui, at(170.0, 70.0), "Not now", "refuse", false).clicked() {
+        let (no, yes) = if wanted.permission.is_some() { ("Block", "Allow") } else { ("Not now", "Download") };
+        if button(ui, at(170.0, 70.0), no, "refuse", false).clicked() {
             self.answer_download(id, false);
-        } else if button(ui, at(94.0, 90.0), "Download", "download", true).clicked() {
+        } else if button(ui, at(94.0, 90.0), yes, "download", true).clicked() {
             self.answer_download(id, true);
         }
     }
