@@ -2004,7 +2004,7 @@ impl App {
             let text = sm(MUTED).size(10.0, 14.0).mono().lay(&painter, "interrupted", 100.0);
             let pill = Rect::from_min_size(pos2(x, rect.top() + 2.0), vec2(text.size().x + 14.0, 20.0));
             theme::fill(&painter, pill, 10.0, theme::PANEL);
-            theme::label(ui, pill.center() - text.size() / 2.0, text, MUTED);
+            theme::label(ui, pill.center() - text.mesh_bounds.center().to_vec2(), text, MUTED);
             x += pill.width() + 8.0;
         }
         if icon_button(ui, square(x, rect.top(), 24.0), "Copy reply", icons::COPY, 12.0, MUTED).clicked() {
