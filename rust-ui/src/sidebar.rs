@@ -886,7 +886,6 @@ impl App {
 
     fn group_at(&mut self, ui: &mut Ui, at: Pos2, width: f32, part: Part) {
         let (project, group, key, height) = (part.project.clone(), part.group, part.key.clone(), part.height());
-        let open = self.open.clone().unwrap_or_default();
         let time = ui.input(|input| input.time);
         // The panel ends with its last row, also while that moves.
         let last = part.shown.last().map(|it| it.id.clone());

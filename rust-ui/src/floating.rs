@@ -89,14 +89,12 @@ impl Floating {
     }
 
     fn keep(&mut self, spot: Spot, resized: bool) {
-        match &mut self.lent {
-            Some(lent) => {
-                lent.spot = Some(spot);
-                if resized {
-                    self.view_size = Some(spot.size);
-                }
+        (self.size, self.corner) = (spot.size, spot.corner);
+        if let Some(lent) = &mut self.lent {
+            lent.spot = Some(spot);
+            if resized {
+                self.view_size = Some(spot.size);
             }
-            None => (self.size, self.corner) = (spot.size, spot.corner),
         }
     }
 
@@ -224,11 +222,8 @@ impl App {
         let bounds = room.shrink(EDGE);
         let place = place.intersect(bounds);
         self.float.place = Some(place);
-        let area_id = if self.is_pane {
-            Id::unique((PANEL, self.open.as_deref().unwrap_or("")))
-        } else {
-            Id::unique(PANEL)
-        };
+        let area_id =
+            if self.is_pane { Id::unique((PANEL, self.open.as_deref().unwrap_or(""))) } else { Id::unique(PANEL) };
         let area = egui::Area::new(area_id).order(Order::Middle).fixed_pos(place.min);
         area.constrain(false).movable(false).fade_in(false).sense(Sense::click_and_drag()).show(ui.ctx(), |ui| {
             ui.set_clip_rect(room);
@@ -367,11 +362,8 @@ impl App {
             _ if thread.is_unread() => Some((theme::PRIMARY, "New reply")),
             _ => None,
         });
-        let button_id = if self.is_pane {
-            Id::unique((BUTTON, self.open.as_deref().unwrap_or("")))
-        } else {
-            Id::unique(BUTTON)
-        };
+        let button_id =
+            if self.is_pane { Id::unique((BUTTON, self.open.as_deref().unwrap_or(""))) } else { Id::unique(BUTTON) };
         let area = egui::Area::new(button_id).order(Order::Middle).fixed_pos(place.min);
         area.constrain(false).movable(false).fade_in(false).show(ui.ctx(), |ui| {
             let since = crate::motion::mark(ui);
@@ -569,18 +561,18 @@ mod tests {
     }
 
     #[test]
-    fn it_stays_with_its_draft_when_the_person_goes_elsewhere() {
+    fn it_stays_confined_to_its_parent_thread_with_its_draft() {
         let (mut app, _wire, id) = floating();
         write(&mut app, "words");
-        for thread in ["b", "c", "a"] {
+        for thread in ["b", "c"] {
             app.go_to_thread(thread);
             rest(&mut app);
-            assert!(app.float.place.is_some() && app.sides.contains_key(&id), "{thread}");
-            assert_eq!(draft(&app, &id), "words");
+            assert!(app.float.place.is_none(), "confined to parent thread, hidden on {thread}");
         }
-        app.show_draft();
+        app.go_to_thread("a");
         rest(&mut app);
-        assert!(app.float.place.is_some(), "the page of a new thread");
+        assert!(app.float.place.is_some() && app.sides.contains_key(&id));
+        assert_eq!(draft(&app, &id), "words");
     }
 
     #[test]

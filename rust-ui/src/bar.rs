@@ -359,10 +359,10 @@ impl App {
         let active = self.stored.active.is_none() && !choosing;
         let main_projects = self.main_chat_projects();
         let multi_project = main_projects.len() > 1;
-        let home_thread =
-            if active { self.open.as_deref() } else { self.stored.open.get(&laptop).map(String::as_str) };
+        let home_thread = if active { self.open.as_deref() } else { self.stored.open.get(&laptop).map(String::as_str) };
         let home_running = self.tab_has_running_thread(&laptop, home_thread);
-        let home_accent = (multi_project && main_projects.contains(&laptop)).then(|| self.project_accent_color(&laptop));
+        let home_accent =
+            (multi_project && main_projects.contains(&laptop)).then(|| self.project_accent_color(&laptop));
         let (response, width) = self.tab(
             ui,
             left,
@@ -725,7 +725,8 @@ impl App {
             theme::fill(painter, rect, 8.0, tint(theme::INFO, 0.14));
         }
         if let Some(accent) = top_accent {
-            let bar = Rect::from_min_size(pos2(rect.left() + 5.0, rect.top()), vec2((rect.width() - 10.0).max(0.0), 2.5));
+            let bar =
+                Rect::from_min_size(pos2(rect.left() + 5.0, rect.top()), vec2((rect.width() - 10.0).max(0.0), 2.5));
             painter.rect_filled(bar, 1.5, accent);
         }
         let mut faded = ui.new_child(egui::UiBuilder::new().max_rect(rect));

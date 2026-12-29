@@ -19,10 +19,6 @@ use crate::viewers::View;
 use eframe::egui::{self, Id, LayerId, Order, Rect, Sense, Ui, epaint::ClippedShape, pos2, vec2};
 use serde_json::json;
 
-/// How far the panel is from the edges of its main chat pane at first, and how large it is.
-const GAP: f32 = 12.0;
-const SIZE: egui::Vec2 = vec2(350.0, 470.0);
-
 /// How a side chat comes to the screen and goes.
 #[derive(Default)]
 pub struct Slide {
@@ -188,6 +184,7 @@ impl App {
         self.stored.floating.aside = false;
         self.stored.floating.lent = Some(Lent { home: open, spot });
         self.float = Default::default();
+        self.float.wants_keyboard = !self.to_box.holds;
     }
 
     /// Takes a side chat out of the place it has, without closing it.
@@ -400,8 +397,7 @@ impl App {
 
     /// Where the popup starts inside its main chat pane when the person has not moved it yet.
     pub fn first_spot(&self, room: Rect, _views: Rect) -> Rect {
-        let wanted = self.stored.floating.view_size.map_or(SIZE, egui::Vec2::from);
-        Spot { size: wanted.into(), corner: [GAP, 120.0] }.place(room)
+        Spot { size: self.stored.floating.size, corner: self.stored.floating.corner }.place(room)
     }
 
     /// The name of a side chat in its head. With several of the same thread it opens a list of them.

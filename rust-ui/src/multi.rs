@@ -52,11 +52,7 @@ impl GridLayout {
         let width = area.width().max(1.0);
         let height = area.height().max(1.0);
         let max_fit_cols = ((width + GAP) / (MIN_PANE_WIDTH + GAP)).floor().max(1.0) as usize;
-        let cols = if count == 4 && max_fit_cols >= 2 {
-            2
-        } else {
-            count.min(MAX_COLS).min(max_fit_cols).max(1)
-        };
+        let cols = if count == 4 && max_fit_cols >= 2 { 2 } else { count.min(MAX_COLS).min(max_fit_cols).max(1) };
         let rows = count.div_ceil(cols);
         let pane_height = if rows == 1 {
             height
@@ -357,10 +353,9 @@ impl App {
         let mut focus_request: Option<String> = None;
 
         let mut grid_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner).id_salt("multi_chat_grid"));
-        egui::ScrollArea::vertical()
-            .id_salt(("multi_chat_scroll", self.active_tab_key()))
-            .auto_shrink(false)
-            .show(&mut grid_ui, |ui| {
+        egui::ScrollArea::vertical().id_salt(("multi_chat_scroll", self.active_tab_key())).auto_shrink(false).show(
+            &mut grid_ui,
+            |ui| {
                 let (canvas, _) = ui.allocate_exact_size(vec2(layout.width, layout.total_height), Sense::hover());
                 let scroll_target = self.scroll_to_pane.take();
                 for (index, thread_id) in threads.iter().enumerate() {
@@ -389,7 +384,8 @@ impl App {
                         close_request = Some(thread_id.clone());
                     }
                 }
-            });
+            },
+        );
 
         if let Some(id) = focus_request {
             self.focused_pane = Some(id);
@@ -412,16 +408,10 @@ impl App {
     ) -> (bool, bool) {
         let painter = ui.painter().clone();
         let thread = self.shell.threads.get(thread_id).cloned();
-        let project_id = thread
-            .as_ref()
-            .map(|t| t.project_id.clone())
-            .or_else(|| self.project_id())
-            .unwrap_or_default();
-        let title = thread
-            .as_ref()
-            .map(|t| t.title.clone())
-            .filter(|t| !t.is_empty())
-            .unwrap_or_else(|| "Thread".to_owned());
+        let project_id =
+            thread.as_ref().map(|t| t.project_id.clone()).or_else(|| self.project_id()).unwrap_or_default();
+        let title =
+            thread.as_ref().map(|t| t.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "Thread".to_owned());
         let is_running = thread.as_ref().is_some_and(|t| t.group() == Group::Working);
         let accent = self.project_accent_color(&project_id);
 
@@ -436,9 +426,9 @@ impl App {
 
         // Detect pointer press inside this pane to focus it.
         let clicked = ui.input(|input| {
-            input.events.iter().any(|event| {
-                matches!(event, egui::Event::PointerButton { pos, pressed: true, .. } if rect.contains(*pos))
-            })
+            input.events.iter().any(
+                |event| matches!(event, egui::Event::PointerButton { pos, pressed: true, .. } if rect.contains(*pos)),
+            )
         });
 
         let (head, body) = rect.split_top_bottom_at_y(rect.top() + PANE_HEADER);
@@ -450,7 +440,10 @@ impl App {
 
         // Project-color top highlight bar, shown ONLY when multiple projects are in the main chat.
         if multi_project {
-            let bar = Rect::from_min_size(pos2(head.left() + 6.0, head.top()), vec2((head.width() - 12.0).max(0.0), ACCENT_HEIGHT));
+            let bar = Rect::from_min_size(
+                pos2(head.left() + 6.0, head.top()),
+                vec2((head.width() - 12.0).max(0.0), ACCENT_HEIGHT),
+            );
             painter.rect_filled(bar, 1.5, accent);
         }
 
@@ -468,36 +461,31 @@ impl App {
         let title_width = (side_rect.left() - x - 8.0).max(20.0);
         if multi_project {
             let proj_name = self.project_name(&project_id);
-            let proj_w = xs(MUTED).weight(500.0).within(&painter, pos2(x, top_y - 7.0), &proj_name, (title_width * 0.35).min(110.0));
+            let proj_w = xs(MUTED).weight(500.0).within(
+                &painter,
+                pos2(x, top_y - 7.0),
+                &proj_name,
+                (title_width * 0.35).min(110.0),
+            );
             x += proj_w + 6.0;
             x += xs(MUTED).at(&painter, pos2(x, top_y - 7.0), "/") + 6.0;
         }
         let rem = (side_rect.left() - x - 6.0).max(20.0);
-        sm(if is_focused { TEXT } else { tint(TEXT, 0.85) })
-            .weight(if is_focused { 600.0 } else { 500.0 })
-            .within(&painter, pos2(x, top_y - 8.0), &title, rem);
+        sm(if is_focused { TEXT } else { tint(TEXT, 0.85) }).weight(if is_focused { 600.0 } else { 500.0 }).within(
+            &painter,
+            pos2(x, top_y - 8.0),
+            &title,
+            rem,
+        );
 
-        let toggle_side = icon_control(
-            ui,
-            side_rect,
-            &format!("Toggle side chat for {title}"),
-            icons::MESSAGES_SQUARE,
-            13.0,
-            MUTED,
-        )
-        .on_hover_text("Side chat")
-        .clicked();
+        let toggle_side =
+            icon_control(ui, side_rect, &format!("Toggle side chat for {title}"), icons::MESSAGES_SQUARE, 13.0, MUTED)
+                .on_hover_text("Side chat")
+                .clicked();
 
-        let closed = icon_control(
-            ui,
-            close_rect,
-            &format!("Close pane {title}"),
-            icons::X,
-            13.0,
-            MUTED,
-        )
-        .on_hover_text("Remove from main chat")
-        .clicked();
+        let closed = icon_control(ui, close_rect, &format!("Close pane {title}"), icons::X, 13.0, MUTED)
+            .on_hover_text("Remove from main chat")
+            .clicked();
 
         // Body: draw either the primary chat or a nested pane App, plus its confined side chat popup.
         let body = body.shrink2(vec2(1.0, 1.0));
@@ -602,7 +590,7 @@ impl App {
         let title = sm(TEXT).weight(500.0).lay(&painter, &drag.title, 220.0);
         let chip = Rect::from_min_size(mouse + vec2(14.0, 10.0), vec2(title.size().x + 42.0, 32.0));
         theme::float(&painter, chip, 8.0);
-        let mut child = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(chip));
+        let child = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(chip));
         self.project_icon(&child, square(chip.left() + 10.0, chip.center().y - 7.0, 14.0), &drag.project_id);
         painter.galley(pos2(chip.left() + 30.0, chip.center().y - title.size().y / 2.0), title, TEXT);
     }
@@ -663,15 +651,13 @@ mod tests {
             serde_json::from_value(json!({ "id": "p1", "title": "Alpha", "workspaceRoot": "/a" })).unwrap(),
             serde_json::from_value(json!({ "id": "p2", "title": "Beta", "workspaceRoot": "/b" })).unwrap(),
         ];
-        for (id, project, status) in [
-            ("t1", "p1", "idle"),
-            ("t2", "p1", "running"),
-            ("t3", "p2", "idle"),
-            ("t4", "p2", "running"),
-        ] {
+        for (id, project, status) in
+            [("t1", "p1", "idle"), ("t2", "p1", "running"), ("t3", "p2", "idle"), ("t4", "p2", "running")]
+        {
+            let run = if status == "running" { Some("r") } else { None };
             let thread = json!({
                 "id": id, "projectId": project, "title": id, "createdAt": "2026-12-29T00:00:00Z",
-                "session": { "status": status },
+                "status": status, "latestRunId": run, "activeRunId": run,
             });
             app.shell.threads.insert(id.into(), serde_json::from_value(thread).unwrap());
         }
