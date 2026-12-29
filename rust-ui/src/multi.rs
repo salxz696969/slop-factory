@@ -6,7 +6,7 @@
 //! timeline, composer, and confined side-chat popup.
 
 use crate::app::{App, Page};
-use crate::bar::{icon_control, square};
+use crate::bar::{Shades, icon_control, square};
 use crate::log::Area;
 use crate::model::Group;
 use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
@@ -19,12 +19,8 @@ pub const MAX_COLS: usize = 3;
 pub const MIN_PANE_WIDTH: f32 = 340.0;
 /// Minimum height of a chat pane when multiple rows are stacked (enabling vertical scroll).
 pub const MIN_PANE_HEIGHT: f32 = 380.0;
-/// Space between neighboring chat panes in the grid.
-pub const GAP: f32 = 6.0;
 /// Height of each pane's own header bar in multi-thread mode.
 const PANE_HEADER: f32 = 40.0;
-/// Thickness of the project-color top highlight bar when multiple projects share the main chat.
-const ACCENT_HEIGHT: f32 = 3.0;
 
 /// A thread row being dragged from the left sidebar into the main chat area.
 #[derive(Clone, Debug)]
@@ -51,16 +47,11 @@ impl GridLayout {
         let count = count.max(1);
         let width = area.width().max(1.0);
         let height = area.height().max(1.0);
-        let max_fit_cols = ((width + GAP) / (MIN_PANE_WIDTH + GAP)).floor().max(1.0) as usize;
+        let max_fit_cols = (width / MIN_PANE_WIDTH).floor().max(1.0) as usize;
         let cols = if count == 4 && max_fit_cols >= 2 { 2 } else { count.min(MAX_COLS).min(max_fit_cols).max(1) };
         let rows = count.div_ceil(cols);
-        let pane_height = if rows == 1 {
-            height
-        } else {
-            let fit = (height - GAP * (rows - 1) as f32) / rows as f32;
-            fit.max(MIN_PANE_HEIGHT)
-        };
-        let total_height = rows as f32 * pane_height + rows.saturating_sub(1) as f32 * GAP;
+        let pane_height = if rows == 1 { height } else { (height / rows as f32).max(MIN_PANE_HEIGHT) };
+        let total_height = rows as f32 * pane_height;
         let scrollable = total_height > height + 0.5;
         GridLayout { count, cols, rows, width, pane_height, total_height, scrollable }
     }
@@ -71,10 +62,10 @@ impl GridLayout {
         let col = index % self.cols;
         let row_start = row * self.cols;
         let items_in_row = (self.count - row_start).min(self.cols).max(1);
-        let pane_width = ((self.width - GAP * (items_in_row - 1) as f32) / items_in_row as f32).max(1.0);
-        let x = origin.x + col as f32 * (pane_width + GAP);
-        let y = origin.y + row as f32 * (self.pane_height + GAP);
-        Rect::from_min_size(pos2(x, y), vec2(pane_width, self.pane_height))
+        let pane_width = self.width / items_in_row as f32;
+        let x = |column: usize| origin.x + column as f32 * pane_width;
+        let y = |line: usize| origin.y + line as f32 * self.pane_height;
+        Rect::from_min_max(pos2(x(col), y(row)), pos2(x(col + 1), y(row + 1)))
     }
 }
 
@@ -345,14 +336,12 @@ impl App {
         let threads = self.main_threads();
         let multi_project = self.has_multi_project_chat();
         let focused = self.focused_thread().map(str::to_owned);
-        let pad = 4.0;
-        let inner = chat.shrink(pad);
-        let layout = GridLayout::compute(threads.len(), inner);
+        let layout = GridLayout::compute(threads.len(), chat);
 
         let mut close_request: Option<String> = None;
         let mut focus_request: Option<String> = None;
 
-        let mut grid_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner).id_salt("multi_chat_grid"));
+        let mut grid_ui = ui.new_child(egui::UiBuilder::new().max_rect(chat).id_salt("multi_chat_grid"));
         egui::ScrollArea::vertical().id_salt(("multi_chat_scroll", self.active_tab_key())).auto_shrink(false).show(
             &mut grid_ui,
             |ui| {
@@ -361,7 +350,7 @@ impl App {
                 for (index, thread_id) in threads.iter().enumerate() {
                     let pane_rect = layout.pane_rect(canvas.min, index);
                     if scroll_target.as_deref() == Some(thread_id.as_str()) {
-                        ui.scroll_to_rect(pane_rect.expand(4.0), None);
+                        ui.scroll_to_rect(pane_rect, None);
                     }
                     if !ui.is_rect_visible(pane_rect) {
                         // Still keep nested panes alive for live updates when scrolled offscreen.
@@ -415,14 +404,7 @@ impl App {
         let is_running = thread.as_ref().is_some_and(|t| t.group() == Group::Working);
         let accent = self.project_accent_color(&project_id);
 
-        // Background & focus border.
-        theme::fill(&painter, rect, 8.0, theme::CANVAS);
-        let border = if is_focused {
-            if multi_project { tint(accent, 0.75) } else { tint(theme::PRIMARY, 0.65) }
-        } else {
-            theme::BORDER
-        };
-        theme::outline(&painter, rect, 8.0, border);
+        theme::fill(&painter, rect, 0.0, theme::CANVAS);
 
         // Detect pointer press inside this pane to focus it.
         let clicked = ui.input(|input| {
@@ -432,20 +414,9 @@ impl App {
         });
 
         let (head, body) = rect.split_top_bottom_at_y(rect.top() + PANE_HEADER);
-        // Header background.
-        let head_bg = if is_focused { theme::SURFACE } else { theme::SIDEBAR };
-        let head_round = egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 };
-        painter.rect_filled(head, head_round, head_bg);
-        theme::rule(&painter, head.left(), head.right(), head.bottom() - 1.0, theme::BORDER);
-
-        // Project-color top highlight bar, shown ONLY when multiple projects are in the main chat.
-        if multi_project {
-            let bar = Rect::from_min_size(
-                pos2(head.left() + 6.0, head.top()),
-                vec2((head.width() - 12.0).max(0.0), ACCENT_HEIGHT),
-            );
-            painter.rect_filled(bar, 1.5, accent);
-        }
+        let shades = if self.is_laptop(&project_id) { Shades::GRAY } else { Shades::of(accent) };
+        theme::fill(&painter, head, 0.0, shades.band);
+        theme::rule(&painter, head.left(), head.right(), head.bottom() - 1.0, shades.band_line);
 
         // Header contents: project icon, running dot, title, side-chat toggle button, close button.
         let top_y = head.center().y;
@@ -515,6 +486,11 @@ impl App {
             self.pane_apps.insert(thread_id.to_owned(), pane);
         }
 
+        if is_focused {
+            theme::outline_of(&painter, rect, 0.0, 2.0, accent);
+        } else {
+            theme::outline(&painter, rect, 0.0, theme::BORDER);
+        }
         (clicked, closed)
     }
 
@@ -621,7 +597,7 @@ mod tests {
         assert_eq!((two.cols, two.rows, two.scrollable), (2, 1, false));
         let r0 = two.pane_rect(Pos2::ZERO, 0);
         let r1 = two.pane_rect(Pos2::ZERO, 1);
-        assert!(r1.left() > r0.right());
+        assert_eq!(r1.left(), r0.right());
         assert_eq!(r0.height(), wide.height());
 
         // 3 panes: 3 columns side-by-side.
@@ -631,8 +607,10 @@ mod tests {
         // 4 panes: clean 2x2 grid.
         let four = GridLayout::compute(4, wide);
         assert_eq!((four.cols, four.rows, four.scrollable), (2, 2, false));
+        assert_eq!(four.pane_rect(wide.min, 0).max, four.pane_rect(wide.min, 3).min);
+        assert_eq!(four.pane_rect(wide.min, 3).max, wide.max);
 
-        // 9 panes: 3x3 grid, exceeds 800px height (3 * 380 + 12 = 1152), enables scrolling!
+        // 9 panes need vertical scrolling at this height.
         let nine = GridLayout::compute(9, wide);
         assert_eq!((nine.cols, nine.rows, nine.scrollable), (3, 3, true));
         assert!(nine.total_height > wide.height());
