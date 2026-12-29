@@ -387,7 +387,7 @@ impl App {
             let from = strip.left();
             let at = match moved.filter(|(it, _)| *it == number) {
                 Some((_, at)) => from + crate::motion::hold(ui.ctx(), id, at - from),
-                None => from + crate::motion::toward(ui.ctx(), id, visual_starts[number] - from, crate::motion::COLORS),
+                None => from + crate::motion::toward(ui.ctx(), id, visual_starts[number] - from, 0.11),
             };
             let held = moved.is_some_and(|(it, _)| it == number);
             if held && !shown[number] {
@@ -429,12 +429,14 @@ impl App {
             let menu = egui::Popup::context_menu(&response.union(cross));
             menu.frame(crate::title_menu::frame()).show(|ui| self.tab_menu(ui, &tab.id));
         }
-        // Draw the live incoming ghost tab directly inside the opened gap in this tab strip, tracking the cursor.
+        // Draw the live incoming ghost tab directly inside the opened gap in this tab strip, tracking the cursor smoothly.
         if let Some(drag) = incoming
             && let Some((_, _, local_x)) = drag.target
         {
             let max_x = (cursor_x - drag.tab_width - 4.0).max(left);
-            let ghost_x = (local_x - drag.grab_x).clamp(left, max_x);
+            let target_x = (local_x - drag.grab_x).clamp(left, max_x);
+            let ghost_id = egui::Id::unique(("incoming ghost tab", my_viewport));
+            let ghost_x = crate::motion::toward(ui.ctx(), ghost_id, target_x, 0.05);
             let ghost = place(ghost_x, drag.tab_width);
             let shade = Shades::of(drag.color).strip_front;
             theme::fill(ui.painter(), ghost, 8.0, shade);
@@ -445,6 +447,7 @@ impl App {
             if drag.copy {
                 icons::PLUS.draw(ui.painter(), pos2(ghost.right() - 12.0, ghost.center().y), 12.0, theme::INFO_TEXT);
             }
+            ui.ctx().request_repaint_of(my_viewport);
         }
         left = cursor_x;
         if choosing {
@@ -538,7 +541,7 @@ impl App {
                         ui.ctx().request_repaint_of(target);
                     } else {
                         let pos_points = pos2(
-                            (active.screen_points.x - drag.grab - 76.0).max(0.0),
+                            (active.screen_points.x - drag.grab).max(0.0),
                             (active.screen_points.y - 22.0).max(0.0),
                         );
                         cross.pending = Some(PendingDrop::Detach {
