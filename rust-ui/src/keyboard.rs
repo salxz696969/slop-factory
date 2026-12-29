@@ -269,12 +269,12 @@ impl App {
             self.keyboard.reveals_keys = false;
         } else if !self.keyboard.ctrl_used {
             let since = *self.keyboard.ctrl_since.get_or_insert(now);
-            let held = now - since;
-            if held >= 0.5 {
+            let reveal_at = since + 0.2;
+            if now >= reveal_at {
                 self.keyboard.reveals_keys = true;
             } else {
                 self.keyboard.reveals_keys = false;
-                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64((0.5 - held).max(0.02)));
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(reveal_at - now));
             }
         }
         let (left, clicked, typed, writes) = ui.input(|input| {
@@ -667,12 +667,14 @@ mod tests {
         };
         draw_at(&mut app, 1.0, Modifiers::CTRL, vec![key(Key::ControlLeft, Modifiers::CTRL)]);
         assert!(!app.reveals_keys());
-        draw_at(&mut app, 1.6, Modifiers::CTRL, Vec::new());
+        draw_at(&mut app, 1.199, Modifiers::CTRL, Vec::new());
+        assert!(!app.reveals_keys());
+        draw_at(&mut app, 1.2, Modifiers::CTRL, Vec::new());
         assert!(app.reveals_keys());
         draw_at(&mut app, 1.7, Modifiers::NONE, Vec::new());
         assert!(!app.reveals_keys());
         draw_at(&mut app, 2.0, Modifiers::CTRL, vec![key(Key::ControlRight, Modifiers::CTRL)]);
-        draw_at(&mut app, 2.6, Modifiers::CTRL, Vec::new());
+        draw_at(&mut app, 2.2, Modifiers::CTRL, Vec::new());
         assert!(app.reveals_keys());
         draw_at(&mut app, 2.7, Modifiers::CTRL, vec![key(Key::Tab, Modifiers::CTRL)]);
         assert!(!app.reveals_keys());
