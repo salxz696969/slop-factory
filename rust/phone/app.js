@@ -3529,6 +3529,7 @@ async function begin() {
   fill($("chat-options"), icon("ellipsis", 20));
   fill($("new-thread"), icon("square-pen", 22));
   home();
+  $("startup").remove();
   const problem = code ? await signIn(code) : "";
   const session = await fetch("/api/auth/session", { cache: "no-store" })
     .then((answer) => answer.json())
