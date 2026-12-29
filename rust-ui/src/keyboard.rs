@@ -659,8 +659,8 @@ mod tests {
     fn holding_ctrl_alone_reveals_keys_and_ctrl_tab_cancels_it() {
         let (mut app, _wire) = window();
         let draw_at = |app: &mut App, time: f64, modifiers: Modifiers, events: Vec<Event>| {
-            let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1200.0, 800.0))),
+            let input = eframe::egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(eframe::egui::pos2(0.0, 0.0), eframe::egui::vec2(1200.0, 800.0))),
                 time: Some(time),
                 modifiers,
                 events,

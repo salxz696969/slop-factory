@@ -109,11 +109,8 @@ impl App {
         let label_left = rect.left() + 36.0;
         let label = sm(text_color).weight(500.0).lay(p, name, (rect.width() - 46.0).max(20.0));
         let peek = !with_caps && self.reveals_keys();
-        let label_keys = if (with_caps && rect.width() >= 220.0) || peek {
-            self.shortcuts.label(command)
-        } else {
-            String::new()
-        };
+        let label_keys =
+            if (with_caps && rect.width() >= 220.0) || peek { self.shortcuts.label(command) } else { String::new() };
         let mut cap_widths = Vec::new();
         let caps_total = if with_caps && !label_keys.is_empty() {
             let parts = crate::keys::caps(&label_keys);
