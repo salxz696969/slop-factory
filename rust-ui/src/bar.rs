@@ -47,18 +47,27 @@ pub fn keys(p: &egui::Painter, right: f32, y: f32, room: f32, keys: &str, lit: b
 
 /// A quiet floating shortcut tag shown while holding Ctrl to peek at keys.
 pub fn key_tag(ui: &Ui, anchor: egui::Pos2, align_x: f32, label: &str) {
+    shortcut_tag(ui, anchor, align_x, label, &[]);
+}
+
+fn shortcut_tag(ui: &Ui, anchor: egui::Pos2, align_x: f32, label: &str, icons: &[Icon]) {
     if label.is_empty() {
         return;
     }
     let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, ui.scope_id().with("ctrl peek")));
     let words = xs(theme::KEYS_LIT).weight(500.0).lay(&p, label, 160.0);
-    let size = vec2((words.size().x + 12.0).max(24.0), 20.0);
+    let size = vec2((words.size().x + 12.0 + icons.len() as f32 * 16.0).max(24.0), 20.0);
     let screen = ui.ctx().content_rect();
     let x = (anchor.x - size.x * align_x).clamp(screen.left() + 6.0, screen.right() - size.x - 6.0);
     let y = anchor.y.clamp(screen.top() + 4.0, screen.bottom() - size.y - 4.0);
     let rect = Rect::from_min_size(pos2(x, y), size);
     theme::float_in(&p, rect, 5.0, theme::POPUP, theme::POPUP_LINE);
-    p.galley(rect.center() - words.size() / 2.0, words, theme::KEYS_LIT);
+    let start = rect.center() - words.size() / 2.0 - vec2(icons.len() as f32 * 8.0, 0.0);
+    for (i, icon) in icons.iter().enumerate() {
+        let x = start.x + words.size().x + 8.0 + i as f32 * 16.0;
+        icon.draw(&p, pos2(x, rect.center().y), 14.0, theme::KEYS_LIT);
+    }
+    p.galley(start, words, theme::KEYS_LIT);
 }
 
 /// A compact floating strip of icon + shortcut pairs shown below a dense toolbar while holding Ctrl.
@@ -405,7 +414,13 @@ impl App {
             if !self.stored.tabs.is_empty()
                 && let Some((_, active_rect)) = front
             {
-                key_tag(ui, pos2(active_rect.center().x, active_rect.bottom() + 4.0), 0.5, "Ctrl+\u{2190} \u{2192}");
+                let at = pos2(active_rect.center().x, active_rect.bottom() + 4.0);
+                let labels = self.tab_keys();
+                if labels == "Ctrl+Left / Ctrl+Right" {
+                    shortcut_tag(ui, at, 0.5, "Ctrl", &[icons::ARROW_LEFT, icons::ARROW_RIGHT]);
+                } else {
+                    key_tag(ui, at, 0.5, &labels);
+                }
             }
         }
         if plus.clicked() {
@@ -518,12 +533,20 @@ impl App {
         }
         let enabled = ui.is_enabled();
         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, enabled, active, name));
-        let tip = if self.stored.tabs.is_empty() {
-            name.to_owned()
-        } else {
-            format!("{name}\nCtrl+\u{2190} / Ctrl+\u{2192} switch tabs")
-        };
+        let mut tip = name.to_owned();
+        if response.hovered() && !self.stored.tabs.is_empty() {
+            let keys = self.tab_keys();
+            if !keys.is_empty() {
+                tip.push_str(&format!("\n{keys} switch tabs"));
+            }
+        }
         (response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip), width)
+    }
+
+    fn tab_keys(&self) -> String {
+        let back = self.shortcuts.label("project.previous");
+        let next = self.shortcuts.label("project.next");
+        [back, next].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" / ")
     }
 
     pub fn close_tab(&mut self, project: &str) {
