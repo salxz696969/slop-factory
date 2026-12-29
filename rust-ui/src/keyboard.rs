@@ -41,6 +41,10 @@ pub struct Keyboard {
     /// What had the keyboard before something came over the window, and whether it waits for it.
     below: Option<Id>,
     is_covered: bool,
+    /// When Ctrl alone started being held, so a short hold peeks at shortcuts in place.
+    ctrl_since: Option<f64>,
+    ctrl_used: bool,
+    reveals_keys: bool,
 }
 
 /// The id of a text field. Without one of its own egui counts the parts drawn before it, and a field whose
@@ -238,8 +242,45 @@ impl App {
         }
     }
 
+    /// Whether holding Ctrl alone is currently revealing shortcuts in place.
+    pub fn reveals_keys(&self) -> bool {
+        self.keyboard.reveals_keys
+    }
+
     /// Before anything listens to the keys: gives the keyboard back to a field that lost it by itself.
     pub fn watch_keyboard(&mut self, ui: &Ui) {
+        let (ctrl_only, any_ctrl, now, ctrl_action) = ui.input(|input| {
+            let m = input.modifiers;
+            let action = input.events.iter().any(|event| {
+                matches!(
+                    event,
+                    Event::Key { pressed: true, .. }
+                        | Event::Text(_)
+                        | Event::Paste(_)
+                        | Event::PointerButton { pressed: true, .. }
+                        | Event::MouseWheel { .. }
+                )
+            });
+            (m.ctrl && !m.alt && !m.shift, m.ctrl, input.time, action)
+        });
+        let blocked = self.switcher.is_some() || self.is_covered(ui.ctx()) || self.choosing;
+        if !any_ctrl {
+            self.keyboard.ctrl_since = None;
+            self.keyboard.ctrl_used = false;
+            self.keyboard.reveals_keys = false;
+        } else if !ctrl_only || ctrl_action || blocked {
+            self.keyboard.ctrl_used = true;
+            self.keyboard.reveals_keys = false;
+        } else if !self.keyboard.ctrl_used {
+            let since = *self.keyboard.ctrl_since.get_or_insert(now);
+            let held = now - since;
+            if held >= 0.5 {
+                self.keyboard.reveals_keys = true;
+            } else {
+                self.keyboard.reveals_keys = false;
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64((0.5 - held).max(0.02)));
+            }
+        }
         let (left, clicked, typed, writes) = ui.input(|input| {
             let clicks = |event: &Event| matches!(event, Event::PointerButton { pressed: true, .. });
             let types = |event: &Event| matches!(event, Event::Key { pressed: true, .. });
@@ -612,6 +653,29 @@ mod tests {
         // The next Escape stops the running reply.
         press(&mut app, Key::Escape);
         assert!(wire.has_asked("orchestration.dispatchCommand", "thread.stop"));
+    }
+
+    #[test]
+    fn holding_ctrl_alone_reveals_keys_and_ctrl_tab_cancels_it() {
+        let (mut app, _wire) = window();
+        let draw_at = |app: &mut App, time: f64, modifiers: Modifiers, events: Vec<Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1200.0, 800.0))),
+                time: Some(time),
+                modifiers,
+                events,
+                ..Default::default()
+            };
+            app.ctx.clone().run_ui(input, |ui| app.window(ui)).textures_delta.clear();
+        };
+        draw_at(&mut app, 1.0, Modifiers::CTRL, Vec::new());
+        assert!(!app.reveals_keys());
+        draw_at(&mut app, 1.6, Modifiers::CTRL, Vec::new());
+        assert!(app.reveals_keys());
+        draw_at(&mut app, 1.7, Modifiers::CTRL, vec![key(Key::Tab, Modifiers::CTRL)]);
+        assert!(!app.reveals_keys());
+        draw_at(&mut app, 1.8, Modifiers::NONE, Vec::new());
+        assert!(!app.reveals_keys());
     }
 
     #[test]

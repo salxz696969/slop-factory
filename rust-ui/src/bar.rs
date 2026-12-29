@@ -45,6 +45,55 @@ pub fn keys(p: &egui::Painter, right: f32, y: f32, room: f32, keys: &str, lit: b
     width + 12.0
 }
 
+/// A quiet floating shortcut tag shown while holding Ctrl to peek at keys.
+pub fn key_tag(ui: &Ui, anchor: egui::Pos2, align_x: f32, label: &str) {
+    if label.is_empty() {
+        return;
+    }
+    let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, ui.scope_id().with("ctrl peek")));
+    let words = xs(theme::KEYS_LIT).weight(500.0).lay(&p, label, 160.0);
+    let size = vec2((words.size().x + 12.0).max(24.0), 20.0);
+    let screen = ui.ctx().content_rect();
+    let x = (anchor.x - size.x * align_x).clamp(screen.left() + 6.0, screen.right() - size.x - 6.0);
+    let y = anchor.y.clamp(screen.top() + 4.0, screen.bottom() - size.y - 4.0);
+    let rect = Rect::from_min_size(pos2(x, y), size);
+    theme::float_in(&p, rect, 5.0, theme::POPUP, theme::POPUP_LINE);
+    p.galley(rect.center() - words.size() / 2.0, words, theme::KEYS_LIT);
+}
+
+/// A compact floating strip of icon + shortcut pairs shown below a dense toolbar while holding Ctrl.
+pub fn key_strip(ui: &Ui, right: f32, top: f32, items: &[(Icon, String)]) {
+    let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, ui.scope_id().with("ctrl peek strip")));
+    let screen = ui.ctx().content_rect();
+    let parts: Vec<_> = items
+        .iter()
+        .filter(|(_, label)| !label.is_empty())
+        .map(|(icon, label)| (*icon, xs(theme::KEYS_LIT).weight(500.0).lay(&p, label, 140.0)))
+        .collect();
+    if parts.is_empty() {
+        return;
+    }
+    let pad = 8.0;
+    let total: f32 = parts.iter().map(|(_, g)| 18.0 + g.size().x + 14.0).sum::<f32>() + pad * 2.0 - 14.0;
+    let left = (right - total).max(screen.left() + 6.0);
+    let width = total.min(screen.right() - left - 6.0);
+    let rect = Rect::from_min_size(pos2(left, top), vec2(width, 26.0));
+    theme::float_in(&p, rect, 7.0, theme::POPUP, theme::POPUP_LINE);
+    let mut x = rect.left() + pad;
+    for (i, (icon, galley)) in parts.into_iter().enumerate() {
+        let cell = 18.0 + galley.size().x;
+        if x + cell > rect.right() - 4.0 {
+            break;
+        }
+        if i > 0 {
+            theme::fill(&p, Rect::from_min_size(pos2(x - 7.0, rect.top() + 6.0), vec2(1.0, 14.0)), 0.0, theme::BORDER);
+        }
+        icon.draw(&p, pos2(x + 7.0, rect.center().y), 13.0, MUTED);
+        p.galley(pos2(x + 18.0, rect.center().y - galley.size().y / 2.0), galley, theme::KEYS_LIT);
+        x += cell + 14.0;
+    }
+}
+
 impl App {
     /// One clickable row with an icon, a name and optional per-key caps on the right.
     pub fn action_row(&mut self, ui: &Ui, rect: Rect, icon: Icon, name: &str, command: &str, with_caps: bool) {
@@ -59,9 +108,14 @@ impl App {
         icon.draw(p, pos2(rect.left() + 18.0, rect.center().y), 16.0, icon_color);
         let label_left = rect.left() + 36.0;
         let label = sm(text_color).weight(500.0).lay(p, name, (rect.width() - 46.0).max(20.0));
-        let label_keys = if with_caps && rect.width() >= 220.0 { self.shortcuts.label(command) } else { String::new() };
+        let peek = !with_caps && self.reveals_keys();
+        let label_keys = if (with_caps && rect.width() >= 220.0) || peek {
+            self.shortcuts.label(command)
+        } else {
+            String::new()
+        };
         let mut cap_widths = Vec::new();
-        let caps_total = if !label_keys.is_empty() {
+        let caps_total = if with_caps && !label_keys.is_empty() {
             let parts = crate::keys::caps(&label_keys);
             if parts.is_empty() {
                 0.0
@@ -80,8 +134,15 @@ impl App {
         } else {
             0.0
         };
-        let label_room = if caps_total > 0.0 {
-            (rect.width() - 46.0 - caps_total - 12.0).max(20.0)
+        let peek_total = if peek && !label_keys.is_empty() {
+            let w = keys_width(p, &label_keys);
+            if label.size().x + 12.0 + w + 46.0 <= rect.width() { w } else { 0.0 }
+        } else {
+            0.0
+        };
+        let right_taken = caps_total.max(peek_total);
+        let label_room = if right_taken > 0.0 {
+            (rect.width() - 46.0 - right_taken - 12.0).max(20.0)
         } else {
             (rect.width() - 46.0).max(20.0)
         };
@@ -93,6 +154,8 @@ impl App {
                 crate::palette::key_cap(ui, pos2(right - w, rect.center().y - 10.0), part, MUTED);
                 right -= w + 4.0;
             }
+        } else if peek_total > 0.0 {
+            keys(p, rect.right() - 10.0, rect.center().y, peek_total, &label_keys, true);
         }
         crate::keyboard::ring(p, &response, 6.0);
         let hint = self.with_keys(name, command);
@@ -337,6 +400,17 @@ impl App {
         let left = strip.end(ui, left, front);
         let plus = icon_control(ui, square(left + 4.0, 8.5, 28.0), "New tab", icons::PLUS, 16.0, MUTED)
             .on_hover_text(self.with_keys("New tab", "tab.new"));
+        if self.reveals_keys() {
+            if !choosing {
+                let keys = self.shortcuts.label("tab.new");
+                key_tag(ui, pos2(plus.rect.center().x, plus.rect.bottom() + 4.0), 0.5, &keys);
+            }
+            if !self.stored.tabs.is_empty()
+                && let Some((_, active_rect)) = front
+            {
+                key_tag(ui, pos2(active_rect.center().x, active_rect.bottom() + 4.0), 0.5, "Ctrl+\u{2190} \u{2192}");
+            }
+        }
         if plus.clicked() {
             self.log_command("tab.new", None);
             self.new_tab();

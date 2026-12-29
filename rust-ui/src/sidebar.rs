@@ -899,7 +899,7 @@ impl App {
                     .filter(|keys| !keys.is_empty())
             })
             .flatten();
-        if response.hovered()
+        if (response.hovered() || self.reveals_keys())
             && let Some(keys) = group_keys.as_deref()
         {
             crate::bar::keys(
@@ -1084,6 +1084,14 @@ impl App {
             }
             let width = if hovered && draft { width - 26.0 } else { width };
             sm(TEXT).weight(weight).within(&painter, rect.min + vec2(left, 8.0), &thread.title, width - left + 10.0);
+        }
+        if open && self.reveals_keys() && !renames {
+            crate::bar::key_tag(
+                ui,
+                pos2(rect.right() - 8.0, rect.bottom() - 2.0),
+                1.0,
+                &self.shortcuts.label("thread.settle"),
+            );
         }
         let mut on_button = false;
         if archives && !renames {

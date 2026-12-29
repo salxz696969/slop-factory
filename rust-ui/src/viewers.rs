@@ -808,6 +808,14 @@ impl App {
                 self.toggle_full_views();
             }
         }
+        if self.reveals_keys() {
+            let mut items = vec![(icons::MESSAGE_SQUARE, self.shortcuts.label("layout.chat"))];
+            if !narrow {
+                items.push((icons::MAXIMIZE_2, self.shortcuts.label("rightPanel.toggleMaximized")));
+            }
+            items.push((icons::PANEL_RIGHT, self.shortcuts.label("rightPanel.close")));
+            crate::bar::key_strip(ui, area.right() - 10.0, area.top() + 44.0, &items);
+        }
         let below = area.with_min_y(area.top() + HEADER);
         // The gray buttons of these rows do not touch the line of the bar.
         let body = below.with_min_y(below.top() + BELOW_BAR);
