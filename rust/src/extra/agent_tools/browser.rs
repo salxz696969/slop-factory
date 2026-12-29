@@ -74,7 +74,10 @@ async fn cli_browser(call: &Call) -> Result<Value, Refusal> {
             page.state().await
         }
         Some("act") => act_on(&page, args).await,
-        _ => Err(failed("Use status, snapshot, screen, navigate, or act.")),
+        Some("eval") => eval_on(&page, args).await,
+        _ => Err(failed(
+            "Use status, snapshot, screen, navigate, act, or eval.",
+        )),
     }
 }
 
@@ -113,7 +116,7 @@ impl Page {
     }
 
     /// Runs one of the functions in `page.js`, out of sight of the page.
-    async fn run(&self, call: &str) -> Result<Value, Refusal> {
+    async fn run_raw(&self, call: &str, by_value: bool) -> Result<Value, Refusal> {
         let tree = self.protocol("Page.getFrameTree", json!({})).await?;
         let frame = &tree["frameTree"]["frame"]["id"];
         let world = json!({ "frameId": frame, "worldName": "slop-factory" });
@@ -121,9 +124,21 @@ impl Page {
         let script = json!({
             "expression": format!("({}).{call}", PAGE.trim()),
             "contextId": world["executionContextId"],
-            "returnByValue": true,
+            "returnByValue": by_value,
         });
-        value_of(self.protocol("Runtime.evaluate", script).await?)
+        self.protocol("Runtime.evaluate", script).await
+    }
+
+    /// Runs one of the functions in `page.js`, out of sight of the page.
+    async fn run(&self, call: &str) -> Result<Value, Refusal> {
+        value_of(self.run_raw(call, true).await?)
+    }
+
+    /// Shows a visible agent cursor and click ring on the page without stealing the real mouse.
+    async fn show_cursor(&self, at: (f64, f64), zoom: f64, kind: &str) {
+        let scale = if zoom > 0.0 { zoom } else { 1.0 };
+        let call = format!("mark({}, {}, {})", at.0 / scale, at.1 / scale, json!(kind));
+        let _ = self.run(&call).await;
     }
 
     async fn loaded(&self) -> Result<(), Refusal> {
@@ -515,11 +530,13 @@ async fn act_on(page: &Page, arguments: &Value) -> Result<Value, Refusal> {
     match text(arguments, "action") {
         "hover" => {
             let at = place(locator.as_deref()).await?;
+            page.show_cursor(at, zoom, "move").await;
             page.mouse("mouseMoved", at, json!({})).await?;
         }
         "click" => {
             let at = place(locator.as_deref()).await?;
             let button = arguments["button"].as_str().unwrap_or("left");
+            page.show_cursor(at, zoom, "click").await;
             page.mouse("mouseMoved", at, json!({})).await?;
             for count in 1..=arguments["clickCount"].as_u64().unwrap_or(1).clamp(1, 3) {
                 let how = json!({ "button": button, "clickCount": count });
@@ -529,10 +546,16 @@ async fn act_on(page: &Page, arguments: &Value) -> Result<Value, Refusal> {
         }
         "drag" => {
             let from = place(arguments["source"].as_str().or(locator.as_deref())).await?;
+            let to = match arguments["target"].as_str() {
+                Some(target) => place(Some(target)).await?,
+                None => drag_to(arguments, zoom).ok_or_else(|| {
+                    refuse("invalid_request", "Name a target locator, or toX and toY.")
+                })?,
+            };
             let hold = json!({ "button": "left", "clickCount": 1 });
+            page.show_cursor(from, zoom, "down").await;
             page.mouse("mouseMoved", from, json!({})).await?;
             page.mouse("mousePressed", from, hold.clone()).await?;
-            let to = place(arguments["target"].as_str()).await?;
             for step in 1..=5 {
                 let share = f64::from(step) / 5.0;
                 let at = (
@@ -542,6 +565,7 @@ async fn act_on(page: &Page, arguments: &Value) -> Result<Value, Refusal> {
                 let moves = json!({ "button": "left", "buttons": 1 });
                 page.mouse("mouseMoved", at, moves).await?;
             }
+            page.show_cursor(to, zoom, "move").await;
             page.mouse("mouseReleased", to, hold).await?;
         }
         "type" => {
@@ -583,13 +607,21 @@ async fn act_on(page: &Page, arguments: &Value) -> Result<Value, Refusal> {
         }
         "scroll" => {
             let by = |name: &str| arguments[name].as_f64().unwrap_or(0.0);
-            let call = format!(
-                "scroll({}, {}, {})",
-                json!(locator),
-                by("deltaX"),
-                by("deltaY")
-            );
-            page.run(&call).await?;
+            if locator.is_none()
+                && let (Some(x), Some(y)) = (arguments["x"].as_f64(), arguments["y"].as_f64())
+            {
+                let wheel = json!({ "deltaX": by("deltaX"), "deltaY": by("deltaY") });
+                page.mouse("mouseWheel", (x * zoom, y * zoom), wheel)
+                    .await?;
+            } else {
+                let call = format!(
+                    "scroll({}, {}, {})",
+                    json!(locator),
+                    by("deltaX"),
+                    by("deltaY")
+                );
+                page.run(&call).await?;
+            }
         }
         "select" => {
             let Some(locator) = locator else {
@@ -598,29 +630,76 @@ async fn act_on(page: &Page, arguments: &Value) -> Result<Value, Refusal> {
             let call = format!("choose({}, {})", json!(locator), arguments["values"]);
             return page.run(&call).await;
         }
+        "upload" => {
+            let Some(locator) = locator else {
+                return Err(refuse("invalid_request", "Name a locator or a selector."));
+            };
+            let paths = upload_paths(arguments)?;
+            let call = format!("fileInput({})", json!(locator));
+            let object_id = object_id_of(page.run_raw(&call, false).await?)?;
+            page.protocol(
+                "DOM.setFileInputFiles",
+                json!({ "objectId": object_id, "files": paths }),
+            )
+            .await?;
+        }
         other => return Err(failed(format!("This version cannot do {other:?} yet."))),
     }
     Ok(Value::Null)
 }
 
-pub async fn evaluate(call: ToolCall) -> Answer {
-    or_refuse!(calling_thread(&call).await?);
-    let page = or_refuse!(needed(&call));
-    or_refuse!(page.is_free().await);
+fn drag_to(arguments: &Value, zoom: f64) -> Option<(f64, f64)> {
+    Some((
+        arguments["toX"].as_f64()? * zoom,
+        arguments["toY"].as_f64()? * zoom,
+    ))
+}
+
+fn upload_paths(arguments: &Value) -> Result<Vec<String>, Refusal> {
+    let Some(paths) = arguments["paths"].as_array() else {
+        return Err(refuse(
+            "invalid_request",
+            "Provide a paths array of file paths.",
+        ));
+    };
+    paths
+        .iter()
+        .map(|item| {
+            item.as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| refuse("invalid_request", "Each upload path must be a string."))
+        })
+        .collect()
+}
+
+fn object_id_of(answer: Value) -> Result<String, Refusal> {
+    let _ = value_of(answer.clone())?;
+    answer["result"]["objectId"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| failed("The element could not be addressed."))
+}
+
+async fn eval_on(page: &Page, arguments: &Value) -> Result<Value, Refusal> {
+    page.is_free().await?;
     let script = json!({
-        "expression": call.arguments["expression"],
-        "awaitPromise": call.arguments["awaitPromise"].as_bool() != Some(false),
+        "expression": arguments["expression"],
+        "awaitPromise": arguments["awaitPromise"].as_bool() != Some(false),
         "returnByValue": true,
         "userGesture": true,
     });
     let answer = page.protocol("Runtime.evaluate", script).await;
-    let value = or_refuse!(answer.and_then(value_of));
+    let value = answer.and_then(value_of)?;
     if value.to_string().len() > MOST_VALUE {
-        return Ok(Err(failed(
-            "The value is larger than 64 KB. Return less of it.",
-        )));
+        return Err(failed("The value is larger than 64 KB. Return less of it."));
     }
-    Ok(Ok(json!({ "value": value })))
+    Ok(json!({ "value": value }))
+}
+
+pub async fn evaluate(call: ToolCall) -> Answer {
+    or_refuse!(calling_thread(&call).await?);
+    let page = or_refuse!(needed(&call));
+    Ok(eval_on(&page, &call.arguments).await)
 }
 
 pub async fn wait_for(call: ToolCall) -> Answer {
@@ -683,5 +762,24 @@ mod tests {
         assert!(format!("{:?}", value_of(thrown).unwrap_err()).contains("\"Nothing matches\""));
         let given = json!({ "result": { "value": 3 } });
         assert_eq!(value_of(given).unwrap(), 3);
+    }
+
+    #[test]
+    fn drag_and_upload_helpers_validate_arguments() {
+        assert_eq!(
+            drag_to(&json!({ "toX": 100.0, "toY": 50.0 }), 1.5),
+            Some((150.0, 75.0))
+        );
+        assert_eq!(drag_to(&json!({ "toX": 100.0 }), 1.0), None);
+        assert_eq!(
+            upload_paths(&json!({ "paths": ["C:\\a.txt"] })).unwrap(),
+            vec!["C:\\a.txt".to_owned()]
+        );
+        assert!(upload_paths(&json!({})).is_err());
+        assert_eq!(
+            object_id_of(json!({ "result": { "objectId": "obj-1" } })).unwrap(),
+            "obj-1"
+        );
+        assert!(object_id_of(json!({ "result": {} })).is_err());
     }
 }
