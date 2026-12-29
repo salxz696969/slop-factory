@@ -11,6 +11,8 @@ use std::collections::HashMap;
 pub struct Camera {
     textures: HashMap<TextureId, ColorImage>,
     time: f64,
+    /// Input that goes with the next picture only, such as the mouse.
+    pub events: Vec<egui::Event>,
 }
 
 impl Camera {
@@ -31,6 +33,8 @@ impl Camera {
                 screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), size)),
                 time: Some(self.time),
                 predicted_dt: 0.05,
+                focused: true,
+                events: std::mem::take(&mut self.events),
                 ..RawInput::default()
             };
             let mut output = ctx.run_ui(input, |ui| draw(ui));

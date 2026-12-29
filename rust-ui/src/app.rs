@@ -2018,6 +2018,7 @@ impl App {
                     self.chat_edge(ui, chat);
                 }
             } else {
+                self.note_single_view(ui);
                 self.header(ui, header);
                 let box_top = content.bottom() - self.room;
                 let since = crate::motion::mark(ui);
