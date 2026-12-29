@@ -88,10 +88,11 @@ const BUTTONS: [(&str, Icon, Wish, &str); 5] = [
 ];
 
 fn buttons(app: &App, ui: &Ui, right: f32, top: f32, lines: bool) -> Option<Wish> {
-    if app.holds_now(ui, "terminalFocus", false) {
+    let show = app.holds_now(ui, "terminalFocus", false);
+    if show {
         app.hover_keys(
             ui,
-            Rect::from_min_size(pos2(right - 110.0, top), vec2(110.0, 22.0)),
+            Rect::from_min_size(pos2(right - 110.0, top), vec2(66.0, 22.0)),
             &[
                 (icons::PLUS, "terminal.new"),
                 (icons::SQUARE_SPLIT_HORIZONTAL, "terminal.split"),
@@ -103,7 +104,9 @@ fn buttons(app: &App, ui: &Ui, right: f32, top: f32, lines: bool) -> Option<Wish
     for (place, (name, icon, it, command)) in BUTTONS.into_iter().enumerate() {
         let left = right - (BUTTONS.len() - place) as f32 * 22.0;
         let rect = Rect::from_min_size(pos2(left, top), vec2(21.0, 21.0));
-        if icon_control(ui, rect, name, icon, 13.0, TEXT).on_hover_text(app.with_keys(name, command)).clicked() {
+        let response = icon_control(ui, rect, name, icon, 13.0, TEXT);
+        let response = if show && place < 3 { response } else { response.on_hover_text(app.with_keys(name, command)) };
+        if response.clicked() {
             wish = Some(it);
         }
         if lines && place > 0 {

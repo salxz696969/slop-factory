@@ -95,22 +95,30 @@ pub fn segments(
             crate::bar::cap(painter, rect.right() - 6.0, rect.center().y, w, &keys[place]);
         }
         let hint = hints.get(place).map_or(names[place], String::as_str);
-        if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() && place != on {
+        let response = if keys.is_empty() { response.on_hover_text(hint) } else { response };
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && place != on {
             chosen = Some(place);
         }
         left = rect.right() + 2.0;
     }
     if !tabs && !keys.is_empty() && ui.rect_contains_pointer(whole) {
         let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, ui.scope_id().with("usage keys")));
+        let bg = p.add(egui::Shape::Noop);
         let mut x = right;
         for (name, key) in names.iter().zip(keys).rev() {
             let label = crate::theme::xs(TEXT).lay(&p, name, 90.0);
             let w = label.size().x + crate::bar::cap_width(&p, key) + 24.0;
             let rect = Rect::from_min_size(pos2(x - w, whole.bottom() + 4.0), vec2(w, 28.0));
-            theme::fill(&p, rect, 5.0, theme::POPUP_CONTROL);
+            if key.is_empty() || rect.left() < ui.ctx().content_rect().left() {
+                continue;
+            }
             p.galley(rect.min + vec2(6.0, 6.0), label, TEXT);
             crate::bar::cap(&p, x - 6.0, rect.center().y, w, key);
             x -= w + 2.0;
+        }
+        if x < right {
+            let strip = Rect::from_min_size(pos2(x, whole.bottom() + 4.0), vec2(right - x, 28.0));
+            p.set(bg, egui::Shape::rect_filled(strip, 7.0, theme::POPUP_CONTROL));
         }
     }
     chosen

@@ -49,7 +49,8 @@ impl App {
         if response.hovered() {
             theme::fill(p, rect, 6.0, theme::HOVER);
         }
-        let width = xs(TEXT).weight(500.0).within(
+        let color = if response.hovered() { TEXT } else { tint(TEXT, 0.88) };
+        let width = xs(color).weight(500.0).within(
             p,
             rect.min + vec2(8.0, rect.height() / 2.0 - 8.0),
             name,
@@ -57,12 +58,7 @@ impl App {
         );
         cap(p, rect.right() - 8.0, rect.center().y, rect.width() - width - 22.0, &self.shortcuts.label(command));
         crate::keyboard::ring(p, &response, 6.0);
-        if response
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(self.with_keys(name, command))
-            .clicked()
-            && self.run_command(ui, command)
-        {
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && self.run_command(ui, command) {
             self.log_command(command, None);
         }
     }
@@ -249,7 +245,7 @@ impl App {
         }
         // A new tab covers the thread, and has nothing to open beside it.
         let end = if choosing { area.right() } else { self.surface_buttons(ui, area, front_color) };
-        let new_width = if end > 540.0 && !choosing { 142.0 } else { 0.0 };
+        let new_width = if end > 540.0 && !choosing { 121.0 } else { 0.0 };
         let room = Rect::from_min_max(pos2(46.0, area.top()), pos2(end - new_width - 36.0, area.bottom() - 1.0));
         let strip = Strip::begin(ui, "projects", room);
         let mut left = strip.left();
