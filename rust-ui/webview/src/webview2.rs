@@ -528,8 +528,9 @@ unsafe fn act_on(id: PageId, live: &Live, action: Action) -> Result<()> {
             Action::DevTools => webview.OpenDevToolsWindow(),
             Action::Print => webview.cast::<ICoreWebView2_16>()?.ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER),
             Action::Protocol { number, method, parameters } => {
-                // Hidden tabs stop painting, so wake the compositor off-screen for screenshots.
-                let wake = method == "Page.captureScreenshot" && with(id, |page| !page.place.shown).unwrap_or(false);
+                // Hidden tabs stop painting and input hit-testing, so wake the compositor off-screen.
+                let wake = (method == "Page.captureScreenshot" || method.starts_with("Input."))
+                    && with(id, |page| !page.place.shown).unwrap_or(false);
                 if wake {
                     let _ = controller.SetIsVisible(true);
                 }
