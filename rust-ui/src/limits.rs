@@ -257,55 +257,46 @@ impl App {
         }
         let number = |reading: &Reading| xs(TEXT).lay(painter, &format!("{:.0}%", reading.used), 60.0);
         let resets_in = |reading: &Reading| reading.left.as_ref().map(|left| xs(MUTED).lay(painter, left, 80.0));
-        let multi = groups.len() > 1;
-        // With little room the times go first, and then what is left over. The words of the mouse still say all.
-        let has_times = if multi {
-            false
+        // In the bottom bar, show only the primary group (Gemini for Google Antigravity) just like single-pool
+        // accounts, with reset times and no extra group prefix. Clicking still opens all groups on the Usage page.
+        let bar_group = if groups.len() > 1 {
+            groups
+                .iter()
+                .find(|group| group.name.as_deref().is_some_and(|n| n.to_ascii_lowercase().contains("gemini")))
+                .or_else(|| groups.first())
         } else {
-            let flat = groups.first().map(|group| group.readings.as_slice()).unwrap_or_default();
-            let rings: f32 = flat.iter().map(|reading| number(reading).size().x + 36.0).sum();
-            let times: f32 = flat.iter().filter_map(resets_in).map(|words| words.size().x + 6.0).sum();
+            groups.first()
+        };
+        let bar_readings = bar_group.map(|group| group.readings.as_slice()).unwrap_or_default();
+        // With little room the times go first, and then what is left over. The words of the mouse still say all.
+        let has_times = {
+            let rings: f32 = bar_readings.iter().map(|reading| number(reading).size().x + 36.0).sum();
+            let times: f32 = bar_readings.iter().filter_map(resets_in).map(|words| words.size().x + 6.0).sum();
             rings + times <= room(right)
         };
-        for (group_index, group) in groups.iter().enumerate().rev() {
+        for reading in bar_readings.iter().rev() {
+            let words = number(reading);
+            if room(x) < words.size().x + 22.0 {
+                continue;
+            }
+            if let Some(words) = resets_in(reading).filter(|_| has_times) {
+                x -= words.size().x;
+                painter.galley(pos2(x, line), words, MUTED);
+                x -= 6.0;
+            }
+            x -= words.size().x;
+            painter.galley(pos2(x, line), words, TEXT);
+            x -= 14.0;
+            ring(painter, pos2(x, line + 8.0), reading.used);
+            x -= 8.0;
+            x -= 14.0;
+        }
+        for group in groups.iter().rev() {
             let mut group_about = Vec::new();
-            let mut drew_group = false;
             for reading in group.readings.iter().rev() {
                 let resets = reading.left.as_ref().map(|left| format!(", resets in {left}")).unwrap_or_default();
                 let prefix = if group.name.is_some() { "  " } else { "" };
                 group_about.insert(0, format!("{prefix}{}: {:.0}% used{resets}", reading.label, reading.used));
-                let words = number(reading);
-                if room(x) < words.size().x + 22.0 {
-                    continue;
-                }
-                drew_group = true;
-                if let Some(words) = resets_in(reading).filter(|_| has_times) {
-                    x -= words.size().x;
-                    painter.galley(pos2(x, line), words, MUTED);
-                    x -= 6.0;
-                }
-                x -= words.size().x;
-                painter.galley(pos2(x, line), words, TEXT);
-                x -= 14.0;
-                ring(painter, pos2(x, line + 8.0), reading.used);
-                x -= 8.0;
-                x -= if multi { 10.0 } else { 14.0 };
-            }
-            if drew_group && let Some(short) = group.short() {
-                let label = xs(MUTED).lay(painter, short, 90.0);
-                if room(x + 4.0) >= label.size().x + 6.0 {
-                    x += 4.0;
-                    x -= label.size().x;
-                    painter.galley(pos2(x, line), label, MUTED);
-                    x -= if group_index > 0 { 10.0 } else { 12.0 };
-                }
-            }
-            if group_index > 0 && drew_group && room(x) >= 12.0 {
-                painter.line_segment(
-                    [pos2(x, line + 2.0), pos2(x, line + 14.0)],
-                    egui::Stroke::new(1.0, tint(TEXT, 0.16)),
-                );
-                x -= 10.0;
             }
             if let Some(group_name) = &group.name {
                 group_about.insert(0, group_name.clone());

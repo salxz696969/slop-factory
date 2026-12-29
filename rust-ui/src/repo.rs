@@ -4,8 +4,8 @@
 use crate::app::{App, Topic};
 use crate::keyboard::field_id;
 use crate::theme::{
-    self, BORDER, CODE, CONTROL, ERROR_TEXT, HOVER, INFO_TEXT, MUTED, PANEL, PRIMARY, PRIMARY_HOVER, SUCCESS, TEXT,
-    WARNING_TEXT, sm, tint, xs,
+    self, BORDER, CODE, CONTROL, ERROR_TEXT, FIELD, FOCUS, HOVER, INFO_TEXT, MUTED, PANEL, PRIMARY, PRIMARY_HOVER,
+    SUCCESS, TEXT, WARNING_TEXT, icons, sm, tint, xs,
 };
 use crate::viewers::View;
 use eframe::egui::{self, Color32, CornerRadius, Margin, Rect, Sense, Stroke, Ui, vec2};
@@ -655,26 +655,28 @@ impl App {
         }
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
         child.set_clip_rect(area);
+        // `theme::install` sets global `item_spacing` to ZERO; restore comfortable spacing inside Repo.
+        child.spacing_mut().item_spacing = vec2(6.0, 6.0);
         egui::Frame::NONE.inner_margin(Margin::symmetric(12, 8)).show(&mut child, |ui| {
             self.repo_header(ui);
-            ui.add_space(6.0);
+            ui.add_space(4.0);
             if !self.repo.has_remote && self.repo.inspected {
                 self.repo_empty_notice(ui);
                 return;
             }
             if self.repo.show_host_form || self.repo.auth_required {
                 self.repo_host_form(ui);
-                ui.add_space(8.0);
+                ui.add_space(4.0);
             }
             self.repo_tab_bar(ui);
-            ui.add_space(6.0);
+            ui.add_space(4.0);
             if let Some(err) = self.repo.error.clone() {
                 self.repo_banner(ui, &err, ERROR_TEXT);
-                ui.add_space(6.0);
+                ui.add_space(4.0);
             }
             if let Some(busy) = self.repo.busy.clone() {
                 self.repo_banner(ui, &busy, INFO_TEXT);
-                ui.add_space(6.0);
+                ui.add_space(4.0);
             }
             match self.repo.tab {
                 RepoTab::Board => self.repo_board_tab(ui),
@@ -815,34 +817,32 @@ impl App {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("Access token:").color(MUTED).size(12.0));
-                    let edit = egui::TextEdit::singleline(&mut self.repo.token_input)
-                        .id(field_id(ui, "repo-host-token"))
-                        .password(true)
-                        .desired_width(240.0)
-                        .hint_text(if self.repo.has_token {
-                            "Saved (paste to replace)"
-                        } else {
-                            "Paste Personal Access Token"
-                        });
-                    ui.add(edit);
+                    text_input(
+                        ui,
+                        "repo-host-token",
+                        &mut self.repo.token_input,
+                        if self.repo.has_token { "Saved (paste to replace)" } else { "Paste Personal Access Token" },
+                        260.0,
+                        true,
+                    );
                 });
-                ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("API URL (optional):").color(MUTED).size(12.0));
-                    let edit = egui::TextEdit::singleline(&mut self.repo.api_base_input)
-                        .id(field_id(ui, "repo-host-api"))
-                        .desired_width(240.0)
-                        .hint_text("Auto-detected from remote");
-                    ui.add(edit);
+                    text_input(
+                        ui,
+                        "repo-host-api",
+                        &mut self.repo.api_base_input,
+                        "Auto-detected from remote",
+                        260.0,
+                        false,
+                    );
                 });
-                ui.add_space(4.0);
-                ui.checkbox(
+                check_box(
+                    ui,
                     &mut self.repo.insecure_tls_input,
-                    egui::RichText::new("Allow self-signed HTTPS certificate (self-hosted LAN/corporate server)")
-                        .color(MUTED)
-                        .size(12.0),
+                    "Allow self-signed HTTPS certificate (self-hosted LAN/corporate server)",
+                    MUTED,
                 );
-                ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     if small_btn(ui, "Save host", true).clicked() {
                         save = true;
@@ -855,6 +855,7 @@ impl App {
 
         if close {
             self.repo.show_host_form = false;
+            self.repo.auth_required = false;
             self.repo.token_input.clear();
         }
         if save {
@@ -939,14 +940,8 @@ impl App {
         }
 
         if self.repo.adding_column {
-            ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.repo.new_column_name)
-                        .id(field_id(ui, "repo-new-col"))
-                        .desired_width(180.0)
-                        .hint_text("Column name"),
-                );
+                text_input(ui, "repo-new-col", &mut self.repo.new_column_name, "Column name", 180.0, false);
                 if small_btn(ui, "Add", true).clicked() && !self.repo.new_column_name.trim().is_empty() {
                     add_col_action = Some(json!({
                         "cwd": self.view_folder(),
@@ -1036,160 +1031,164 @@ impl App {
 
         let col_count = board.columns.len();
         egui::ScrollArea::horizontal().id_salt("repo-kanban-horizontal").auto_shrink([false, false]).show(ui, |ui| {
+            let col_height = (ui.available_height() - 12.0).max(240.0);
             ui.horizontal_top(|ui| {
-                let col_height = (ui.available_height() - 8.0).max(240.0);
                 for (idx, col) in board.columns.iter().enumerate() {
                     egui::Frame::NONE
                         .fill(CODE)
                         .stroke(Stroke::new(1.0, BORDER))
                         .corner_radius(CornerRadius::same(10))
-                        .inner_margin(Margin::same(8))
+                        .inner_margin(Margin::same(10))
                         .show(ui, |ui| {
-                            ui.set_width(244.0);
-                            ui.set_min_height(col_height);
+                            // `Frame::show` inside `horizontal_top` inherits horizontal layout; switch to vertical!
+                            ui.vertical(|ui| {
+                                ui.set_width(244.0);
+                                ui.set_min_height(col_height);
 
-                            // Top colored accent strip
-                            let (accent, _) = ui.allocate_exact_size(vec2(ui.available_width(), 3.0), Sense::hover());
-                            theme::fill(ui.painter(), accent, 2.0, col.color);
-                            ui.add_space(4.0);
+                                // Top colored accent strip
+                                let (accent, _) = ui.allocate_exact_size(vec2(244.0, 3.0), Sense::hover());
+                                theme::fill(ui.painter(), accent, 2.0, col.color);
 
-                            // Column header
-                            ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new(&col.name).color(TEXT).strong().size(13.0));
-                                pill_tag(ui, &col.cards.len().to_string(), MUTED);
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if small_btn(ui, "+", false).clicked() {
-                                        if self.repo.adding_in_column.as_deref() == Some(&col.id) {
-                                            self.repo.adding_in_column = None;
-                                        } else {
-                                            self.repo.adding_in_column = Some(col.id.clone());
+                                // Column header
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new(&col.name).color(TEXT).strong().size(13.0));
+                                    pill_tag(ui, &col.cards.len().to_string(), MUTED);
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        if small_btn(ui, "+", false).clicked() {
+                                            if self.repo.adding_in_column.as_deref() == Some(&col.id) {
+                                                self.repo.adding_in_column = None;
+                                            } else {
+                                                self.repo.adding_in_column = Some(col.id.clone());
+                                                self.repo.new_card_title.clear();
+                                                self.repo.new_card_body.clear();
+                                            }
+                                        }
+                                    });
+                                });
+
+                                // Inline add card form
+                                if self.repo.adding_in_column.as_deref() == Some(&col.id) {
+                                    text_input(
+                                        ui,
+                                        "repo-card-title",
+                                        &mut self.repo.new_card_title,
+                                        "Task title",
+                                        244.0,
+                                        false,
+                                    );
+                                    multiline_input(
+                                        ui,
+                                        "repo-card-body",
+                                        &mut self.repo.new_card_body,
+                                        "Details (optional)",
+                                        244.0,
+                                        2,
+                                    );
+                                    ui.horizontal(|ui| {
+                                        if small_btn(ui, "Add card", true).clicked()
+                                            && !self.repo.new_card_title.trim().is_empty()
+                                        {
+                                            create_action = Some(json!({
+                                                "cwd": self.view_folder(),
+                                                "boardId": board.id,
+                                                "source": board.source,
+                                                "fieldId": board.field_id,
+                                                "op": "createCard",
+                                                "columnId": col.id,
+                                                "title": self.repo.new_card_title.trim(),
+                                                "body": self.repo.new_card_body.trim(),
+                                            }));
                                             self.repo.new_card_title.clear();
                                             self.repo.new_card_body.clear();
+                                            self.repo.adding_in_column = None;
                                         }
-                                    }
-                                });
-                            });
+                                        if small_btn(ui, "Cancel", false).clicked() {
+                                            self.repo.adding_in_column = None;
+                                        }
+                                    });
+                                }
 
-                            // Inline add card form
-                            if self.repo.adding_in_column.as_deref() == Some(&col.id) {
-                                ui.add_space(6.0);
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut self.repo.new_card_title)
-                                        .id(field_id(ui, "repo-card-title"))
-                                        .desired_width(ui.available_width())
-                                        .hint_text("Task title"),
-                                );
-                                ui.add_space(4.0);
-                                ui.add(
-                                    egui::TextEdit::multiline(&mut self.repo.new_card_body)
-                                        .id(field_id(ui, "repo-card-body"))
-                                        .desired_rows(2)
-                                        .desired_width(ui.available_width())
-                                        .hint_text("Details (optional)"),
-                                );
-                                ui.add_space(4.0);
-                                ui.horizontal(|ui| {
-                                    if small_btn(ui, "Add card", true).clicked()
-                                        && !self.repo.new_card_title.trim().is_empty()
-                                    {
-                                        create_action = Some(json!({
-                                            "cwd": self.view_folder(),
-                                            "boardId": board.id,
-                                            "source": board.source,
-                                            "fieldId": board.field_id,
-                                            "op": "createCard",
-                                            "columnId": col.id,
-                                            "title": self.repo.new_card_title.trim(),
-                                            "body": self.repo.new_card_body.trim(),
-                                        }));
-                                        self.repo.new_card_title.clear();
-                                        self.repo.new_card_body.clear();
-                                        self.repo.adding_in_column = None;
-                                    }
-                                    if small_btn(ui, "Cancel", false).clicked() {
-                                        self.repo.adding_in_column = None;
-                                    }
-                                });
-                            }
-
-                            ui.add_space(6.0);
-                            egui::ScrollArea::vertical()
-                                .id_salt(("repo-kanban-col", &col.id))
-                                .max_height((col_height - 52.0).max(160.0))
-                                .show(ui, |ui| {
-                                    if col.cards.is_empty() {
-                                        ui.label(egui::RichText::new("No cards yet").color(MUTED).size(11.5));
-                                    }
-                                    for card in &col.cards {
-                                        let selected =
-                                            self.repo.selected_card.as_ref().is_some_and(|(_, c)| c.id == card.id);
-                                        let stroke_color = if selected { PRIMARY } else { BORDER };
-                                        egui::Frame::NONE
-                                            .fill(PANEL)
-                                            .stroke(Stroke::new(1.0, stroke_color))
-                                            .corner_radius(CornerRadius::same(8))
-                                            .inner_margin(Margin::same(8))
-                                            .show(ui, |ui| {
-                                                ui.set_width(ui.available_width());
-                                                let title_text = match card.number {
-                                                    Some(n) => format!("#{n} {}", card.title),
-                                                    None => card.title.clone(),
-                                                };
-                                                let title_resp = ui.add(
-                                                    egui::Label::new(
-                                                        egui::RichText::new(&title_text).color(TEXT).size(12.5),
-                                                    )
-                                                    .wrap()
-                                                    .sense(Sense::click()),
-                                                );
-                                                if title_resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
-                                                {
-                                                    self.repo.selected_card = Some((col.id.clone(), card.clone()));
-                                                }
-                                                if !card.labels.is_empty() {
-                                                    ui.add_space(3.0);
-                                                    ui.horizontal_wrapped(|ui| {
-                                                        for label in card.labels.iter().take(4) {
-                                                            pill_tag(ui, label, MUTED);
-                                                        }
-                                                    });
-                                                }
-                                                ui.add_space(5.0);
-                                                ui.horizontal(|ui| {
-                                                    if idx > 0 && small_btn(ui, "←", false).clicked() {
-                                                        move_action = Some(build_move_payload(
-                                                            &self.view_folder(),
-                                                            &board,
-                                                            card,
-                                                            &board.columns[idx - 1].id,
-                                                        ));
-                                                    }
-                                                    if idx + 1 < col_count && small_btn(ui, "→", false).clicked() {
-                                                        move_action = Some(build_move_payload(
-                                                            &self.view_folder(),
-                                                            &board,
-                                                            card,
-                                                            &board.columns[idx + 1].id,
-                                                        ));
-                                                    }
-                                                    ui.with_layout(
-                                                        egui::Layout::right_to_left(egui::Align::Center),
-                                                        |ui| {
-                                                            if small_btn(ui, "Chat", false).clicked() {
-                                                                send_prompt = Some(format!(
-                                                                    "Work on task {title_text}:\n{}",
-                                                                    card.body
-                                                                ));
-                                                            }
-                                                        },
+                                let list_height = (ui.available_height() - 4.0).max(120.0);
+                                egui::ScrollArea::vertical()
+                                    .id_salt(("repo-kanban-col", &col.id))
+                                    .max_height(list_height)
+                                    .auto_shrink([false, true])
+                                    .show(ui, |ui| {
+                                        ui.set_width(244.0);
+                                        if col.cards.is_empty() {
+                                            ui.add_space(4.0);
+                                            ui.label(egui::RichText::new("No cards yet").color(MUTED).size(11.5));
+                                        }
+                                        for card in &col.cards {
+                                            let selected =
+                                                self.repo.selected_card.as_ref().is_some_and(|(_, c)| c.id == card.id);
+                                            let stroke_color = if selected { PRIMARY } else { BORDER };
+                                            egui::Frame::NONE
+                                                .fill(PANEL)
+                                                .stroke(Stroke::new(1.0, stroke_color))
+                                                .corner_radius(CornerRadius::same(8))
+                                                .inner_margin(Margin::same(8))
+                                                .show(ui, |ui| {
+                                                    ui.set_width(ui.available_width());
+                                                    let title_text = match card.number {
+                                                        Some(n) => format!("#{n} {}", card.title),
+                                                        None => card.title.clone(),
+                                                    };
+                                                    let title_resp = ui.add(
+                                                        egui::Label::new(
+                                                            egui::RichText::new(&title_text).color(TEXT).size(12.5),
+                                                        )
+                                                        .wrap()
+                                                        .sense(Sense::click()),
                                                     );
+                                                    if title_resp
+                                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                                        .clicked()
+                                                    {
+                                                        self.repo.selected_card = Some((col.id.clone(), card.clone()));
+                                                    }
+                                                    if !card.labels.is_empty() {
+                                                        ui.horizontal_wrapped(|ui| {
+                                                            for label in card.labels.iter().take(4) {
+                                                                pill_tag(ui, label, MUTED);
+                                                            }
+                                                        });
+                                                    }
+                                                    ui.horizontal(|ui| {
+                                                        if idx > 0 && small_btn(ui, "←", false).clicked() {
+                                                            move_action = Some(build_move_payload(
+                                                                &self.view_folder(),
+                                                                &board,
+                                                                card,
+                                                                &board.columns[idx - 1].id,
+                                                            ));
+                                                        }
+                                                        if idx + 1 < col_count && small_btn(ui, "→", false).clicked()
+                                                        {
+                                                            move_action = Some(build_move_payload(
+                                                                &self.view_folder(),
+                                                                &board,
+                                                                card,
+                                                                &board.columns[idx + 1].id,
+                                                            ));
+                                                        }
+                                                        ui.with_layout(
+                                                            egui::Layout::right_to_left(egui::Align::Center),
+                                                            |ui| {
+                                                                if small_btn(ui, "Chat", false).clicked() {
+                                                                    send_prompt = Some(format!(
+                                                                        "Work on task {title_text}:\n{}",
+                                                                        card.body
+                                                                    ));
+                                                                }
+                                                            },
+                                                        );
+                                                    });
                                                 });
-                                            });
-                                        ui.add_space(6.0);
-                                    }
-                                });
+                                        }
+                                    });
+                            });
                         });
-                    ui.add_space(8.0);
                 }
             });
         });
@@ -1254,36 +1253,21 @@ impl App {
                 .inner_margin(Margin::same(10))
                 .show(ui, |ui| {
                     ui.label(egui::RichText::new("Create Pull / Merge Request").color(TEXT).strong().size(13.0));
-                    ui.add_space(4.0);
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.repo.new_pr_title)
-                            .id(field_id(ui, "repo-pr-title"))
-                            .desired_width(ui.available_width())
-                            .hint_text("Title"),
-                    );
-                    ui.add_space(4.0);
+                    text_input(ui, "repo-pr-title", &mut self.repo.new_pr_title, "Title", ui.available_width(), false);
                     ui.horizontal(|ui| {
                         ui.label(egui::RichText::new("Head:").color(MUTED).size(12.0));
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.repo.new_pr_head)
-                                .id(field_id(ui, "repo-pr-head"))
-                                .desired_width(140.0),
-                        );
+                        text_input(ui, "repo-pr-head", &mut self.repo.new_pr_head, "branch", 140.0, false);
                         ui.label(egui::RichText::new("→ Base:").color(MUTED).size(12.0));
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.repo.new_pr_base)
-                                .id(field_id(ui, "repo-pr-base"))
-                                .desired_width(120.0),
-                        );
-                        ui.checkbox(&mut self.repo.new_pr_draft, egui::RichText::new("Draft").color(MUTED).size(12.0));
+                        text_input(ui, "repo-pr-base", &mut self.repo.new_pr_base, "main", 120.0, false);
+                        check_box(ui, &mut self.repo.new_pr_draft, "Draft", MUTED);
                     });
-                    ui.add_space(4.0);
-                    ui.add(
-                        egui::TextEdit::multiline(&mut self.repo.new_pr_body)
-                            .id(field_id(ui, "repo-pr-body"))
-                            .desired_rows(3)
-                            .desired_width(ui.available_width())
-                            .hint_text("Description"),
+                    multiline_input(
+                        ui,
+                        "repo-pr-body",
+                        &mut self.repo.new_pr_body,
+                        "Description",
+                        ui.available_width(),
+                        3,
                     );
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
@@ -1395,12 +1379,13 @@ impl App {
                         });
                 }
                 ui.add_space(8.0);
-                ui.add(
-                    egui::TextEdit::multiline(&mut self.repo.pr_comment)
-                        .id(field_id(ui, "repo-pr-comment"))
-                        .desired_rows(2)
-                        .desired_width(ui.available_width())
-                        .hint_text("Write a comment…"),
+                multiline_input(
+                    ui,
+                    "repo-pr-comment",
+                    &mut self.repo.pr_comment,
+                    "Write a comment…",
+                    ui.available_width(),
+                    2,
                 );
                 ui.add_space(4.0);
                 if small_btn(ui, "Post comment", true).clicked() && !self.repo.pr_comment.trim().is_empty() {
@@ -1662,12 +1647,7 @@ impl App {
         let mut open_url: Option<String> = None;
 
         ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.repo.issue_filter)
-                    .id(field_id(ui, "repo-issue-filter"))
-                    .desired_width(180.0)
-                    .hint_text("Filter issues…"),
-            );
+            text_input(ui, "repo-issue-filter", &mut self.repo.issue_filter, "Filter issues…", 180.0, false);
             if small_btn(ui, "+ New Issue", self.repo.creating_issue).clicked() {
                 self.repo.creating_issue = !self.repo.creating_issue;
             }
@@ -1684,19 +1664,21 @@ impl App {
                 .corner_radius(CornerRadius::same(10))
                 .inner_margin(Margin::same(10))
                 .show(ui, |ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.repo.new_issue_title)
-                            .id(field_id(ui, "repo-issue-title"))
-                            .desired_width(ui.available_width())
-                            .hint_text("Issue title"),
+                    text_input(
+                        ui,
+                        "repo-issue-title",
+                        &mut self.repo.new_issue_title,
+                        "Issue title",
+                        ui.available_width(),
+                        false,
                     );
-                    ui.add_space(4.0);
-                    ui.add(
-                        egui::TextEdit::multiline(&mut self.repo.new_issue_body)
-                            .id(field_id(ui, "repo-issue-body"))
-                            .desired_rows(3)
-                            .desired_width(ui.available_width())
-                            .hint_text("Description"),
+                    multiline_input(
+                        ui,
+                        "repo-issue-body",
+                        &mut self.repo.new_issue_body,
+                        "Description",
+                        ui.available_width(),
+                        3,
                     );
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
@@ -1775,12 +1757,13 @@ impl App {
                         });
                     ui.add_space(4.0);
                 }
-                ui.add(
-                    egui::TextEdit::multiline(&mut self.repo.issue_comment)
-                        .id(field_id(ui, "repo-issue-comment"))
-                        .desired_rows(2)
-                        .desired_width(ui.available_width())
-                        .hint_text("Add a comment…"),
+                multiline_input(
+                    ui,
+                    "repo-issue-comment",
+                    &mut self.repo.issue_comment,
+                    "Add a comment…",
+                    ui.available_width(),
+                    2,
                 );
                 ui.add_space(4.0);
                 if small_btn(ui, "Comment", true).clicked() && !self.repo.issue_comment.trim().is_empty() {
@@ -1885,44 +1868,25 @@ impl App {
                 .inner_margin(Margin::same(10))
                 .show(ui, |ui| {
                     ui.label(egui::RichText::new("General").color(TEXT).strong().size(13.0));
-                    ui.add_space(6.0);
                     ui.label(egui::RichText::new("Description").color(MUTED).size(11.5));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.repo.set_description)
-                            .id(field_id(ui, "repo-set-desc"))
-                            .desired_width(ui.available_width()),
+                    text_input(
+                        ui,
+                        "repo-set-desc",
+                        &mut self.repo.set_description,
+                        "Repository description",
+                        ui.available_width(),
+                        false,
                     );
-                    ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         ui.label(egui::RichText::new("Default branch:").color(MUTED).size(12.0));
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.repo.set_default_branch)
-                                .id(field_id(ui, "repo-set-branch"))
-                                .desired_width(140.0),
-                        );
-                        ui.checkbox(
-                            &mut self.repo.set_private,
-                            egui::RichText::new("Private repository").color(TEXT).size(12.0),
-                        );
+                        text_input(ui, "repo-set-branch", &mut self.repo.set_default_branch, "main", 140.0, false);
+                        check_box(ui, &mut self.repo.set_private, "Private repository", TEXT);
                     });
-                    ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
-                        ui.checkbox(
-                            &mut self.repo.set_squash,
-                            egui::RichText::new("Squash merge").color(MUTED).size(12.0),
-                        );
-                        ui.checkbox(
-                            &mut self.repo.set_merge,
-                            egui::RichText::new("Merge commit").color(MUTED).size(12.0),
-                        );
-                        ui.checkbox(
-                            &mut self.repo.set_rebase,
-                            egui::RichText::new("Rebase merge").color(MUTED).size(12.0),
-                        );
-                        ui.checkbox(
-                            &mut self.repo.set_delete_branch,
-                            egui::RichText::new("Auto-delete head branch").color(MUTED).size(12.0),
-                        );
+                        check_box(ui, &mut self.repo.set_squash, "Squash merge", MUTED);
+                        check_box(ui, &mut self.repo.set_merge, "Merge commit", MUTED);
+                        check_box(ui, &mut self.repo.set_rebase, "Rebase merge", MUTED);
+                        check_box(ui, &mut self.repo.set_delete_branch, "Auto-delete head branch", MUTED);
                     });
                     ui.add_space(6.0);
                     if small_btn(ui, "Save general settings", true).clicked() {
@@ -1955,23 +1919,11 @@ impl App {
                             .size(13.0),
                     );
                     ui.add_space(4.0);
-                    ui.checkbox(
-                        &mut self.repo.prot_enabled,
-                        egui::RichText::new("Protect default branch").color(TEXT).size(12.0),
-                    );
+                    check_box(ui, &mut self.repo.prot_enabled, "Protect default branch", TEXT);
                     if self.repo.prot_enabled {
-                        ui.checkbox(
-                            &mut self.repo.prot_require_pr,
-                            egui::RichText::new("Require pull / merge request").color(MUTED).size(12.0),
-                        );
-                        ui.checkbox(
-                            &mut self.repo.prot_require_checks,
-                            egui::RichText::new("Require passing CI checks").color(MUTED).size(12.0),
-                        );
-                        ui.checkbox(
-                            &mut self.repo.prot_block_force,
-                            egui::RichText::new("Block force pushes").color(MUTED).size(12.0),
-                        );
+                        check_box(ui, &mut self.repo.prot_require_pr, "Require pull / merge request", MUTED);
+                        check_box(ui, &mut self.repo.prot_require_checks, "Require passing CI checks", MUTED);
+                        check_box(ui, &mut self.repo.prot_block_force, "Block force pushes", MUTED);
                     }
                     ui.add_space(6.0);
                     if small_btn(ui, "Save branch protection", true).clicked() {
@@ -2026,24 +1978,17 @@ impl App {
                     }
                     ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.repo.new_var_name)
-                                .id(field_id(ui, "repo-var-name"))
-                                .desired_width(140.0)
-                                .hint_text("NAME"),
-                        );
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.repo.new_var_value)
-                                .id(field_id(ui, "repo-var-value"))
-                                .password(self.repo.new_var_secret)
-                                .desired_width(160.0)
-                                .hint_text("Value"),
+                        text_input(ui, "repo-var-name", &mut self.repo.new_var_name, "NAME", 140.0, false);
+                        text_input(
+                            ui,
+                            "repo-var-value",
+                            &mut self.repo.new_var_value,
+                            "Value",
+                            160.0,
+                            self.repo.new_var_secret,
                         );
                         if self.repo.can_set_secrets {
-                            ui.checkbox(
-                                &mut self.repo.new_var_secret,
-                                egui::RichText::new("Secret / masked").color(MUTED).size(12.0),
-                            );
+                            check_box(ui, &mut self.repo.new_var_secret, "Secret / masked", MUTED);
                         }
                         if small_btn(ui, "Set", true).clicked() && !self.repo.new_var_name.trim().is_empty() {
                             let op = if self.repo.new_var_secret && self.repo.can_set_secrets {
@@ -2119,6 +2064,77 @@ fn small_btn(ui: &mut Ui, text: &str, primary: bool) -> egui::Response {
     theme::fill(ui.painter(), rect, 6.0, bg);
     ui.painter().galley(rect.center() - galley.size() / 2.0, galley, TEXT);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn text_input(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, width: f32, password: bool) {
+    let id = field_id(ui, id_name);
+    let focused = ui.memory(|m| m.has_focus(id));
+    let stroke = if focused { Stroke::new(1.5, FOCUS) } else { Stroke::new(1.0, BORDER) };
+    egui::Frame::NONE
+        .fill(FIELD)
+        .stroke(stroke)
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::symmetric(8, 5))
+        .show(ui, |ui| {
+            ui.add(
+                egui::TextEdit::singleline(value)
+                    .id(id)
+                    .password(password)
+                    .frame(egui::Frame::NONE)
+                    .margin(Margin::ZERO)
+                    .desired_width((width - 16.0).max(40.0))
+                    .hint_text(egui::RichText::new(hint).color(MUTED).size(12.0))
+                    .font(xs(TEXT).format().font_id),
+            );
+        });
+}
+
+fn multiline_input(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, width: f32, rows: usize) {
+    let id = field_id(ui, id_name);
+    let focused = ui.memory(|m| m.has_focus(id));
+    let stroke = if focused { Stroke::new(1.5, FOCUS) } else { Stroke::new(1.0, BORDER) };
+    egui::Frame::NONE
+        .fill(FIELD)
+        .stroke(stroke)
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::symmetric(8, 6))
+        .show(ui, |ui| {
+            ui.add(
+                egui::TextEdit::multiline(value)
+                    .id(id)
+                    .frame(egui::Frame::NONE)
+                    .margin(Margin::ZERO)
+                    .desired_rows(rows)
+                    .desired_width((width - 16.0).max(60.0))
+                    .hint_text(egui::RichText::new(hint).color(MUTED).size(12.0))
+                    .font(xs(TEXT).format().font_id),
+            );
+        });
+}
+
+fn check_box(ui: &mut Ui, checked: &mut bool, label: &str, color: Color32) {
+    let galley = xs(color).lay(ui.painter(), label, 400.0);
+    let size = vec2(16.0 + 6.0 + galley.size().x, galley.size().y.max(18.0));
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    if response.clicked() {
+        *checked = !*checked;
+    }
+    let box_rect = Rect::from_center_size(egui::pos2(rect.left() + 8.0, rect.center().y), vec2(15.0, 15.0));
+    let fill = if *checked { PRIMARY } else { FIELD };
+    let stroke = if *checked {
+        PRIMARY
+    } else if response.hovered() {
+        MUTED
+    } else {
+        BORDER
+    };
+    theme::fill(ui.painter(), box_rect, 4.0, fill);
+    theme::outline(ui.painter(), box_rect, 4.0, stroke);
+    if *checked {
+        icons::CHECK.draw(ui.painter(), box_rect.center(), 11.0, TEXT);
+    }
+    ui.painter().galley(egui::pos2(rect.left() + 22.0, rect.center().y - galley.size().y / 2.0), galley, color);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand);
 }
 
 #[cfg(test)]
