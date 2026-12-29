@@ -19,6 +19,8 @@ pub const MAX_COLS: usize = 3;
 pub const MIN_PANE_WIDTH: f32 = 340.0;
 /// Minimum height of a chat pane when multiple rows are stacked (enabling vertical scroll).
 pub const MIN_PANE_HEIGHT: f32 = 380.0;
+/// Rows at least this high share the window instead of scrolling.
+pub const FIT_PANE_HEIGHT: f32 = 300.0;
 /// Height of each pane's own header bar in multi-thread mode.
 const PANE_HEADER: f32 = 40.0;
 
@@ -58,12 +60,14 @@ impl GridLayout {
         let max_fit_cols = (width / MIN_PANE_WIDTH).floor().max(1.0) as usize;
         let cols = if count == 4 && max_fit_cols >= 2 { 2 } else { count.min(MAX_COLS).min(max_fit_cols).max(1) };
         let rows = count.div_ceil(cols);
-        let pane_height = if rows == 1 {
-            height
+        let share = height / rows as f32;
+        // Rows that are a little short still fit the window, so no message box is cut off at its bottom edge.
+        let pane_height = if rows == 1 || share >= FIT_PANE_HEIGHT {
+            share
         } else if cols == 1 {
             height.max(MIN_PANE_HEIGHT)
         } else {
-            (height / rows as f32).max(MIN_PANE_HEIGHT)
+            share.max(MIN_PANE_HEIGHT)
         };
         let total_height = rows as f32 * pane_height;
         let scrollable = total_height > height + 0.5;
@@ -114,7 +118,7 @@ fn simulate_drop(threads: &[String], id: &str, index: usize, replace: bool) -> (
 
 /// A grid that scrolls leaves this much at its right for the scroll bar, which floats and would else lie over the
 /// buttons of the right column.
-const BAR_GUTTER: f32 = 8.0;
+const BAR_GUTTER: f32 = 14.0;
 
 /// The grid for `count` panes inside `chat`, and the area it fills.
 fn grid_in(count: usize, chat: Rect) -> (GridLayout, Rect) {
@@ -913,9 +917,6 @@ impl App {
             self.run_clicked();
             self.room = self.composer(&mut inside, body);
             cover_below_box(&inside, body, self.composer.place);
-            if crate::minimap::fits(body) {
-                self.turn_map(&mut inside, body);
-            }
             self.broken_bar(&mut inside, body);
             self.agent_note(&mut inside, body);
             if toggle_side {
@@ -963,9 +964,6 @@ impl App {
         self.run_clicked();
         self.room = self.composer(ui, area);
         cover_below_box(ui, area, self.composer.place);
-        if crate::minimap::fits(area) {
-            self.turn_map(ui, area);
-        }
         self.broken_bar(ui, area);
         self.floating_chat(ui, area, area);
         self.show_notice(ui, area);
@@ -1105,6 +1103,12 @@ mod tests {
         assert_eq!((nine.cols, nine.rows, nine.scrollable), (3, 3, true));
         assert!(nine.total_height > wide.height());
         assert!(nine.pane_height >= MIN_PANE_HEIGHT);
+
+        // Seven panes in a tall window share its height instead of scrolling a little.
+        let tall = Rect::from_min_size(Pos2::ZERO, vec2(1700.0, 1000.0));
+        let seven = GridLayout::compute(7, tall);
+        assert_eq!((seven.cols, seven.rows, seven.scrollable), (3, 3, false));
+        assert_eq!(seven.pane_rect(Pos2::ZERO, 6).bottom(), tall.bottom());
 
         // Narrow area reduces columns so panes stay readable.
         let narrow = Rect::from_min_size(Pos2::ZERO, vec2(500.0, 800.0));
@@ -1569,7 +1573,9 @@ mod tests {
         app.conversation.loaded = true;
         let ctx = app.ctx.clone();
         let mut camera = crate::shots::Camera::default();
-        for (size, name) in [(vec2(1600.0, 900.0), "wide"), (vec2(900.0, 800.0), "narrow")] {
+        for (size, name) in
+            [(vec2(1800.0, 1100.0), "tall"), (vec2(1600.0, 900.0), "wide"), (vec2(900.0, 800.0), "narrow")]
+        {
             let _ = camera.take(&ctx, size, 1.0, 8, |ui| app.window(ui));
             let over = app.composer.place.map_or(pos2(400.0, 200.0), |it| it.center() - vec2(0.0, 120.0));
             camera.events = vec![
