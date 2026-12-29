@@ -65,6 +65,8 @@ struct Window {
     /// A selection was copied there and then.
     selected: Option<(Pos2, f64)>,
     passage: Option<Passage>,
+    /// Where "Copied" stands, which is no part of the page.
+    note: Option<Rect>,
 }
 
 #[derive(Default)]
@@ -139,6 +141,17 @@ pub fn without_signs(text: &str) -> String {
         }
     }
     words
+}
+
+/// The card at a link and "Copied", which float over the page and are not a part of it.
+pub fn floating(ctx: &Context) -> Vec<Rect> {
+    of(ctx, |window| window.card.as_ref().map(|card| card.place).into_iter().chain(window.note).collect())
+}
+
+/// Shows "Copied" beside words that were marked elsewhere, as `select.rs` does.
+pub fn shown(ctx: &Context, at: Pos2, time: f64) {
+    of(ctx, |window| window.selected = Some((at, time)));
+    ctx.request_repaint();
 }
 
 /// Says at which letter of a text the mouse is, when a button goes down or up there.
@@ -345,7 +358,7 @@ fn draw_note(ui: &mut Ui, time: f64) {
     let Some((at, since)) = of(ui.ctx(), |window| window.selected) else { return };
     let left = since + SHOWN - time;
     if left <= 0.0 {
-        return of(ui.ctx(), |window| window.selected = None);
+        return of(ui.ctx(), |window| (window.selected, window.note) = (None, None));
     }
     let screen = ui.ctx().content_rect().shrink(4.0);
     let ui = above(ui, NOTE);
@@ -356,6 +369,7 @@ fn draw_note(ui: &mut Ui, time: f64) {
     let place = Rect::from_min_size(goal.min(screen.max - size).max(screen.min).round(), size);
     theme::float(painter, place, 8.0);
     painter.galley(place.min + vec2(9.0, 5.0), words, TEXT);
+    of(ui.ctx(), |window| window.note = Some(place));
     ui.ctx().request_repaint_after_secs(left as f32);
 }
 
