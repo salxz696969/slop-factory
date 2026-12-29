@@ -35,7 +35,6 @@ impl RepoTab {
 pub struct BoardMeta {
     pub id: String,
     pub name: String,
-    pub source: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -45,8 +44,6 @@ pub struct BoardCard {
     pub number: Option<u64>,
     pub title: String,
     pub body: String,
-    pub kind: String,
-    pub state: String,
     pub author: String,
     pub labels: Vec<String>,
     pub web_url: String,
@@ -63,7 +60,6 @@ pub struct BoardColumn {
 #[derive(Clone, Debug, Default)]
 pub struct BoardData {
     pub id: String,
-    pub name: String,
     pub source: String,
     pub field_id: String,
     pub list_labels: Vec<String>,
@@ -78,7 +74,6 @@ pub struct PrItem {
     pub author: String,
     pub source_branch: String,
     pub target_branch: String,
-    pub web_url: String,
     pub labels: Vec<String>,
 }
 
@@ -99,19 +94,16 @@ pub struct CiJob {
     pub stage: String,
     pub status: String,
     pub conclusion: String,
-    pub web_url: String,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct IssueItem {
     pub number: u64,
     pub title: String,
-    pub state: String,
     pub author: String,
     pub body: String,
     pub labels: Vec<String>,
     pub comments_count: u64,
-    pub web_url: String,
 }
 
 #[derive(Default)]
@@ -268,8 +260,6 @@ fn parse_board(v: &Value) -> BoardData {
                     number: c["number"].as_u64(),
                     title: c["title"].as_str().unwrap_or_default().to_owned(),
                     body: c["body"].as_str().unwrap_or_default().to_owned(),
-                    kind: c["kind"].as_str().unwrap_or("note").to_owned(),
-                    state: c["state"].as_str().unwrap_or("open").to_owned(),
                     author: c["author"].as_str().unwrap_or_default().to_owned(),
                     labels: c["labels"]
                         .as_array()
@@ -290,7 +280,6 @@ fn parse_board(v: &Value) -> BoardData {
         .collect();
     BoardData {
         id: v["id"].as_str().unwrap_or("local").to_owned(),
-        name: v["name"].as_str().unwrap_or("Board").to_owned(),
         source: v["source"].as_str().unwrap_or("local").to_owned(),
         field_id: v["fieldId"].as_str().unwrap_or_default().to_owned(),
         list_labels: v["listLabels"]
@@ -438,7 +427,6 @@ impl App {
                         author: p["author"].as_str().unwrap_or_default().to_owned(),
                         source_branch: p["sourceBranch"].as_str().unwrap_or_default().to_owned(),
                         target_branch: p["targetBranch"].as_str().unwrap_or_default().to_owned(),
-                        web_url: p["webUrl"].as_str().unwrap_or_default().to_owned(),
                         labels: p["labels"]
                             .as_array()
                             .into_iter()
@@ -467,7 +455,6 @@ impl App {
                     .map(|i| IssueItem {
                         number: i["number"].as_u64().unwrap_or(0),
                         title: i["title"].as_str().unwrap_or_default().to_owned(),
-                        state: i["state"].as_str().unwrap_or("open").to_owned(),
                         author: i["author"].as_str().unwrap_or_default().to_owned(),
                         body: i["body"].as_str().unwrap_or_default().to_owned(),
                         labels: i["labels"]
@@ -477,7 +464,6 @@ impl App {
                             .filter_map(|l| l.as_str().map(str::to_owned))
                             .collect(),
                         comments_count: i["commentsCount"].as_u64().unwrap_or(0),
-                        web_url: i["webUrl"].as_str().unwrap_or_default().to_owned(),
                     })
                     .collect();
             }
@@ -498,7 +484,6 @@ impl App {
                         .map(|b| BoardMeta {
                             id: b["id"].as_str().unwrap_or("local").to_owned(),
                             name: b["name"].as_str().unwrap_or("Board").to_owned(),
-                            source: b["source"].as_str().unwrap_or("local").to_owned(),
                         })
                         .collect();
                 }
@@ -535,7 +520,6 @@ impl App {
                         stage: j["stage"].as_str().unwrap_or_default().to_owned(),
                         status: j["status"].as_str().unwrap_or_default().to_owned(),
                         conclusion: j["conclusion"].as_str().unwrap_or_default().to_owned(),
-                        web_url: j["webUrl"].as_str().unwrap_or_default().to_owned(),
                     })
                     .collect();
             }
@@ -1019,6 +1003,9 @@ impl App {
                             }
                         });
                     });
+                    if !card.author.is_empty() {
+                        ui.label(egui::RichText::new(format!("@{}", card.author)).color(MUTED).size(11.5));
+                    }
                     if !card.body.trim().is_empty() {
                         ui.add_space(4.0);
                         ui.label(egui::RichText::new(&card.body).color(MUTED).size(12.0));
@@ -1468,6 +1455,9 @@ impl App {
                                     .color(MUTED)
                                     .size(11.5),
                                 );
+                                for label in pr.labels.iter().take(4) {
+                                    pill_tag(ui, label, MUTED);
+                                }
                             });
                         });
                     ui.add_space(6.0);
@@ -1568,6 +1558,9 @@ impl App {
                                             job.conclusion.as_str()
                                         };
                                         pill_tag(ui, label, jcolor);
+                                        if !job.stage.is_empty() {
+                                            pill_tag(ui, &job.stage, MUTED);
+                                        }
                                         ui.label(egui::RichText::new(&job.name).color(TEXT).size(12.0));
                                         if small_btn(ui, "View log", job_sel).clicked() {
                                             load_log = Some((job.id.clone(), job.name.clone()));
@@ -1841,6 +1834,9 @@ impl App {
                             });
                             ui.horizontal_wrapped(|ui| {
                                 ui.label(egui::RichText::new(format!("@{}", issue.author)).color(MUTED).size(11.5));
+                                if issue.comments_count > 0 {
+                                    pill_tag(ui, &format!("{} comments", issue.comments_count), MUTED);
+                                }
                                 for label in issue.labels.iter().take(4) {
                                     pill_tag(ui, label, MUTED);
                                 }
