@@ -1,7 +1,7 @@
 //! The light that moves over the words of what an agent does right now, as in the web app.
 
-use crate::theme::tint;
-use eframe::egui::{Color32, Galley, Painter, Pos2, Rect, Ui, pos2, vec2};
+use crate::theme::{MUTED, TEXT, sm, tint};
+use eframe::egui::{Color32, Galley, Painter, Pos2, Rect, Sense, Ui, pos2, vec2};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -44,6 +44,22 @@ pub fn over(ui: &Ui, at: Pos2, words: &Arc<Galley>, color: Color32) {
         painter.galley_with_override_text_color(at, words.clone(), tint(color, bright));
     }
     ui.ctx().request_repaint_after(Duration::from_secs_f64(TIME / STEPS));
+}
+
+/// What a place shows while what it waits for is on its way, the same everywhere in the window: quiet words in its
+/// middle, with the light of work going over them. It fades in, so that what comes at once does not flash.
+pub fn loading(ui: &Ui, area: Rect, words: &str) {
+    let shown = crate::motion::shows(ui.ctx(), ui.scope_id().with(("loading", words)), true, crate::motion::COLORS);
+    let text = sm(MUTED).wrap(ui.painter(), words, (area.width() - 40.0).clamp(80.0, 420.0));
+    let at = (area.center() - text.size() / 2.0).round();
+    ui.painter().galley_with_override_text_color(at, text.clone(), tint(MUTED, shown));
+    over(ui, at, &text, tint(TEXT, shown));
+}
+
+/// `loading` in a band of the layout that is `height` high and as wide as there is room.
+pub fn loading_band(ui: &mut Ui, height: f32, words: &str) {
+    let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    loading(ui, area, words);
 }
 
 #[cfg(test)]

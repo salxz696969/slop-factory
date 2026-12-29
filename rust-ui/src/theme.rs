@@ -571,6 +571,12 @@ pub mod icons {
         DOWNLOAD '\u{e0b2}'
         VOLUME_2 '\u{e1ab}'
         VOLUME_X '\u{e1ac}'
+        GIT_PULL_REQUEST '\u{e0e5}'
+        GIT_PULL_REQUEST_DRAFT '\u{e35b}'
+        GIT_PULL_REQUEST_CLOSED '\u{e35a}'
+        GIT_MERGE '\u{e0e4}'
+        CIRCLE_DOT '\u{e345}'
+        SQUARE_KANBAN '\u{e170}'
     }
 }
 

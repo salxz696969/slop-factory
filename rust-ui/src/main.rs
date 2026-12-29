@@ -89,6 +89,8 @@ mod search;
 mod shell_block;
 mod shortcut_page;
 mod shortcuts;
+#[cfg(test)]
+mod shots;
 mod side;
 mod sidebar;
 mod signin;
