@@ -42,6 +42,8 @@ struct Launch {
     account: Account,
     /// How much the model remembers, when the list of models says so.
     window: Option<i64>,
+    /// It browses in the person's own Chrome, with Claude in Chrome, instead of the browser of the app.
+    outside: bool,
 }
 
 pub struct Session {
@@ -173,6 +175,7 @@ fn launch(app: &App, plan: &Plan) -> Result<Launch, Failure> {
         cwd: plan.turn.cwd.clone(),
         settings,
         account,
+        outside: crate::previews::outside(app, &plan.turn.thread),
     })
 }
 
@@ -217,7 +220,20 @@ fn start(
     if launch.mode == "bypassPermissions" {
         command.arg("--allow-dangerously-skip-permissions");
     }
-    command.args(launch.account.claude_arguments());
+    let own = launch.account.claude_arguments();
+    // The person's own words about Chrome in the account win. Otherwise only a thread that browses outside the
+    // app uses Chrome, so that an account whose Claude in Chrome belongs to another login never tries.
+    if !own
+        .iter()
+        .any(|word| word == "--chrome" || word == "--no-chrome")
+    {
+        command.arg(if launch.outside {
+            "--chrome"
+        } else {
+            "--no-chrome"
+        });
+    }
+    command.args(own);
     Program::start(command)
 }
 
@@ -286,7 +302,8 @@ async fn open(
         }
     }
     let (program, output) = start(app, &launch, &thread, &identity)?;
-    let browser = crate::previews::is_allowed(app, text(&plan.thread, "projectId"));
+    let browser =
+        !launch.outside && crate::previews::is_allowed(app, text(&plan.thread, "projectId"));
     let issued = app
         .shared::<Credentials>()
         .issue(&thread, &plan.turn.instance, false, browser);

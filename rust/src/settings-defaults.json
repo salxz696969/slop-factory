@@ -27,6 +27,8 @@
   "keepAwakeWhileAgentsWork": true,
   "requireConnectDeviceApproval": false,
   "enableAgentBrowserAccess": true,
+  "agentBrowserPlace": "app",
+  "threadAgentBrowserPlace": {},
   "enablePreviewTunnel": true,
   "cloudSpeechCredentials": {
     "openai": "",
