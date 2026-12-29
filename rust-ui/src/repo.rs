@@ -214,11 +214,7 @@ pub struct RepoState {
 
 impl RepoState {
     pub fn reset_for_folder(&mut self, folder: String) {
-        *self = RepoState {
-            folder,
-            tab: self.tab,
-            ..RepoState::default()
-        };
+        *self = RepoState { folder, tab: self.tab, ..RepoState::default() };
     }
 
     pub fn apply_inspect(&mut self, v: &Value) {
@@ -369,11 +365,7 @@ impl App {
         }
         let wanted = board_id.unwrap_or_else(|| self.repo.selected_board_id.clone());
         self.repo.board_loading = true;
-        self.ask(
-            "forge.board",
-            json!({ "cwd": folder, "boardId": wanted }),
-            Topic::RepoBoard,
-        );
+        self.ask("forge.board", json!({ "cwd": folder, "boardId": wanted }), Topic::RepoBoard);
     }
 
     pub fn load_repo_settings(&mut self) {
@@ -388,11 +380,7 @@ impl App {
     fn send_repo_prompt_to_chat(&mut self, prompt: String) {
         let key = self.draft_key();
         let existing = self.stored.draft(&key).trim().to_owned();
-        let next = if existing.is_empty() {
-            prompt
-        } else {
-            format!("{existing}\n\n{prompt}")
-        };
+        let next = if existing.is_empty() { prompt } else { format!("{existing}\n\n{prompt}") };
         self.stored.set_draft(&key, next);
         if self.views_cover_chat() {
             self.uncover_chat();
@@ -747,11 +735,8 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             let kind = kind_label(&self.repo.remote_kind);
             pill_tag(ui, kind, INFO_TEXT);
-            let title = if self.repo.remote_path.is_empty() {
-                "Repository".to_owned()
-            } else {
-                self.repo.remote_path.clone()
-            };
+            let title =
+                if self.repo.remote_path.is_empty() { "Repository".to_owned() } else { self.repo.remote_path.clone() };
             ui.label(egui::RichText::new(title).color(TEXT).strong().size(13.0));
             if !self.repo.branch.is_empty() {
                 pill_tag(ui, &self.repo.branch, MUTED);
@@ -902,11 +887,7 @@ impl App {
         } else if clear {
             let host = self.repo.remote_host.clone();
             self.repo.busy = Some("Clearing token…".into());
-            self.ask(
-                "forge.saveHost",
-                json!({ "host": host, "clearToken": true }),
-                Topic::RepoAction("host"),
-            );
+            self.ask("forge.saveHost", json!({ "host": host, "clearToken": true }), Topic::RepoAction("host"));
         }
     }
 
@@ -1011,20 +992,15 @@ impl App {
                     ui.horizontal(|ui| {
                         let prefix = card.number.map(|n| format!("#{n} ")).unwrap_or_default();
                         ui.label(
-                            egui::RichText::new(format!("{prefix}{}", card.title))
-                                .color(TEXT)
-                                .strong()
-                                .size(13.0),
+                            egui::RichText::new(format!("{prefix}{}", card.title)).color(TEXT).strong().size(13.0),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if small_btn(ui, "Close", false).clicked() {
                                 self.repo.selected_card = None;
                             }
                             if small_btn(ui, "Send to chat", true).clicked() {
-                                send_prompt = Some(format!(
-                                    "Work on board task {prefix}{}:\n{}",
-                                    card.title, card.body
-                                ));
+                                send_prompt =
+                                    Some(format!("Work on board task {prefix}{}:\n{}", card.title, card.body));
                             }
                             if !card.web_url.is_empty() && small_btn(ui, "Browser", false).clicked() {
                                 open_url = Some(card.web_url.clone());
@@ -1047,7 +1023,7 @@ impl App {
                         ui.add_space(4.0);
                         ui.label(egui::RichText::new(&card.body).color(MUTED).size(12.0));
                     }
-                    if let Some(board) = &self.repo.active_board {
+                    if let Some(board) = self.repo.active_board.clone() {
                         ui.add_space(6.0);
                         ui.horizontal_wrapped(|ui| {
                             ui.label(egui::RichText::new("Move to:").color(MUTED).size(11.0));
@@ -1056,12 +1032,7 @@ impl App {
                                     continue;
                                 }
                                 if small_btn(ui, &col.name, false).clicked() {
-                                    move_action = Some(build_move_payload(
-                                        &self.view_folder(),
-                                        board,
-                                        &card,
-                                        &col.id,
-                                    ));
+                                    move_action = Some(build_move_payload(&self.view_folder(), &board, &card, &col.id));
                                     self.repo.selected_card = Some((col.id.clone(), card.clone()));
                                 }
                             }
@@ -1077,180 +1048,164 @@ impl App {
         };
 
         let col_count = board.columns.len();
-        egui::ScrollArea::horizontal()
-            .id_salt("repo-kanban-horizontal")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.horizontal_top(|ui| {
-                    let col_height = (ui.available_height() - 8.0).max(240.0);
-                    for (idx, col) in board.columns.iter().enumerate() {
-                        egui::Frame::NONE
-                            .fill(CODE)
-                            .stroke(Stroke::new(1.0, BORDER))
-                            .corner_radius(CornerRadius::same(10))
-                            .inner_margin(Margin::same(8))
-                            .show(ui, |ui| {
-                                ui.set_width(244.0);
-                                ui.set_min_height(col_height);
+        egui::ScrollArea::horizontal().id_salt("repo-kanban-horizontal").auto_shrink([false, false]).show(ui, |ui| {
+            ui.horizontal_top(|ui| {
+                let col_height = (ui.available_height() - 8.0).max(240.0);
+                for (idx, col) in board.columns.iter().enumerate() {
+                    egui::Frame::NONE
+                        .fill(CODE)
+                        .stroke(Stroke::new(1.0, BORDER))
+                        .corner_radius(CornerRadius::same(10))
+                        .inner_margin(Margin::same(8))
+                        .show(ui, |ui| {
+                            ui.set_width(244.0);
+                            ui.set_min_height(col_height);
 
-                                // Top colored accent strip
-                                let (accent, _) =
-                                    ui.allocate_exact_size(vec2(ui.available_width(), 3.0), Sense::hover());
-                                theme::fill(ui.painter(), accent, 2.0, col.color);
-                                ui.add_space(4.0);
+                            // Top colored accent strip
+                            let (accent, _) = ui.allocate_exact_size(vec2(ui.available_width(), 3.0), Sense::hover());
+                            theme::fill(ui.painter(), accent, 2.0, col.color);
+                            ui.add_space(4.0);
 
-                                // Column header
-                                ui.horizontal(|ui| {
-                                    ui.label(egui::RichText::new(&col.name).color(TEXT).strong().size(13.0));
-                                    pill_tag(ui, &col.cards.len().to_string(), MUTED);
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        if small_btn(ui, "+", false).clicked() {
-                                            if self.repo.adding_in_column.as_deref() == Some(&col.id) {
-                                                self.repo.adding_in_column = None;
-                                            } else {
-                                                self.repo.adding_in_column = Some(col.id.clone());
-                                                self.repo.new_card_title.clear();
-                                                self.repo.new_card_body.clear();
-                                            }
-                                        }
-                                    });
-                                });
-
-                                // Inline add card form
-                                if self.repo.adding_in_column.as_deref() == Some(&col.id) {
-                                    ui.add_space(6.0);
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut self.repo.new_card_title)
-                                            .id(field_id(ui, "repo-card-title"))
-                                            .desired_width(ui.available_width())
-                                            .hint_text("Task title"),
-                                    );
-                                    ui.add_space(4.0);
-                                    ui.add(
-                                        egui::TextEdit::multiline(&mut self.repo.new_card_body)
-                                            .id(field_id(ui, "repo-card-body"))
-                                            .desired_rows(2)
-                                            .desired_width(ui.available_width())
-                                            .hint_text("Details (optional)"),
-                                    );
-                                    ui.add_space(4.0);
-                                    ui.horizontal(|ui| {
-                                        if small_btn(ui, "Add card", true).clicked()
-                                            && !self.repo.new_card_title.trim().is_empty()
-                                        {
-                                            create_action = Some(json!({
-                                                "cwd": self.view_folder(),
-                                                "boardId": board.id,
-                                                "source": board.source,
-                                                "fieldId": board.field_id,
-                                                "op": "createCard",
-                                                "columnId": col.id,
-                                                "title": self.repo.new_card_title.trim(),
-                                                "body": self.repo.new_card_body.trim(),
-                                            }));
+                            // Column header
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new(&col.name).color(TEXT).strong().size(13.0));
+                                pill_tag(ui, &col.cards.len().to_string(), MUTED);
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if small_btn(ui, "+", false).clicked() {
+                                        if self.repo.adding_in_column.as_deref() == Some(&col.id) {
+                                            self.repo.adding_in_column = None;
+                                        } else {
+                                            self.repo.adding_in_column = Some(col.id.clone());
                                             self.repo.new_card_title.clear();
                                             self.repo.new_card_body.clear();
-                                            self.repo.adding_in_column = None;
                                         }
-                                        if small_btn(ui, "Cancel", false).clicked() {
-                                            self.repo.adding_in_column = None;
-                                        }
-                                    });
-                                }
-
-                                ui.add_space(6.0);
-                                egui::ScrollArea::vertical()
-                                    .id_salt(("repo-kanban-col", &col.id))
-                                    .max_height((col_height - 52.0).max(160.0))
-                                    .show(ui, |ui| {
-                                        if col.cards.is_empty() {
-                                            ui.label(
-                                                egui::RichText::new("No cards yet").color(MUTED).size(11.5),
-                                            );
-                                        }
-                                        for card in &col.cards {
-                                            let selected = self
-                                                .repo
-                                                .selected_card
-                                                .as_ref()
-                                                .is_some_and(|(_, c)| c.id == card.id);
-                                            let stroke_color = if selected { PRIMARY } else { BORDER };
-                                            egui::Frame::NONE
-                                                .fill(PANEL)
-                                                .stroke(Stroke::new(1.0, stroke_color))
-                                                .corner_radius(CornerRadius::same(8))
-                                                .inner_margin(Margin::same(8))
-                                                .show(ui, |ui| {
-                                                    ui.set_width(ui.available_width());
-                                                    let title_text = match card.number {
-                                                        Some(n) => format!("#{n} {}", card.title),
-                                                        None => card.title.clone(),
-                                                    };
-                                                    let title_resp = ui.add(
-                                                        egui::Label::new(
-                                                            egui::RichText::new(&title_text)
-                                                                .color(TEXT)
-                                                                .size(12.5),
-                                                        )
-                                                        .wrap()
-                                                        .sense(Sense::click()),
-                                                    );
-                                                    if title_resp
-                                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                                        .clicked()
-                                                    {
-                                                        self.repo.selected_card =
-                                                            Some((col.id.clone(), card.clone()));
-                                                    }
-                                                    if !card.labels.is_empty() {
-                                                        ui.add_space(3.0);
-                                                        ui.horizontal_wrapped(|ui| {
-                                                            for label in card.labels.iter().take(4) {
-                                                                pill_tag(ui, label, MUTED);
-                                                            }
-                                                        });
-                                                    }
-                                                    ui.add_space(5.0);
-                                                    ui.horizontal(|ui| {
-                                                        if idx > 0 && small_btn(ui, "←", false).clicked() {
-                                                            move_action = Some(build_move_payload(
-                                                                &self.view_folder(),
-                                                                &board,
-                                                                card,
-                                                                &board.columns[idx - 1].id,
-                                                            ));
-                                                        }
-                                                        if idx + 1 < col_count
-                                                            && small_btn(ui, "→", false).clicked()
-                                                        {
-                                                            move_action = Some(build_move_payload(
-                                                                &self.view_folder(),
-                                                                &board,
-                                                                card,
-                                                                &board.columns[idx + 1].id,
-                                                            ));
-                                                        }
-                                                        ui.with_layout(
-                                                            egui::Layout::right_to_left(egui::Align::Center),
-                                                            |ui| {
-                                                                if small_btn(ui, "Chat", false).clicked() {
-                                                                    send_prompt = Some(format!(
-                                                                        "Work on task {title_text}:\n{}",
-                                                                        card.body
-                                                                    ));
-                                                                }
-                                                            },
-                                                        );
-                                                    });
-                                                });
-                                            ui.add_space(6.0);
-                                        }
-                                    });
+                                    }
+                                });
                             });
-                        ui.add_space(8.0);
-                    }
-                });
+
+                            // Inline add card form
+                            if self.repo.adding_in_column.as_deref() == Some(&col.id) {
+                                ui.add_space(6.0);
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.repo.new_card_title)
+                                        .id(field_id(ui, "repo-card-title"))
+                                        .desired_width(ui.available_width())
+                                        .hint_text("Task title"),
+                                );
+                                ui.add_space(4.0);
+                                ui.add(
+                                    egui::TextEdit::multiline(&mut self.repo.new_card_body)
+                                        .id(field_id(ui, "repo-card-body"))
+                                        .desired_rows(2)
+                                        .desired_width(ui.available_width())
+                                        .hint_text("Details (optional)"),
+                                );
+                                ui.add_space(4.0);
+                                ui.horizontal(|ui| {
+                                    if small_btn(ui, "Add card", true).clicked()
+                                        && !self.repo.new_card_title.trim().is_empty()
+                                    {
+                                        create_action = Some(json!({
+                                            "cwd": self.view_folder(),
+                                            "boardId": board.id,
+                                            "source": board.source,
+                                            "fieldId": board.field_id,
+                                            "op": "createCard",
+                                            "columnId": col.id,
+                                            "title": self.repo.new_card_title.trim(),
+                                            "body": self.repo.new_card_body.trim(),
+                                        }));
+                                        self.repo.new_card_title.clear();
+                                        self.repo.new_card_body.clear();
+                                        self.repo.adding_in_column = None;
+                                    }
+                                    if small_btn(ui, "Cancel", false).clicked() {
+                                        self.repo.adding_in_column = None;
+                                    }
+                                });
+                            }
+
+                            ui.add_space(6.0);
+                            egui::ScrollArea::vertical()
+                                .id_salt(("repo-kanban-col", &col.id))
+                                .max_height((col_height - 52.0).max(160.0))
+                                .show(ui, |ui| {
+                                    if col.cards.is_empty() {
+                                        ui.label(egui::RichText::new("No cards yet").color(MUTED).size(11.5));
+                                    }
+                                    for card in &col.cards {
+                                        let selected =
+                                            self.repo.selected_card.as_ref().is_some_and(|(_, c)| c.id == card.id);
+                                        let stroke_color = if selected { PRIMARY } else { BORDER };
+                                        egui::Frame::NONE
+                                            .fill(PANEL)
+                                            .stroke(Stroke::new(1.0, stroke_color))
+                                            .corner_radius(CornerRadius::same(8))
+                                            .inner_margin(Margin::same(8))
+                                            .show(ui, |ui| {
+                                                ui.set_width(ui.available_width());
+                                                let title_text = match card.number {
+                                                    Some(n) => format!("#{n} {}", card.title),
+                                                    None => card.title.clone(),
+                                                };
+                                                let title_resp = ui.add(
+                                                    egui::Label::new(
+                                                        egui::RichText::new(&title_text).color(TEXT).size(12.5),
+                                                    )
+                                                    .wrap()
+                                                    .sense(Sense::click()),
+                                                );
+                                                if title_resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                                                {
+                                                    self.repo.selected_card = Some((col.id.clone(), card.clone()));
+                                                }
+                                                if !card.labels.is_empty() {
+                                                    ui.add_space(3.0);
+                                                    ui.horizontal_wrapped(|ui| {
+                                                        for label in card.labels.iter().take(4) {
+                                                            pill_tag(ui, label, MUTED);
+                                                        }
+                                                    });
+                                                }
+                                                ui.add_space(5.0);
+                                                ui.horizontal(|ui| {
+                                                    if idx > 0 && small_btn(ui, "←", false).clicked() {
+                                                        move_action = Some(build_move_payload(
+                                                            &self.view_folder(),
+                                                            &board,
+                                                            card,
+                                                            &board.columns[idx - 1].id,
+                                                        ));
+                                                    }
+                                                    if idx + 1 < col_count && small_btn(ui, "→", false).clicked() {
+                                                        move_action = Some(build_move_payload(
+                                                            &self.view_folder(),
+                                                            &board,
+                                                            card,
+                                                            &board.columns[idx + 1].id,
+                                                        ));
+                                                    }
+                                                    ui.with_layout(
+                                                        egui::Layout::right_to_left(egui::Align::Center),
+                                                        |ui| {
+                                                            if small_btn(ui, "Chat", false).clicked() {
+                                                                send_prompt = Some(format!(
+                                                                    "Work on task {title_text}:\n{}",
+                                                                    card.body
+                                                                ));
+                                                            }
+                                                        },
+                                                    );
+                                                });
+                                            });
+                                        ui.add_space(6.0);
+                                    }
+                                });
+                        });
+                    ui.add_space(8.0);
+                }
             });
+        });
 
         if let Some(board_id) = switch_board {
             self.repo.selected_card = None;
@@ -1447,7 +1402,9 @@ impl App {
                                     .color(INFO_TEXT)
                                     .size(11.5),
                             );
-                            ui.label(egui::RichText::new(c["body"].as_str().unwrap_or_default()).color(TEXT).size(12.0));
+                            ui.label(
+                                egui::RichText::new(c["body"].as_str().unwrap_or_default()).color(TEXT).size(12.0),
+                            );
                         });
                 }
                 ui.add_space(8.0);
@@ -1486,7 +1443,10 @@ impl App {
                             ui.horizontal_wrapped(|ui| {
                                 let label = format!("#{} {}", pr.number, pr.title);
                                 if ui
-                                    .add(egui::Label::new(egui::RichText::new(label).color(TEXT).size(13.0)).sense(Sense::click()))
+                                    .add(
+                                        egui::Label::new(egui::RichText::new(label).color(TEXT).size(13.0))
+                                            .sense(Sense::click()),
+                                    )
                                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                                     .clicked()
                                 {
@@ -1564,14 +1524,14 @@ impl App {
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal_wrapped(|ui| {
-                            let status_label = if run.conclusion.is_empty() {
-                                run.status.as_str()
-                            } else {
-                                run.conclusion.as_str()
-                            };
+                            let status_label =
+                                if run.conclusion.is_empty() { run.status.as_str() } else { run.conclusion.as_str() };
                             pill_tag(ui, status_label, dot_color);
                             if ui
-                                .add(egui::Label::new(egui::RichText::new(&run.name).color(TEXT).size(13.0)).sense(Sense::click()))
+                                .add(
+                                    egui::Label::new(egui::RichText::new(&run.name).color(TEXT).size(13.0))
+                                        .sense(Sense::click()),
+                                )
                                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                                 .clicked()
                             {
@@ -1660,16 +1620,13 @@ impl App {
                             });
                         });
                         ui.add_space(4.0);
-                        egui::ScrollArea::vertical()
-                            .id_salt("repo-ci-log-text")
-                            .max_height(260.0)
-                            .show(ui, |ui| {
-                                ui.add(
-                                    egui::Label::new(egui::RichText::new(&log).monospace().color(TEXT).size(11.5))
-                                        .wrap()
-                                        .selectable(true),
-                                );
-                            });
+                        egui::ScrollArea::vertical().id_salt("repo-ci-log-text").max_height(260.0).show(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(&log).monospace().color(TEXT).size(11.5))
+                                    .wrap()
+                                    .selectable(true),
+                            );
+                        });
                     });
             }
         });
@@ -1750,8 +1707,7 @@ impl App {
                     );
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
-                        if small_btn(ui, "Create issue", true).clicked()
-                            && !self.repo.new_issue_title.trim().is_empty()
+                        if small_btn(ui, "Create issue", true).clicked() && !self.repo.new_issue_title.trim().is_empty()
                         {
                             issue_action = Some(json!({
                                 "cwd": self.view_folder(),
@@ -1820,7 +1776,9 @@ impl App {
                                     .color(INFO_TEXT)
                                     .size(11.5),
                             );
-                            ui.label(egui::RichText::new(c["body"].as_str().unwrap_or_default()).color(TEXT).size(12.0));
+                            ui.label(
+                                egui::RichText::new(c["body"].as_str().unwrap_or_default()).color(TEXT).size(12.0),
+                            );
                         });
                     ui.add_space(4.0);
                 }
@@ -1865,7 +1823,10 @@ impl App {
                             ui.horizontal_wrapped(|ui| {
                                 let label = format!("#{} {}", issue.number, issue.title);
                                 if ui
-                                    .add(egui::Label::new(egui::RichText::new(label).color(TEXT).size(13.0)).sense(Sense::click()))
+                                    .add(
+                                        egui::Label::new(egui::RichText::new(label).color(TEXT).size(13.0))
+                                            .sense(Sense::click()),
+                                    )
                                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                                     .clicked()
                                 {
@@ -1943,13 +1904,25 @@ impl App {
                                 .id(field_id(ui, "repo-set-branch"))
                                 .desired_width(140.0),
                         );
-                        ui.checkbox(&mut self.repo.set_private, egui::RichText::new("Private repository").color(TEXT).size(12.0));
+                        ui.checkbox(
+                            &mut self.repo.set_private,
+                            egui::RichText::new("Private repository").color(TEXT).size(12.0),
+                        );
                     });
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
-                        ui.checkbox(&mut self.repo.set_squash, egui::RichText::new("Squash merge").color(MUTED).size(12.0));
-                        ui.checkbox(&mut self.repo.set_merge, egui::RichText::new("Merge commit").color(MUTED).size(12.0));
-                        ui.checkbox(&mut self.repo.set_rebase, egui::RichText::new("Rebase merge").color(MUTED).size(12.0));
+                        ui.checkbox(
+                            &mut self.repo.set_squash,
+                            egui::RichText::new("Squash merge").color(MUTED).size(12.0),
+                        );
+                        ui.checkbox(
+                            &mut self.repo.set_merge,
+                            egui::RichText::new("Merge commit").color(MUTED).size(12.0),
+                        );
+                        ui.checkbox(
+                            &mut self.repo.set_rebase,
+                            egui::RichText::new("Rebase merge").color(MUTED).size(12.0),
+                        );
                         ui.checkbox(
                             &mut self.repo.set_delete_branch,
                             egui::RichText::new("Auto-delete head branch").color(MUTED).size(12.0),
@@ -1986,11 +1959,23 @@ impl App {
                             .size(13.0),
                     );
                     ui.add_space(4.0);
-                    ui.checkbox(&mut self.repo.prot_enabled, egui::RichText::new("Protect default branch").color(TEXT).size(12.0));
+                    ui.checkbox(
+                        &mut self.repo.prot_enabled,
+                        egui::RichText::new("Protect default branch").color(TEXT).size(12.0),
+                    );
                     if self.repo.prot_enabled {
-                        ui.checkbox(&mut self.repo.prot_require_pr, egui::RichText::new("Require pull / merge request").color(MUTED).size(12.0));
-                        ui.checkbox(&mut self.repo.prot_require_checks, egui::RichText::new("Require passing CI checks").color(MUTED).size(12.0));
-                        ui.checkbox(&mut self.repo.prot_block_force, egui::RichText::new("Block force pushes").color(MUTED).size(12.0));
+                        ui.checkbox(
+                            &mut self.repo.prot_require_pr,
+                            egui::RichText::new("Require pull / merge request").color(MUTED).size(12.0),
+                        );
+                        ui.checkbox(
+                            &mut self.repo.prot_require_checks,
+                            egui::RichText::new("Require passing CI checks").color(MUTED).size(12.0),
+                        );
+                        ui.checkbox(
+                            &mut self.repo.prot_block_force,
+                            egui::RichText::new("Block force pushes").color(MUTED).size(12.0),
+                        );
                     }
                     ui.add_space(6.0);
                     if small_btn(ui, "Save branch protection", true).clicked() {

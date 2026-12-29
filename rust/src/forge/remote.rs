@@ -125,7 +125,12 @@ fn build_remote(
         .trim_start_matches('/')
         .trim_end_matches('/')
         .strip_suffix(".git")
-        .unwrap_or_else(|| raw_path.trim().trim_start_matches('/').trim_end_matches('/'));
+        .unwrap_or_else(|| {
+            raw_path
+                .trim()
+                .trim_start_matches('/')
+                .trim_end_matches('/')
+        });
     let (owner, repo) = clean_path.rsplit_once('/')?;
     if owner.is_empty() || repo.is_empty() {
         return None;

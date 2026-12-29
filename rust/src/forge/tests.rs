@@ -8,10 +8,8 @@ use super::store::{HostConfig, load_host, load_local_board, save_host};
 use serde_json::json;
 
 fn temp_dir(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "slop-forge-test-{name}-{}",
-        crate::time::now_ms()
-    ));
+    let dir =
+        std::env::temp_dir().join(format!("slop-forge-test-{name}-{}", crate::time::now_ms()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -32,16 +30,21 @@ fn parses_https_ssh_scp_and_self_hosted_remote_urls() {
     assert_eq!(scp.repo, "api");
     assert_eq!(scp.path, "team/platform/api");
     assert_eq!(scp.detected_kind, ForgeKind::Gitlab);
-    assert_eq!(scp.web_url, "https://gitlab.company.local/team/platform/api");
+    assert_eq!(
+        scp.web_url,
+        "https://gitlab.company.local/team/platform/api"
+    );
 
-    let gitea = parse_remote_url("origin", "http://user:secret@git.internal:3000/org/app.git").unwrap();
+    let gitea =
+        parse_remote_url("origin", "http://user:secret@git.internal:3000/org/app.git").unwrap();
     assert_eq!(gitea.host, "git.internal");
     assert_eq!(gitea.port, Some(3000));
     assert_eq!(gitea.web_url, "http://git.internal:3000/org/app");
     assert!(!gitea.url.contains("secret"));
     assert_eq!(gitea.detected_kind, ForgeKind::Plain);
 
-    let ssh_port = parse_remote_url("origin", "ssh://git@gitea.office.lan:2222/dev/tool.git").unwrap();
+    let ssh_port =
+        parse_remote_url("origin", "ssh://git@gitea.office.lan:2222/dev/tool.git").unwrap();
     assert_eq!(ssh_port.host, "gitea.office.lan");
     assert_eq!(ssh_port.detected_kind, ForgeKind::Gitea);
     assert_eq!(ssh_port.web_url, "https://gitea.office.lan/dev/tool");
@@ -54,7 +57,10 @@ fn parses_https_ssh_scp_and_self_hosted_remote_urls() {
 #[test]
 fn resolves_api_bases_for_cloud_and_self_hosted() {
     let gh = parse_remote_url("origin", "https://github.com/a/b.git").unwrap();
-    assert_eq!(resolve_api_base(&gh, ForgeKind::Github, ""), "https://api.github.com");
+    assert_eq!(
+        resolve_api_base(&gh, ForgeKind::Github, ""),
+        "https://api.github.com"
+    );
 
     let ghe = parse_remote_url("origin", "https://git.corp.local/a/b.git").unwrap();
     assert_eq!(
@@ -111,8 +117,14 @@ fn saves_and_reloads_host_config_including_token_and_tls_toggle() {
 fn maps_issue_labels_to_kanban_columns() {
     assert_eq!(column_for_issue("open", &[]), "backlog");
     assert_eq!(column_for_issue("open", &["status:todo".into()]), "todo");
-    assert_eq!(column_for_issue("open", &["in-progress".into()]), "in-progress");
-    assert_eq!(column_for_issue("open", &["status:review".into()]), "review");
+    assert_eq!(
+        column_for_issue("open", &["in-progress".into()]),
+        "in-progress"
+    );
+    assert_eq!(
+        column_for_issue("open", &["status:review".into()]),
+        "review"
+    );
     assert_eq!(column_for_issue("closed", &["status:todo".into()]), "done");
 }
 
@@ -156,8 +168,14 @@ fn local_kanban_board_creates_moves_and_deletes_cards_and_columns() {
         }),
     )
     .unwrap();
-    assert_eq!(after_move["columns"][1]["cards"].as_array().unwrap().len(), 0);
-    assert_eq!(after_move["columns"][2]["cards"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        after_move["columns"][1]["cards"].as_array().unwrap().len(),
+        0
+    );
+    assert_eq!(
+        after_move["columns"][2]["cards"].as_array().unwrap().len(),
+        1
+    );
 
     let after_col = apply_board_action(
         &client,
@@ -180,7 +198,13 @@ fn local_kanban_board_creates_moves_and_deletes_cards_and_columns() {
         &json!({ "source": "local", "op": "deleteCard", "cardId": card_id }),
     )
     .unwrap();
-    assert_eq!(after_delete["columns"][2]["cards"].as_array().unwrap().len(), 0);
+    assert_eq!(
+        after_delete["columns"][2]["cards"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

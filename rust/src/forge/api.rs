@@ -1007,7 +1007,8 @@ impl ForgeClient {
                 let project = self.gitlab_project();
                 let mut payload = json!({ "labels": labels.join(",") });
                 if let Some(state) = state {
-                    payload["state_event"] = if state == "closed" { "close" } else { "reopen" }.into();
+                    payload["state_event"] =
+                        if state == "closed" { "close" } else { "reopen" }.into();
                 }
                 self.send_json(
                     "PUT",
@@ -1378,7 +1379,11 @@ impl ForgeClient {
                 if patched.is_ok() {
                     patched
                 } else {
-                    self.send_json("POST", &format!("repos/{slug}/branch_protections"), Some(&body))
+                    self.send_json(
+                        "POST",
+                        &format!("repos/{slug}/branch_protections"),
+                        Some(&body),
+                    )
                 }
             }
             (ForgeKind::Github, "setVariable") => {
@@ -1394,18 +1399,30 @@ impl ForgeClient {
                 if updated.is_ok() {
                     updated
                 } else {
-                    self.send_json("POST", &format!("repos/{slug}/actions/variables"), Some(&body))
+                    self.send_json(
+                        "POST",
+                        &format!("repos/{slug}/actions/variables"),
+                        Some(&body),
+                    )
                 }
             }
             (ForgeKind::Github, "deleteVariable") => {
                 let slug = self.repo_slug();
                 let name = encode_component(payload["name"].as_str().unwrap_or_default().trim());
-                self.send_json("DELETE", &format!("repos/{slug}/actions/variables/{name}"), None)
+                self.send_json(
+                    "DELETE",
+                    &format!("repos/{slug}/actions/variables/{name}"),
+                    None,
+                )
             }
             (ForgeKind::Github, "deleteSecret") => {
                 let slug = self.repo_slug();
                 let name = encode_component(payload["name"].as_str().unwrap_or_default().trim());
-                self.send_json("DELETE", &format!("repos/{slug}/actions/secrets/{name}"), None)
+                self.send_json(
+                    "DELETE",
+                    &format!("repos/{slug}/actions/secrets/{name}"),
+                    None,
+                )
             }
             (ForgeKind::Gitlab, "setVariable") | (ForgeKind::Gitlab, "setSecret") => {
                 let project = self.gitlab_project();
@@ -1421,13 +1438,21 @@ impl ForgeClient {
                 if updated.is_ok() {
                     updated
                 } else {
-                    self.send_json("POST", &format!("projects/{project}/variables"), Some(&body))
+                    self.send_json(
+                        "POST",
+                        &format!("projects/{project}/variables"),
+                        Some(&body),
+                    )
                 }
             }
             (ForgeKind::Gitlab, "deleteVariable") | (ForgeKind::Gitlab, "deleteSecret") => {
                 let project = self.gitlab_project();
                 let name = encode_component(payload["name"].as_str().unwrap_or_default().trim());
-                self.send_json("DELETE", &format!("projects/{project}/variables/{name}"), None)
+                self.send_json(
+                    "DELETE",
+                    &format!("projects/{project}/variables/{name}"),
+                    None,
+                )
             }
             (ForgeKind::Gitea, "setVariable") => {
                 let slug = self.repo_slug();
@@ -1452,7 +1477,11 @@ impl ForgeClient {
             (ForgeKind::Gitea, "deleteVariable") => {
                 let slug = self.repo_slug();
                 let name = encode_component(payload["name"].as_str().unwrap_or_default().trim());
-                self.send_json("DELETE", &format!("repos/{slug}/actions/variables/{name}"), None)
+                self.send_json(
+                    "DELETE",
+                    &format!("repos/{slug}/actions/variables/{name}"),
+                    None,
+                )
             }
             (ForgeKind::Gitea, "setSecret") => {
                 let slug = self.repo_slug();
@@ -1467,7 +1496,11 @@ impl ForgeClient {
             (ForgeKind::Gitea, "deleteSecret") => {
                 let slug = self.repo_slug();
                 let name = encode_component(payload["name"].as_str().unwrap_or_default().trim());
-                self.send_json("DELETE", &format!("repos/{slug}/actions/secrets/{name}"), None)
+                self.send_json(
+                    "DELETE",
+                    &format!("repos/{slug}/actions/secrets/{name}"),
+                    None,
+                )
             }
             _ => Err(ApiError::status(
                 400,

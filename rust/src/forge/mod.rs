@@ -23,21 +23,27 @@ pub fn register(registry: &mut Registry) {
     let read = "orchestration:read";
     let write = "source-control:write";
 
-    registry.method("forge.inspect", read, |call| async move {
-        inspect(call).await
-    });
+    registry.method(
+        "forge.inspect",
+        read,
+        |call| async move { inspect(call).await },
+    );
     registry.method("forge.saveHost", "settings:write", |call| async move {
         save_host(call).await
     });
-    registry.lasting("forge.fetch", write, |call| async move {
-        git_sync(call).await
-    });
+    registry.lasting(
+        "forge.fetch",
+        write,
+        |call| async move { git_sync(call).await },
+    );
     registry.method("forge.overview", read, |call| async move {
         overview(call).await
     });
-    registry.method("forge.board", read, |call| async move {
-        get_board(call).await
-    });
+    registry.method(
+        "forge.board",
+        read,
+        |call| async move { get_board(call).await },
+    );
     registry.lasting("forge.boardAction", write, |call| async move {
         board_action(call).await
     });
@@ -47,12 +53,16 @@ pub fn register(registry: &mut Registry) {
     registry.lasting("forge.prAction", write, |call| async move {
         pr_action(call).await
     });
-    registry.method("forge.ciJobs", read, |call| async move {
-        ci_jobs(call).await
-    });
-    registry.method("forge.ciLog", read, |call| async move {
-        ci_log(call).await
-    });
+    registry.method(
+        "forge.ciJobs",
+        read,
+        |call| async move { ci_jobs(call).await },
+    );
+    registry.method(
+        "forge.ciLog",
+        read,
+        |call| async move { ci_log(call).await },
+    );
     registry.lasting("forge.ciAction", write, |call| async move {
         ci_action(call).await
     });
@@ -91,7 +101,9 @@ async fn checked_cwd(call: &Call) -> Result<PathBuf, Value> {
     Ok(paths::from_client(&raw))
 }
 
-async fn resolve_client(call: &Call) -> Result<(PathBuf, LocalGitState, RemoteInfo, ForgeClient), Value> {
+async fn resolve_client(
+    call: &Call,
+) -> Result<(PathBuf, LocalGitState, RemoteInfo, ForgeClient), Value> {
     let cwd = checked_cwd(call).await?;
     let local = inspect_local(&cwd).await;
     let Some(remote) = local.remote.clone() else {
@@ -162,8 +174,7 @@ async fn save_host(call: Call) -> Outcome {
     if host.trim().is_empty() {
         return Ok(Err(err_value("Host name is required.")));
     }
-    let kind = call
-        .payload["kind"]
+    let kind = call.payload["kind"]
         .as_str()
         .and_then(ForgeKind::from_str_opt);
     let token = call.payload["token"].as_str().map(str::to_owned);
@@ -193,7 +204,9 @@ async fn save_host(call: Call) -> Outcome {
             "insecureTls": config.insecure_tls,
         })
         .to_string())),
-        Err(err) => Ok(Err(err_value(format!("Could not save host settings: {err}")))),
+        Err(err) => Ok(Err(err_value(format!(
+            "Could not save host settings: {err}"
+        )))),
     }
 }
 
@@ -375,7 +388,10 @@ async fn pr_action(call: Call) -> Outcome {
             let base = payload["base"].as_str().unwrap_or("main").trim();
             let draft = payload["draft"] == true;
             if title.is_empty() || head.is_empty() {
-                return Err(ApiError::status(400, "Title and source branch are required."));
+                return Err(ApiError::status(
+                    400,
+                    "Title and source branch are required.",
+                ));
             }
             client.pr_create(title, body, head, base, draft)
         }
@@ -449,7 +465,9 @@ async fn ci_log(call: Call) -> Outcome {
         .await
         .map_err(|err| err.to_string())?;
     match result {
-        Ok(log) => Ok(Ok(json!({ "jobId": call.text("jobId"), "log": log }).to_string())),
+        Ok(log) => Ok(Ok(
+            json!({ "jobId": call.text("jobId"), "log": log }).to_string()
+        )),
         Err(err) => Ok(Err(api_err(err))),
     }
 }

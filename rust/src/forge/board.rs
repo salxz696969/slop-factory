@@ -5,9 +5,7 @@ use crate::forge::api::{
     ApiError, ForgeClient, normalize_gitea_issue, normalize_github_issue, normalize_gitlab_issue,
 };
 use crate::forge::remote::ForgeKind;
-use crate::forge::store::{
-    LocalBoard, LocalCard, LocalColumn, load_local_board, save_local_board,
-};
+use crate::forge::store::{LocalBoard, LocalCard, LocalColumn, load_local_board, save_local_board};
 use crate::time;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -16,7 +14,12 @@ use std::path::Path;
 pub const LABEL_COLUMNS: [(&str, &str, &str, &str); 5] = [
     ("backlog", "Backlog", "#8c91aa", ""),
     ("todo", "To Do", "#51a2ff", "status:todo"),
-    ("in-progress", "In Progress", "#ffb900", "status:in-progress"),
+    (
+        "in-progress",
+        "In Progress",
+        "#ffb900",
+        "status:in-progress",
+    ),
     ("review", "Review", "#a684ff", "status:review"),
     ("done", "Done", "#00bc7d", "status:done"),
 ];
@@ -84,7 +87,12 @@ pub fn load_board(
     let chosen_id = requested_id
         .filter(|id| !id.is_empty() && boards.iter().any(|b| b["id"] == *id))
         .map(str::to_owned)
-        .or_else(|| boards.first().and_then(|b| b["id"].as_str()).map(str::to_owned))
+        .or_else(|| {
+            boards
+                .first()
+                .and_then(|b| b["id"].as_str())
+                .map(str::to_owned)
+        })
         .unwrap_or_else(|| "local".to_owned());
 
     let chosen_meta = boards
@@ -207,11 +215,7 @@ fn local_board_to_json(board: &LocalBoard) -> Value {
     })
 }
 
-fn apply_local_action(
-    data_dir: &Path,
-    repo_key: &str,
-    payload: &Value,
-) -> Result<Value, ApiError> {
+fn apply_local_action(data_dir: &Path, repo_key: &str, payload: &Value) -> Result<Value, ApiError> {
     let mut board = load_local_board(data_dir, repo_key);
     let op = payload["op"].as_str().unwrap_or_default();
     match op {
@@ -435,7 +439,14 @@ fn move_label_kanban_card(client: &ForgeClient, payload: &Value) -> Result<Value
             !lower.starts_with("status:")
                 && !matches!(
                     lower.as_str(),
-                    "todo" | "to do" | "in progress" | "in-progress" | "doing" | "review" | "in review" | "done"
+                    "todo"
+                        | "to do"
+                        | "in progress"
+                        | "in-progress"
+                        | "doing"
+                        | "review"
+                        | "in review"
+                        | "done"
                 )
         })
         .collect();
@@ -557,7 +568,11 @@ fn load_github_project(client: &ForgeClient, project_id: &str) -> Result<Value, 
         .as_array()
         .into_iter()
         .flatten()
-        .find(|f| f["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case("Status")))
+        .find(|f| {
+            f["name"]
+                .as_str()
+                .is_some_and(|n| n.eq_ignore_ascii_case("Status"))
+        })
         .or_else(|| {
             node["fields"]["nodes"]
                 .as_array()
@@ -757,13 +772,21 @@ fn load_gitlab_board(client: &ForgeClient, board_id: &str) -> Result<Value, ApiE
     let lists = board["lists"].as_array().cloned().unwrap_or_default();
     let issues = fetch_all_issues_for_board(client)?;
 
-    let mut columns: Vec<(String, String, String, Option<String>, Vec<Value>)> = vec![(
-        "__open__".to_owned(),
-        "Open".to_owned(),
-        "#8c91aa".to_owned(),
-        None,
-        Vec::new(),
-    )];
+    struct GitlabCol {
+        id: String,
+        name: String,
+        color: String,
+        label: Option<String>,
+        cards: Vec<Value>,
+    }
+
+    let mut columns = vec![GitlabCol {
+        id: "__open__".to_owned(),
+        name: "Open".to_owned(),
+        color: "#8c91aa".to_owned(),
+        label: None,
+        cards: Vec::new(),
+    }];
     let mut list_labels: Vec<String> = Vec::new();
     for list in &lists {
         if let Some(label) = list["label"]["name"].as_str() {
@@ -772,22 +795,22 @@ fn load_gitlab_board(client: &ForgeClient, board_id: &str) -> Result<Value, ApiE
                 .unwrap_or("#51a2ff")
                 .to_owned();
             list_labels.push(label.to_owned());
-            columns.push((
-                format!("label:{label}"),
-                label.to_owned(),
+            columns.push(GitlabCol {
+                id: format!("label:{label}"),
+                name: label.to_owned(),
                 color,
-                Some(label.to_owned()),
-                Vec::new(),
-            ));
+                label: Some(label.to_owned()),
+                cards: Vec::new(),
+            });
         }
     }
-    columns.push((
-        "__closed__".to_owned(),
-        "Closed".to_owned(),
-        "#00bc7d".to_owned(),
-        None,
-        Vec::new(),
-    ));
+    columns.push(GitlabCol {
+        id: "__closed__".to_owned(),
+        name: "Closed".to_owned(),
+        color: "#00bc7d".to_owned(),
+        label: None,
+        cards: Vec::new(),
+    });
 
     for issue in issues {
         let state = issue["state"].as_str().unwrap_or("open");
@@ -811,22 +834,22 @@ fn load_gitlab_board(client: &ForgeClient, board_id: &str) -> Result<Value, ApiE
         });
         if state == "closed" {
             if let Some(closed) = columns.last_mut() {
-                closed.4.push(card);
+                closed.cards.push(card);
             }
             continue;
         }
         let mut placed = false;
-        for col in columns.iter_mut() {
-            if let Some(req_label) = &col.3
+        for col in &mut columns {
+            if let Some(req_label) = &col.label
                 && labels.iter().any(|l| l.eq_ignore_ascii_case(req_label))
             {
-                col.4.push(card.clone());
+                col.cards.push(card.clone());
                 placed = true;
                 break;
             }
         }
         if !placed {
-            columns[0].4.push(card);
+            columns[0].cards.push(card);
         }
     }
 
@@ -835,8 +858,8 @@ fn load_gitlab_board(client: &ForgeClient, board_id: &str) -> Result<Value, ApiE
         "name": board["name"].as_str().unwrap_or("Board"),
         "source": "gitlab_board",
         "listLabels": list_labels,
-        "columns": columns.into_iter().map(|(id, name, color, _, cards)| {
-            json!({ "id": id, "name": name, "color": color, "cards": cards })
+        "columns": columns.into_iter().map(|col| {
+            json!({ "id": col.id, "name": col.name, "color": col.color, "cards": col.cards })
         }).collect::<Vec<_>>(),
     }))
 }
@@ -975,18 +998,20 @@ fn move_gitea_project_card(client: &ForgeClient, payload: &Value) -> Result<Valu
         .ok_or_else(|| ApiError::status(400, "Invalid target column."))?;
     let slug = client.repo_slug();
     // Move issue to target column on Gitea/Forgejo.
-    client.send_json(
-        "POST",
-        &format!("projects/columns/{to_col}/move"),
-        Some(&json!({ "issues": [{ "issue_id": number, "index": 0 }] })),
-    ).or_else(|_| {
-        // Fallback: update issue's project_column_id if supported.
-        client.send_json(
-            "PATCH",
-            &format!("repos/{slug}/issues/{number}"),
-            Some(&json!({ "project_column_id": to_col })),
+    client
+        .send_json(
+            "POST",
+            &format!("projects/columns/{to_col}/move"),
+            Some(&json!({ "issues": [{ "issue_id": number, "index": 0 }] })),
         )
-    })?;
+        .or_else(|_| {
+            // Fallback: update issue's project_column_id if supported.
+            client.send_json(
+                "PATCH",
+                &format!("repos/{slug}/issues/{number}"),
+                Some(&json!({ "project_column_id": to_col })),
+            )
+        })?;
     load_gitea_project(client, project_id)
 }
 
