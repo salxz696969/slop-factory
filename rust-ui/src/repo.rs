@@ -4,15 +4,15 @@
 use crate::app::{App, Topic};
 use crate::clock;
 use crate::keyboard::field_id;
+use crate::motion;
 use crate::theme::{
     self, BORDER, CODE, CONTROL, EDGE, ERROR_TEXT, FIELD, FOCUS, HOVER, INFO_TEXT, Icon, MUTED, POPUP, POPUP_CARD,
     PRIMARY, PRIMARY_HOVER, SUCCESS, TEXT, WARNING_TEXT, icons, rgb, sm, tint, xs,
 };
 use crate::viewers::View;
-use eframe::egui::{self, Color32, CornerRadius, Margin, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
+use eframe::egui::{self, Color32, CornerRadius, Margin, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use serde_json::{Value, json};
 
-const COL_BG: Color32 = rgb(0x111115);
 const CARD_BG: Color32 = rgb(0x16161c);
 const LOG_BG: Color32 = rgb(0x0c0c10);
 
@@ -307,14 +307,14 @@ fn kind_label(kind: &str) -> &'static str {
     }
 }
 
-fn status_visual(status: &str, conclusion: &str) -> (Icon, Color32, &'static str) {
+fn status_visual(status: &str, conclusion: &str) -> (Icon, Color32, &'static str, bool) {
     match (status, conclusion) {
-        (_, "success") | ("success", _) => (icons::CIRCLE_CHECK, SUCCESS, "Passed"),
-        (_, "failure") | ("failed", _) | (_, "timed_out") => (icons::CIRCLE_ALERT, ERROR_TEXT, "Failed"),
-        (_, "cancelled") | ("cancelled", _) => (icons::CIRCLE_STOP, MUTED, "Cancelled"),
-        ("in_progress" | "running", _) => (icons::LOADER, WARNING_TEXT, "Running"),
-        ("queued" | "pending", _) => (icons::CLOCK, INFO_TEXT, "Queued"),
-        _ => (icons::CIRCLE_DASHED, MUTED, "Unknown"),
+        (_, "success") | ("success", _) => (icons::CIRCLE_CHECK, SUCCESS, "Passed", false),
+        (_, "failure") | ("failed", _) | (_, "timed_out") => (icons::CIRCLE_ALERT, ERROR_TEXT, "Failed", false),
+        (_, "cancelled") | ("cancelled", _) => (icons::CIRCLE_STOP, MUTED, "Cancelled", false),
+        ("in_progress" | "running", _) => (icons::LOADER, WARNING_TEXT, "Running", true),
+        ("queued" | "pending", _) => (icons::CLOCK, INFO_TEXT, "Queued", true),
+        _ => (icons::CIRCLE_DASHED, MUTED, "Unknown", false),
     }
 }
 
@@ -675,15 +675,16 @@ impl App {
                 self.repo_empty_notice(ui);
                 return;
             }
+            self.repo_pulse_strip(ui);
             if self.repo.show_host_form || self.repo.auth_required {
                 self.repo_host_form(ui);
             }
             self.repo_tab_bar(ui);
             if let Some(err) = self.repo.error.clone() {
-                self.repo_banner(ui, icons::CIRCLE_ALERT, &err, ERROR_TEXT);
+                self.repo_banner(ui, icons::CIRCLE_ALERT, &err, ERROR_TEXT, false);
             }
             if let Some(busy) = self.repo.busy.clone() {
-                self.repo_banner(ui, icons::LOADER, &busy, INFO_TEXT);
+                self.repo_banner(ui, icons::LOADER, &busy, INFO_TEXT, true);
             }
             match self.repo.tab {
                 RepoTab::Board => self.repo_board_tab(ui),
@@ -705,16 +706,20 @@ impl App {
         );
     }
 
-    fn repo_banner(&self, ui: &mut Ui, icon: Icon, text: &str, color: Color32) {
+    fn repo_banner(&self, ui: &mut Ui, icon: Icon, text: &str, color: Color32, spinning: bool) {
         egui::Frame::NONE
-            .fill(tint(color, 0.08))
+            .fill(tint(color, 0.09))
             .stroke(Stroke::new(1.0, tint(color, 0.28)))
-            .corner_radius(CornerRadius::same(8))
+            .corner_radius(CornerRadius::same(10))
             .inner_margin(Margin::symmetric(12, 8))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    draw_icon_inline(ui, icon, 14.0, color);
+                    if spinning {
+                        spin_ring(ui, 13.0, color);
+                    } else {
+                        draw_icon_inline(ui, icon, 14.0, color);
+                    }
                     ui.add(egui::Label::new(egui::RichText::new(text).color(color).size(12.0)).wrap());
                 });
             });
@@ -725,84 +730,126 @@ impl App {
         let mut refresh = false;
         let mut open_web = false;
         let mut toggle_auth = false;
+        let compact = ui.available_width() < 640.0;
 
-        ui.horizontal(|ui| {
-            // Left: Repo identity + branch + sync delta
+        let draw_identity = |ui: &mut Ui, repo: &RepoState| {
             draw_icon_inline(ui, icons::FOLDER_GIT_2, 16.0, INFO_TEXT);
-            if let Some((owner, repo)) = self.repo.remote_path.rsplit_once('/') {
+            if let Some((owner, name)) = repo.remote_path.rsplit_once('/') {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     ui.label(egui::RichText::new(format!("{owner} / ")).color(MUTED).size(13.5));
-                    ui.label(egui::RichText::new(repo).color(TEXT).strong().size(14.0));
+                    ui.label(egui::RichText::new(name).color(TEXT).strong().size(14.5));
                 });
             } else {
-                let title = if self.repo.remote_path.is_empty() { "Repository" } else { &self.repo.remote_path };
-                ui.label(egui::RichText::new(title).color(TEXT).strong().size(14.0));
+                let title = if repo.remote_path.is_empty() { "Repository" } else { &repo.remote_path };
+                ui.label(egui::RichText::new(title).color(TEXT).strong().size(14.5));
             }
-            pill_tag(ui, kind_label(&self.repo.remote_kind), INFO_TEXT);
-            if !self.repo.branch.is_empty() {
-                branch_chip(ui, &self.repo.branch);
+            pill_tag(ui, kind_label(&repo.remote_kind), INFO_TEXT);
+            if !repo.branch.is_empty() {
+                branch_chip(ui, &repo.branch);
             }
-            if self.repo.ahead > 0 {
-                pill_tag(ui, &format!("↑{}", self.repo.ahead), SUCCESS);
-            }
-            if self.repo.behind > 0 {
-                pill_tag(ui, &format!("↓{}", self.repo.behind), WARNING_TEXT);
-            }
+        };
 
-            // Right: Git sync group + utility icon buttons
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                if !self.repo.remote_web_url.is_empty()
-                    && ghost_icon_btn(ui, icons::EXTERNAL_LINK, "Open in browser", false).clicked()
-                {
-                    open_web = true;
-                }
-                let host_tip = if self.repo.has_token { "Host & token settings" } else { "Connect access token" };
-                if ghost_icon_btn(
-                    ui,
-                    icons::SERVER,
-                    host_tip,
-                    self.repo.show_host_form || (!self.repo.has_token && self.repo.has_remote),
-                )
-                .clicked()
-                {
-                    toggle_auth = true;
-                }
-                if ghost_icon_btn(
-                    ui,
-                    icons::REFRESH_CW,
-                    if self.repo.loading { "Refreshing…" } else { "Refresh" },
-                    self.repo.loading,
-                )
-                .clicked()
-                {
-                    refresh = true;
-                }
-
-                ui.add_space(6.0);
-                // Segmented Git sync pill: Fetch | Pull | Push
-                egui::Frame::NONE
-                    .fill(POPUP)
-                    .stroke(Stroke::new(1.0, BORDER))
-                    .corner_radius(CornerRadius::same(8))
-                    .inner_margin(Margin::same(2))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 2.0;
-                            if seg_btn(ui, Some(icons::ARROW_UP), "Push", false).clicked() {
-                                sync_op = Some("push");
-                            }
-                            if seg_btn(ui, Some(icons::DOWNLOAD), "Pull", false).clicked() {
-                                sync_op = Some("pull");
-                            }
-                            if seg_btn(ui, Some(icons::ROTATE_CW), "Fetch", false).clicked() {
-                                sync_op = Some("fetch");
-                            }
-                        });
+        let draw_controls = |ui: &mut Ui,
+                             repo: &RepoState,
+                             sync_op: &mut Option<&'static str>,
+                             refresh: &mut bool,
+                             open_web: &mut bool,
+                             toggle_auth: &mut bool| {
+            // Segmented Git sync pill: Fetch | Pull | Push
+            egui::Frame::NONE
+                .fill(POPUP)
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(Margin::same(2))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        if seg_btn(ui, Some(icons::ROTATE_CW), "Fetch", false).clicked() {
+                            *sync_op = Some("fetch");
+                        }
+                        if seg_btn(ui, Some(icons::DOWNLOAD), "Pull", false).clicked() {
+                            *sync_op = Some("pull");
+                        }
+                        if seg_btn(ui, Some(icons::ARROW_UP), "Push", false).clicked() {
+                            *sync_op = Some("push");
+                        }
                     });
+                });
+            ui.add_space(4.0);
+            if repo.loading {
+                let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+                spin_ring_at(ui, rect.center(), 6.5, INFO_TEXT);
+                if resp.on_hover_text("Refreshing…").clicked() {
+                    *refresh = true;
+                }
+            } else if ghost_icon_btn(ui, icons::REFRESH_CW, "Refresh", false).clicked() {
+                *refresh = true;
+            }
+            let host_tip = if repo.has_token { "Host & token settings" } else { "Connect access token" };
+            let host_lit = repo.show_host_form || (!repo.has_token && repo.has_remote);
+            if ghost_icon_btn(ui, icons::SERVER, host_tip, host_lit).clicked() {
+                *toggle_auth = true;
+            }
+            if !repo.remote_web_url.is_empty()
+                && ghost_icon_btn(ui, icons::EXTERNAL_LINK, "Open in browser", false).clicked()
+            {
+                *open_web = true;
+            }
+        };
+
+        if compact {
+            ui.horizontal_wrapped(|ui| draw_identity(ui, &self.repo));
+            ui.horizontal(|ui| {
+                draw_controls(ui, &self.repo, &mut sync_op, &mut refresh, &mut open_web, &mut toggle_auth);
             });
-        });
+        } else {
+            ui.horizontal(|ui| {
+                draw_identity(ui, &self.repo);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    if !self.repo.remote_web_url.is_empty()
+                        && ghost_icon_btn(ui, icons::EXTERNAL_LINK, "Open in browser", false).clicked()
+                    {
+                        open_web = true;
+                    }
+                    let host_tip = if self.repo.has_token { "Host & token settings" } else { "Connect access token" };
+                    let host_lit = self.repo.show_host_form || (!self.repo.has_token && self.repo.has_remote);
+                    if ghost_icon_btn(ui, icons::SERVER, host_tip, host_lit).clicked() {
+                        toggle_auth = true;
+                    }
+                    if self.repo.loading {
+                        let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+                        spin_ring_at(ui, rect.center(), 6.5, INFO_TEXT);
+                        if resp.on_hover_text("Refreshing…").clicked() {
+                            refresh = true;
+                        }
+                    } else if ghost_icon_btn(ui, icons::REFRESH_CW, "Refresh", false).clicked() {
+                        refresh = true;
+                    }
+                    ui.add_space(4.0);
+                    egui::Frame::NONE
+                        .fill(POPUP)
+                        .stroke(Stroke::new(1.0, BORDER))
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(Margin::same(2))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                if seg_btn(ui, Some(icons::ARROW_UP), "Push", false).clicked() {
+                                    sync_op = Some("push");
+                                }
+                                if seg_btn(ui, Some(icons::DOWNLOAD), "Pull", false).clicked() {
+                                    sync_op = Some("pull");
+                                }
+                                if seg_btn(ui, Some(icons::ROTATE_CW), "Fetch", false).clicked() {
+                                    sync_op = Some("fetch");
+                                }
+                            });
+                        });
+                });
+            });
+        }
 
         if let Some(op) = sync_op {
             let cwd = self.view_folder();
@@ -823,6 +870,70 @@ impl App {
         if open_web {
             let url = self.repo.remote_web_url.clone();
             self.open_repo_url(&url);
+        }
+    }
+
+    /// Live mission-control pulse strip: latest CI run, git sync state, and quick-jump metrics.
+    fn repo_pulse_strip(&mut self, ui: &mut Ui) {
+        let mut jump_tab: Option<RepoTab> = None;
+        let mut quick_pull = false;
+        let now = self.now;
+
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+
+            // 1. Live CI pulse pill
+            if let Some(latest) = self.repo.runs.first() {
+                let (icon, color, label, live) = status_visual(&latest.status, &latest.conclusion);
+                let ago = relative_time(&latest.created_at, now).map(|t| format!(" · {t}")).unwrap_or_default();
+                let text = format!("CI {label} · {}{ago}", latest.branch);
+                if pulse_chip(ui, icon, color, &text, live).clicked() {
+                    jump_tab = Some(RepoTab::Ci);
+                }
+            }
+
+            // 2. Git sync status pill
+            if self.repo.behind > 0 || self.repo.ahead > 0 {
+                let mut parts = Vec::new();
+                if self.repo.ahead > 0 {
+                    parts.push(format!("↑{} ahead", self.repo.ahead));
+                }
+                if self.repo.behind > 0 {
+                    parts.push(format!("↓{} behind", self.repo.behind));
+                }
+                let color = if self.repo.behind > 0 { WARNING_TEXT } else { SUCCESS };
+                let resp = pulse_chip(ui, icons::GIT_BRANCH, color, &parts.join(" · "), false);
+                if resp.on_hover_text("Click to pull latest changes").clicked() && self.repo.behind > 0 {
+                    quick_pull = true;
+                }
+            } else if self.repo.inspected {
+                pulse_chip(ui, icons::CHECK, SUCCESS, "Branch synced", false);
+            }
+
+            // 3. Open PRs & Issues quick pills (when non-zero)
+            if !self.repo.pulls.is_empty() {
+                let n = self.repo.pulls.len();
+                let label = format!("{n} open PR{}", if n == 1 { "" } else { "s" });
+                if pulse_chip(ui, icons::GIT_FORK, INFO_TEXT, &label, false).clicked() {
+                    jump_tab = Some(RepoTab::Pulls);
+                }
+            }
+            if !self.repo.issues.is_empty() {
+                let n = self.repo.issues.len();
+                let label = format!("{n} open issue{}", if n == 1 { "" } else { "s" });
+                if pulse_chip(ui, icons::CIRCLE_ALERT, theme::rgb(0xa684ff), &label, false).clicked() {
+                    jump_tab = Some(RepoTab::Issues);
+                }
+            }
+        });
+
+        if let Some(tab) = jump_tab {
+            self.repo.tab = tab;
+        }
+        if quick_pull {
+            let cwd = self.view_folder();
+            self.repo.busy = Some("Running git pull…".into());
+            self.ask("forge.fetch", json!({ "cwd": cwd, "op": "pull" }), Topic::RepoAction("sync"));
         }
     }
 
@@ -932,6 +1043,7 @@ impl App {
 
     fn repo_tab_bar(&mut self, ui: &mut Ui) {
         let mut next_tab = None;
+        let mut active_rect = None;
         let full_left = ui.cursor().left();
         let full_right = full_left + ui.available_width();
         let row = ui.horizontal(|ui| {
@@ -944,13 +1056,25 @@ impl App {
                     _ => None,
                 };
                 let active = self.repo.tab == tab;
-                if nav_tab_btn(ui, icon, label, count, active).clicked() {
+                let resp = nav_tab_btn(ui, icon, label, count, active);
+                if active {
+                    active_rect = Some(resp.rect);
+                }
+                if resp.clicked() {
                     next_tab = Some(tab);
                 }
             }
         });
         let bottom = row.response.rect.bottom();
         theme::rule(ui.painter(), full_left, full_right, bottom, BORDER);
+        // Smoothly gliding active indicator bar (matching Slop Factory's motion language).
+        if let Some(rect) = active_rect {
+            let id = ui.scope_id().with("repo-tab-bar");
+            let left = motion::toward(ui.ctx(), id.with("l"), rect.left() + 6.0, motion::FOLD);
+            let right = motion::toward(ui.ctx(), id.with("r"), rect.right() - 6.0, motion::FOLD);
+            let bar = Rect::from_min_max(pos2(left, bottom - 2.0), pos2(right, bottom));
+            theme::fill(ui.painter(), bar, 1.0, PRIMARY);
+        }
         ui.add_space(2.0);
         if let Some(tab) = next_tab {
             self.repo.tab = tab;
@@ -996,8 +1120,8 @@ impl App {
                     });
             }
             if self.repo.board_loading {
-                draw_icon_inline(ui, icons::LOADER, 13.0, MUTED);
-                ui.label(egui::RichText::new("Loading…").color(MUTED).size(12.0));
+                spin_ring(ui, 13.0, INFO_TEXT);
+                ui.label(egui::RichText::new("Syncing board…").color(MUTED).size(12.0));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.repo.active_board.as_ref().is_some_and(|b| b.source == "local")
@@ -1009,13 +1133,20 @@ impl App {
         });
 
         if let Some(note) = self.repo.board_note.clone() {
-            self.repo_banner(ui, icons::TRIANGLE_ALERT, &note, WARNING_TEXT);
+            self.repo_banner(ui, icons::TRIANGLE_ALERT, &note, WARNING_TEXT, false);
         }
 
         if self.repo.adding_column {
             ui.horizontal(|ui| {
-                text_input(ui, "repo-new-col", &mut self.repo.new_column_name, "New column name", 200.0, false);
-                if action_btn(ui, Some(icons::PLUS), "Add", true).clicked()
+                let enter = text_input_enter(
+                    ui,
+                    "repo-new-col",
+                    &mut self.repo.new_column_name,
+                    "New column name",
+                    200.0,
+                    false,
+                );
+                if (enter || action_btn(ui, Some(icons::PLUS), "Add", true).clicked())
                     && !self.repo.new_column_name.trim().is_empty()
                 {
                     add_col_action = Some(json!({
@@ -1101,29 +1232,32 @@ impl App {
 
         let col_count = board.columns.len();
         egui::ScrollArea::horizontal().id_salt("repo-kanban-horizontal").auto_shrink([false, false]).show(ui, |ui| {
-            let col_height = (ui.available_height() - 12.0).max(240.0);
+            let max_col_height = (ui.available_height() - 16.0).max(200.0);
             ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 12.0;
+                ui.spacing_mut().item_spacing.x = 10.0;
                 for (idx, col) in board.columns.iter().enumerate() {
+                    let has_cards = !col.cards.is_empty();
+                    let adding = self.repo.adding_in_column.as_deref() == Some(&col.id);
+                    // Slop Factory's signature tinted translucent panel aesthetic (matching sidebar.rs).
+                    let panel_fill = tint(col.color, if has_cards || adding { 0.08 } else { 0.05 });
+                    let panel_stroke = tint(col.color, if has_cards || adding { 0.28 } else { 0.16 });
                     egui::Frame::NONE
-                        .fill(COL_BG)
-                        .stroke(Stroke::new(1.0, BORDER))
-                        .corner_radius(CornerRadius::same(10))
+                        .fill(panel_fill)
+                        .stroke(Stroke::new(1.0, panel_stroke))
+                        .corner_radius(CornerRadius::same(12))
                         .inner_margin(Margin::same(10))
                         .show(ui, |ui| {
                             ui.vertical(|ui| {
-                                ui.set_width(256.0);
-                                ui.set_min_height(col_height);
+                                ui.set_width(248.0);
                                 ui.spacing_mut().item_spacing.y = 8.0;
 
-                                // Column header: colored status dot + title + count + add icon
+                                // Column header: colored status dot + title + tinted count + add icon
                                 ui.horizontal(|ui| {
                                     let (dot_rect, _) = ui.allocate_exact_size(vec2(10.0, 14.0), Sense::hover());
                                     ui.painter().circle_filled(dot_rect.center(), 4.0, col.color);
                                     ui.label(egui::RichText::new(&col.name).color(TEXT).strong().size(13.0));
-                                    count_chip(ui, col.cards.len());
+                                    tinted_count_chip(ui, col.cards.len(), col.color);
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        let adding = self.repo.adding_in_column.as_deref() == Some(&col.id);
                                         if ghost_icon_btn(ui, icons::PLUS, "Add card", adding).clicked() {
                                             if adding {
                                                 self.repo.adding_in_column = None;
@@ -1136,15 +1270,15 @@ impl App {
                                     });
                                 });
 
-                                // Inline add card form
-                                if self.repo.adding_in_column.as_deref() == Some(&col.id) {
-                                    card_frame(ui, POPUP_CARD, EDGE, 8, |ui| {
+                                // Inline add card form (Enter submits, Escape cancels)
+                                if adding {
+                                    card_frame(ui, POPUP_CARD, tint(col.color, 0.45), 10, |ui| {
                                         ui.set_width(ui.available_width());
-                                        text_input(
+                                        let submitted = text_input_enter(
                                             ui,
                                             "repo-card-title",
                                             &mut self.repo.new_card_title,
-                                            "Task title",
+                                            "Task title…",
                                             ui.available_width(),
                                             false,
                                         );
@@ -1157,7 +1291,7 @@ impl App {
                                             2,
                                         );
                                         ui.horizontal(|ui| {
-                                            if action_btn(ui, Some(icons::PLUS), "Add", true).clicked()
+                                            if (submitted || action_btn(ui, Some(icons::PLUS), "Add", true).clicked())
                                                 && !self.repo.new_card_title.trim().is_empty()
                                             {
                                                 create_action = Some(json!({
@@ -1181,125 +1315,138 @@ impl App {
                                     });
                                 }
 
-                                let list_height = (ui.available_height() - 4.0).max(120.0);
-                                egui::ScrollArea::vertical()
-                                    .id_salt(("repo-kanban-col", &col.id))
-                                    .max_height(list_height)
-                                    .auto_shrink([false, true])
-                                    .show(ui, |ui| {
-                                        ui.set_width(256.0);
-                                        ui.spacing_mut().item_spacing.y = 8.0;
-                                        if col.cards.is_empty() && empty_column_placeholder(ui).clicked() {
-                                            self.repo.adding_in_column = Some(col.id.clone());
-                                            self.repo.new_card_title.clear();
-                                            self.repo.new_card_body.clear();
-                                        }
-                                        for card in &col.cards {
-                                            let selected =
-                                                self.repo.selected_card.as_ref().is_some_and(|(_, c)| c.id == card.id);
-                                            let stroke = if selected { PRIMARY } else { BORDER };
-                                            card_frame(ui, CARD_BG, stroke, 10, |ui| {
-                                                ui.set_width(ui.available_width());
-                                                ui.spacing_mut().item_spacing.y = 5.0;
-                                                if card.number.is_some() || !card.author.is_empty() {
-                                                    ui.horizontal(|ui| {
-                                                        if let Some(n) = card.number {
-                                                            ui.label(
-                                                                egui::RichText::new(format!("#{n}"))
-                                                                    .monospace()
-                                                                    .color(MUTED)
-                                                                    .size(11.0),
-                                                            );
-                                                        }
-                                                        if !card.author.is_empty() {
-                                                            ui.with_layout(
-                                                                egui::Layout::right_to_left(egui::Align::Center),
-                                                                |ui| {
-                                                                    ui.label(
-                                                                        egui::RichText::new(format!(
-                                                                            "@{}",
-                                                                            card.author
-                                                                        ))
+                                if !has_cards && !adding {
+                                    if empty_column_placeholder(ui, col.color).clicked() {
+                                        self.repo.adding_in_column = Some(col.id.clone());
+                                        self.repo.new_card_title.clear();
+                                        self.repo.new_card_body.clear();
+                                    }
+                                } else if has_cards {
+                                    let list_max = (max_col_height - 56.0).max(140.0);
+                                    egui::ScrollArea::vertical()
+                                        .id_salt(("repo-kanban-col", &col.id))
+                                        .max_height(list_max)
+                                        .auto_shrink([false, true])
+                                        .show(ui, |ui| {
+                                            ui.set_width(248.0);
+                                            ui.spacing_mut().item_spacing.y = 8.0;
+                                            for card in &col.cards {
+                                                let selected = self
+                                                    .repo
+                                                    .selected_card
+                                                    .as_ref()
+                                                    .is_some_and(|(_, c)| c.id == card.id);
+                                                let stroke = if selected { col.color } else { tint(col.color, 0.22) };
+                                                card_frame(ui, CARD_BG, stroke, 10, |ui| {
+                                                    ui.set_width(ui.available_width());
+                                                    ui.spacing_mut().item_spacing.y = 5.0;
+                                                    if card.number.is_some() || !card.author.is_empty() {
+                                                        ui.horizontal(|ui| {
+                                                            if let Some(n) = card.number {
+                                                                ui.label(
+                                                                    egui::RichText::new(format!("#{n}"))
+                                                                        .monospace()
                                                                         .color(MUTED)
                                                                         .size(11.0),
-                                                                    );
-                                                                },
-                                                            );
-                                                        }
-                                                    });
-                                                }
-                                                let title_text = match card.number {
-                                                    Some(n) => format!("#{n} {}", card.title),
-                                                    None => card.title.clone(),
-                                                };
-                                                let title_resp = ui.add(
-                                                    egui::Label::new(
-                                                        egui::RichText::new(&card.title)
-                                                            .color(TEXT)
-                                                            .strong()
-                                                            .size(12.5),
-                                                    )
-                                                    .wrap()
-                                                    .sense(Sense::click()),
-                                                );
-                                                if title_resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
-                                                {
-                                                    self.repo.selected_card = Some((col.id.clone(), card.clone()));
-                                                }
-                                                if !card.labels.is_empty() {
-                                                    ui.horizontal_wrapped(|ui| {
-                                                        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-                                                        for label in card.labels.iter().take(4) {
-                                                            pill_tag(ui, label, INFO_TEXT);
-                                                        }
-                                                    });
-                                                }
-                                                ui.horizontal(|ui| {
-                                                    ui.spacing_mut().item_spacing.x = 2.0;
-                                                    if idx > 0
-                                                        && ghost_icon_btn(ui, icons::ARROW_LEFT, "Move left", false)
-                                                            .clicked()
-                                                    {
-                                                        move_action = Some(build_move_payload(
-                                                            &self.view_folder(),
-                                                            &board,
-                                                            card,
-                                                            &board.columns[idx - 1].id,
-                                                        ));
+                                                                );
+                                                            }
+                                                            if !card.author.is_empty() {
+                                                                ui.with_layout(
+                                                                    egui::Layout::right_to_left(egui::Align::Center),
+                                                                    |ui| {
+                                                                        ui.label(
+                                                                            egui::RichText::new(format!(
+                                                                                "@{}",
+                                                                                card.author
+                                                                            ))
+                                                                            .color(MUTED)
+                                                                            .size(11.0),
+                                                                        );
+                                                                    },
+                                                                );
+                                                            }
+                                                        });
                                                     }
-                                                    if idx + 1 < col_count
-                                                        && ghost_icon_btn(ui, icons::ARROW_RIGHT, "Move right", false)
-                                                            .clicked()
+                                                    let title_text = match card.number {
+                                                        Some(n) => format!("#{n} {}", card.title),
+                                                        None => card.title.clone(),
+                                                    };
+                                                    let title_resp = ui.add(
+                                                        egui::Label::new(
+                                                            egui::RichText::new(&card.title)
+                                                                .color(TEXT)
+                                                                .strong()
+                                                                .size(12.5),
+                                                        )
+                                                        .wrap()
+                                                        .sense(Sense::click()),
+                                                    );
+                                                    if title_resp
+                                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                                        .clicked()
                                                     {
-                                                        move_action = Some(build_move_payload(
-                                                            &self.view_folder(),
-                                                            &board,
-                                                            card,
-                                                            &board.columns[idx + 1].id,
-                                                        ));
+                                                        self.repo.selected_card = Some((col.id.clone(), card.clone()));
                                                     }
-                                                    ui.with_layout(
-                                                        egui::Layout::right_to_left(egui::Align::Center),
-                                                        |ui| {
-                                                            if ghost_icon_btn(
+                                                    if !card.labels.is_empty() {
+                                                        ui.horizontal_wrapped(|ui| {
+                                                            ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+                                                            for label in card.labels.iter().take(4) {
+                                                                pill_tag(ui, label, INFO_TEXT);
+                                                            }
+                                                        });
+                                                    }
+                                                    ui.horizontal(|ui| {
+                                                        ui.spacing_mut().item_spacing.x = 2.0;
+                                                        if idx > 0
+                                                            && ghost_icon_btn(ui, icons::ARROW_LEFT, "Move left", false)
+                                                                .clicked()
+                                                        {
+                                                            move_action = Some(build_move_payload(
+                                                                &self.view_folder(),
+                                                                &board,
+                                                                card,
+                                                                &board.columns[idx - 1].id,
+                                                            ));
+                                                        }
+                                                        if idx + 1 < col_count
+                                                            && ghost_icon_btn(
                                                                 ui,
-                                                                icons::MESSAGE_SQUARE,
-                                                                "Send to chat",
+                                                                icons::ARROW_RIGHT,
+                                                                "Move right",
                                                                 false,
                                                             )
                                                             .clicked()
-                                                            {
-                                                                send_prompt = Some(format!(
-                                                                    "Work on task {title_text}:\n{}",
-                                                                    card.body
-                                                                ));
-                                                            }
-                                                        },
-                                                    );
+                                                        {
+                                                            move_action = Some(build_move_payload(
+                                                                &self.view_folder(),
+                                                                &board,
+                                                                card,
+                                                                &board.columns[idx + 1].id,
+                                                            ));
+                                                        }
+                                                        ui.with_layout(
+                                                            egui::Layout::right_to_left(egui::Align::Center),
+                                                            |ui| {
+                                                                if ghost_icon_btn(
+                                                                    ui,
+                                                                    icons::MESSAGE_SQUARE,
+                                                                    "Send to chat",
+                                                                    false,
+                                                                )
+                                                                .clicked()
+                                                                {
+                                                                    send_prompt = Some(format!(
+                                                                        "Work on task {title_text}:\n{}",
+                                                                        card.body
+                                                                    ));
+                                                                }
+                                                            },
+                                                        );
+                                                    });
                                                 });
-                                            });
-                                        }
-                                    });
+                                            }
+                                        });
+                                }
                             });
                         });
                 }
@@ -1422,7 +1569,7 @@ impl App {
             let branch = detail["sourceBranch"].as_str().unwrap_or_default().to_owned();
             let web = detail["webUrl"].as_str().unwrap_or_default().to_owned();
             egui::ScrollArea::vertical().id_salt("repo-pr-detail").show(ui, |ui| {
-                card_frame(ui, CARD_BG, BORDER, 12, |ui| {
+                accent_card(ui, SUCCESS, false, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal_wrapped(|ui| {
                         draw_icon_inline(ui, icons::GIT_FORK, 16.0, SUCCESS);
@@ -1435,7 +1582,8 @@ impl App {
                         );
                     });
                     ui.horizontal_wrapped(|ui| {
-                        branch_chip(ui, &format!("{branch} → {}", detail["targetBranch"].as_str().unwrap_or_default()));
+                        let target = detail["targetBranch"].as_str().unwrap_or_default();
+                        branch_chip(ui, &format!("{branch} → {target}"));
                         if let Some(author) = detail["author"].as_str().filter(|a| !a.is_empty()) {
                             ui.label(egui::RichText::new(format!("@{author}")).color(MUTED).size(12.0));
                         }
@@ -1483,7 +1631,7 @@ impl App {
                 });
                 let body = detail["body"].as_str().unwrap_or_default().trim();
                 if !body.is_empty() {
-                    card_frame(ui, COL_BG, BORDER, 12, |ui| {
+                    card_frame(ui, POPUP, BORDER, 12, |ui| {
                         ui.set_width(ui.available_width());
                         ui.add(egui::Label::new(egui::RichText::new(body).color(TEXT).size(12.5)).wrap());
                     });
@@ -1546,12 +1694,11 @@ impl App {
                 }
                 for pr in &self.repo.pulls {
                     let is_current = !self.repo.branch.is_empty() && pr.source_branch == self.repo.branch;
-                    let stroke = if is_current { PRIMARY } else { BORDER };
-                    card_frame(ui, CARD_BG, stroke, 10, |ui| {
+                    let accent = if pr.draft { MUTED } else { SUCCESS };
+                    accent_card(ui, accent, is_current, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
-                            let icon_color = if pr.draft { MUTED } else { SUCCESS };
-                            draw_icon_inline(ui, icons::GIT_FORK, 15.0, icon_color);
+                            draw_icon_inline(ui, icons::GIT_FORK, 15.0, accent);
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 4.0;
                                 ui.horizontal_wrapped(|ui| {
@@ -1630,7 +1777,7 @@ impl App {
         let mut copy_log: Option<String> = None;
 
         if let Some(err) = self.repo.ci_error.clone() {
-            self.repo_banner(ui, icons::TRIANGLE_ALERT, &err, WARNING_TEXT);
+            self.repo_banner(ui, icons::TRIANGLE_ALERT, &err, WARNING_TEXT, false);
         }
 
         let now = self.now;
@@ -1647,13 +1794,15 @@ impl App {
             }
             for run in &self.repo.runs {
                 let selected = self.repo.selected_run_id.as_deref() == Some(&run.id);
-                let (icon, dot_color, status_text) = status_visual(&run.status, &run.conclusion);
-                let stroke = if selected { PRIMARY } else { BORDER };
-                card_frame(ui, CARD_BG, stroke, 10, |ui| {
+                let (icon, color, status_text, live) = status_visual(&run.status, &run.conclusion);
+                accent_card(ui, color, selected, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
-                        // Left: Status icon + workflow name + branch chip + relative time
-                        draw_icon_inline(ui, icon, 15.0, dot_color);
+                        if live {
+                            spin_ring(ui, 14.0, color);
+                        } else {
+                            draw_icon_inline(ui, icon, 15.0, color);
+                        }
                         let name_resp = ui
                             .add(
                                 egui::Label::new(egui::RichText::new(&run.name).color(TEXT).strong().size(13.0))
@@ -1674,7 +1823,6 @@ impl App {
                             ui.label(egui::RichText::new(ago).color(MUTED).size(11.5));
                         }
 
-                        // Right: Status pill + Jobs toggle + Re-run + Browser
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
                             if !run.web_url.is_empty()
@@ -1693,7 +1841,7 @@ impl App {
                                     load_jobs = Some(run.id.clone());
                                 }
                             }
-                            pill_tag(ui, status_text, dot_color);
+                            pill_tag(ui, status_text, color);
                         });
                     });
 
@@ -1703,7 +1851,7 @@ impl App {
                         ui.add_space(4.0);
                         if self.repo.ci_jobs_loading {
                             ui.horizontal(|ui| {
-                                draw_icon_inline(ui, icons::LOADER, 13.0, MUTED);
+                                spin_ring(ui, 13.0, INFO_TEXT);
                                 ui.label(egui::RichText::new("Loading jobs…").color(MUTED).size(12.0));
                             });
                         } else if self.repo.ci_jobs.is_empty() {
@@ -1711,16 +1859,20 @@ impl App {
                         } else {
                             for job in &self.repo.ci_jobs {
                                 let job_sel = self.repo.selected_job_id.as_deref() == Some(&job.id);
-                                let (jicon, jcolor, jtext) = status_visual(&job.status, &job.conclusion);
+                                let (jicon, jcolor, jtext, jlive) = status_visual(&job.status, &job.conclusion);
                                 egui::Frame::NONE
-                                    .fill(if job_sel { POPUP_CARD } else { COL_BG })
-                                    .stroke(Stroke::new(1.0, if job_sel { PRIMARY } else { BORDER }))
-                                    .corner_radius(CornerRadius::same(7))
+                                    .fill(if job_sel { POPUP_CARD } else { tint(jcolor, 0.05) })
+                                    .stroke(Stroke::new(1.0, if job_sel { PRIMARY } else { tint(jcolor, 0.18) }))
+                                    .corner_radius(CornerRadius::same(8))
                                     .inner_margin(Margin::symmetric(10, 6))
                                     .show(ui, |ui| {
                                         ui.set_width(ui.available_width());
                                         ui.horizontal(|ui| {
-                                            draw_icon_inline(ui, jicon, 13.5, jcolor);
+                                            if jlive {
+                                                spin_ring(ui, 13.0, jcolor);
+                                            } else {
+                                                draw_icon_inline(ui, jicon, 13.5, jcolor);
+                                            }
                                             if !job.stage.is_empty() {
                                                 pill_tag(ui, &job.stage, MUTED);
                                             }
@@ -1741,7 +1893,7 @@ impl App {
 
             if self.repo.ci_log_loading {
                 ui.horizontal(|ui| {
-                    draw_icon_inline(ui, icons::LOADER, 13.0, MUTED);
+                    spin_ring(ui, 13.0, INFO_TEXT);
                     ui.label(egui::RichText::new("Loading job log…").color(MUTED).size(12.0));
                 });
             } else if let Some(log) = self.repo.ci_log.clone() {
@@ -1898,14 +2050,15 @@ impl App {
             let body = detail["body"].as_str().unwrap_or_default().to_owned();
             let state = detail["state"].as_str().unwrap_or("open");
             let web = detail["webUrl"].as_str().unwrap_or_default().to_owned();
+            let state_color = if state == "open" { SUCCESS } else { MUTED };
             egui::ScrollArea::vertical().id_salt("repo-issue-detail").show(ui, |ui| {
-                card_frame(ui, CARD_BG, BORDER, 12, |ui| {
+                accent_card(ui, state_color, false, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal_wrapped(|ui| {
-                        draw_icon_inline(ui, icons::CIRCLE_ALERT, 16.0, if state == "open" { SUCCESS } else { MUTED });
+                        draw_icon_inline(ui, icons::CIRCLE_ALERT, 16.0, state_color);
                         ui.label(egui::RichText::new(format!("#{number}")).monospace().color(MUTED).size(14.0));
                         ui.label(egui::RichText::new(&title).color(TEXT).strong().size(14.5));
-                        pill_tag(ui, state, if state == "open" { SUCCESS } else { MUTED });
+                        pill_tag(ui, state, state_color);
                     });
                     ui.horizontal_wrapped(|ui| {
                         if action_btn(ui, Some(icons::MESSAGE_SQUARE), "Send to chat", true).clicked() {
@@ -1928,7 +2081,7 @@ impl App {
                     });
                 });
                 if !body.trim().is_empty() {
-                    card_frame(ui, COL_BG, BORDER, 12, |ui| {
+                    card_frame(ui, POPUP, BORDER, 12, |ui| {
                         ui.set_width(ui.available_width());
                         ui.add(egui::Label::new(egui::RichText::new(&body).color(TEXT).size(12.5)).wrap());
                     });
@@ -1995,7 +2148,7 @@ impl App {
                     return;
                 }
                 for issue in shown {
-                    card_frame(ui, CARD_BG, BORDER, 10, |ui| {
+                    accent_card(ui, SUCCESS, false, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
                             draw_icon_inline(ui, icons::CIRCLE_ALERT, 15.0, SUCCESS);
@@ -2172,7 +2325,7 @@ impl App {
                 }
                 for (name, value, masked) in self.repo.variables.clone() {
                     egui::Frame::NONE
-                        .fill(COL_BG)
+                        .fill(POPUP)
                         .stroke(Stroke::new(1.0, BORDER))
                         .corner_radius(CornerRadius::same(7))
                         .inner_margin(Margin::symmetric(10, 6))
@@ -2196,7 +2349,7 @@ impl App {
                 }
                 for (name, _) in self.repo.secrets.clone() {
                     egui::Frame::NONE
-                        .fill(COL_BG)
+                        .fill(POPUP)
                         .stroke(Stroke::new(1.0, BORDER))
                         .corner_radius(CornerRadius::same(7))
                         .inner_margin(Margin::symmetric(10, 6))
@@ -2275,7 +2428,7 @@ fn build_move_payload(cwd: &str, board: &BoardData, card: &BoardCard, to_col: &s
 }
 
 // ---------------------------------------------------------------------------
-// Styled UI primitives matching Slop Factory's dark aesthetic
+// Motion-infused UI primitives matching Slop Factory's visual language
 // ---------------------------------------------------------------------------
 
 fn card_frame(ui: &mut Ui, fill: Color32, stroke: Color32, margin: i8, body: impl FnOnce(&mut Ui)) {
@@ -2285,6 +2438,21 @@ fn card_frame(ui: &mut Ui, fill: Color32, stroke: Color32, margin: i8, body: imp
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::same(margin))
         .show(ui, body);
+}
+
+/// Interactive row/card with subtle colored tint + left status accent bar (matching Slop Factory's colored panels).
+fn accent_card(ui: &mut Ui, accent: Color32, selected: bool, body: impl FnOnce(&mut Ui)) {
+    let fill = if selected { tint(accent, 0.10) } else { tint(accent, 0.04) };
+    let stroke = if selected { tint(accent, 0.48) } else { tint(accent, 0.16) };
+    let inner = egui::Frame::NONE
+        .fill(fill)
+        .stroke(Stroke::new(1.0, stroke))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin { left: 14, right: 12, top: 10, bottom: 10 })
+        .show(ui, body);
+    let r = inner.response.rect;
+    let bar = Rect::from_min_max(pos2(r.left() + 3.0, r.top() + 8.0), pos2(r.left() + 6.0, r.bottom() - 8.0));
+    theme::fill(ui.painter(), bar, 1.5, tint(accent, if selected { 0.95 } else { 0.65 }));
 }
 
 fn section_heading(ui: &mut Ui, icon: Icon, title: &str, subtitle: &str) {
@@ -2300,20 +2468,59 @@ fn draw_icon_inline(ui: &mut Ui, icon: Icon, size: f32, color: Color32) {
     icon.draw(ui.painter(), rect.center(), size, color);
 }
 
+fn spin_ring(ui: &mut Ui, size: f32, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(size, size + 2.0), Sense::hover());
+    spin_ring_at(ui, rect.center(), size * 0.42, color);
+}
+
+fn spin_ring_at(ui: &Ui, center: Pos2, radius: f32, color: Color32) {
+    let painter = ui.painter();
+    painter.circle_stroke(center, radius, Stroke::new(1.8, tint(color, 0.2)));
+    let angle = if motion::is_off() { 0.0 } else { (ui.ctx().input(|i| i.time) * 5.0) as f32 };
+    let steps = 16;
+    let arc: Vec<Pos2> = (0..=steps)
+        .map(|s| angle + s as f32 / steps as f32 * std::f32::consts::TAU * 0.35)
+        .map(|a| center + Vec2::angled(a) * radius)
+        .collect();
+    painter.line(arc, Stroke::new(1.8, color));
+    if !motion::is_off() {
+        ui.ctx().request_repaint();
+    }
+}
+
+fn pulse_chip(ui: &mut Ui, icon: Icon, color: Color32, text: &str, live: bool) -> egui::Response {
+    let galley = xs(TEXT).weight(500.0).lay(ui.painter(), text, 260.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 30.0, 24.0), Sense::click());
+    let lit = motion::lit(ui, &response, response.hovered());
+    let fill_a = 0.09 + 0.08 * lit;
+    let stroke_a = 0.24 + 0.22 * lit;
+    theme::fill(ui.painter(), rect, 12.0, tint(color, fill_a));
+    theme::outline(ui.painter(), rect, 12.0, tint(color, stroke_a));
+    let icon_pos = pos2(rect.left() + 13.0, rect.center().y);
+    if live {
+        spin_ring_at(ui, icon_pos, 5.0, color);
+    } else {
+        icon.draw(ui.painter(), icon_pos, 12.5, color);
+    }
+    let fg = motion::blend(tint(TEXT, 0.88), TEXT, lit);
+    ui.painter().galley(pos2(rect.left() + 23.0, rect.center().y - galley.size().y / 2.0), galley, fg);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 fn pill_tag(ui: &mut Ui, text: &str, color: Color32) {
     let galley = xs(color).weight(500.0).lay(ui.painter(), text, 180.0);
     let (rect, _) = ui.allocate_exact_size(vec2(galley.size().x + 12.0, 20.0), Sense::hover());
     theme::fill(ui.painter(), rect, 10.0, tint(color, 0.14));
-    theme::outline(ui.painter(), rect, 10.0, tint(color, 0.22));
+    theme::outline(ui.painter(), rect, 10.0, tint(color, 0.24));
     ui.painter().galley(rect.center() - galley.size() / 2.0, galley, color);
 }
 
-fn count_chip(ui: &mut Ui, count: usize) {
+fn tinted_count_chip(ui: &mut Ui, count: usize, color: Color32) {
     let text = count.to_string();
-    let galley = xs(MUTED).weight(500.0).lay(ui.painter(), &text, 48.0);
+    let galley = xs(tint(TEXT, 0.85)).weight(600.0).lay(ui.painter(), &text, 48.0);
     let (rect, _) = ui.allocate_exact_size(vec2((galley.size().x + 10.0).max(20.0), 18.0), Sense::hover());
-    theme::fill(ui.painter(), rect, 9.0, tint(TEXT, 0.07));
-    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, MUTED);
+    theme::fill(ui.painter(), rect, 9.0, tint(color, 0.20));
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, tint(TEXT, 0.85));
 }
 
 fn branch_chip(ui: &mut Ui, branch: &str) {
@@ -2326,51 +2533,41 @@ fn branch_chip(ui: &mut Ui, branch: &str) {
 }
 
 fn nav_tab_btn(ui: &mut Ui, icon: Icon, label: &str, count: Option<usize>, active: bool) -> egui::Response {
-    let color = if active { TEXT } else { MUTED };
-    let label_g = sm(color).weight(if active { 600.0 } else { 500.0 }).lay(ui.painter(), label, 120.0);
+    let label_g = sm(TEXT).weight(if active { 600.0 } else { 500.0 }).lay(ui.painter(), label, 120.0);
     let count_g = count.map(|n| xs(MUTED).weight(500.0).lay(ui.painter(), &n.to_string(), 40.0));
     let count_w = count_g.as_ref().map_or(0.0, |g| g.size().x + 14.0);
     let width = 10.0 + 14.0 + 6.0 + label_g.size().x + count_w + 10.0;
     let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
-    if response.hovered() && !active {
-        theme::fill(ui.painter(), rect.shrink2(vec2(0.0, 3.0)), 6.0, HOVER);
+    let hover = motion::lit(ui, &response, response.hovered() && !active);
+    if hover > 0.0 {
+        theme::fill(ui.painter(), rect.shrink2(vec2(0.0, 3.0)), 6.0, tint(HOVER, hover));
     }
-    let icon_color = if active || response.hovered() { TEXT } else { MUTED };
-    icon.draw(ui.painter(), pos2(rect.left() + 17.0, rect.center().y - 1.0), 14.0, icon_color);
+    let fg = if active { TEXT } else { motion::blend(MUTED, TEXT, hover) };
+    icon.draw(ui.painter(), pos2(rect.left() + 17.0, rect.center().y - 1.0), 14.0, fg);
     let text_x = rect.left() + 30.0;
-    ui.painter().galley(pos2(text_x, rect.center().y - label_g.size().y / 2.0 - 1.0), label_g.clone(), color);
+    ui.painter().galley(pos2(text_x, rect.center().y - label_g.size().y / 2.0 - 1.0), label_g.clone(), fg);
     if let Some(cg) = count_g {
         let pill = Rect::from_center_size(
             pos2(text_x + label_g.size().x + 6.0 + (cg.size().x + 10.0) / 2.0, rect.center().y - 1.0),
             vec2(cg.size().x + 10.0, 17.0),
         );
-        theme::fill(ui.painter(), pill, 8.5, tint(TEXT, if active { 0.12 } else { 0.07 }));
-        ui.painter().galley(pill.center() - cg.size() / 2.0, cg, MUTED);
-    }
-    if active {
-        let bar =
-            Rect::from_min_max(pos2(rect.left() + 6.0, rect.bottom() - 2.0), pos2(rect.right() - 6.0, rect.bottom()));
-        theme::fill(ui.painter(), bar, 1.0, PRIMARY);
+        theme::fill(ui.painter(), pill, 8.5, tint(TEXT, if active { 0.14 } else { 0.07 }));
+        ui.painter().galley(pill.center() - cg.size() / 2.0, cg, fg);
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn seg_btn(ui: &mut Ui, icon: Option<Icon>, text: &str, active: bool) -> egui::Response {
-    let color = if active { TEXT } else { MUTED };
-    let galley = xs(color).weight(500.0).lay(ui.painter(), text, 140.0);
+    let galley = xs(TEXT).weight(500.0).lay(ui.painter(), text, 140.0);
     let icon_w = if icon.is_some() { 16.0 } else { 0.0 };
     let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + icon_w + 16.0, 24.0), Sense::click());
-    let bg = if active {
-        CONTROL
-    } else if response.hovered() {
-        HOVER
-    } else {
-        Color32::TRANSPARENT
-    };
-    if bg != Color32::TRANSPARENT {
-        theme::fill(ui.painter(), rect, 6.0, bg);
+    let hover = motion::lit(ui, &response, response.hovered());
+    if active {
+        theme::fill(ui.painter(), rect, 6.0, CONTROL);
+    } else if hover > 0.0 {
+        theme::fill(ui.painter(), rect, 6.0, tint(HOVER, hover));
     }
-    let fg = if active || response.hovered() { TEXT } else { MUTED };
+    let fg = if active { TEXT } else { motion::blend(MUTED, TEXT, hover) };
     let mut x = rect.left() + 8.0;
     if let Some(icon) = icon {
         icon.draw(ui.painter(), pos2(x + 6.0, rect.center().y), 12.5, fg);
@@ -2384,16 +2581,12 @@ fn action_btn(ui: &mut Ui, icon: Option<Icon>, text: &str, primary: bool) -> egu
     let galley = xs(TEXT).weight(500.0).lay(ui.painter(), text, 160.0);
     let icon_w = if icon.is_some() { 16.0 } else { 0.0 };
     let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + icon_w + 18.0, 26.0), Sense::click());
-    let bg = if primary {
-        if response.hovered() { PRIMARY_HOVER } else { PRIMARY }
-    } else if response.hovered() {
-        CONTROL
-    } else {
-        POPUP_CARD
-    };
+    let hover = motion::lit(ui, &response, response.hovered());
+    let bg =
+        if primary { motion::blend(PRIMARY, PRIMARY_HOVER, hover) } else { motion::blend(POPUP_CARD, CONTROL, hover) };
     theme::fill(ui.painter(), rect, 7.0, bg);
     if !primary {
-        theme::outline(ui.painter(), rect, 7.0, BORDER);
+        theme::outline(ui.painter(), rect, 7.0, motion::blend(BORDER, EDGE, hover));
     }
     let mut x = rect.left() + 9.0;
     if let Some(icon) = icon {
@@ -2407,8 +2600,9 @@ fn action_btn(ui: &mut Ui, icon: Option<Icon>, text: &str, primary: bool) -> egu
 fn dot_btn(ui: &mut Ui, dot: Color32, text: &str) -> egui::Response {
     let galley = xs(TEXT).weight(500.0).lay(ui.painter(), text, 140.0);
     let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 26.0, 24.0), Sense::click());
-    theme::fill(ui.painter(), rect, 6.0, if response.hovered() { CONTROL } else { COL_BG });
-    theme::outline(ui.painter(), rect, 6.0, BORDER);
+    let hover = motion::lit(ui, &response, response.hovered());
+    theme::fill(ui.painter(), rect, 6.0, tint(dot, 0.08 + 0.10 * hover));
+    theme::outline(ui.painter(), rect, 6.0, tint(dot, 0.25 + 0.25 * hover));
     ui.painter().circle_filled(pos2(rect.left() + 10.0, rect.center().y), 3.5, dot);
     ui.painter().galley(pos2(rect.left() + 18.0, rect.center().y - galley.size().y / 2.0), galley, TEXT);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -2416,46 +2610,41 @@ fn dot_btn(ui: &mut Ui, dot: Color32, text: &str) -> egui::Response {
 
 fn ghost_icon_btn(ui: &mut Ui, icon: Icon, tip: &str, active: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+    let hover = motion::lit(ui, &response, response.hovered());
     if active {
-        theme::fill(ui.painter(), rect, 6.0, tint(PRIMARY, 0.22));
-    } else if response.hovered() {
-        theme::fill(ui.painter(), rect, 6.0, HOVER);
+        theme::fill(ui.painter(), rect, 6.0, tint(PRIMARY, 0.22 + 0.08 * hover));
+    } else if hover > 0.0 {
+        theme::fill(ui.painter(), rect, 6.0, tint(HOVER, hover));
     }
-    let color = if active {
-        INFO_TEXT
-    } else if response.hovered() {
-        TEXT
-    } else {
-        MUTED
-    };
+    let color = if active { INFO_TEXT } else { motion::blend(MUTED, TEXT, hover) };
     icon.draw(ui.painter(), rect.center(), 14.0, color);
     response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip)
 }
 
-fn empty_column_placeholder(ui: &mut Ui) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::click());
-    let stroke = if response.hovered() { tint(TEXT, 0.2) } else { tint(MUTED, 0.18) };
-    theme::dashed(ui.painter(), rect, 8.0, stroke);
-    if response.hovered() {
-        theme::fill(ui.painter(), rect, 8.0, tint(TEXT, 0.03));
+fn empty_column_placeholder(ui: &mut Ui, color: Color32) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
+    let hover = motion::lit(ui, &response, response.hovered());
+    theme::dashed(ui.painter(), rect, 8.0, tint(color, 0.22 + 0.28 * hover));
+    if hover > 0.0 {
+        theme::fill(ui.painter(), rect, 8.0, tint(color, 0.07 * hover));
     }
-    let color = if response.hovered() { TEXT } else { MUTED };
-    let label = xs(color).weight(500.0).lay(ui.painter(), "Add task", 120.0);
+    let fg = motion::blend(MUTED, TEXT, hover);
+    let label = xs(fg).weight(500.0).lay(ui.painter(), "Add task", 120.0);
     let total_w = 14.0 + 4.0 + label.size().x;
     let start_x = rect.center().x - total_w / 2.0;
-    icons::PLUS.draw(ui.painter(), pos2(start_x + 7.0, rect.center().y), 13.0, color);
-    ui.painter().galley(pos2(start_x + 18.0, rect.center().y - label.size().y / 2.0), label, color);
+    icons::PLUS.draw(ui.painter(), pos2(start_x + 7.0, rect.center().y), 13.0, fg);
+    ui.painter().galley(pos2(start_x + 18.0, rect.center().y - label.size().y / 2.0), label, fg);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn empty_state(ui: &mut Ui, icon: Icon, title: &str, subtitle: &str, cta: Option<&str>) -> bool {
     let mut clicked = false;
-    ui.add_space(40.0);
+    ui.add_space(36.0);
     ui.vertical_centered(|ui| {
-        let (badge, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
-        theme::fill(ui.painter(), badge, 12.0, CARD_BG);
-        theme::outline(ui.painter(), badge, 12.0, BORDER);
-        icon.draw(ui.painter(), badge.center(), 20.0, MUTED);
+        let (badge, _) = ui.allocate_exact_size(vec2(46.0, 46.0), Sense::hover());
+        theme::fill(ui.painter(), badge, 12.0, tint(INFO_TEXT, 0.10));
+        theme::outline(ui.painter(), badge, 12.0, tint(INFO_TEXT, 0.24));
+        icon.draw(ui.painter(), badge.center(), 20.0, INFO_TEXT);
         ui.add_space(4.0);
         ui.label(egui::RichText::new(title).color(TEXT).strong().size(14.0));
         ui.label(egui::RichText::new(subtitle).color(MUTED).size(12.0));
@@ -2496,16 +2685,21 @@ fn search_input(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, widt
 }
 
 fn text_input(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, width: f32, password: bool) {
+    let _ = text_input_enter(ui, id_name, value, hint, width, password);
+}
+
+fn text_input_enter(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, width: f32, password: bool) -> bool {
     let id = field_id(ui, id_name);
     let focused = ui.memory(|m| m.has_focus(id));
     let stroke = if focused { Stroke::new(1.5, FOCUS) } else { Stroke::new(1.0, BORDER) };
+    let mut submitted = false;
     egui::Frame::NONE
         .fill(FIELD)
         .stroke(stroke)
         .corner_radius(CornerRadius::same(7))
         .inner_margin(Margin::symmetric(8, 5))
         .show(ui, |ui| {
-            ui.add(
+            let resp = ui.add(
                 egui::TextEdit::singleline(value)
                     .id(id)
                     .password(password)
@@ -2515,7 +2709,11 @@ fn text_input(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, width:
                     .hint_text(egui::RichText::new(hint).color(MUTED).size(12.0))
                     .font(xs(TEXT).format().font_id),
             );
+            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                submitted = true;
+            }
         });
+    submitted
 }
 
 fn multiline_input(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, width: f32, rows: usize) {
@@ -2548,15 +2746,10 @@ fn check_box(ui: &mut Ui, checked: &mut bool, label: &str, color: Color32) {
     if response.clicked() {
         *checked = !*checked;
     }
+    let hover = motion::lit(ui, &response, response.hovered());
     let box_rect = Rect::from_center_size(Pos2::new(rect.left() + 8.0, rect.center().y), vec2(15.0, 15.0));
     let fill = if *checked { PRIMARY } else { FIELD };
-    let stroke = if *checked {
-        PRIMARY
-    } else if response.hovered() {
-        MUTED
-    } else {
-        BORDER
-    };
+    let stroke = if *checked { PRIMARY } else { motion::blend(BORDER, MUTED, hover) };
     theme::fill(ui.painter(), box_rect, 4.0, fill);
     theme::outline(ui.painter(), box_rect, 4.0, stroke);
     if *checked {
