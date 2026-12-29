@@ -546,6 +546,10 @@ img.brand {
 .switch-btn:active {
   background: rgba(255, 255, 255, 0.06);
 }
+.switch-btn > .pi {
+  background: none;
+  box-shadow: none;
+}
 .switch-btn .chev {
   color: var(--t3);
   margin-left: -4px;
