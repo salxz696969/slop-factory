@@ -1649,7 +1649,7 @@ impl App {
     }
 
     fn starting_logo(ui: &Ui) -> egui::TextureHandle {
-        let id = egui::Id::new("starting logo");
+        let id = egui::Id::unique("starting logo");
         if let Some(logo) = ui.data(|data| data.get_temp(id)) {
             return logo;
         }
