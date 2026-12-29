@@ -6,7 +6,7 @@ use crate::composer::take_shortcut;
 use crate::notices::Notices;
 use crate::stored::Stored;
 use crate::tab_drag::{ActiveCrossDrag, PendingDrop, TabTransfer};
-use crate::theme::{self, MUTED, TEXT, icons, sm, tint};
+use crate::theme::{self, MUTED, TEXT, icons, sm};
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -327,12 +327,16 @@ fn preview_window(pos: egui::Pos2, size: egui::Vec2) -> ViewportBuilder {
 
 fn paint_drag_tab(p: &egui::Painter, area: Rect, drag: &ActiveCrossDrag) {
     let shades = crate::bar::Shades::of(drag.color);
-    theme::fill(p, area, 8.0, shades.strip_front);
-    theme::outline(p, area.shrink(0.5), 8.0, tint(TEXT, 0.30));
+    // Fill flush past the viewport bounds so Windows 11 DWM's rounded frame and border
+    // form a single crisp edge without dark corner gaps or a competing inner outline.
+    theme::fill(p, area.expand(2.0), 0.0, shades.strip_front);
+    #[cfg(not(windows))]
+    theme::outline(p, area, 0.0, theme::tint(TEXT, 0.22));
     p.circle_filled(pos2(area.left() + 18.0, area.center().y), 6.0, drag.color);
     let right_pad = if drag.copy { 28.0 } else { 14.0 };
-    let max_w = area.width() - 32.0 - right_pad;
-    sm(TEXT).weight(600.0).within(p, pos2(area.left() + 32.0, area.top() + 6.0), &drag.label, max_w);
+    let max_w = (area.width() - 32.0 - right_pad).max(0.0);
+    let label = sm(TEXT).weight(600.0).lay(p, &drag.label, max_w);
+    p.galley(pos2(area.left() + 32.0, area.center().y - label.size().y / 2.0), label, TEXT);
     if drag.copy {
         icons::PLUS.draw(p, pos2(area.right() - 14.0, area.center().y), 12.0, theme::INFO_TEXT);
     }
