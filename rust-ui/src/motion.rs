@@ -150,6 +150,7 @@ enum Kind {
     Media,
     Tooltip,
     Toast,
+    SlideLeft,
     Appears,
 }
 
@@ -157,8 +158,8 @@ enum Kind {
 fn loose() -> [(LayerId, Kind); 14] {
     let layer = |order, name: &str| LayerId::new(order, Id::unique(name));
     [
-        (layer(Order::Foreground, "notice"), Kind::Toast),
-        (layer(Order::Foreground, crate::zoom::LAYER), Kind::Appears),
+        (layer(Order::Foreground, "notice"), Kind::SlideLeft),
+        (layer(Order::Foreground, crate::zoom::LAYER), Kind::SlideLeft),
         (layer(Order::Foreground, "clones"), Kind::Toast),
         (layer(Order::Foreground, "menu"), Kind::Rise),
         (layer(Order::Tooltip, "thread card"), Kind::Popup),
@@ -568,6 +569,7 @@ impl Layer {
             (Kind::Media, _) => MEDIA,
             (Kind::Tooltip, _) => TOOLTIP,
             (Kind::Toast, _) => TOAST,
+            (Kind::SlideLeft, _) => NOTE,
             (Kind::Appears, _) => APPEAR,
         }
     }
@@ -609,6 +611,11 @@ impl Layer {
                 let time = (now - self.shown.start) as f32 / TOAST.seconds;
                 let part = if self.closing { 1.0 - TOAST_FADE.curve.at(time.clamp(0.0, 1.0)) } else { 1.0 };
                 (TSTransform::from_translation(vec2(away, 0.0)), part)
+            }
+            Kind::SlideLeft => {
+                // Slides in from the left edge and back out to the left when it goes.
+                let away = -(self.bounds.right() - screen.left()).max(0.0) * (1.0 - shown);
+                (TSTransform::from_translation(vec2(away, 0.0)), 1.0)
             }
         }
     }
@@ -681,7 +688,7 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
                 }
                 known.go(true, now);
                 known.shapes = list.map(|list| list.all_entries().cloned().collect()).unwrap_or_default();
-                if kind == Kind::Rise {
+                if matches!(kind, Kind::Rise | Kind::SlideLeft) {
                     known.bounds = place(&known.shapes, screen);
                 }
                 if new {
@@ -972,6 +979,39 @@ mod tests {
         );
         draw(&ctx, 2.12, |_| {});
         let (shapes, again) = draw(&ctx, 2.16, |_| {});
+        assert_eq!((panel(&shapes), again), (None, false));
+    }
+
+    #[test]
+    fn bottom_left_notices_slide_in_and_back_to_the_left() {
+        let ctx = Context::default();
+        let notice_layer = LayerId::new(Order::Foreground, Id::unique("notice"));
+        let place = Rect::from_min_size(pos2(10.0, 700.0), vec2(200.0, 40.0));
+        let show = |ui: &mut Ui| {
+            ui.ctx().layer_painter(notice_layer).rect_filled(place, 12.0, Color32::WHITE);
+        };
+        let panel = |shapes: &[ClippedShape]| {
+            shapes.iter().find_map(|it| match &it.shape {
+                Shape::Rect(rect) if rect.rect == place => {
+                    Some((it.transform_after_tessellation.translation.x, rect.fill.a()))
+                }
+                _ => None,
+            })
+        };
+        draw(&ctx, 0.0, |_| {});
+        draw(&ctx, 1.0, show);
+        let (shapes, again) = draw(&ctx, 1.04, show);
+        let (shift, alpha) = panel(&shapes).unwrap();
+        assert!(again && shift < 0.0 && shift > -place.right() && alpha == 255, "{shift} {alpha}");
+        draw(&ctx, 1.25, show);
+        let (shapes, again) = draw(&ctx, 1.3, show);
+        assert_eq!((panel(&shapes), again), (Some((0.0, 255)), false));
+        draw(&ctx, 2.0, |_| {});
+        let (shapes, again) = draw(&ctx, 2.04, |_| {});
+        let (shift, alpha) = panel(&shapes).unwrap();
+        assert!(again && shift < 0.0 && shift > -place.right() && alpha == 255, "{shift} {alpha}");
+        draw(&ctx, 2.25, |_| {});
+        let (shapes, again) = draw(&ctx, 2.3, |_| {});
         assert_eq!((panel(&shapes), again), (None, false));
     }
 }

@@ -228,7 +228,7 @@ impl App {
         let reset = xs(TEXT).weight(500.0).lay(&painter, "Reset", 80.0);
         let wide = text.size().x + 24.0 + if resets { reset.size().x + 24.0 } else { 0.0 };
         let id = Id::unique((LAYER, self.zoom.notice_started.to_bits()));
-        let place = crate::app::notice_rect(ui.ctx(), area, bottom, vec2(wide, 32.0), id);
+        let place = crate::app::notice_rect(area, bottom, vec2(wide, 32.0));
         let was_shown = ui.data(|data| data.get_temp::<Id>(shown)) == Some(id);
         let (pressed, pos) = ui.input(|i| (i.pointer.any_pressed(), i.pointer.interact_pos()));
         if was_shown && pressed && pos.is_none_or(|at| !place.contains(at)) {

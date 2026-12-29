@@ -52,10 +52,8 @@ pub const SIDEBAR: f32 = 256.0;
 pub const HEADER: f32 = 52.0;
 pub const FOOTER: f32 = 38.0;
 
-pub fn notice_rect(ctx: &egui::Context, area: Rect, bottom: f32, size: egui::Vec2, id: egui::Id) -> Rect {
-    let shown = crate::motion::shows(ctx, id, true, crate::motion::NOTE);
-    let left = area.left() + 10.0 - (size.x + 10.0) * (1.0 - shown);
-    Rect::from_min_size(pos2(left, (bottom - size.y).max(area.top() + 8.0)), size)
+pub fn notice_rect(area: Rect, bottom: f32, size: egui::Vec2) -> Rect {
+    Rect::from_min_size(pos2(area.left() + 10.0, (bottom - size.y).max(area.top() + 8.0)), size)
 }
 
 /// What an answer of the server is about.
@@ -1661,7 +1659,7 @@ impl App {
             ui.data_mut(|data| data.remove::<egui::Id>(shown));
             return bottom;
         }
-        let rect = notice_rect(ui.ctx(), area, bottom, size, id);
+        let rect = notice_rect(area, bottom, size);
         let was_shown = ui.data(|data| data.get_temp::<egui::Id>(shown)) == Some(id);
         let (pressed, clicked, pos) = ui.input(|i| {
             let p = &i.pointer;
