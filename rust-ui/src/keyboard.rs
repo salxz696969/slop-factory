@@ -251,15 +251,11 @@ impl App {
     pub fn watch_keyboard(&mut self, ui: &Ui) {
         let (ctrl_only, any_ctrl, now, ctrl_action) = ui.input(|input| {
             let m = input.modifiers;
-            let action = input.events.iter().any(|event| {
-                matches!(
-                    event,
-                    Event::Key { pressed: true, .. }
-                        | Event::Text(_)
-                        | Event::Paste(_)
-                        | Event::PointerButton { pressed: true, .. }
-                        | Event::MouseWheel { .. }
-                )
+            let action = input.events.iter().any(|event| match event {
+                Event::Key { key, pressed: true, .. } => !matches!(key, Key::ControlLeft | Key::ControlRight),
+                Event::Text(_) | Event::Paste(_) | Event::Copy | Event::Cut => true,
+                Event::PointerButton { pressed: true, .. } | Event::MouseWheel { .. } => true,
+                _ => false,
             });
             (m.ctrl && !m.alt && !m.shift, m.ctrl && input.focused, input.time, action)
         });
@@ -669,7 +665,7 @@ mod tests {
             };
             app.ctx.clone().run_ui(input, |ui| app.window(ui)).textures_delta.clear();
         };
-        draw_at(&mut app, 1.0, Modifiers::CTRL, Vec::new());
+        draw_at(&mut app, 1.0, Modifiers::CTRL, vec![key(Key::ControlLeft, Modifiers::CTRL)]);
         assert!(!app.reveals_keys());
         draw_at(&mut app, 1.6, Modifiers::CTRL, Vec::new());
         assert!(app.reveals_keys());
