@@ -1040,11 +1040,7 @@ impl App {
                         let items_in_row = (threads.len() - row_start).min(layout.cols);
                         if threads.len() == 3 && layout.cols == 3 {
                             let column = usize::from(mouse.x >= grid_area.center().x);
-                            if rel_y <= 0.5 {
-                                (column, false, "Add above")
-                            } else {
-                                (2 + column, false, "Add below")
-                            }
+                            if rel_y <= 0.5 { (column, false, "Add above") } else { (2 + column, false, "Add below") }
                         } else if rel_y <= 0.5 {
                             (row_start, false, "Add above")
                         } else if threads.len() == 3 && mouse.x < grid_area.center().x {
@@ -1325,14 +1321,15 @@ mod tests {
 
         // Measure the actual text field as the split moves and then goes away.
         draw(&mut app, 0.0, vec![]);
-        let bounds = |app: &App| app.ctx.read_response(app.message_box()).unwrap().rect;
+        let bounds = |app: &App| app.composer.place.unwrap();
         let full = bounds(&app);
-        let right_half = pos2(1050.0, 400.0);
-        let left_half = pos2(450.0, 400.0);
+        let right_half = pos2(full.center().x + 120.0, 400.0);
+        let left_half = pos2(full.center().x - 120.0, 400.0);
         let drag = ThreadDrag { thread_id: "t2".into(), title: "t2".into(), project_id: "p1".into() };
         app.thread_drag = Some(drag.clone());
         draw(&mut app, 0.01, vec![egui::Event::PointerMoved(left_half), pointer(left_half, true)]);
-        assert!(bounds(&app).width() < full.width());
+        let split = bounds(&app);
+        assert!(split.width() < full.width(), "{full:?} -> {split:?} at {left_half:?}");
         assert!(bounds(&app).center().x > full.center().x);
         draw(&mut app, 0.02, vec![egui::Event::PointerMoved(right_half)]);
         assert!(bounds(&app).center().x < full.center().x);
