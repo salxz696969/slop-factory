@@ -1725,7 +1725,8 @@ img.brand {
   color: var(--t3);
   font: 500 13px/18px var(--font);
 }
-.reply-copy {
+.reply-copy,
+.reply-read {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1735,12 +1736,22 @@ img.brand {
   color: var(--t3);
   font: 500 13px/18px var(--font);
 }
-.reply-copy:active {
+.reply-copy:active,
+.reply-read:active {
   background: rgba(255, 255, 255, 0.06);
   color: var(--t1);
 }
 .reply-copy.ok {
   color: var(--done);
+}
+.reply-read.on {
+  color: var(--info);
+}
+.reply-read .stop-sq {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: currentColor;
 }
 .interrupted-pill {
   display: inline-flex;
@@ -2360,6 +2371,71 @@ img.brand {
   text-align: center;
   font: 500 15px/20px var(--font);
   color: var(--t2);
+}
+
+/* Read aloud mini player */
+.speech-card {
+  padding: 10px 12px;
+}
+.speech-track {
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+.speech-track i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--blue);
+  transform-origin: left center;
+  transition: transform 200ms var(--ease-usual);
+}
+.speech-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.speech-rate {
+  min-width: 46px;
+  height: 34px;
+  padding: 0 8px;
+  border-radius: 8px;
+  background: var(--control);
+  color: var(--t1);
+  font: 500 13px/18px var(--font);
+  text-align: center;
+}
+.speech-ctrls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.speech-play {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--blue);
+  color: var(--t1);
+  display: grid;
+  place-items: center;
+}
+.speech-ic {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  color: var(--t2);
+  display: grid;
+  place-items: center;
+}
+.speech-ic:active {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--t1);
+}
+.speech-ic:disabled {
+  opacity: 0.35;
 }
 
 /* Always allow toggle row */

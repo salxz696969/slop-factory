@@ -1,7 +1,7 @@
 // Slop Factory Mobile: Home, Thread, ChatGPT-style collapsible Btw side chat, Sheets & Gestures.
 import { ICONS } from "./icons.js";
 import { LOST, Net } from "./net.js";
-import { esc, highlightMatch, markdown, plain, plainSnippet, splitReference } from "./words.js";
+import { esc, highlightMatch, markdown, plain, plainSnippet, speechChunks, splitReference } from "./words.js";
 import * as model from "./model.js";
 import { ReplyReveal, settled, visibleProse } from "./writing.js";
 import { closeDialog, confirmDialog, isDialogOpen, promptDialog } from "./dialog.js";
@@ -107,6 +107,7 @@ const S = {
   chips: {},
   models: {},
   idea: "",
+  speechRate: 1,
   ...saved(),
 };
 S.tab = "input";
@@ -116,9 +117,9 @@ let searchFocused = false;
 let projectFilter = "";
 
 function keep() {
-  const { project, last, drafts, chips, models, idea } = S;
+  const { project, last, drafts, chips, models, idea, speechRate } = S;
   try {
-    localStorage.setItem(KEPT, JSON.stringify({ project, last, drafts, chips, models, idea }));
+    localStorage.setItem(KEPT, JSON.stringify({ project, last, drafts, chips, models, idea, speechRate }));
   } catch {
     // Private browsing ignores storage errors.
   }
@@ -308,6 +309,118 @@ function flashCopied(button, origHtml) {
     button._copyTimer = undefined;
   }, 1600);
 }
+
+/* ---------- Read Aloud (Web Speech Synthesis) ---------- */
+
+const hasSpeech = typeof window !== "undefined" && "speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined";
+const SPEECH_RATES = [0.75, 1, 1.25, 1.5, 1.75, 2];
+const speech = { key: "", chunks: [], index: 0, paused: false, gen: 0 };
+
+function syncSpeechUi() {
+  for (const btn of document.querySelectorAll("[data-read-msg]")) {
+    const active = speech.key && btn.dataset.readMsg === speech.key;
+    btn.classList.toggle("on", !!active);
+    btn.setAttribute("aria-label", active ? "Stop reading aloud" : "Read aloud");
+    btn.innerHTML = active
+      ? '<span class="stop-sq"></span><span>Stop</span>'
+      : `${icon("volume-2", 14)}<span>Read</span>`;
+  }
+  dock();
+}
+
+function stopSpeech() {
+  speech.gen++;
+  speech.key = "";
+  speech.chunks = [];
+  speech.index = 0;
+  speech.paused = false;
+  if (hasSpeech) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // Ignore browser speech errors.
+    }
+  }
+  syncSpeechUi();
+}
+
+function speakFrom(index) {
+  if (!hasSpeech || !speech.key) return;
+  if (index < 0) index = 0;
+  if (index >= speech.chunks.length) return stopSpeech();
+  const gen = ++speech.gen;
+  speech.index = index;
+  speech.paused = false;
+  try {
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(speech.chunks[index]);
+    utter.rate = S.speechRate || 1;
+    utter.onend = () => {
+      if (speech.gen !== gen || speech.paused) return;
+      if (speech.index + 1 < speech.chunks.length) speakFrom(speech.index + 1);
+      else stopSpeech();
+    };
+    utter.onerror = (event) => {
+      if (speech.gen !== gen) return;
+      if (event?.error === "canceled" || event?.error === "interrupted") return;
+      stopSpeech();
+      toast("Could not read aloud.");
+    };
+    window.speechSynthesis.speak(utter);
+  } catch {
+    stopSpeech();
+    toast("Could not start speech.");
+    return;
+  }
+  syncSpeechUi();
+}
+
+function toggleSpeech(key, text) {
+  if (!hasSpeech) return toast("Read aloud is not supported in this browser.");
+  if (speech.key === key) return stopSpeech();
+  const chunks = speechChunks(text);
+  if (!chunks.length) return toast("Nothing to read aloud.");
+  speech.key = key;
+  speech.chunks = chunks;
+  speakFrom(0);
+}
+
+function pauseOrResumeSpeech() {
+  if (!speech.key) return;
+  if (speech.paused) {
+    speakFrom(speech.index);
+  } else {
+    speech.gen++;
+    speech.paused = true;
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // Ignore browser speech errors.
+    }
+    syncSpeechUi();
+  }
+}
+
+function stepSpeech(delta) {
+  if (!speech.key) return;
+  const next = Math.max(0, Math.min(speech.chunks.length - 1, speech.index + delta));
+  if (speech.paused) {
+    speech.index = next;
+    syncSpeechUi();
+  } else {
+    speakFrom(next);
+  }
+}
+
+function cycleSpeechRate() {
+  const cur = S.speechRate || 1;
+  const idx = SPEECH_RATES.indexOf(cur);
+  S.speechRate = SPEECH_RATES[(idx + 1) % SPEECH_RATES.length];
+  keep();
+  if (speech.key && !speech.paused) speakFrom(speech.index);
+  else syncSpeechUi();
+}
+addEventListener("pagehide", stopSpeech);
 
 /* ---------- Toasts ---------- */
 
@@ -1389,7 +1502,11 @@ class Talk {
           const dur = from && to && to > from ? model.took(to - from) : "";
           const stamp = [time, dur].filter(Boolean).join(" · ");
           const intPill = interrupted ? '<span class="interrupted-pill">interrupted</span>' : "";
-          footer = `<div class="reply-actions">${intPill}<button type="button" class="reply-copy tap" data-copy-msg="${esc(row.key)}" aria-label="Copy reply">${icon("copy", 14)}<span>Copy</span></button>${stamp ? `<span class="num">${esc(stamp)}</span>` : ""}</div>`;
+          const reading = speech.key === row.key;
+          const readBtn = hasSpeech
+            ? `<button type="button" class="reply-read tap${reading ? " on" : ""}" data-read-msg="${esc(row.key)}" aria-label="${reading ? "Stop reading aloud" : "Read aloud"}">${reading ? '<span class="stop-sq"></span><span>Stop</span>' : `${icon("volume-2", 14)}<span>Read</span>`}</button>`
+            : "";
+          footer = `<div class="reply-actions">${intPill}<button type="button" class="reply-copy tap" data-copy-msg="${esc(row.key)}" aria-label="Copy reply">${icon("copy", 14)}<span>Copy</span></button>${readBtn}${stamp ? `<span class="num">${esc(stamp)}</span>` : ""}</div>`;
         }
         // While a reply comes, half-written Markdown waits for its other end, as on the desktop.
         const shown = item.streaming ? settled(item.text ?? "") : item.text;
@@ -1545,6 +1662,25 @@ function dock() {
     if (!summary) {
       summary = `<button type="button" class="dock-summary tap" data-do="review-dock"><span class="subtle">${icon("clock", 16)}</span><span class="grow cut">${queued.length} queued message${queued.length > 1 ? "s" : ""}</span><span class="act-lbl">View ${icon("chevron-right", 14)}</span></button>`;
     }
+  }
+
+  if (speech.key && speech.chunks.length) {
+    const pct = Math.round(((speech.index + 1) / speech.chunks.length) * 100);
+    const rate = `${S.speechRate || 1}x`;
+    const playIcon = speech.paused ? icon("play", 15) : icon("pause", 15);
+    const speechCard = `<div class="dock-card speech-card">
+      <div class="speech-track"><i style="transform:scaleX(${pct / 100})"></i></div>
+      <div class="speech-bar">
+        <button type="button" class="speech-rate tap num" data-do="speech-rate" aria-label="Playback speed ${esc(rate)}">${esc(rate)}</button>
+        <div class="speech-ctrls">
+          <button type="button" class="speech-ic tap" data-do="speech-prev" aria-label="Previous sentence"${speech.index <= 0 ? " disabled" : ""}>${icon("skip-back", 16)}</button>
+          <button type="button" class="speech-play tap" data-do="speech-toggle" aria-label="${speech.paused ? "Resume reading" : "Pause reading"}">${playIcon}</button>
+          <button type="button" class="speech-ic tap" data-do="speech-next" aria-label="Next sentence"${speech.index + 1 >= speech.chunks.length ? " disabled" : ""}>${icon("skip-forward", 16)}</button>
+        </div>
+        <button type="button" class="speech-ic tap" data-do="speech-stop" aria-label="Close player">${icon("x", 18)}</button>
+      </div>
+    </div>`;
+    html = speechCard + html;
   }
 
   fill($("dock"), summary + html);
@@ -3467,6 +3603,11 @@ const DO = {
     const limitRecovery = { runId: limit.runId, resetAt: limit.failure?.resetAt, autoResume };
     tell("Could not change auto-resume", { type: "thread.metadata.update", threadId: S.open, limitRecovery });
   },
+  "speech-rate": () => cycleSpeechRate(),
+  "speech-prev": () => stepSpeech(-1),
+  "speech-next": () => stepSpeech(1),
+  "speech-toggle": () => pauseOrResumeSpeech(),
+  "speech-stop": () => stopSpeech(),
   "copy-code"(_, button) {
     const code = button.closest("figure.code")?.querySelector("pre code");
     if (!code) return;
@@ -3546,6 +3687,12 @@ const TAPS = {
       if (ok) flashCopied(button, orig);
       else toast("Could not copy text");
     });
+  },
+  readMsg(key, button) {
+    const talk = button.closest("#sidetalk") ? side : main;
+    const text = talk?.rawText.get(key);
+    if (!text) return;
+    toggleSpeech(key, text);
   },
   rowPin(id) {
     homeRowGestures?.closeOpen();
@@ -4095,6 +4242,7 @@ const net = new Net({
     setTimeout(offline, 1500);
   },
   out() {
+    stopSpeech();
     recentTalks.clear();
     door();
   },

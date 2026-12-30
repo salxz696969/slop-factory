@@ -270,6 +270,63 @@ export function plainSnippet(text, max = 72) {
   return chars.length > max ? `${chars.slice(0, max - 1).join("").trimEnd()}…` : cleaned;
 }
 
+/** Turns Markdown into clean, sentence-sized chunks suitable for mobile `speechSynthesis`. */
+export function speechChunks(text) {
+  const cleaned = String(text ?? "")
+    .replaceAll("\r\n", "\n")
+    .replace(/```[^\n]*\n([\s\S]*?)```/g, (_, body) => {
+      const lines = body.trim().split("\n").filter((l) => l.trim());
+      return lines.length > 2 ? "\nCode block.\n" : `\n${lines.join(" ")}\n`;
+    })
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/^[-*_]{3,}\s*$/gm, "")
+    .replace(/^\s*#{1,6}\s+/gm, "")
+    .replace(/^\s*>\s?/gm, "")
+    .replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, "")
+    .replace(/[*_~]+/g, "")
+    .replace(/\|/g, ", ")
+    .replace(/https?:\/\/[^\s)]+/g, "link");
+
+  const chunks = [];
+  const pushSplit = (part) => {
+    const trimmed = part.replace(/\s+/g, " ").trim();
+    if (!trimmed) return;
+    if (trimmed.length <= 220) return void chunks.push(trimmed);
+    const words = trimmed.split(" ");
+    let buf = "";
+    for (const w of words) {
+      if (buf && buf.length + 1 + w.length > 200) {
+        chunks.push(buf);
+        buf = w;
+      } else {
+        buf = buf ? `${buf} ${w}` : w;
+      }
+    }
+    if (buf) chunks.push(buf);
+  };
+
+  for (const para of cleaned.split(/\n{2,}/)) {
+    const flat = para.replace(/\n+/g, " ").replace(/\s+/g, " ").trim();
+    if (!flat) continue;
+    const sentences = flat.match(/[^.!?]+[.!?]+(?:\s+|$)|[^.!?]+$/g) ?? [flat];
+    let group = "";
+    for (const s of sentences) {
+      const piece = s.trim();
+      if (!piece) continue;
+      if (group && group.length + 1 + piece.length > 200) {
+        pushSplit(group);
+        group = piece;
+      } else {
+        group = group ? `${group} ${piece}` : piece;
+      }
+    }
+    if (group) pushSplit(group);
+  }
+  return chunks;
+}
+
 /** Highlights a query substring safely inside plain text. */
 export function highlightMatch(text, query) {
   const raw = String(text ?? "");
