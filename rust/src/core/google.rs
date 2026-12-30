@@ -25,6 +25,10 @@ const LEAST_WINDOW: i64 = 100_000;
 const MAX_TOOL_OUTPUT: usize = 16_000;
 /// `agy acp` 1.5.0+ treats an overlapping `session/prompt` as a mid-turn steer.
 const PROMPT_STEERING_VERSION: (u64, u64, u64) = (1, 5, 0);
+/// Maximum time to keep listening after a prompt settles while a non-daemon background tool runs.
+const POST_SETTLE_HOLD: Duration = Duration::from_secs(30 * 60);
+/// Grace period after the last outliving tool finishes to let `agy` start a follow-up reply.
+const POST_SETTLE_GRACE: Duration = Duration::from_secs(5);
 
 fn parse_acp_version(raw: &str) -> Option<(u64, u64, u64)> {
     for (idx, ch) in raw.char_indices() {
@@ -467,69 +471,188 @@ struct PermissionOption {
     name: String,
 }
 
+struct ElicitationChoice {
+    const_val: String,
+    label: String,
+}
+
+struct ElicitationField {
+    id: String,
+    multi_select: bool,
+    has_other: bool,
+    choices: Vec<ElicitationChoice>,
+}
+
+impl ElicitationField {
+    fn resolve_choice(&self, raw: &str) -> Option<String> {
+        self.choices
+            .iter()
+            .find(|c| c.const_val == raw || c.label == raw)
+            .map(|c| c.const_val.clone())
+    }
+
+    fn apply_answer(&self, answers: &Value, content: &mut serde_json::Map<String, Value>) {
+        let Some(raw) = answers.get(&self.id) else {
+            return;
+        };
+        if self.choices.is_empty() {
+            if let Some(s) = raw.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                content.insert(self.id.clone(), json!(s));
+            }
+            return;
+        }
+        if self.multi_select {
+            let items: Vec<&str> = match raw {
+                Value::Array(arr) => arr.iter().filter_map(Value::as_str).collect(),
+                Value::String(s) => vec![s.as_str()],
+                _ => Vec::new(),
+            };
+            let mut selected = Vec::new();
+            let mut custom = Vec::new();
+            for item in items {
+                let trimmed = item.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if let Some(val) = self.resolve_choice(trimmed) {
+                    if !selected.contains(&val) {
+                        selected.push(val);
+                    }
+                } else if self.has_other {
+                    custom.push(trimmed.to_owned());
+                }
+            }
+            if !selected.is_empty() {
+                content.insert(self.id.clone(), json!(selected));
+            }
+            if !custom.is_empty() {
+                content.insert(format!("{}_other", self.id), json!(custom.join(", ")));
+            }
+            return;
+        }
+        let chosen = raw
+            .as_str()
+            .or_else(|| {
+                raw.as_array()
+                    .and_then(|a| a.first())
+                    .and_then(Value::as_str)
+            })
+            .map(str::trim)
+            .unwrap_or_default();
+        if chosen.is_empty() {
+            return;
+        }
+        if let Some(val) = self.resolve_choice(chosen) {
+            content.insert(self.id.clone(), json!(val));
+        } else if self.has_other {
+            content.insert(format!("{}_other", self.id), json!(chosen));
+        }
+    }
+}
+
+enum WaitingKind {
+    Permission {
+        question_id: Option<String>,
+        options: Vec<PermissionOption>,
+    },
+    Elicitation {
+        fields: Vec<ElicitationField>,
+    },
+}
+
 struct Waiting {
     rpc_id: Value,
-    question_id: Option<String>,
-    options: Vec<PermissionOption>,
+    kind: WaitingKind,
 }
 
 impl Waiting {
-    fn respond(&self, answer: &Value) -> Value {
-        if let Some(question_id) = &self.question_id {
-            let chosen = answer["answers"][question_id]
-                .as_str()
-                .or_else(|| {
-                    answer["answers"][question_id]
-                        .as_array()
-                        .and_then(|list| list.first())
-                        .and_then(Value::as_str)
-                })
-                .unwrap_or_default();
-            let picked = self
-                .options
-                .iter()
-                .find(|opt| opt.id == chosen || opt.name == chosen);
-            let outcome = match picked {
-                Some(opt) => json!({ "outcome": "selected", "optionId": opt.id }),
-                None => json!({ "outcome": "cancelled" }),
-            };
-            return json!({
+    fn cancel(&self) -> Value {
+        match &self.kind {
+            WaitingKind::Permission { .. } => json!({
                 "jsonrpc": "2.0",
                 "id": self.rpc_id,
-                "result": { "outcome": outcome },
-            });
+                "result": { "outcome": { "outcome": "cancelled" } },
+            }),
+            WaitingKind::Elicitation { .. } => json!({
+                "jsonrpc": "2.0",
+                "id": self.rpc_id,
+                "result": { "action": "cancel" },
+            }),
         }
-        let decision = text(answer, "decision");
-        let outcome = match decision {
-            "acceptForSession" | "acceptAlways" => self
-                .find_kind("allow_always")
-                .or_else(|| self.find_kind("allow_once"))
-                .map(|id| json!({ "outcome": "selected", "optionId": id }))
-                .unwrap_or_else(|| json!({ "outcome": "cancelled" })),
-            "accept" => self
-                .find_kind("allow_once")
-                .or_else(|| self.find_kind("allow_always"))
-                .map(|id| json!({ "outcome": "selected", "optionId": id }))
-                .unwrap_or_else(|| json!({ "outcome": "cancelled" })),
-            "decline" => self
-                .find_kind("reject_once")
-                .or_else(|| self.find_kind("reject_always"))
-                .map(|id| json!({ "outcome": "selected", "optionId": id }))
-                .unwrap_or_else(|| json!({ "outcome": "cancelled" })),
-            _ => json!({ "outcome": "cancelled" }),
-        };
-        json!({
-            "jsonrpc": "2.0",
-            "id": self.rpc_id,
-            "result": { "outcome": outcome },
-        })
     }
 
-    fn find_kind(&self, kind: &str) -> Option<&str> {
-        self.options
-            .iter()
-            .find(|opt| opt.kind == kind && !opt.id.is_empty())
-            .map(|opt| opt.id.as_str())
+    fn respond(&self, answer: &Value) -> Value {
+        match &self.kind {
+            WaitingKind::Elicitation { fields } => {
+                let mut content = serde_json::Map::new();
+                for field in fields {
+                    field.apply_answer(&answer["answers"], &mut content);
+                }
+                if content.is_empty() {
+                    return self.cancel();
+                }
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": self.rpc_id,
+                    "result": { "action": "accept", "content": Value::Object(content) },
+                })
+            }
+            WaitingKind::Permission {
+                question_id,
+                options,
+            } => {
+                if let Some(question_id) = question_id {
+                    let chosen = answer["answers"][question_id]
+                        .as_str()
+                        .or_else(|| {
+                            answer["answers"][question_id]
+                                .as_array()
+                                .and_then(|list| list.first())
+                                .and_then(Value::as_str)
+                        })
+                        .unwrap_or_default();
+                    let picked = options
+                        .iter()
+                        .find(|opt| opt.id == chosen || opt.name == chosen);
+                    let outcome = match picked {
+                        Some(opt) => json!({ "outcome": "selected", "optionId": opt.id }),
+                        None => json!({ "outcome": "cancelled" }),
+                    };
+                    return json!({
+                        "jsonrpc": "2.0",
+                        "id": self.rpc_id,
+                        "result": { "outcome": outcome },
+                    });
+                }
+                let find_kind = |kind: &str| {
+                    options
+                        .iter()
+                        .find(|opt| opt.kind == kind && !opt.id.is_empty())
+                        .map(|opt| opt.id.as_str())
+                };
+                let decision = text(answer, "decision");
+                let outcome = match decision {
+                    "acceptForSession" | "acceptAlways" => find_kind("allow_always")
+                        .or_else(|| find_kind("allow_once"))
+                        .map(|id| json!({ "outcome": "selected", "optionId": id }))
+                        .unwrap_or_else(|| json!({ "outcome": "cancelled" })),
+                    "accept" => find_kind("allow_once")
+                        .or_else(|| find_kind("allow_always"))
+                        .map(|id| json!({ "outcome": "selected", "optionId": id }))
+                        .unwrap_or_else(|| json!({ "outcome": "cancelled" })),
+                    "decline" => find_kind("reject_once")
+                        .or_else(|| find_kind("reject_always"))
+                        .map(|id| json!({ "outcome": "selected", "optionId": id }))
+                        .unwrap_or_else(|| json!({ "outcome": "cancelled" })),
+                    _ => json!({ "outcome": "cancelled" }),
+                };
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": self.rpc_id,
+                    "result": { "outcome": outcome },
+                })
+            }
+        }
     }
 }
 
@@ -588,7 +711,7 @@ impl SessionState {
         ready
     }
 
-    fn finish_prompt(&mut self, resp_id: u64, ok: bool) -> Option<PromptOutcome> {
+    fn finish_prompt(&mut self, resp_id: u64, ok: bool, hold_open: bool) -> Option<PromptOutcome> {
         let pos = self.in_flight.iter().position(|id| *id == resp_id)?;
         self.in_flight.remove(pos);
         let mut steered = Vec::new();
@@ -600,7 +723,9 @@ impl SessionState {
         }
         let all_done = self.in_flight.is_empty();
         if all_done {
-            self.ended = true;
+            if !hold_open {
+                self.ended = true;
+            }
             if ok {
                 for steer in std::mem::take(&mut self.steers) {
                     steered.push(steer.message_id);
@@ -634,7 +759,7 @@ impl Session {
         let body = read.text.clone();
         let blocks = read.for_acp(body).await;
         let mut state = self.state.lock().unwrap_or_else(|held| held.into_inner());
-        if state.ended || state.in_flight.is_empty() || self.stopped.load(Ordering::Acquire) {
+        if state.ended || self.stopped.load(Ordering::Acquire) {
             return Ok(false);
         }
         let prompt_id = state.next_id;
@@ -678,11 +803,7 @@ impl Session {
             waiting.drain().map(|(_, item)| item).collect()
         };
         for item in drained {
-            let _ = self.program.send(&json!({
-                "jsonrpc": "2.0",
-                "id": item.rpc_id,
-                "result": { "outcome": { "outcome": "cancelled" } },
-            }));
+            let _ = self.program.send(&item.cancel());
         }
     }
 
@@ -795,16 +916,16 @@ async fn rpc_call(
     }
 }
 
-fn mode_of(plan: &Plan) -> Result<(&'static str, bool), Failure> {
+fn mode_of(plan: &Plan) -> Result<(&'static str, &'static str), Failure> {
     match (
         text(&plan.thread, "interactionMode"),
         text(&plan.thread, "runtimeMode"),
     ) {
-        ("plan", _) => Ok(("plan", false)),
-        ("default", "auto") => Ok(("auto", false)),
-        ("default", "auto-accept-edits") => Ok(("accept-edits", false)),
-        ("default", "full-access") => Ok(("default", true)),
-        ("default", "approval-required") => Ok(("default", false)),
+        ("plan", _) => Ok(("plan", "plan")),
+        ("default", "auto") => Ok(("auto", "auto")),
+        ("default", "auto-accept-edits") => Ok(("default", "auto-accept-edits")),
+        ("default", "full-access") => Ok(("default", "full-access")),
+        ("default", "approval-required") => Ok(("default", "approval-required")),
         _ => Err(super::UNKNOWN_MODE.into()),
     }
 }
@@ -966,7 +1087,7 @@ async fn start_acp(
         )
         .await?;
         if mode != "default" {
-            rpc_call(
+            let set = rpc_call(
                 &program,
                 &mut output,
                 &mut next_id,
@@ -977,7 +1098,11 @@ async fn start_acp(
                 }),
                 Duration::from_secs(20),
             )
-            .await?;
+            .await;
+            // Sessions without native Auto reject `auto`; stay in `default` and handle approvals.
+            if mode != "auto" {
+                set?;
+            }
         }
         Ok::<_, Failure>((session_id, resumed, can_steer))
     }
@@ -1016,7 +1141,8 @@ pub async fn begin(app: &App, plan: &Plan) -> Result<Arc<Session>, Failure> {
         discovered = discover(&program_path, &account).await.unwrap_or_default();
     }
     let model = resolve_model(&plan.run["modelSelection"], &discovered)?;
-    let (mode, full_access) = mode_of(plan)?;
+    let (mode, runtime_mode) = mode_of(plan)?;
+    let full_access = runtime_mode == "full-access";
     let mut plan = plan.clone();
     plan.without_copy();
     let resume = plan.native_thread().map(str::to_owned);
@@ -1072,7 +1198,7 @@ pub async fn begin(app: &App, plan: &Plan) -> Result<Arc<Session>, Failure> {
             &active,
             &mut tracker,
             &mut started.output,
-            full_access,
+            runtime_mode,
         )
         .await;
         active
@@ -1195,6 +1321,11 @@ struct Active {
     /// Latest per-call context window usage reported by `usage_update`, kept separate from cumulative turn totals.
     context_used: Option<i64>,
     last_usage: Value,
+    /// Usage accumulated from earlier `session/prompt` calls in a steered turn.
+    base_input: i64,
+    base_cached: i64,
+    base_output: i64,
+    base_thinking: i64,
     turn_input: i64,
     turn_cached: i64,
     turn_output: i64,
@@ -1222,6 +1353,10 @@ impl Active {
             window: GEMINI_WINDOW,
             context_used: None,
             last_usage: Value::Null,
+            base_input: 0,
+            base_cached: 0,
+            base_output: 0,
+            base_thinking: 0,
             turn_input: 0,
             turn_cached: 0,
             turn_output: 0,
@@ -1229,6 +1364,34 @@ impl Active {
             has_usage: false,
             said: String::new(),
         }
+    }
+
+    /// Commits the current prompt's token totals before a follow-up prompt reports its own.
+    fn commit_prompt_usage(&mut self) {
+        self.base_input += self.turn_input;
+        self.base_cached += self.turn_cached;
+        self.base_output += self.turn_output;
+        self.base_thinking += self.turn_thinking;
+        self.turn_input = 0;
+        self.turn_cached = 0;
+        self.turn_output = 0;
+        self.turn_thinking = 0;
+    }
+
+    /// Whether a non-daemon background command or scheduled wake is still running after a prompt settles.
+    fn has_outliving_tools(&self) -> bool {
+        self.tools.values().any(|tool| {
+            if tool.name == "schedule"
+                || matches!(
+                    tool.title_hint.as_str(),
+                    "Run schedule" | "Running schedule"
+                )
+            {
+                return true;
+            }
+            let is_exec = tool.name == "run_command" || tool.kind_hint == "execute";
+            is_exec && tool.params["IsDaemon"] != true
+        })
     }
 
     /// Closes any open reply/thought at a steer boundary so post-steer output starts a fresh segment.
@@ -1560,10 +1723,10 @@ impl Active {
                 "usageScope": "main_agent",
                 "usageStatus": "complete",
                 "hasSubagents": false,
-                "inputTokens": self.turn_input,
-                "cachedInputTokens": self.turn_cached,
-                "outputTokens": self.turn_output,
-                "reasoningOutputTokens": self.turn_thinking,
+                "inputTokens": self.base_input + self.turn_input,
+                "cachedInputTokens": self.base_cached + self.turn_cached,
+                "outputTokens": self.base_output + self.turn_output,
+                "reasoningOutputTokens": self.base_thinking + self.turn_thinking,
                 "models": [self.model],
             });
         }
@@ -1608,19 +1771,186 @@ fn permission_request_kind(tool_call: &Value) -> &'static str {
     }
 }
 
+fn should_auto_approve(runtime_mode: &str, tool_call: &Value) -> bool {
+    if runtime_mode == "full-access" {
+        return true;
+    }
+    if runtime_mode == "auto-accept-edits" {
+        return matches!(text(tool_call, "kind"), "edit" | "read" | "search");
+    }
+    false
+}
+
+fn parse_elicitation_choices(entries: &Value) -> Vec<ElicitationChoice> {
+    entries
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            if let Some(s) = entry.as_str() {
+                let label = s.trim();
+                if label.is_empty() {
+                    return None;
+                }
+                return Some(ElicitationChoice {
+                    const_val: s.to_owned(),
+                    label: label.to_owned(),
+                });
+            }
+            let const_val = entry["const"].as_str()?;
+            let label = entry["title"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(const_val);
+            Some(ElicitationChoice {
+                const_val: const_val.to_owned(),
+                label: label.to_owned(),
+            })
+        })
+        .collect()
+}
+
+fn parse_elicitation_form(params: &Value) -> Option<(Vec<Value>, Vec<ElicitationField>)> {
+    if text(params, "mode") != "form" {
+        return None;
+    }
+    let props = params["requestedSchema"]["properties"].as_object()?;
+    let is_other = |key: &str| {
+        props
+            .get(key)
+            .is_some_and(|v| v["type"] == "string" && v["title"] == "Other")
+    };
+    let mut keys: Vec<&String> = props
+        .keys()
+        .filter(|key| {
+            !key.strip_suffix("_other")
+                .is_some_and(|base| props.contains_key(base) && is_other(key))
+        })
+        .collect();
+    // `agy` sends `q1`, `q10`, `q2` in lexical order; sort numerically when all keys are `qN`.
+    let q_index = |key: &str| key.strip_prefix('q').and_then(|n| n.parse::<usize>().ok());
+    if keys.iter().all(|k| q_index(k).is_some()) {
+        keys.sort_by_key(|k| q_index(k).unwrap_or(usize::MAX));
+    }
+    let mut questions = Vec::new();
+    let mut fields = Vec::new();
+    for (idx, key) in keys.into_iter().enumerate() {
+        let Some(prop) = props.get(key) else {
+            continue;
+        };
+        let other_key = format!("{key}_other");
+        let has_other = is_other(&other_key);
+        let field_type = text(prop, "type");
+        let (multi_select, choices) = match field_type {
+            "string" => {
+                let choices = if prop["oneOf"].is_array() {
+                    parse_elicitation_choices(&prop["oneOf"])
+                } else {
+                    parse_elicitation_choices(&prop["enum"])
+                };
+                (false, choices)
+            }
+            "array" => {
+                let items = &prop["items"];
+                let choices = if items["anyOf"].is_array() {
+                    parse_elicitation_choices(&items["anyOf"])
+                } else {
+                    parse_elicitation_choices(&items["enum"])
+                };
+                (true, choices)
+            }
+            _ => continue,
+        };
+        let title = text(prop, "title").trim();
+        let desc = text(prop, "description").trim();
+        let question_text = if !desc.is_empty() {
+            desc
+        } else if !title.is_empty() {
+            title
+        } else {
+            key.as_str()
+        };
+        let options: Vec<Value> = choices
+            .iter()
+            .map(|c| {
+                json!({
+                    "value": c.const_val,
+                    "label": c.label,
+                    "description": c.label,
+                })
+            })
+            .collect();
+        let allow_custom = choices.is_empty() || has_other;
+        questions.push(json!({
+            "id": key,
+            "header": format!("Question {}", idx + 1),
+            "question": question_text,
+            "multiSelect": multi_select,
+            "allowCustomAnswer": allow_custom,
+            "options": options,
+        }));
+        fields.push(ElicitationField {
+            id: key.clone(),
+            multi_select,
+            has_other,
+            choices,
+        });
+    }
+    if questions.is_empty() {
+        return None;
+    }
+    Some((questions, fields))
+}
+
+async fn handle_elicitation(
+    app: &App,
+    session: &Session,
+    active: &Active,
+    rpc_id: Value,
+    params: &Value,
+) -> Result<(), Failure> {
+    let Some((questions, fields)) = parse_elicitation_form(params) else {
+        let _ = session.program.send(&json!({
+            "jsonrpc": "2.0",
+            "id": rpc_id,
+            "result": { "action": "cancel" },
+        }));
+        return Ok(());
+    };
+    let native = format!("{}:elicit:{}", active.turn.native, time::uuid());
+    let asked = Asked::new(
+        &active.turn,
+        &native,
+        "user_input",
+        json!({ "questions": questions }),
+    );
+    let waiting = Waiting {
+        rpc_id,
+        kind: WaitingKind::Elicitation { fields },
+    };
+    let events = active.turn.request(&asked, &json!({}));
+    session
+        .waiting
+        .lock()
+        .unwrap_or_else(|held| held.into_inner())
+        .insert(asked.id.clone(), waiting);
+    store(app, &active.turn.thread, events).await
+}
+
 async fn handle_permission(
     app: &App,
     session: &Session,
     active: &Active,
     rpc_id: Value,
     params: &Value,
-    full_access: bool,
+    runtime_mode: &str,
 ) -> Result<(), Failure> {
     let options = parse_permission_options(params);
     let tool_call = &params["toolCall"];
     let tool_id = text(tool_call, "toolCallId");
     let is_question = tool_id.starts_with("interaction_");
-    if full_access && !is_question {
+    if !is_question && should_auto_approve(runtime_mode, tool_call) {
         let picked = options
             .iter()
             .find(|opt| opt.kind == "allow_always")
@@ -1676,15 +2006,25 @@ async fn handle_permission(
         );
         let waiting = Waiting {
             rpc_id,
-            question_id: Some(tool_id.to_owned()),
-            options,
+            kind: WaitingKind::Permission {
+                question_id: Some(tool_id.to_owned()),
+                options,
+            },
         };
         (asked, waiting)
     } else {
         let raw_input = &tool_call["rawInput"];
         let prompt = first_text(
             raw_input,
-            &["CommandLine", "command", "TargetFile", "Path", "path"],
+            &[
+                "CommandLine",
+                "command_line",
+                "commandLine",
+                "command",
+                "TargetFile",
+                "Path",
+                "path",
+            ],
         )
         .or_else(|| {
             let title = text(tool_call, "title").trim();
@@ -1716,8 +2056,10 @@ async fn handle_permission(
         );
         let waiting = Waiting {
             rpc_id,
-            question_id: None,
-            options,
+            kind: WaitingKind::Permission {
+                question_id: None,
+                options,
+            },
         };
         (asked, waiting)
     };
@@ -1728,6 +2070,25 @@ async fn handle_permission(
         .unwrap_or_else(|held| held.into_inner())
         .insert(asked.id.clone(), waiting);
     store(app, &active.turn.thread, events).await
+}
+
+fn is_forwarded_child_update(session_id: &str, params: &Value) -> bool {
+    let sid = text(params, "sessionId");
+    if !sid.is_empty() && sid != session_id {
+        return true;
+    }
+    params["update"]["_meta"]["antigravity"]["subagentSessionId"].is_string()
+}
+
+fn earliest_instant(
+    a: Option<std::time::Instant>,
+    b: Option<std::time::Instant>,
+) -> Option<std::time::Instant> {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(x.min(y)),
+        (Some(x), None) | (None, Some(x)) => Some(x),
+        (None, None) => None,
+    }
 }
 
 async fn release_steers(
@@ -1757,22 +2118,38 @@ async fn listen(
     session: &Session,
     active: &mut Active,
     output: &mut Output,
-    full_access: bool,
+    runtime_mode: &str,
 ) -> Result<(), Failure> {
+    let mut post_settle_deadline: Option<std::time::Instant> = None;
+    let mut post_settle_idle_at: Option<std::time::Instant> = None;
     loop {
-        let due = active.due();
+        let flush_due = active.due();
+        let hold_due = earliest_instant(post_settle_deadline, post_settle_idle_at);
         let next = tokio::select! {
             item = next_event(output) => item?,
-            () = streaming::until(due) => {
+            () = streaming::until(flush_due) => {
                 let events = active.flush();
                 if !events.is_empty() {
                     store(app, &active.turn.thread, events).await?;
                 }
                 continue;
             }
+            () = streaming::until(hold_due) => {
+                let mut state = session
+                    .state
+                    .lock()
+                    .unwrap_or_else(|held| held.into_inner());
+                if state.in_flight.is_empty() {
+                    state.ended = true;
+                    return Ok(());
+                }
+                post_settle_deadline = None;
+                post_settle_idle_at = None;
+                continue;
+            }
         };
         let Some(value) = next else {
-            if session.stopped.load(Ordering::Acquire) {
+            if session.stopped.load(Ordering::Acquire) || post_settle_deadline.is_some() {
                 return Ok(());
             }
             return Err("Google closed the conversation unexpectedly. Check agy login.".into());
@@ -1786,11 +2163,12 @@ async fn listen(
             let result = &value["result"];
             let cancelled = text(result, "stopReason") == "cancelled";
             let ok = !has_error && !cancelled;
+            let hold_open = ok && active.has_outliving_tools();
             let outcome = session
                 .state
                 .lock()
                 .unwrap_or_else(|held| held.into_inner())
-                .finish_prompt(resp_id, ok);
+                .finish_prompt(resp_id, ok, hold_open);
             let Some(outcome) = outcome else {
                 continue;
             };
@@ -1798,8 +2176,11 @@ async fn listen(
             if result["usage"].is_object() {
                 events.extend(active.record_usage(None, None, &result["usage"]));
             }
-            if !outcome.all_done {
-                events.extend(active.begin_new_segment());
+            if !outcome.all_done || hold_open {
+                active.commit_prompt_usage();
+                if !outcome.all_done {
+                    events.extend(active.begin_new_segment());
+                }
             }
             if !outcome.steered.is_empty() {
                 let ids = outcome.steered.into_iter();
@@ -1809,6 +2190,13 @@ async fn listen(
                 store(app, &active.turn.thread, events).await?;
             }
             if !outcome.all_done {
+                post_settle_deadline = None;
+                post_settle_idle_at = None;
+                continue;
+            }
+            if hold_open {
+                post_settle_deadline = Some(std::time::Instant::now() + POST_SETTLE_HOLD);
+                post_settle_idle_at = None;
                 continue;
             }
             if has_error {
@@ -1821,18 +2209,16 @@ async fn listen(
         }
         if !value["id"].is_null() {
             let rpc_id = value["id"].clone();
+            post_settle_idle_at = None;
             match method {
                 "session/request_permission" => {
                     release_steers(app, session, active, !active.reply_open).await?;
-                    handle_permission(app, session, active, rpc_id, &value["params"], full_access)
+                    handle_permission(app, session, active, rpc_id, &value["params"], runtime_mode)
                         .await?;
                 }
                 "elicitation/create" => {
-                    let _ = session.program.send(&json!({
-                        "jsonrpc": "2.0",
-                        "id": rpc_id,
-                        "result": { "action": "cancel" },
-                    }));
+                    release_steers(app, session, active, !active.reply_open).await?;
+                    handle_elicitation(app, session, active, rpc_id, &value["params"]).await?;
                 }
                 _ => {
                     let _ = session.program.send(&json!({
@@ -1845,27 +2231,48 @@ async fn listen(
             continue;
         }
         if method == "session/update" {
+            let is_child = is_forwarded_child_update(&session.session_id, &value["params"]);
             let update = &value["params"]["update"];
             let kind = text(update, "sessionUpdate");
             let is_known_tool = matches!(kind, "tool_call" | "tool_call_update")
                 && active.tools.contains_key(text(update, "toolCallId"));
-            let starts_new_step = matches!(kind, "agent_message_chunk" | "agent_thought_chunk")
-                || (matches!(kind, "tool_call" | "tool_call_update") && !is_known_tool);
+            let starts_new_step = !is_child
+                && (matches!(kind, "agent_message_chunk" | "agent_thought_chunk")
+                    || (matches!(kind, "tool_call" | "tool_call_update") && !is_known_tool));
             if starts_new_step {
+                post_settle_idle_at = None;
                 release_steers(app, session, active, !active.reply_open).await?;
             }
             let mut events = active.handle_update(update);
-            if kind == "usage_update" {
-                let mut state = session
-                    .state
-                    .lock()
-                    .unwrap_or_else(|held| held.into_inner());
-                if state.has_pending_steers() {
-                    state.mark_steers_ready();
-                    drop(state);
+            if !is_child && kind == "usage_update" {
+                let (had_steers, finish_hold) = {
+                    let mut state = session
+                        .state
+                        .lock()
+                        .unwrap_or_else(|held| held.into_inner());
+                    if state.has_pending_steers() {
+                        state.mark_steers_ready();
+                        (true, false)
+                    } else if post_settle_deadline.is_some()
+                        && state.in_flight.is_empty()
+                        && !active.has_outliving_tools()
+                    {
+                        state.ended = true;
+                        (false, true)
+                    } else {
+                        (false, false)
+                    }
+                };
+                if had_steers {
                     events.extend(active.begin_new_segment());
+                } else if finish_hold {
+                    if !events.is_empty() {
+                        store(app, &active.turn.thread, events).await?;
+                    }
+                    return Ok(());
                 }
-            } else if is_known_tool
+            } else if !is_child
+                && is_known_tool
                 && matches!(text(update, "status"), "completed" | "failed")
                 && !active.reply_open
             {
@@ -1875,6 +2282,11 @@ async fn listen(
                     .unwrap_or_else(|held| held.into_inner());
                 if state.has_pending_steers() {
                     state.mark_steers_ready();
+                } else if post_settle_deadline.is_some()
+                    && state.in_flight.is_empty()
+                    && !active.has_outliving_tools()
+                {
+                    post_settle_idle_at = Some(std::time::Instant::now() + POST_SETTLE_GRACE);
                 }
             }
             if !events.is_empty() {
@@ -2057,9 +2469,18 @@ fn tool_fields(
 ) -> (&'static str, Value, Value) {
     match name {
         "run_command" => {
-            let command = first_text(params, &["CommandLine", "command", "cmd"])
-                .or_else(|| (!title_hint.is_empty()).then_some(title_hint))
-                .unwrap_or_default();
+            let command = first_text(
+                params,
+                &[
+                    "CommandLine",
+                    "command_line",
+                    "commandLine",
+                    "command",
+                    "cmd",
+                ],
+            )
+            .or_else(|| (!title_hint.is_empty()).then_some(title_hint))
+            .unwrap_or_default();
             let mut fields = json!({ "input": command });
             if let Some(about) = first_text(params, &["toolSummary", "description"]) {
                 fields["description"] = json!(about);
@@ -2164,9 +2585,18 @@ fn tool_fields(
         }
         other => match kind_hint {
             "execute" => {
-                let command = first_text(params, &["CommandLine", "command", "cmd"])
-                    .or_else(|| (!title_hint.is_empty()).then_some(title_hint))
-                    .unwrap_or_default();
+                let command = first_text(
+                    params,
+                    &[
+                        "CommandLine",
+                        "command_line",
+                        "commandLine",
+                        "command",
+                        "cmd",
+                    ],
+                )
+                .or_else(|| (!title_hint.is_empty()).then_some(title_hint))
+                .unwrap_or_default();
                 let mut fields = json!({ "input": command });
                 if let Some(out) = output.filter(|s| !s.is_empty()) {
                     fields["output"] = json!(out);
@@ -2469,24 +2899,26 @@ claude-opus-5-5-high\tClaude Opus 5.5 (High)
     fn maps_permission_and_question_responses() {
         let waiting = Waiting {
             rpc_id: json!(9),
-            question_id: None,
-            options: vec![
-                PermissionOption {
-                    id: "allow-1".to_owned(),
-                    kind: "allow_once".to_owned(),
-                    name: "Allow once".to_owned(),
-                },
-                PermissionOption {
-                    id: "always-1".to_owned(),
-                    kind: "allow_always".to_owned(),
-                    name: "Allow always".to_owned(),
-                },
-                PermissionOption {
-                    id: "deny-1".to_owned(),
-                    kind: "reject_once".to_owned(),
-                    name: "Deny".to_owned(),
-                },
-            ],
+            kind: WaitingKind::Permission {
+                question_id: None,
+                options: vec![
+                    PermissionOption {
+                        id: "allow-1".to_owned(),
+                        kind: "allow_once".to_owned(),
+                        name: "Allow once".to_owned(),
+                    },
+                    PermissionOption {
+                        id: "always-1".to_owned(),
+                        kind: "allow_always".to_owned(),
+                        name: "Allow always".to_owned(),
+                    },
+                    PermissionOption {
+                        id: "deny-1".to_owned(),
+                        kind: "reject_once".to_owned(),
+                        name: "Deny".to_owned(),
+                    },
+                ],
+            },
         };
         assert_eq!(
             waiting.respond(&json!({ "decision": "accept" }))["result"]["outcome"]["optionId"],
@@ -2581,7 +3013,7 @@ claude-opus-5-5-high\tClaude Opus 5.5 (High)
         assert_eq!(state.take_ready_steers(false), vec!["msg-steer-1"]);
 
         // First prompt settles while steer prompt 6 is still running.
-        let first = state.finish_prompt(5, true).unwrap();
+        let first = state.finish_prompt(5, true, false).unwrap();
         assert!(!first.all_done);
         assert!(!state.ended);
 
@@ -2592,15 +3024,176 @@ claude-opus-5-5-high\tClaude Opus 5.5 (High)
             message_id: "msg-steer-2".to_owned(),
             ready: false,
         });
-        let second = state.finish_prompt(6, true).unwrap();
+        let second = state.finish_prompt(6, true, false).unwrap();
         assert!(!second.all_done);
         assert!(state.steers[0].ready);
 
         // Cancelled prompt does not mark its unread steer as delivered.
-        let cancelled = state.finish_prompt(7, false).unwrap();
+        let cancelled = state.finish_prompt(7, false, false).unwrap();
         assert!(cancelled.all_done);
         assert!(cancelled.steered.is_empty());
         assert!(state.ended);
+    }
+
+    #[test]
+    fn accumulates_usage_across_steered_prompts() {
+        let mut active = Active::new(sample_turn(), Mode::Paragraphs, "gemini-4-neon".to_owned());
+        active.record_usage(
+            Some(10_000),
+            Some(1_000_000),
+            &json!({
+                "inputTokens": 8_000,
+                "cachedReadTokens": 2_000,
+                "outputTokens": 500,
+                "thoughtTokens": 100
+            }),
+        );
+        active.commit_prompt_usage();
+        active.record_usage(
+            Some(14_000),
+            Some(1_000_000),
+            &json!({
+                "inputTokens": 4_000,
+                "cachedReadTokens": 9_000,
+                "outputTokens": 700,
+                "thoughtTokens": 200
+            }),
+        );
+        let (_, turn_fields, conversation) = active.finish("completed");
+        assert_eq!(turn_fields["turnTokenUsage"]["inputTokens"], 23_000);
+        assert_eq!(turn_fields["turnTokenUsage"]["cachedInputTokens"], 11_000);
+        assert_eq!(turn_fields["turnTokenUsage"]["outputTokens"], 1_200);
+        assert_eq!(turn_fields["turnTokenUsage"]["reasoningOutputTokens"], 300);
+        assert_eq!(conversation["contextUsage"]["usedTokens"], 14_000);
+    }
+
+    #[test]
+    fn parses_and_answers_elicitation_ask_question_forms() {
+        let params = json!({
+            "mode": "form",
+            "message": "2 questions",
+            "requestedSchema": {
+                "type": "object",
+                "properties": {
+                    "q2": {
+                        "type": "array",
+                        "title": "Pick tags",
+                        "items": {
+                            "anyOf": [
+                                { "const": "1", "title": "Fast" },
+                                { "const": "2", "title": "Safe" }
+                            ]
+                        }
+                    },
+                    "q2_other": { "type": "string", "title": "Other" },
+                    "q1": {
+                        "type": "string",
+                        "title": "Pick color",
+                        "oneOf": [
+                            { "const": "1", "title": "Red" },
+                            { "const": "2", "title": "Blue" }
+                        ]
+                    },
+                    "q1_other": { "type": "string", "title": "Other" }
+                }
+            }
+        });
+        let (questions, fields) = parse_elicitation_form(&params).unwrap();
+        assert_eq!(questions.len(), 2);
+        assert_eq!(questions[0]["id"], "q1");
+        assert_eq!(questions[0]["question"], "Pick color");
+        assert_eq!(questions[0]["allowCustomAnswer"], true);
+        assert_eq!(questions[1]["id"], "q2");
+        assert_eq!(questions[1]["multiSelect"], true);
+
+        let waiting = Waiting {
+            rpc_id: json!(12),
+            kind: WaitingKind::Elicitation { fields },
+        };
+        let reply = waiting.respond(&json!({
+            "answers": {
+                "q1": "Blue",
+                "q2": ["Fast", "Custom tag"]
+            }
+        }));
+        assert_eq!(reply["result"]["action"], "accept");
+        assert_eq!(reply["result"]["content"]["q1"], "2");
+        assert_eq!(reply["result"]["content"]["q2"], json!(["1"]));
+        assert_eq!(reply["result"]["content"]["q2_other"], "Custom tag");
+        assert_eq!(waiting.cancel()["result"]["action"], "cancel");
+    }
+
+    #[test]
+    fn auto_approves_edits_only_in_auto_accept_edits_mode() {
+        assert!(should_auto_approve(
+            "full-access",
+            &json!({ "kind": "execute" })
+        ));
+        assert!(should_auto_approve(
+            "auto-accept-edits",
+            &json!({ "kind": "edit" })
+        ));
+        assert!(should_auto_approve(
+            "auto-accept-edits",
+            &json!({ "kind": "read" })
+        ));
+        assert!(!should_auto_approve(
+            "auto-accept-edits",
+            &json!({ "kind": "execute" })
+        ));
+        assert!(!should_auto_approve(
+            "approval-required",
+            &json!({ "kind": "edit" })
+        ));
+    }
+
+    #[test]
+    fn holds_open_for_non_daemon_background_tools_and_schedules() {
+        let mut active = Active::new(sample_turn(), Mode::Paragraphs, "gemini-4-neon".to_owned());
+        assert!(!active.has_outliving_tools());
+
+        // Daemon command does not hold the turn open.
+        active.handle_update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_daemon",
+            "name": "run_command",
+            "kind": "execute",
+            "status": "in_progress",
+            "rawInput": { "CommandLine": "npm run dev", "IsDaemon": true }
+        }));
+        assert!(!active.has_outliving_tools());
+
+        // Non-daemon command holds the turn open.
+        active.handle_update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_build",
+            "name": "run_command",
+            "kind": "execute",
+            "status": "in_progress",
+            "rawInput": { "CommandLine": "cargo test" }
+        }));
+        assert!(active.has_outliving_tools());
+
+        let mut state = SessionState::new(6, 5);
+        let outcome = state.finish_prompt(5, true, true).unwrap();
+        assert!(outcome.all_done);
+        assert!(!state.ended);
+
+        assert!(is_forwarded_child_update(
+            "sess-root",
+            &json!({ "sessionId": "sess-child", "update": {} })
+        ));
+        assert!(is_forwarded_child_update(
+            "sess-root",
+            &json!({
+                "sessionId": "sess-root",
+                "update": { "_meta": { "antigravity": { "subagentSessionId": "sub-1" } } }
+            })
+        ));
+        assert!(!is_forwarded_child_update(
+            "sess-root",
+            &json!({ "sessionId": "sess-root", "update": {} })
+        ));
     }
 
     #[test]
