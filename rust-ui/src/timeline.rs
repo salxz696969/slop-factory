@@ -2053,16 +2053,11 @@ impl App {
 
     fn foot(&mut self, ui: &mut Ui, item: usize, stopped: bool, rect: Rect) {
         let stopped = stopped || self.conversation.items[item].status == "interrupted";
-        let near = self.timeline.near == Some(item);
         // The last words are written where it stands.
         let written = self.timeline.writing.contains_key(&self.conversation.items[item].id);
         let id = ui.scope_id().with(("foot of", &self.conversation.items[item].id));
-        let shown = motion::shows(
-            ui.ctx(),
-            id,
-            (near || stopped || self.speech.playing(&self.conversation.items[item].id)) && !written,
-            motion::SLOWER,
-        );
+        // The owner wants the buttons of every reply there without the mouse over it.
+        let shown = motion::shows(ui.ctx(), id, !written, motion::SLOWER);
         if shown == 0.0 {
             return;
         }
@@ -2388,7 +2383,12 @@ mod tests {
         assert!(last - before < whole(&app) * 0.9);
         draw_at(&mut app, 1.3, vec![]);
         draw_at(&mut app, 1.5, vec![]);
-        assert!(!draw_at(&mut app, 1.6, vec![]) && app.timeline.writing.is_empty());
+        assert!(app.timeline.writing.is_empty());
+        // Once written, the buttons under the reply fade in, which is the last motion.
+        for step in [1.6, 1.8, 2.0] {
+            draw_at(&mut app, step, vec![]);
+        }
+        assert!(!draw_at(&mut app, 2.1, vec![]));
         assert!(app.timeline.total - before > whole(&app));
     }
 
