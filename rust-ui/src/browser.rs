@@ -348,6 +348,10 @@ impl Browser {
     pub fn keep_out(&mut self) {
         (self.to_page, self.to_address, self.typed) = (None, false, None);
         self.still.had_keyboard = false;
+        if let Some(find) = &mut self.find {
+            find.fresh = false;
+            find.from_page = false;
+        }
     }
 
     fn act(&self, tab: &str, action: Action) {
@@ -1819,6 +1823,41 @@ mod tests {
             let event = egui::Event::PointerButton { pos: at, button, pressed, modifiers: Modifiers::NONE };
             draw_with(app, 1.0, vec![event]);
         }
+    }
+
+    #[test]
+    fn clicking_outside_the_browser_leaves_it_open_without_focus() {
+        let (mut app, _wire, id) = in_page();
+        // Sidebar, project bar, footer and chat.
+        for at in [pos2(80.0, 600.0), pos2(700.0, 22.0), pos2(700.0, 880.0), pos2(1200.0, 400.0)] {
+            assert!(gets_keys(id) && app.browser_header_lit(&app.ctx));
+            click(&mut app, at);
+            draw(&mut app);
+            assert!(app.browser_shown() && !gets_keys(id) && !app.is_in_browser(), "{at:?}");
+            assert!(!app.browser_focus_returns_to_chat());
+            say(id, Event::Focus);
+            draw(&mut app);
+        }
+        assert!(app.page_command("preview.focusUrl"));
+        draw(&mut app);
+        assert!(app.browser.typed.is_some());
+        click(&mut app, pos2(80.0, 600.0));
+        draw(&mut app);
+        assert!(app.browser.typed.is_none() && !app.is_in_browser());
+        let area = page(id).unwrap().place.area;
+        click(&mut app, pos2(area.x as f32 + 300.0, area.y as f32 - 26.0));
+        assert!(app.is_in_browser());
+    }
+
+    #[test]
+    fn closing_find_after_clicking_away_does_not_refocus_the_page() {
+        let (mut app, _wire, id) = in_page();
+        assert!(app.page_command("preview.find"));
+        draw(&mut app);
+        click(&mut app, pos2(80.0, 600.0));
+        draw_with(&mut app, 1.0, vec![key(Key::Escape, Modifiers::NONE)]);
+        draw(&mut app);
+        assert!(app.browser.find.is_none() && !gets_keys(id) && !app.is_in_browser());
     }
 
     #[test]

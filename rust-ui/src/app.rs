@@ -1989,6 +1989,34 @@ impl App {
         self.want_project_icons();
         self.take_files(ui);
         self.take_commands();
+        // A quick click is pressed and let go between two pictures.
+        let pressed = ui.input(|input| {
+            input.events.iter().rev().find_map(|event| match event {
+                egui::Event::PointerButton { pos, pressed: true, .. } => Some(*pos),
+                _ => None,
+            })
+        });
+        let over = Rect::from_min_max(rest.min, pos2(rest.left() + SIDEBAR, rest.bottom()));
+        if let Some(at) = pressed {
+            let overlay = self.is_over_float(at) || self.is_over_list(at, over);
+            self.area = if overlay || column.is_some_and(|it| it.contains(at)) {
+                Area::Chat
+            } else if terminals && strip.contains(at) {
+                Area::Terminal
+            } else if browser_rect.is_some_and(|it| it.contains(at)) {
+                Area::Browser
+            } else if views_rect.is_some_and(|it| it.contains(at)) {
+                Area::View
+            } else if chat.contains(at) || self.area == Area::Browser {
+                Area::Chat
+            } else {
+                self.area
+            };
+            if browser_shown && self.area != Area::Browser {
+                self.browser.keep_out();
+                self.take_keyboard_back();
+            }
+        }
         self.project_bar(ui, top);
         // It reaches over the whole window, also over the thread list.
         let shades = self.shades();
@@ -2057,29 +2085,6 @@ impl App {
             self.browser_edge(ui, col, browser.width(), least, most);
         }
         self.footer(ui, bottom);
-        // A quick click is pressed and let go between two pictures.
-        let pressed = ui.input(|input| {
-            input.events.iter().find_map(|event| match event {
-                egui::Event::PointerButton { pos, pressed: true, .. } => Some(*pos),
-                _ => None,
-            })
-        });
-        let over = Rect::from_min_max(rest.min, pos2(rest.left() + SIDEBAR, rest.bottom()));
-        if pressed.is_some_and(|at| {
-            self.is_over_float(at) || self.is_over_list(at, over) || column.is_some_and(|it| it.contains(at))
-        }) {
-            self.area = Area::Chat;
-        } else if let Some(at) = pressed {
-            if terminals && strip.contains(at) {
-                self.area = Area::Terminal;
-            } else if browser_rect.is_some_and(|it| it.contains(at)) {
-                self.area = Area::Browser;
-            } else if views_rect.is_some_and(|it| it.contains(at)) {
-                self.area = Area::View;
-            } else if chat.contains(at) {
-                self.area = Area::Chat;
-            }
-        }
         if terminals {
             self.terminal_strip(ui, strip);
         }
