@@ -117,8 +117,6 @@ fn badge_of(command: &'static str) -> Badge {
         "composer.context" => Badge::Word("Context"),
         "composer.workspace" => Badge::Word("Folder"),
         "preview.toggle" => Badge::Word("Browser"),
-        FOCUS_PAGE => Badge::Word("Page ↔ chat"),
-        crate::to_box::COMMAND => Badge::Word("Focus chat"),
         "preview.focusUrl" => Badge::Word("URL"),
         "thread.steerQueuedMessage" => Badge::Word("Send now"),
         "thread.editQueuedMessage" => Badge::Word("Edit"),
@@ -289,10 +287,11 @@ impl App {
         // Keep the two focus shortcuts together under the browser button, even when the top strip is full.
         if let Some(rect) = browser {
             let mut items = Vec::new();
-            for command in [FOCUS_PAGE, crate::to_box::COMMAND] {
+            let target = if self.browser_focus_returns_to_chat() { "To chat" } else { "To browser" };
+            for (command, text) in [(FOCUS_PAGE, target), (crate::to_box::COMMAND, "Focus chat")] {
                 let label = self.shortcuts.label(command);
                 if !label.is_empty() && seen.insert(command) {
-                    items.push(Entry { rect, command, label, badge: badge_of(command) });
+                    items.push(Entry { rect, command, label, badge: Badge::Word(text) });
                 }
             }
             if !items.is_empty() {

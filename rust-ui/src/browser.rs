@@ -818,10 +818,17 @@ impl App {
         self.show_browser();
     }
 
-    /// The key that moves between the page and the rest of the app, as F6 does in Chrome: out of the page to the
-    /// message box, or into the page in front, which the browser shows first when it is not on the screen.
+    /// The address bar and Find belong to the browser but are drawn by the app, outside WebView2.
+    pub fn browser_focus_returns_to_chat(&self) -> bool {
+        if self.browser.key_from_page || self.browser.has_keyboard() {
+            return true;
+        }
+        let chat = self.message_box();
+        self.browser_shown() && self.area == Area::Browser && !self.ctx.memory(|memory| memory.has_focus(chat))
+    }
+
     pub fn move_into_or_out_of_page(&mut self, ctx: &egui::Context) {
-        if self.browser.has_keyboard() || self.browser.key_from_page {
+        if self.browser_focus_returns_to_chat() {
             self.go_to_box(ctx);
             return;
         }
@@ -1636,6 +1643,23 @@ mod tests {
     }
 
     #[test]
+    fn f6_alternates_between_a_new_tabs_address_bar_and_chat() {
+        let (mut app, _wire) = window();
+        draw(&mut app);
+        let chat = app.message_box();
+        for _ in 0..2 {
+            draw_with(&mut app, 1.0, vec![key(Key::F6, Modifiers::NONE)]);
+            draw(&mut app);
+            assert!(app.browser.typed.is_some() && app.browser_focus_returns_to_chat());
+            draw_with(&mut app, 1.0, vec![key(Key::F6, Modifiers::NONE)]);
+            draw(&mut app);
+            assert!(app.ctx.memory(|memory| memory.has_focus(chat)));
+            assert!(app.browser_shown() && !app.browser_focus_returns_to_chat());
+        }
+        assert_eq!(app.browser.order.len(), 1);
+    }
+
+    #[test]
     fn f6_moves_the_keyboard_into_the_page_and_back_out() {
         let (mut app, _wire) = window();
         app.open_page_tab("https://example.com/", DEFAULT);
@@ -1649,7 +1673,7 @@ mod tests {
         draw(&mut app);
         assert!(gets_keys(id), "{tab}");
         // In the page the key comes through the page, and the message box gets the keyboard.
-        say(id, Event::Key { chord: Chord { key: 0x75, ctrl: false, alt: false, shift: false }, repeat: false });
+        assert!(press(id, Chord { key: 0x75, ..Chord::default() }));
         (0..6).for_each(|_| draw(&mut app));
         assert!(!gets_keys(id));
         assert!(app.ctx.memory(|memory| memory.has_focus(message_box)));

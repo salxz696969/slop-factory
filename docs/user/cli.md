@@ -68,9 +68,11 @@ Hold **Right Ctrl** to see the browser shortcuts. To check the current bindings 
 
 | Command | Default key | Effect |
 | --- | --- | --- |
-| `slop run preview.focusToggle` | F6 | Move between the web page and the chat input |
+| `slop run preview.focusToggle` | F6 | Switch between the browser (including the address bar) and the chat input |
 | `slop run chat.focus` | Alt+C | Return to the chat input |
 | `slop run preview.toggle` | Ctrl+Shift+J | Open or focus the browser, or hide it when focused |
+
+Run `slop commands` after each switch. The name of `preview.focusToggle` tells you where the next press will go.
 
 Open a tab alongside a thread with `slop page <url> <thread-id>`. Use the returned `tabId` with `slop browser status`, `snapshot`, `screen`, `navigate`, and `act`. The browser preserves the user's control of any tab they are using. `snapshot` returns page text and locators. `screen` returns PNG data in base64.
 

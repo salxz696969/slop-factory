@@ -301,7 +301,7 @@ pub const ACTIONS: &[Action] = &[
     action(
         FOCUS_PAGE,
         Views,
-        "Go into the page or back out",
+        "Switch focus between browser and chat",
         GLOBE,
         "browser focus keyboard leave enter keys",
         &[("f6", "")],
@@ -733,6 +733,8 @@ impl App {
     pub fn action_name(&self, action: &Action) -> String {
         let thread = self.open_thread();
         let name = match action.id {
+            FOCUS_PAGE if self.browser_focus_returns_to_chat() => "Switch focus to chat",
+            FOCUS_PAGE => "Switch focus to browser",
             "thread.pin" if thread.is_some_and(|it| it.pinned_at.is_some()) => "Unpin",
             "thread.pin" if thread.is_some() => "Pin",
             "thread.settle" if thread.is_some_and(Thread::is_archived) => "Take out of Archive",
