@@ -324,7 +324,7 @@ pub fn strip(ui: &Ui, frame: Rect, icon: Icon, end: &str) -> (Rect, bool) {
     let strip = Rect::from_min_max(frame.min + vec2(22.0, -STRIP), pos2(frame.right() - 22.0, frame.top()));
     let painter = ui.painter();
     let round = egui::CornerRadius { nw: 16, ne: 16, ..egui::CornerRadius::ZERO };
-    painter.rect_filled(strip, round, theme::PANEL);
+    painter.rect_filled(strip, round, theme::POPUP_CARD);
     painter.rect_stroke(strip, round, egui::Stroke::new(1.0, tint(TEXT, 0.05)), egui::StrokeKind::Inside);
     icon.at(painter, strip.min + vec2(10.0, 10.0), 12.0, MUTED);
     let cross = square(strip.right() - 27.0, strip.top() + 4.0, 24.0);
