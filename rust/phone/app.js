@@ -1181,10 +1181,7 @@ function threadRowHtml(thread, groupName, allProjects, query, place = "") {
   return `<div class="swipe-row${place}" data-row-id="${esc(thread.id)}" style="--rg:var(--${groupName === "working" ? "work" : groupName === "archive" ? "arch" : groupName})">
     <div class="swipe-bg" aria-hidden="true">
       ${canUnread ? `<button type="button" class="swipe-act unread" data-row-unread="${esc(thread.id)}">${icon("circle-dot", 18)}<span>${unreadLabel}</span></button>` : "<span></span>"}
-      <div class="swipe-left-acts">
-        <button type="button" class="swipe-act pin" data-row-pin="${esc(thread.id)}">${icon(pinned ? "pin-off" : "pin", 18)}<span>${pinned ? "Unpin" : "Pin"}</span></button>
-        <button type="button" class="swipe-act arch" data-row-arch="${esc(thread.id)}">${icon(archived ? "archive-restore" : "archive", 18)}<span>${archived ? "Restore" : "Archive"}</span></button>
-      </div>
+      <span class="swipe-reveal">${icon(archived ? "archive-restore" : "archive", 20)}<span>${archived ? "Restore" : "Archive"}</span></span>
     </div>
     <div class="swipe-face">
       <button type="button" class="row${isNew ? " new" : ""}${thread.id === S.last ? " last" : ""}" data-open="${esc(thread.id)}">
@@ -3951,7 +3948,7 @@ function ideaBox() {
 function ideaRowHtml({ source, text, done, written, place }) {
   const time = written ? `<small>${esc(written.split(", in ")[0])}</small>` : "";
   return `<div class="swipe-row" data-idea-place="${place}">
-    <div class="swipe-bg" aria-hidden="true"><span></span><div class="swipe-left-acts"><button type="button" class="swipe-act del" data-forget="${place}">${icon("trash-2", 18)}<span>Delete</span></button></div></div>
+    <div class="swipe-bg" aria-hidden="true"><span class="swipe-reveal del">${icon("trash-2", 20)}<span>Delete</span></span></div>
     <div class="swipe-face">
       <div class="idea-row${done ? " done" : ""}">
         <button type="button" class="idea-check tap" role="checkbox" aria-checked="${done}" data-finish="${place}" aria-label="Done">${done ? icon("check", 13) : ""}</button>
@@ -4005,8 +4002,8 @@ function drawIdeas() {
     setupRowGestures({
       container: element,
       scrollContainer: element,
-      leftWidth: 76,
       enableRight: false,
+      fullSwipe: true,
       onFullLeft: (row) => TAPS.forget(row.dataset.ideaPlace),
     });
   }
@@ -4800,9 +4797,18 @@ document.addEventListener(
 const homeRowGestures = setupRowGestures({
   container: $("group"),
   scrollContainer: $("list"),
-  leftWidth: 152,
   rightWidth: 84,
   enableRight: true,
+  // A drag to the left archives the row: no buttons stay open behind it.
+  fullSwipe: true,
+  canArchive(row) {
+    const thread = shell.threads.get(row.dataset.rowId);
+    if (thread && model.group(thread) === "working") {
+      toast("This chat is still running. Stop it first.");
+      return false;
+    }
+    return true;
+  },
   onFullLeft: (row) => toggleArchiveThread(row.dataset.rowId, false),
   onRight: (row) => toggleUnreadThread(row.dataset.rowId, false),
   onLongPress: (row) => {

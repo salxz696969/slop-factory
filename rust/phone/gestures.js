@@ -331,6 +331,8 @@ export function setupRowGestures({
   leftWidth = 152,
   rightWidth = 84,
   enableRight = true,
+  fullSwipe = false,
+  canArchive,
   onFullLeft,
   onRight,
   onLongPress,
@@ -344,6 +346,9 @@ export function setupRowGestures({
   let dx = 0;
   let locked = false;
   let holdTimer = null;
+  let lastX = 0;
+  let lastT = 0;
+  let vx = 0;
 
   const closeOpen = (except = null) => {
     if (openRow && openRow !== except) {
@@ -374,8 +379,10 @@ export function setupRowGestures({
       face = row.querySelector(".swipe-face");
       if (!face) return;
       const t = event.touches[0];
-      startX = t.clientX;
+      startX = lastX = t.clientX;
       startY = t.clientY;
+      lastT = event.timeStamp;
+      vx = 0;
       baseOffset = row.classList.contains("swiped-left") ? -leftWidth : 0;
       dx = baseOffset;
       locked = false;
@@ -414,6 +421,31 @@ export function setupRowGestures({
         } else return;
       }
       event.preventDefault();
+      const dt = Math.max(1, event.timeStamp - lastT);
+      vx = vx * 0.4 + ((t.clientX - lastX) / dt) * 0.6;
+      lastX = t.clientX;
+      lastT = event.timeStamp;
+      if (fullSwipe && moveX <= 0) {
+        // The row follows the finger one to one; past the line the sign grows to say that letting go archives.
+        dx = moveX;
+        face.style.transform = `translateX(${dx}px)`;
+        const w = current.offsetWidth || 360;
+        const ready = -dx > w * 0.35;
+        if (ready !== current.classList.contains("full-left")) current.classList.toggle("full-left", ready);
+        current.style.setProperty("--pull", String(clamp(-dx / (w * 0.35), 0, 1)));
+        current.style.setProperty("--drag-l", `${-dx}px`);
+        current.style.setProperty("--drag-r", "0px");
+        return;
+      }
+      if (fullSwipe && enableRight && moveX > 0) {
+        // To the right as well: the action grows with the finger and rides at the row's edge.
+        dx = moveX > 120 ? 120 + (moveX - 120) * 0.4 : moveX;
+        face.style.transform = `translateX(${dx}px)`;
+        current.classList.toggle("full-right", dx > 84);
+        current.style.setProperty("--drag-r", `${dx}px`);
+        current.style.setProperty("--drag-l", "0px");
+        return;
+      }
       let raw = baseOffset + moveX;
       if (!enableRight && raw > 0) raw = raw * 0.15;
       if (raw < -leftWidth) {
@@ -443,6 +475,48 @@ export function setupRowGestures({
     row.classList.remove("swiping", "full-left", "full-right");
     rowFace.style.transition = "";
     const w = row.offsetWidth || 360;
+    if (fullSwipe && dx > 0 && enableRight) {
+      rowFace.style.transform = "";
+      row.style.setProperty("--drag-r", "0px");
+      if (dx > 84) onRight?.(row);
+      row.dataset.swiped = "1";
+      setTimeout(() => delete row.dataset.swiped, 120);
+      return;
+    }
+    if (fullSwipe && dx < 0) {
+      row.style.removeProperty("--pull");
+      const archive = (-dx > w * 0.35 || vx < -0.6) && vx < 0.1 && (canArchive?.(row) ?? true);
+      if (!archive) {
+        rowFace.style.transform = "";
+        row.style.setProperty("--drag-l", "0px");
+      } else {
+        row.style.setProperty("--drag-l", `${w}px`);
+        // Off to the left, then the row closes up, then the list changes.
+        rowFace.style.transition = "transform 200ms cubic-bezier(0.22, 1, 0.36, 1)";
+        rowFace.style.transform = "translateX(-100%)";
+        row.classList.add("leaving");
+        const height = row.offsetHeight;
+        row.style.height = `${height}px`;
+        setTimeout(() => {
+          row.style.transition = "height 180ms cubic-bezier(0.4, 0, 0.2, 1), opacity 180ms";
+          row.style.height = "0px";
+          row.style.opacity = "0";
+        }, 190);
+        setTimeout(() => onFullLeft?.(row), 380);
+        // Should the list not take the row away (the move failed), it comes back.
+        setTimeout(() => {
+          if (!row.isConnected) return;
+          row.classList.remove("leaving");
+          for (const name of ["height", "opacity", "transition"]) row.style.removeProperty(name);
+          rowFace.style.transition = "";
+          rowFace.style.transform = "";
+          row.style.setProperty("--drag-l", "0px");
+        }, 2000);
+      }
+      row.dataset.swiped = "1";
+      setTimeout(() => delete row.dataset.swiped, 120);
+      return;
+    }
     if (-dx > w * 0.55 && onFullLeft) {
       rowFace.style.transform = "";
       row.classList.remove("swiped-left");
