@@ -221,13 +221,10 @@ impl App {
             self.page_view(ui, below, &id);
         }
         let focused = self.browser_header_lit(ui.ctx());
-        let glow = motion::shows(ui.ctx(), ui.scope_id().with("browser glow"), focused, motion::COLORS);
-        if glow > 0.0 {
-            let painter = ui.painter();
-            for (width, alpha) in [(6.0, 0.14), (3.5, 0.28), (1.5, 0.95)] {
-                let stroke = Stroke::new(width, tint(theme::FOCUS, alpha * glow));
-                painter.rect_stroke(area, 0.0, stroke, StrokeKind::Inside);
-            }
+        let lit = motion::shows(ui.ctx(), ui.scope_id().with("browser glow"), focused, motion::COLORS);
+        if lit > 0.0 {
+            let stroke = Stroke::new(2.0, tint(theme::FOCUS, lit));
+            ui.painter().rect_stroke(area, 0.0, stroke, StrokeKind::Inside);
         }
     }
 
