@@ -30,6 +30,15 @@ const LINE: f32 = 28.0;
 const FOLDER: &str = "attached";
 /// Files there that no draft names are deleted when they are older than this.
 const FORGOTTEN: Duration = Duration::from_secs(24 * 60 * 60);
+/// Highlight colors for circling or marking parts of an attached photo.
+const MARK_COLORS: [Color32; 4] = [rgb(0xef4444), rgb(0xfacc15), rgb(0x22c55e), rgb(0x3b82f6)];
+
+#[derive(Clone)]
+struct StrokeMark {
+    color: Color32,
+    /// Normalized coordinates in `[0.0, 1.0]` relative to the photo bounds.
+    points: Vec<egui::Pos2>,
+}
 
 /// A file of a draft as the next start finds it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -144,6 +153,16 @@ pub struct Attachments {
     alive: Arc<()>,
     /// When Ctrl was held last.
     held: f64,
+    /// Freehand highlights drawn on attached draft photos, keyed by `Attached::key`.
+    marks: HashMap<String, Vec<StrokeMark>>,
+    /// Unmodified pixels kept before the first highlight so undo and clear stay lossless.
+    originals: HashMap<String, Arc<egui::ColorImage>>,
+    /// Active highlight color index in `MARK_COLORS`.
+    mark_color: usize,
+    /// Stroke currently being dragged in the enlarged photo modal.
+    drawing: Option<StrokeMark>,
+    /// Whether the currently open enlarged draft photo has unbaked stroke changes.
+    dirty: bool,
     send: mpsc::Sender<News>,
     receive: mpsc::Receiver<News>,
 }
@@ -158,6 +177,11 @@ impl Default for Attachments {
             lost: HashMap::new(),
             alive: Arc::new(()),
             held: 0.0,
+            marks: HashMap::new(),
+            originals: HashMap::new(),
+            mark_color: 0,
+            drawing: None,
+            dirty: false,
             send,
             receive,
         }
@@ -266,6 +290,74 @@ fn room(files: &[Attached], coming: usize, width: f32) -> f32 {
         height += others as f32 * (LINE + 4.0) - 4.0 + 12.0;
     }
     height
+}
+
+/// Distance from point `p` to segment `a..b`.
+fn segment_distance(p: egui::Pos2, a: egui::Pos2, b: egui::Pos2) -> f32 {
+    let ab = b - a;
+    let len_sq = ab.length_sq();
+    if len_sq <= 1e-6 {
+        return p.distance(a);
+    }
+    let t = ((p - a).dot(ab) / len_sq).clamp(0.0, 1.0);
+    p.distance(a + ab * t)
+}
+
+fn blend_pixel(dst: Color32, src: Color32, alpha: f32) -> Color32 {
+    let [dr, dg, db, da] = dst.to_srgba_unmultiplied();
+    let [sr, sg, sb, _] = src.to_srgba_unmultiplied();
+    let a = alpha.clamp(0.0, 1.0);
+    let mix = |d: u8, s: u8| (d as f32 * (1.0 - a) + s as f32 * a).round() as u8;
+    Color32::from_rgba_unmultiplied(mix(dr, sr), mix(dg, sg), mix(db, sb), da.max((a * 255.0).round() as u8))
+}
+
+/// Bakes normalized highlight strokes onto a copy of `base` with anti-aliased circular brush strokes.
+fn rasterize_marks(base: &egui::ColorImage, marks: &[StrokeMark]) -> egui::ColorImage {
+    let mut out = base.clone();
+    let (w, h) = (out.width(), out.height());
+    if w == 0 || h == 0 || marks.is_empty() {
+        return out;
+    }
+    let (fw, fh) = ((w.saturating_sub(1)).max(1) as f32, (h.saturating_sub(1)).max(1) as f32);
+    let radius = (w.min(h) as f32 * 0.0045).clamp(2.0, 9.0);
+    let pad = radius.ceil() as isize + 1;
+    for mark in marks {
+        if mark.points.is_empty() {
+            continue;
+        }
+        let to_px = |pt: egui::Pos2| pos2(pt.x.clamp(0.0, 1.0) * fw, pt.y.clamp(0.0, 1.0) * fh);
+        let pairs: Vec<(egui::Pos2, egui::Pos2)> = if mark.points.len() == 1 {
+            let p = to_px(mark.points[0]);
+            vec![(p, p)]
+        } else {
+            mark.points.windows(2).map(|win| (to_px(win[0]), to_px(win[1]))).collect()
+        };
+        for (a, b) in pairs {
+            let min_x = ((a.x.min(b.x) as isize) - pad).clamp(0, w as isize - 1) as usize;
+            let max_x = ((a.x.max(b.x) as isize) + pad).clamp(0, w as isize - 1) as usize;
+            let min_y = ((a.y.min(b.y) as isize) - pad).clamp(0, h as isize - 1) as usize;
+            let max_y = ((a.y.max(b.y) as isize) + pad).clamp(0, h as isize - 1) as usize;
+            for py in min_y..=max_y {
+                for px in min_x..=max_x {
+                    let dist = segment_distance(pos2(px as f32, py as f32), a, b);
+                    let coverage = (radius + 0.5 - dist).clamp(0.0, 1.0);
+                    if coverage > 0.0 {
+                        out[(px, py)] = blend_pixel(out[(px, py)], mark.color, coverage);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn encode_png(image: &egui::ColorImage) -> Option<Vec<u8>> {
+    let [width, height] = image.resolution().map(|side| side as u32);
+    let bytes: Vec<u8> = image.pixels().iter().flat_map(|pixel| pixel.to_srgba_unmultiplied()).collect();
+    let mut png = std::io::Cursor::new(Vec::new());
+    let kind = image::ExtendedColorType::Rgba8;
+    image::write_buffer_with_format(&mut png, &bytes, width, height, kind, image::ImageFormat::Png).ok()?;
+    Some(png.into_inner())
 }
 
 /// The part of a picture that fills a place of this shape.
@@ -769,6 +861,8 @@ impl App {
                     let file = files.remove(place);
                     file.delete_copy();
                     self.attachments.previews.forget(&file.key);
+                    self.attachments.marks.remove(&file.key);
+                    self.attachments.originals.remove(&file.key);
                     if let State::Ready(id) = file.state {
                         self.ask("attachments.delete", json!({ "attachmentId": id }), Topic::Quiet);
                     }
@@ -830,8 +924,45 @@ impl App {
     pub fn forget_files(&mut self, files: &[Attached]) {
         for file in files {
             self.attachments.previews.forget(&file.key);
+            self.attachments.marks.remove(&file.key);
+            self.attachments.originals.remove(&file.key);
             file.delete_copy();
         }
+    }
+
+    /// Bakes any highlight strokes onto the attached photo, updates its thumbnail, and re-uploads it.
+    fn bake_marks(&mut self, ctx: &egui::Context, key: &str) {
+        let base = self.attachments.originals.get(key).cloned().or_else(|| {
+            let img = Arc::new(self.attachments.previews.image(key)?.clone());
+            self.attachments.originals.insert(key.to_owned(), Arc::clone(&img));
+            Some(img)
+        });
+        let Some(base) = base else { return };
+        let marks = self.attachments.marks.get(key).map_or(&[][..], Vec::as_slice);
+        let baked = rasterize_marks(&base, marks);
+        let Some(png) = encode_png(&baked) else { return };
+        self.attachments.previews.replace(ctx, key, baked);
+        let size = png.len() as u64;
+        let folder = self.stored.folder.join(FOLDER);
+        let path = folder.join(format!("{}.png", new_id()));
+        let known = !self.stored.folder.as_os_str().is_empty();
+        let written = known && std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&path, &png)).is_ok();
+        let source = if written { Source::Own(path) } else { Source::Bytes(png) };
+        let old_id = {
+            let Some(file) = self.attached(key) else { return };
+            file.delete_copy();
+            file.source = source;
+            file.size = size;
+            file.mime = "image/png".to_owned();
+            match std::mem::replace(&mut file.state, State::Sending) {
+                State::Ready(id) => Some(id),
+                _ => None,
+            }
+        };
+        if let Some(id) = old_id {
+            self.ask("attachments.delete", json!({ "attachmentId": id }), Topic::Quiet);
+        }
+        self.upload_again(key);
     }
 
     /// What a picture is called, wherever it is from.
@@ -872,21 +1003,125 @@ impl App {
         }
     }
 
-    /// One picture over the whole window.
+    /// One picture over the whole window. Draft photos can be highlighted by dragging directly on them.
     pub fn enlarged_picture(&mut self, ui: &mut Ui) {
         let Some((key, own)) = self.enlarged.clone() else { return };
         let picture = if own { self.attachments.previews.get(&key) } else { self.pictures.get(&key) };
         let area = ui.ctx().content_rect();
         let name = self.picture_name(&key, own);
-        let gallery = &self.timeline.gallery;
+        let gallery = self.timeline.gallery.clone();
         let index = gallery.iter().position(|(id, _)| *id == key).filter(|_| gallery.len() > 1);
         let mut next = None;
         let mut copy = false;
+        let mut undo = false;
+        let mut clear = false;
+        let mut pick_color = None;
+        let mut started_mark = None;
+        let mut added_point = None;
+        let mut finished_mark = false;
+        let active_color = MARK_COLORS[self.attachments.mark_color.min(MARK_COLORS.len() - 1)];
+        let has_marks = self.attachments.marks.get(&key).is_some_and(|list| !list.is_empty());
+        let saved_marks = self.attachments.marks.get(&key).cloned().unwrap_or_default();
+        let drawing_now = self.attachments.drawing.clone();
         let modal = egui::Modal::new(egui::Id::unique("enlarged")).frame(egui::Frame::NONE);
         let shown = modal.backdrop_color(tint(Color32::BLACK, 0.82)).show(ui.ctx(), |ui| {
             let (rect, response) = ui.allocate_exact_size(area.size() - vec2(48.0, 48.0), Sense::click());
-            let frame = rect.with_min_y(rect.top() + 40.0);
+            let frame = rect.with_min_y(rect.top() + 44.0);
             crate::viewers::draw_picture(ui, frame, picture);
+            let place = crate::viewers::picture_rect(frame, picture);
+            let mut toolbar_rect = None;
+            if own && let Some(place) = place {
+                let draw_zone = ui
+                    .interact(place, ui.scope_id().with(("annotate", &key)), Sense::click_and_drag())
+                    .on_hover_cursor(egui::CursorIcon::Crosshair);
+                let to_norm = |pos: egui::Pos2| {
+                    pos2(
+                        ((pos.x - place.left()) / place.width().max(1.0)).clamp(0.0, 1.0),
+                        ((pos.y - place.top()) / place.height().max(1.0)).clamp(0.0, 1.0),
+                    )
+                };
+                if draw_zone.drag_started_by(egui::PointerButton::Primary)
+                    && let Some(pos) = draw_zone.interact_pointer_pos()
+                {
+                    started_mark = Some(to_norm(pos));
+                } else if draw_zone.dragged_by(egui::PointerButton::Primary)
+                    && let Some(pos) = draw_zone.interact_pointer_pos()
+                {
+                    added_point = Some(to_norm(pos));
+                } else if draw_zone.drag_stopped() {
+                    finished_mark = true;
+                }
+                let stroke_w = (place.width().min(place.height()) * 0.009).clamp(3.0, 12.0);
+                let painter = ui.painter().with_clip_rect(place);
+                let draw_mark = |mark: &StrokeMark| {
+                    let pts: Vec<egui::Pos2> = mark
+                        .points
+                        .iter()
+                        .map(|p| pos2(place.left() + p.x * place.width(), place.top() + p.y * place.height()))
+                        .collect();
+                    if pts.len() == 1 {
+                        painter.circle_filled(pts[0], stroke_w * 0.5, mark.color);
+                    } else if pts.len() > 1 {
+                        painter.add(egui::Shape::line(pts.clone(), egui::Stroke::new(stroke_w, mark.color)));
+                        painter.circle_filled(pts[0], stroke_w * 0.5, mark.color);
+                        if let Some(&last) = pts.last() {
+                            painter.circle_filled(last, stroke_w * 0.5, mark.color);
+                        }
+                    }
+                };
+                for mark in &saved_marks {
+                    draw_mark(mark);
+                }
+                if let Some(mark) = &drawing_now {
+                    draw_mark(mark);
+                }
+                // Compact top-center highlight toolbar.
+                let bar_w = 248.0;
+                let bar = Rect::from_min_size(pos2(rect.center().x - bar_w * 0.5, rect.top() + 2.0), vec2(bar_w, 30.0));
+                toolbar_rect = Some(bar);
+                theme::float_in(ui.painter(), bar, 8.0, theme::POPUP, theme::POPUP_LINE);
+                for (i, color) in MARK_COLORS.iter().enumerate() {
+                    let dot = square(bar.left() + 10.0 + i as f32 * 24.0, bar.top() + 5.0, 20.0);
+                    let r = ui
+                        .interact(dot, ui.scope_id().with(("mark color", i)), Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    ui.painter().circle_filled(dot.center(), 6.5, *color);
+                    if *color == active_color {
+                        ui.painter().circle_stroke(dot.center(), 8.5, egui::Stroke::new(1.5, Color32::WHITE));
+                    }
+                    if r.clicked() {
+                        pick_color = Some(i);
+                    }
+                }
+                let sep_x = bar.left() + 110.0;
+                let sep = Rect::from_min_size(pos2(sep_x, bar.top() + 7.0), vec2(1.0, 16.0));
+                theme::fill(ui.painter(), sep, 0.0, theme::BORDER);
+                let undo_rect = Rect::from_min_size(pos2(sep_x + 8.0, bar.top() + 3.0), vec2(58.0, 24.0));
+                let clear_rect = Rect::from_min_size(pos2(undo_rect.right() + 6.0, bar.top() + 3.0), vec2(58.0, 24.0));
+                let pill = |ui: &Ui, r: Rect, label: &str, enabled: bool| -> bool {
+                    let resp = ui.interact(r, ui.scope_id().with(("mark btn", label)), Sense::click());
+                    let bg = if enabled && resp.hovered() { theme::POPUP_CONTROL_HOVER } else { theme::POPUP_CONTROL };
+                    theme::fill(ui.painter(), r, 6.0, if enabled { bg } else { tint(theme::POPUP_CONTROL, 0.45) });
+                    let fg = if enabled { TEXT } else { tint(MUTED, 0.5) };
+                    let g = xs(fg).weight(500.0).lay(ui.painter(), label, r.width());
+                    ui.painter().galley(r.center() - g.size() * 0.5, g, fg);
+                    if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() } else { false }
+                };
+                if pill(ui, undo_rect, "Undo", has_marks)
+                    || (has_marks && ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::Z)))
+                {
+                    undo = true;
+                }
+                if pill(ui, clear_rect, "Clear", has_marks) {
+                    clear = true;
+                }
+                if !has_marks && drawing_now.is_none() {
+                    let hint = xs(MUTED).lay(ui.painter(), "Drag on photo to circle or highlight", 240.0);
+                    let hy = (place.bottom() + 8.0).min(rect.bottom() - 16.0);
+                    let at = pos2(place.center().x - hint.size().x * 0.5, hy);
+                    ui.painter().galley(at, hint, MUTED);
+                }
+            }
             egui::Popup::context_menu(&response).frame(crate::title_menu::frame()).show(|ui| {
                 ui.set_width(150.0);
                 if crate::title_menu::line(ui, icons::COPY, "Copy photo", "", false) {
@@ -920,16 +1155,67 @@ impl App {
             }
 
             let look = sm(tint(Color32::WHITE, 0.9)).weight(500.0);
-            look.within(
-                ui.painter(),
-                rect.min + vec2(0.0, 6.0),
-                &name,
-                rect.width() - if index.is_some() { 148.0 } else { 48.0 },
-            );
+            let title_room = if own {
+                (rect.width() * 0.5 - 140.0).max(80.0)
+            } else {
+                rect.width() - if index.is_some() { 148.0 } else { 48.0 }
+            };
+            look.within(ui.painter(), rect.min + vec2(0.0, 6.0), &name, title_room);
             let close = square(rect.right() - 32.0, rect.top(), 32.0);
-            icon_button(ui, close, "Close picture", icons::X, 18.0, TEXT).clicked() || response.clicked()
+            let outside_click = response.clicked()
+                && (!own
+                    || response.interact_pointer_pos().is_none_or(|at| {
+                        place.is_none_or(|p| !p.contains(at)) && toolbar_rect.is_none_or(|b| !b.contains(at))
+                    }));
+            icon_button(ui, close, "Close picture", icons::X, 18.0, TEXT).clicked() || outside_click
         });
+        if let Some(i) = pick_color {
+            self.attachments.mark_color = i;
+        }
+        if let Some(pt) = started_mark {
+            if !self.attachments.originals.contains_key(&key)
+                && let Some(img) = self.attachments.previews.image(&key)
+            {
+                self.attachments.originals.insert(key.clone(), Arc::new(img.clone()));
+            }
+            self.attachments.drawing = Some(StrokeMark { color: active_color, points: vec![pt] });
+        }
+        if let Some(pt) = added_point
+            && let Some(mark) = self.attachments.drawing.as_mut()
+            && mark.points.last().is_none_or(|last| last.distance(pt) >= 0.002)
+        {
+            mark.points.push(pt);
+        }
+        if finished_mark && let Some(mark) = self.attachments.drawing.take() {
+            self.attachments.marks.entry(key.clone()).or_default().push(mark);
+            self.attachments.dirty = true;
+        }
+        if undo && let Some(list) = self.attachments.marks.get_mut(&key) {
+            list.pop();
+            self.attachments.dirty = true;
+            // Re-render immediately so the user sees the undone stroke disappear.
+            self.bake_marks(ui.ctx(), &key);
+            self.attachments.dirty = false;
+        }
+        if clear {
+            self.attachments.marks.remove(&key);
+            self.attachments.drawing = None;
+            self.bake_marks(ui.ctx(), &key);
+            self.attachments.dirty = false;
+        }
+        if copy {
+            if own && self.attachments.dirty {
+                self.bake_marks(ui.ctx(), &key);
+                self.attachments.dirty = false;
+            }
+            self.copy_picture(ui.ctx(), &key, own);
+        }
         if let Some(target) = next {
+            if own && self.attachments.dirty {
+                self.bake_marks(ui.ctx(), &key);
+                self.attachments.dirty = false;
+            }
+            self.attachments.drawing = None;
             let (key, resource) = gallery[target].clone();
             if !own {
                 self.load_picture(key.clone(), resource);
@@ -937,11 +1223,13 @@ impl App {
             self.enlarged = Some((key, own));
             ui.ctx().request_repaint();
         } else if shown.inner || shown.should_close() {
+            if own && self.attachments.dirty {
+                self.bake_marks(ui.ctx(), &key);
+                self.attachments.dirty = false;
+            }
+            self.attachments.drawing = None;
             self.timeline.gallery.clear();
             self.enlarged = None;
-        }
-        if copy {
-            self.copy_picture(ui.ctx(), &key, own);
         }
     }
 }
@@ -1081,5 +1369,30 @@ mod tests {
     fn a_wide_picture_is_cut_at_its_sides() {
         let part = cover(vec2(200.0, 100.0), vec2(64.0, 64.0));
         assert_eq!((part.width(), part.height()), (0.5, 1.0));
+    }
+
+    #[test]
+    fn highlighting_an_attached_photo_bakes_strokes_and_persists_after_close() {
+        let (mut app, mut wire) = crate::app::fake::window();
+        let ctx = app.ctx.clone();
+        let base = egui::ColorImage::filled([64, 64], Color32::BLACK);
+        app.attach_picture(&base);
+        let _ = wire.asked("attachments.createUploadUrl");
+        let key = app.attachments.all["a"][0].key.clone();
+        app.attachments.previews.replace(&ctx, &key, base.clone());
+        let mark = StrokeMark { color: MARK_COLORS[0], points: vec![pos2(0.25, 0.5), pos2(0.75, 0.5)] };
+        app.attachments.marks.insert(key.clone(), vec![mark]);
+        app.bake_marks(&ctx, &key);
+        let baked = app.attachments.previews.image(&key).expect("baked preview");
+        // Center pixel on the stroke is now red; corner pixel stays black.
+        assert_eq!(baked[(32, 32)], MARK_COLORS[0]);
+        assert_eq!(baked[(0, 0)], Color32::BLACK);
+        // Re-uploaded the annotated PNG to the server.
+        let _ = wire.asked("attachments.createUploadUrl");
+        // Clearing strokes restores the unmodified original pixels.
+        app.attachments.marks.remove(&key);
+        app.bake_marks(&ctx, &key);
+        let restored = app.attachments.previews.image(&key).expect("restored preview");
+        assert_eq!(restored[(32, 32)], Color32::BLACK);
     }
 }

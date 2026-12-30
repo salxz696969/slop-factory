@@ -9,6 +9,7 @@ use crate::composer::{button, take_shortcut};
 use crate::covers;
 use crate::keyboard::{field_id, pressed_in};
 use crate::log::Area;
+use crate::motion;
 use crate::peek::Keyed;
 use crate::strip::Strip;
 #[cfg(not(windows))]
@@ -101,10 +102,27 @@ impl App {
         self.browser.tabs.get(id).map_or("Browser".into(), Tab::name)
     }
 
+    /// Whether the browser header should glow because focus is currently inside the browser.
+    pub fn browser_header_lit(&self, ctx: &egui::Context) -> bool {
+        self.is_in_browser() && !self.is_covered(ctx)
+    }
+
     /// The dedicated browser panel in `area`, with its own tabs on top, persistent across threads and projects.
     pub fn browser_panel(&mut self, ui: &mut Ui, area: Rect) {
         let painter = ui.painter().clone();
         theme::fill(&painter, area.with_min_y(area.top() + HEADER), 0.0, theme::CANVAS);
+        let focused = self.browser_header_lit(ui.ctx());
+        let glow = motion::shows(ui.ctx(), ui.scope_id().with("browser glow"), focused, motion::COLORS);
+        if glow > 0.0 {
+            let header = area.with_max_y(area.top() + HEADER);
+            theme::fill(&painter, header, 0.0, tint(PRIMARY, 0.14 * glow));
+            for (h, alpha) in [(2.0, 0.95), (6.0, 0.22), (14.0, 0.09), (24.0, 0.04)] {
+                let band = Rect::from_min_size(header.min, vec2(header.width(), h));
+                theme::fill(&painter, band, 0.0, tint(theme::FOCUS, alpha * glow));
+            }
+            let bottom = Rect::from_min_size(pos2(header.left(), header.bottom() - 1.0), vec2(header.width(), 1.0));
+            theme::fill(&painter, bottom, 0.0, tint(theme::FOCUS, 0.55 * glow));
+        }
         let shades = self.shades();
         let top = area.top() + 14.0;
         let room = Rect::from_min_max(pos2(area.left() + 8.0, top), pos2(area.right() - 141.0, top + 24.0));
@@ -220,6 +238,16 @@ impl App {
         let (loading, since, url) = (tab.loading, tab.since, tab.url.clone());
         let (is_empty, failed, gone) = (url.is_empty(), tab.failed.clone(), tab.gone.clone());
         theme::fill(ui.painter(), toolbar, 0.0, CONTROL);
+        let focused = self.browser_header_lit(ui.ctx());
+        let glow = motion::shows(ui.ctx(), ui.scope_id().with("browser toolbar glow"), focused, motion::COLORS);
+        if glow > 0.0 {
+            theme::fill(ui.painter(), toolbar, 0.0, tint(PRIMARY, 0.07 * glow));
+            if !loading {
+                let edge =
+                    Rect::from_min_size(pos2(toolbar.left(), toolbar.bottom() - 1.0), vec2(toolbar.width(), 1.0));
+                theme::fill(ui.painter(), edge, 0.0, tint(theme::FOCUS, 0.35 * glow));
+            }
+        }
         self.address_row(ui, row, id);
         if loading {
             let time = ui.input(|input| input.time) - since;
@@ -904,5 +932,20 @@ mod tests {
     fn the_line_grows_and_never_ends_by_itself() {
         assert!((progress(0.0) - 0.04).abs() < 0.001);
         assert!(progress(1.0) > 0.5 && progress(100.0) <= 0.9);
+    }
+
+    #[test]
+    fn browser_header_glows_only_while_focused_in_browser() {
+        let (mut app, _wire) = crate::app::fake::window();
+        assert!(!app.browser_header_lit(&app.ctx));
+        app.open_page_tab("https://example.com", DEFAULT);
+        assert!(app.browser_header_lit(&app.ctx));
+        // Switching to chat or opening a modal turns the glow back off.
+        app.area = Area::Chat;
+        assert!(!app.browser_header_lit(&app.ctx));
+        app.area = Area::Browser;
+        assert!(app.browser_header_lit(&app.ctx));
+        app.palette.open = true;
+        assert!(!app.browser_header_lit(&app.ctx));
     }
 }

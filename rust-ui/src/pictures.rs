@@ -108,6 +108,18 @@ impl Pictures {
         self.images.get(key).map(Arc::as_ref)
     }
 
+    /// Replaces a loaded picture in place with new pixels (for example after annotating an attached photo).
+    pub fn replace(&mut self, ctx: &egui::Context, key: &str, image: ColorImage) {
+        let size = Vec2::new(image.width() as f32, image.height() as f32);
+        let shared = Arc::new(image);
+        let texture = ctx.load_texture(key, Arc::clone(&shared), egui::TextureOptions::LINEAR);
+        self.sizes.insert(key.to_owned(), size);
+        self.images.insert(key.to_owned(), shared);
+        self.all.insert(key.to_owned(), Picture::Ready(texture));
+        self.latest.remove(key);
+        self.touch(key);
+    }
+
     /// The address is being asked for, so that it is asked for once.
     pub fn expect(&mut self, key: &str) {
         self.all.insert(key.to_owned(), Picture::Loading);
