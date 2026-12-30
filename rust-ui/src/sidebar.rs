@@ -254,22 +254,10 @@ impl App {
         project.or_else(usual).filter(|choice| self.is_usable(choice))
     }
 
-    /// The account and model a new thread starts with, when no other thread was open before.
+    /// The account and model a new thread starts with, when no other thread was open before. Chats do not move to
+    /// another account by themselves, so it is the wanted one also when that account is nearly used.
     pub fn new_model(&self) -> ModelSelection {
-        self.with_enough_left(self.wanted_model())
-    }
-
-    /// Another account of the list in the settings, when this one is nearly used.
-    pub fn with_enough_left(&self, wanted: ModelSelection) -> ModelSelection {
-        if self.config.settings["accountPriority"].as_array().is_none_or(Vec::is_empty) {
-            return wanted;
-        }
-        let project = self.project_id().unwrap_or_default();
-        let choice = serde_json::to_value(&wanted).unwrap_or_default();
-        let (settings, providers) = (&self.config.settings, &self.config.providers);
-        slop_factory_server::for_new_thread(settings, providers, &project, &choice)
-            .and_then(|next| serde_json::from_value(next).ok())
-            .unwrap_or(wanted)
+        self.wanted_model()
     }
 
     fn wanted_model(&self) -> ModelSelection {
@@ -279,7 +267,10 @@ impl App {
                 .map(|thread| crate::context::without_own_size(&thread.model_selection))
                 .filter(|choice| self.is_usable(choice))
         };
-        self.set_model().or_else(latest).unwrap_or_else(|| {
+        // Slot 1 of Favorites comes first.
+        let first =
+            || self.slots().into_iter().find(|choice| self.is_usable(choice) && self.model_entry(choice).is_some());
+        first().or_else(|| self.set_model()).or_else(latest).unwrap_or_else(|| {
             let first = self.config.providers.iter().find(|provider| provider["enabled"] == true);
             let models = first.and_then(|provider| provider["models"].as_array());
             let model =
@@ -1333,7 +1324,7 @@ mod tests {
     use eframe::egui::{Event, Key, Modifiers, PointerButton, RawInput};
 
     #[test]
-    fn a_new_thread_skips_an_account_that_is_nearly_used() {
+    fn a_new_thread_keeps_an_account_that_is_nearly_used() {
         let (mut app, _wire) = crate::app::fake::window();
         let provider = |id: &str, used: u32| {
             json!({ "instanceId": id, "driver": "claudeAgent", "enabled": true, "installed": true, "auth": {},
@@ -1343,7 +1334,7 @@ mod tests {
         assert_eq!(app.new_model().instance_id, "i");
         let choice = |id: &str| json!({ "instanceId": id, "model": "m" });
         app.config.settings = json!({ "accountPriority": [choice("i"), choice("j")] });
-        assert_eq!(app.new_model().instance_id, "j");
+        assert_eq!(app.new_model().instance_id, "i", "the order is only for the eye");
     }
 
     struct Mouse {

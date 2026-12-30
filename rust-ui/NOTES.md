@@ -35,7 +35,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `highlight.rs`     | Colors for code, without grammars                                                         |
 | `drafts.rs`        | All that was typed and has not arrived: sending, coming back, moving, restart             |
 | `composer.rs`      | Message box, models, access, approvals, questions, queue, new thread page                 |
-| `picker.rs`        | The accounts in the list of models, with their email, limits and own order                |
+| `picker.rs`        | The list of models: Favorites in their rank (slot 1 starts new chats) and All models      |
 | `context.rs`       | The ring of the context window and the menu for its size                                  |
 | `tips.rs`          | The line with a tip above the message box; `rust/src/tips.rs` counts                      |
 | `branches.rs`      | Folder and branch of a new thread, branches and commits to compare with                   |
@@ -62,7 +62,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `accounts.rs`      | The settings: accounts                                                                    |
 | `signin.rs`        | The settings: signing in to an account and out of it                                      |
 | `new_account.rs`   | The settings: the window that adds an account                                             |
-| `priority.rs`      | The settings: "Account priority", the order of the accounts                               |
+| `priority.rs`      | The settings: "Account priority", an order of the accounts that is only for the eye       |
 | `warnings.rs`      | The triangle below the threads, and the note above a chat about its agent                 |
 | `machine.rs`       | The settings: version, clients, pairing links; the choice of a color                      |
 | `activity.rs`      | The activity page                                                                         |

@@ -117,6 +117,10 @@ S.open = undefined;
 let searchQuery = "";
 let searchFocused = false;
 let projectFilter = "";
+/** The list of models: its tab ("fav" or "all"), the words looked for and whether the slots can be moved. */
+let modelTab = "fav";
+let modelQuery = "";
+let ranking = false;
 
 function keep() {
   const { project, last, drafts, chips, models, idea, speechRate, alertsOff, mutedProjects } = S;
@@ -666,6 +670,46 @@ function usualModel(id) {
   return found && { instanceId: id, model: found.slug };
 }
 
+/** The slots of Favorites whose account is on, in their rank. As `slots` in `rust-ui/src/picker.rs`. */
+function slots() {
+  return (config.settings.favorites ?? [])
+    .filter((one) => provider(one.provider)?.enabled === true)
+    .map((one) => ({ instanceId: one.provider, model: one.model }));
+}
+
+/** Saves Favorites in this rank. The rank moves no chats. */
+function saveSlots(list) {
+  const favorites = list.map((one) => ({ provider: one.instanceId, model: one.model }));
+  config.settings = { ...config.settings, favorites };
+  net.ask("server.updateSettings", { patch: { favorites } }).catch((error) => {
+    toast(`The favorites were not saved. ${error.message}`);
+  });
+}
+
+function setFavorite(id, slug, on) {
+  const all = (config.settings.favorites ?? []).map((one) => ({ instanceId: one.provider, model: one.model }));
+  const is = (one) => one.instanceId === id && one.model === slug;
+  if (on === all.some(is)) return;
+  saveSlots(on ? [...all, { instanceId: id, model: slug }] : all.filter((one) => !is(one)));
+}
+
+/** The limits that count for a model of an account: those of its pool where an account has several. */
+function readingsFor(id, slug) {
+  const groups = model.readingGroups(provider(id)?.usageLimits, Date.now());
+  if (groups.length > 1) {
+    const gemini = String(slug).startsWith("gemini");
+    return (groups.find((group) => group.name.toLowerCase().includes("gemini") === gemini) ?? groups[0]).readings;
+  }
+  return groups[0]?.readings ?? [];
+}
+
+/** The choice that a model of an account makes from the one there is now: its effort stays where the new one has it. */
+function choiceFor(now, id, slug) {
+  const same = provider(now?.instanceId)?.driver === provider(id)?.driver;
+  const options = same ? withoutSize(now)?.options : undefined;
+  return { instanceId: id, model: slug, ...(options ? { options } : {}) };
+}
+
 function withoutSize(choice) {
   if (!Array.isArray(choice?.options)) return choice;
   return { ...choice, options: choice.options.filter((one) => one.id !== "contextLimit") };
@@ -690,14 +734,16 @@ function newModel(project) {
     undefined,
   );
   const first = accounts()[0];
+  // Slot 1 of Favorites comes first, as `wanted_model` in `rust-ui/src/sidebar.rs`.
+  const slot = slots().find((one) => entryOf(one));
   const wanted =
+    usable(slot) ??
     usable(shell.project(project)?.defaultModelSelection) ??
     usable(config.settings.defaultModelSelection) ??
     usable(withoutSize(latest?.modelSelection)) ??
     (first && usualModel(first.instanceId));
-  if (!wanted) return undefined;
-  const nearly = model.isUsed(provider(wanted.instanceId), wanted.model, 95, Date.now());
-  return (nearly && spareFor(wanted, 95)) || wanted;
+  // Chats do not move to another account by themselves, as `new_model` in `rust-ui/src/sidebar.rs`.
+  return wanted;
 }
 
 function chosen(key) {
@@ -730,7 +776,8 @@ function splitTrailingEffort(name) {
 
 function effortValue(choice, option) {
   const set = (Array.isArray(choice.options) ? choice.options : []).find((one) => one.id === option.id)?.value;
-  if (set) return set;
+  // An effort of the model before that this one does not have counts as none, as in `chosen_option` of the window.
+  if (set && (option.options ?? []).some((one) => one.id === set)) return set;
   if (option.id === "effort" || option.id === "reasoningEffort") {
     const slug = String(choice.model ?? "");
     const fromSlug = (option.options ?? []).find((one) => slug.endsWith(`-${one.id}`));
@@ -3411,25 +3458,64 @@ const SHEETS = {
 
   model() {
     const choice = chosen(modelKey(forBox));
-    const own = choice?.instanceId;
-    const people = accounts()
-      .map((one) => {
-        const id = one.instanceId;
-        const [name, rest] = titleOf(id);
-        const top = topUsageOf(id);
-        const pct = top ? `<span class="num" style="font-size:14px;font-weight:600;color:${usageColor(top.used)}">${top.used}%</span>` : "";
-        const tick = id === own ? `<span class="tick">${icon("check", 18)}</span>` : "";
-        return `<button type="button" class="list-row" data-account="${esc(id)}">${ringBadge(id, 28, 14)}<span class="grow cut"><span class="cut" style="display:block">${esc(name)}</span>${rest ? `<small class="cut">${esc(rest)}</small>` : ""}</span>${pct}${tick}</button>`;
-      })
-      .join("");
-    const list = modelsOf(own).filter((one) => !one.isLegacy || one.slug === choice?.model);
-    if (choice && !list.some((one) => one.slug === choice.model)) list.unshift({ slug: choice.model, name: modelWords(choice)[0] });
-    const models = list
-      .map(
-        (one) =>
-          `<button type="button" class="list-row no-icon" data-slug="${esc(one.slug)}"><span class="grow cut">${esc(one.name ?? one.slug)}</span><span class="tick">${one.slug === choice?.model ? icon("check", 18) : ""}</span></button>`,
-      )
-      .join("");
+    const ranked = slots();
+    const query = modelQuery.trim().toLowerCase();
+    const all = modelTab === "all" || !!query || !ranked.length;
+    const isNow = (id, slug) => id === choice?.instanceId && (slug === choice?.model || entryOf(choice)?.slug === slug);
+    const slotOf = (id, slug) => ranked.findIndex((one) => one.instanceId === id && one.model === slug) + 1;
+    const meters = (id, slug) =>
+      readingsFor(id, slug)
+        .map(
+          ({ name, used }) =>
+            `<span class="meter"><span>${esc(name === "5-hour" ? "5h" : name === "Weekly" ? "Week" : name)}</span><i style="--u:${used};--c:${usageColor(used)}"></i><b class="num">${used}%</b></span>`,
+        )
+        .join("");
+    const line = (id, slug, slot) => {
+      const known = provider(id)?.models?.find((one) => one.slug === slug);
+      const name = (known?.name ?? slug).replace(/^(Claude |GPT-)/, "");
+      const [, effort] = modelWords(choiceFor(choice, id, slug));
+      const email = provider(id)?.auth?.email?.trim() || provider(id)?.displayName || id;
+      const color = config.settings.providerInstances?.[id]?.accentColor;
+      const dot = color ? `<span class="acct-dot" style="background:${esc(color)}"></span>` : "";
+      const tick = isNow(id, slug) ? `<span class="tick">${icon("check", 18)}</span>` : "";
+      const starred = slotOf(id, slug);
+      const side = all
+        ? `<button type="button" class="icon-btn plain tap star${starred ? " on" : ""}" data-star="${esc(id)}|${esc(slug)}" aria-label="${starred ? `Remove from Favorites, slot ${starred}` : "Add to Favorites"}">${starred ? `<small class="num">${starred}</small>` : ""}${icon("star", 17)}</button>`
+        : ranking
+          ? `<button type="button" class="icon-btn plain tap" data-rank="${slot - 1}|-1" aria-label="Move up"${slot === 1 ? " disabled" : ""}>${icon("chevron-up", 18)}</button><button type="button" class="icon-btn plain tap" data-rank="${slot - 1}|1" aria-label="Move down"${slot === ranked.length ? " disabled" : ""}>${icon("chevron-down", 18)}</button><button type="button" class="icon-btn plain tap" data-star="${esc(id)}|${esc(slug)}" aria-label="Remove from Favorites">${icon("x", 17)}</button>`
+          : tick;
+      const rank = all ? "" : `<span class="slot num">${slot}</span>`;
+      const pick = `<button type="button" class="model-line tap" data-pick="${esc(id)}|${esc(slug)}">${rank}${logo(id, 18)}<span class="grow"><span class="model-name cut">${esc(name)}${effort ? ` <span class="m-eff">${esc(effort)}</span>` : ""}</span><small class="cut">${dot}${esc(email)}</small><span class="meters">${meters(id, slug)}</span></span></button>`;
+      return `<div class="model-row${isNow(id, slug) ? " now" : ""}">${pick}${side}</div>`;
+    };
+    let rows = "";
+    if (all) {
+      let last = "";
+      for (const one of config.providers) {
+        if (one.enabled !== true) continue;
+        for (const known of one.models ?? []) {
+          const now = isNow(one.instanceId, known.slug);
+          if (!now && hidden(one.instanceId).includes(known.slug)) continue;
+          if (!query && known.isLegacy && !now && !slotOf(one.instanceId, known.slug)) continue;
+          const words = `${known.name ?? ""} ${known.slug} ${one.auth?.email ?? ""}`.toLowerCase();
+          if (query && !query.split(/\s+/).every((word) => words.includes(word))) continue;
+          if (one.driver !== last) {
+            last = one.driver;
+            rows += `<div class="cap">${esc(providerShortName(one.instanceId) || one.driver)}</div>`;
+          }
+          rows += line(one.instanceId, known.slug, 0);
+        }
+      }
+      rows ||= `<p class="sheet-note">No model found.</p>`;
+    } else {
+      rows = ranked.map((one, place) => line(one.instanceId, one.model, place + 1)).join("");
+    }
+    const tab = (id, words) =>
+      `<button type="button" class="model-tab tap" data-model-tab="${id}" aria-pressed="${(id === "all") === all}">${words}</button>`;
+    const edit = !all && ranked.length > 1 ? `<button type="button" class="model-tab tap edit" data-do="rank">${ranking ? "Done ranking" : "Rank"}</button>` : "";
+    const note = all
+      ? "Tap the star to add a model on an account as the last slot."
+      : "Slot 1 starts new chats.";
 
     const option = choice && effortOf(choice);
     const value = option && effortValue(choice, option);
@@ -3440,11 +3526,12 @@ const SHEETS = {
 
     const doneBtn = `<button type="button" class="done-btn tap" data-do="close">Done</button>`;
     return `${sheetHead("Model", doneBtn)}<div class="body">
-      <div class="cap">Account</div>
-      <div class="list">${people}<button type="button" class="list-row no-icon" data-do="usage"><span class="grow muted">View usage</span><span class="subtle">${icon("chevron-right", 16)}</span></button></div>
-      <div class="cap">Model</div>
-      <div class="list">${models}</div>
+      <div class="search-wrap">${icon("search", 15)}<input id="model-search" type="search" value="${esc(modelQuery)}" placeholder="Search models and accounts" autocomplete="off"></div>
+      <div class="model-tabs">${tab("fav", "Favorites")}${tab("all", "All models")}${edit}</div>
+      <p class="sheet-note model-note">${note}</p>
+      <div class="model-list">${rows}</div>
       ${effort}
+      <button type="button" class="list-row no-icon" data-do="usage"><span class="grow muted">View usage</span><span class="subtle">${icon("chevron-right", 16)}</span></button>
     </div>`;
   },
 
@@ -3517,6 +3604,20 @@ function sheet(name, again) {
   element.setAttribute("aria-label", name);
   const body = element.querySelector(".body");
   if (name === "new") box("newbox", "What should the agent do?");
+  if (name === "model") {
+    const input = $("model-search");
+    if (input) {
+      input.oninput = () => {
+        modelQuery = input.value;
+        sheet("model", true);
+        const again = $("model-search");
+        if (again) {
+          again.focus();
+          again.setSelectionRange(again.value.length, again.value.length);
+        }
+      };
+    }
+  }
   if (name === "projects") {
     const filterInput = $("proj-search");
     if (filterInput) {
@@ -3830,6 +3931,10 @@ const DO = {
     if (accounts().some(oldLimits)) limits(undefined, false);
   },
   refresh: () => limits(undefined, true),
+  rank() {
+    ranking = !ranking;
+    sheet("model", true);
+  },
   new() {
     fresh = { project: S.project === "all" ? (fresh.project ?? laptop) : S.project };
     if (!fresh.project) return toast("Still loading. Try again in a moment.");
@@ -4192,6 +4297,7 @@ const TAPS = {
   send: (place) => void send(place),
   model(place) {
     forBox = place;
+    [modelTab, modelQuery, ranking] = ["fav", "", false];
     sheet("model");
   },
   project(id) {
@@ -4206,15 +4312,33 @@ const TAPS = {
     fresh = { project };
     sheet("new");
   },
-  account(id) {
-    const now = chosen(modelKey(forBox));
-    const same = provider(now?.instanceId)?.driver === provider(id)?.driver;
-    const has = same && modelsOf(id).some((one) => one.slug === now.model);
-    choose(has ? { ...now, instanceId: id } : usualModel(id));
+  pick(value) {
+    const [id, slug] = value.split("|");
+    choose(choiceFor(chosen(modelKey(forBox)), id, slug));
   },
-  slug(slug) {
-    const now = chosen(modelKey(forBox));
-    choose({ ...withoutSize(now), model: slug });
+  star(value) {
+    const [id, slug] = value.split("|");
+    const on = !(config.settings.favorites ?? []).some((one) => one.provider === id && one.model === slug);
+    setFavorite(id, slug, on);
+    sheet("model", true);
+  },
+  rank(value) {
+    const [from, step] = value.split("|").map(Number);
+    const list = slots();
+    const to = from + step;
+    if (to < 0 || to >= list.length) return;
+    [list[from], list[to]] = [list[to], list[from]];
+    const shown = new Set(list.map((one) => `${one.instanceId}|${one.model}`));
+    const off = (config.settings.favorites ?? [])
+      .map((one) => ({ instanceId: one.provider, model: one.model }))
+      .filter((one) => !shown.has(`${one.instanceId}|${one.model}`));
+    saveSlots([...list, ...off]);
+    sheet("model", true);
+  },
+  modelTab(value) {
+    modelTab = value;
+    modelQuery = "";
+    sheet("model", true);
   },
   effort(value) {
     const now = chosen(modelKey(forBox));

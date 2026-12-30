@@ -24,7 +24,9 @@ To free a default shortcut, choose **Unassign** from its row menu (**Reset to de
 
 Configure whether `Enter` sends or requires `mod+Enter` in **Settings → Chat → Send shortcut** (`Shift+Enter` always inserts a newline).
 
-In the model picker, use `Left`/`Shift+Tab` to move to the provider list, `Right` to return to search or move into effort levels, and `Up`/`Down`/`Enter` to select.
+In the model list (`Ctrl+Shift+M`), `Tab` switches between Favorites and All models, typing searches every model on every account, `Up`/`Down` move, `Left`/`Right` change the effort of the lit line, `1`-`9` take that slot of Favorites and `Enter` takes the lit line. `Ctrl+D` adds the lit line to Favorites or takes it out. In Favorites, `Alt+Up`/`Alt+Down` (or a drag) move a slot and `Delete` takes it out.
+
+A slot is one model on one account. Slot 1 is what new chats start with; the rank does nothing else, and chats never move to another account by themselves. Agents rank them with `slop rpc server.updateSettings '{"patch":{"favorites":[{"provider":"<account>","model":"<slug>"}]}}'` (the whole list, in its order) and read them with `slop rpc server.getSettings`.
 
 ## Copy pull request and thread references
 

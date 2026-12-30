@@ -82,11 +82,6 @@ impl App {
         known.into_iter().flatten().any(|one| one["provider"] == account && one["model"] == model)
     }
 
-    pub fn set_favorite_model(&mut self, account: &str, model: &str, favorite: bool) {
-        let one = json!({ "provider": account, "model": model, "favorite": favorite });
-        self.change_settings(json!({ "setModelFavorites": [one] }));
-    }
-
     pub fn change_settings(&mut self, patch: Value) {
         self.ask("server.updateSettings", json!({ "patch": patch }), Topic::Action("The setting was not saved"));
     }

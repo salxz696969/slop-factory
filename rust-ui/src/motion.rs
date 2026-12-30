@@ -95,8 +95,6 @@ pub const NOTE: Motion = motion(200, TAILWIND_OUT);
 pub const PANES: Motion = motion(340, Curve(0.25, 1.0, 0.5, 1.0));
 /// The thumb of a switch.
 pub const THUMB: Motion = motion(150, EASE);
-/// The mark beside the chosen account of the model picker.
-pub const MARK: Motion = motion(200, TAILWIND_OUT);
 
 /// A value on its way.
 #[derive(Clone, Copy, Debug)]

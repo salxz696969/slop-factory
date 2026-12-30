@@ -57,21 +57,6 @@ pub struct Group {
     pub readings: Vec<Reading>,
 }
 
-impl Group {
-    /// Short name where there is little room, such as the bottom bar or the list of accounts.
-    pub fn short(&self) -> Option<&str> {
-        let name = self.name.as_deref()?;
-        let lower = name.to_ascii_lowercase();
-        if lower.contains("gemini") {
-            Some("Gemini")
-        } else if lower.contains("claude") && lower.contains("gpt") {
-            Some("Claude/GPT")
-        } else {
-            Some(name.strip_suffix(" Models").or_else(|| name.strip_suffix(" models")).unwrap_or(name))
-        }
-    }
-}
-
 fn readings_from(windows: &[&Value], now: i64) -> Vec<Reading> {
     let kind = |kind: &str| windows.iter().copied().find(|window| window["kind"] == kind);
     // Claude also has weekly limits for one model. This is the general one.
@@ -629,10 +614,8 @@ mod tests {
         let grouped = groups(&limits, 0);
         assert_eq!(grouped.len(), 2);
         assert_eq!(grouped[0].name.as_deref(), Some("Gemini Models"));
-        assert_eq!(grouped[0].short(), Some("Gemini"));
         assert_eq!(grouped[0].readings.len(), 2);
         assert_eq!(grouped[1].name.as_deref(), Some("Claude and GPT models"));
-        assert_eq!(grouped[1].short(), Some("Claude/GPT"));
         assert_eq!(grouped[1].readings.len(), 2);
 
         let mut app = with_accounts();

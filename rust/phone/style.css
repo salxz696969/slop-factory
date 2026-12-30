@@ -4366,3 +4366,152 @@ img.brand {
     transform: none;
   }
 }
+
+/* The list of models (picker.rs): a field to search, two tabs, and one line per model on an account with its slot,
+   its effort, the account and the two limits. */
+.sheet .body > .search-wrap {
+  margin: 4px 16px 10px;
+}
+.model-tabs {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin: 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+.model-tab {
+  min-height: 40px;
+  padding: 0 2px;
+  font: 500 15px/20px var(--font);
+  color: var(--t2);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+.model-tab[aria-pressed="true"] {
+  color: var(--t1);
+  font-weight: 600;
+  border-bottom-color: var(--blue);
+}
+.model-tab.edit {
+  margin-left: auto;
+  color: var(--info);
+}
+.model-note {
+  margin: 8px 16px 4px;
+}
+.model-list {
+  margin: 0 8px 12px;
+}
+.model-list .cap {
+  margin: 10px 8px 2px;
+}
+.model-row {
+  display: flex;
+  align-items: center;
+  border-radius: 10px;
+}
+.model-row.now {
+  background: var(--selected);
+}
+.model-row .icon-btn {
+  flex: none;
+  width: 40px;
+  height: 44px;
+}
+.model-row .icon-btn:disabled {
+  opacity: 0.3;
+}
+.model-row .tick {
+  flex: none;
+  width: 36px;
+  display: flex;
+  justify-content: center;
+  color: var(--info);
+}
+.model-line {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 58px;
+  padding: 7px 4px 7px 10px;
+  text-align: left;
+  color: var(--t1);
+}
+.model-line .grow {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.model-name {
+  font: 500 15px/20px var(--font);
+}
+.model-name .m-eff {
+  color: var(--t2);
+  font-weight: 400;
+  font-size: 13px;
+}
+.model-line small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 400 12px/16px var(--font);
+  color: var(--t2);
+}
+.acct-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.slot {
+  flex: none;
+  min-width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  font: 600 12px/1 var(--font);
+  color: var(--t2);
+  background: rgba(255, 255, 255, 0.08);
+}
+.model-row.now .slot {
+  color: var(--t1);
+  background: rgba(255, 255, 255, 0.16);
+}
+.meters {
+  display: flex;
+  gap: 14px;
+}
+.meter {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font: 400 11px/14px var(--font);
+  color: var(--t2);
+}
+.meter i {
+  width: 40px;
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--c) calc(var(--u) * 1%), rgba(255, 255, 255, 0.12) 0);
+}
+.meter b {
+  font-weight: 500;
+  color: var(--t1);
+}
+.star {
+  color: var(--t3);
+  gap: 2px;
+}
+.star.on {
+  color: var(--info);
+}
+.star small {
+  font: 600 11px/1 var(--font);
+}
+.star.on svg {
+  fill: currentColor;
+}

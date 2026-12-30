@@ -138,7 +138,7 @@ pub fn save(picture: &image::RgbaImage, name: &str) {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::app::fake;
     use crate::pages::Sheet;
@@ -192,6 +192,73 @@ mod tests {
             save(&camera.take(&ctx, size, 1.0, 12, |ui| app.window(ui)), &format!("keys-{name}"));
             camera.events.push(egui::Event::ModifiersChanged(egui::Modifiers::CTRL));
             save(&camera.take(&ctx, size, 1.0, 12, |ui| app.window(ui)), &format!("keys-{name}-ctrl"));
+        }
+    }
+
+    /// Accounts of three agents with limits, for pictures of the list of models.
+    pub fn with_accounts(app: &mut crate::app::App) {
+        use serde_json::json;
+        let effort = json!({ "optionDescriptors": [{ "id": "effort", "type": "select", "label": "Effort", "options": [
+            { "id": "low", "label": "Low" }, { "id": "medium", "label": "Medium" },
+            { "id": "high", "label": "High", "isDefault": true }, { "id": "max", "label": "Max" } ] }] });
+        let now = chrono::Utc::now();
+        let at = |hours: i64| (now + chrono::Duration::hours(hours)).to_rfc3339();
+        let limits = |five: f64, week: f64| {
+            json!({ "windows": [
+            { "id": "five_hour", "kind": "session", "label": "Session", "usedPercent": five, "resetsAt": at(3) },
+            { "id": "seven_day", "kind": "weekly", "label": "Weekly", "usedPercent": week, "resetsAt": at(70) } ] })
+        };
+        let claude = json!([
+            { "slug": "claude-opus-4-5", "name": "Claude Opus 4.5", "isDefault": true, "capabilities": effort },
+            { "slug": "claude-sonnet-4-5", "name": "Claude Sonnet 4.5", "capabilities": effort },
+            { "slug": "claude-haiku-4-5", "name": "Claude Haiku 4.5" } ]);
+        let codex = json!([
+            { "slug": "gpt-5.2-codex", "name": "GPT-5.2-Codex", "isDefault": true, "capabilities": effort },
+            { "slug": "gpt-5.2", "name": "GPT-5.2", "capabilities": effort } ]);
+        let google = json!([{ "slug": "gemini-3-pro", "name": "Gemini 3 Pro", "isDefault": true },
+            { "slug": "gemini-3-flash", "name": "Gemini 3 Flash" } ]);
+        let account = |id: &str, driver: &str, email: &str, plan: &str, models: &serde_json::Value, five, week| {
+            json!({
+            "instanceId": id, "driver": driver, "enabled": true, "installed": true, "models": models,
+            "displayName": id, "status": "ready", "auth": { "email": email, "label": plan, "status": "authenticated" },
+            "usageLimits": limits(five, week) })
+        };
+        app.config.providers = vec![
+            account("claude-work", "claudeAgent", "work@example.com", "Claude Max Subscription", &claude, 34.0, 61.0),
+            account("claude-home", "claudeAgent", "home@example.com", "Claude Pro Subscription", &claude, 92.0, 40.0),
+            account("codex", "codex", "me@example.com", "ChatGPT Plus Subscription", &codex, 12.0, 88.0),
+            account("google", "antigravity", "me@gmail.com", "", &google, 5.0, 20.0),
+        ];
+        app.config.settings["favorites"] = json!([
+            { "provider": "claude-work", "model": "claude-opus-4-5" },
+            { "provider": "claude-home", "model": "claude-sonnet-4-5" },
+            { "provider": "codex", "model": "gpt-5.2-codex" } ]);
+        let model = json!({ "instanceId": "claude-work", "model": "claude-opus-4-5" });
+        for thread in app.shell.threads.values_mut() {
+            thread.model_selection = serde_json::from_value(model.clone()).unwrap();
+        }
+    }
+
+    /// The list of models as it opens: `SHOTS=folder cargo test picker_shots -- --ignored`.
+    #[test]
+    #[ignore = "makes pictures to look at"]
+    fn picker_shots() {
+        let size = Vec2::new(1400.0, 900.0);
+        for (tab, words) in [("favorites", ""), ("all", ""), ("search", "son"), ("empty", "")] {
+            let (mut app, _wire) = fake::window();
+            crate::theme::install(&app.ctx);
+            with_accounts(&mut app);
+            let ctx = app.ctx.clone();
+            let mut camera = Camera::default();
+            camera.take(&ctx, size, 1.0, 4, |ui| app.window(ui));
+            app.composer.show_models = true;
+            if tab == "empty" {
+                app.config.settings["favorites"] = serde_json::json!([]);
+            }
+            camera.take(&ctx, size, 1.0, 2, |ui| app.window(ui));
+            app.composer.picker.all = tab == "all";
+            app.composer.search = words.to_owned();
+            save(&camera.take(&ctx, size, 1.0, 12, |ui| app.window(ui)), &format!("picker-{tab}"));
         }
     }
 }
