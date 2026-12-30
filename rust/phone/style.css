@@ -984,13 +984,12 @@ img.brand {
   text-align: center;
 }
 
-/* Floating group bar and New chat button. The owner holds the phone in the left hand, so New chat sits at the
-   bottom left, under the thumb, and the tabs fill the rest of the row. */
+/* Floating group bar and New chat button */
 #tabs {
   position: absolute;
   z-index: var(--z-float);
-  left: calc(12px + var(--fab) + 8px);
-  right: 12px;
+  left: 12px;
+  right: calc(12px + var(--fab) + 8px);
   bottom: var(--dock-b);
   height: var(--tab-h);
   display: grid;
@@ -1009,7 +1008,7 @@ img.brand {
     opacity var(--d-fast);
 }
 #app.pushed #tabs {
-  left: 12px;
+  right: 12px;
 }
 .tab-pill {
   position: absolute;
@@ -1088,7 +1087,7 @@ img.brand {
   z-index: var(--z-float);
   left: 12px;
   bottom: calc(var(--dock-b) + var(--tab-h) + 10px);
-  max-width: calc(100% - 24px);
+  max-width: calc(100% - 24px - var(--fab) - 8px);
   height: 42px;
   padding: 0 12px 0 8px;
   display: flex;
@@ -1131,7 +1130,7 @@ img.brand {
 #new-thread {
   position: absolute;
   z-index: var(--z-float);
-  left: 12px;
+  right: 12px;
   bottom: calc(var(--dock-b) + 2px);
   width: var(--fab);
   height: var(--fab);
@@ -2237,11 +2236,7 @@ img.brand {
 
 /* Collapsed Btw Mini-Pill (ChatGPT-style persistent companion bar) */
 #btw-pill {
-  order: 1;
-  grid-column: 3;
-  grid-row: 1;
-  justify-self: end;
-  margin-left: auto;
+  justify-self: start;
   max-width: 100%;
   height: 40px;
   min-width: 0;
@@ -2437,14 +2432,10 @@ img.brand {
   transform: translateY(0);
   pointer-events: auto;
 }
-/* Chat options at the left, near the thumb of the left hand; the Btw pill is at the right. */
 #chat-options {
-  order: -1;
-  grid-column: 1;
-  grid-row: 1;
-  justify-self: start;
   width: 40px;
   padding: 0;
+  margin-left: auto;
   border-radius: var(--r-sm);
   background: var(--blue);
 }
