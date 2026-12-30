@@ -1315,6 +1315,40 @@ function home() {
   tick();
 }
 
+/**
+ * The chat that was open in each group when another group's tab was chosen, so that its tab opens it again, as the
+ * tabs of a phone app keep their own place. Going back to the list of that group forgets it.
+ */
+const keptChats = {};
+/** Set while a tab leaves a chat, so that leaving does not forget the chat just kept. */
+let keepingChat = false;
+
+function keepChat(group, id) {
+  keptChats[group] = id;
+  keepingChat = true;
+}
+
+function keptChat(group) {
+  const id = keptChats[group];
+  const thread = id && shell.threads.get(id);
+  if (thread && model.group(thread) === group) return id;
+  delete keptChats[group];
+  return undefined;
+}
+
+/** Slides a group's list in from the side of its tab, as the pages of a phone app's tab bar do. */
+function slideIn(element, from, to) {
+  if (reducedMotion.matches || from === to || !element.animate) return;
+  const side = TABS.indexOf(to) > TABS.indexOf(from) ? 1 : -1;
+  element.animate(
+    [
+      { transform: `translateX(${side * 24}%)`, opacity: 0.35 },
+      { transform: "translateX(0)", opacity: 1 },
+    ],
+    { duration: 260, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+  );
+}
+
 function renderTabs() {
   const only = S.project === "all" ? undefined : S.project;
   const bar = $("tabs");
@@ -2794,6 +2828,11 @@ function thead() {
 }
 
 function show(id) {
+  const left = S.open;
+  if (left && !id && !keepingChat) {
+    for (const group of Object.keys(keptChats)) if (keptChats[group] === left) delete keptChats[group];
+  }
+  keepingChat = false;
   main?.close();
   teardownSide();
   if (!id) limitsSeen = undefined;
@@ -4263,11 +4302,30 @@ const TAPS = {
     photosChanged(key);
   },
   tab(name) {
+    const from = $("ideas-page").hidden ? S.tab : "ideas";
+    // The group of the open chat is the lit tab; another tab keeps the chat for when its group is chosen again.
+    const here = S.open ? $("app").dataset.group : undefined;
+    if (S.open && name !== here) keepChat(here, S.open);
     if (name === "ideas") {
-      if ($("ideas-page").hidden) return DO.ideas();
+      if ($("ideas-page").hidden) {
+        const wasOpen = !!S.open;
+        DO.ideas();
+        if (!wasOpen) slideIn($("ideas-page"), from, name);
+        return;
+      }
       return $("ideas").scrollTo({ top: 0, behavior: reducedMotion.matches ? "auto" : "smooth" });
     }
+    const again = name === here ? undefined : keptChat(name);
+    if (again) {
+      hideIdeas();
+      S.tab = name;
+      more = 0;
+      $("list").scrollTop = 0;
+      return S.open ? replaceThread(again) : openThread(again);
+    }
     if (S.open) {
+      // The lit tab again leaves the chat for its group's list, and forgets it there.
+      if (name === here) delete keptChats[name];
       S.tab = name;
       more = 0;
       $("list").scrollTop = 0;
@@ -4279,6 +4337,7 @@ const TAPS = {
     more = 0;
     home();
     $("list").scrollTop = 0;
+    slideIn($("group"), from, name);
   },
   open(id, button) {
     const swipeRow = button.closest(".swipe-row");
