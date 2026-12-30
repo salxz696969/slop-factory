@@ -3607,7 +3607,12 @@ const SHEETS = {
     const cur = desktop?.version ? `v${desktop.version}` : "";
     const arrow = desktop?.target ? ` → v${desktop.target}` : "";
     const heading = cur ? `${cur}${arrow}` : "Desktop app";
-    const status = desktop?.message || (desktop?.available === false ? "Up to date." : "Checking for updates…");
+    // A message from before can say the app is up to date while a newer version waits; the offer wins then.
+    const status = desktop?.busy
+      ? desktop.message || "Installing…"
+      : desktop?.target
+        ? `Version ${desktop.target} is ready to install.`
+        : desktop?.message || (desktop?.available === false ? "Up to date." : "Checking for updates…");
     const busy = !!desktop?.busy;
     const btnLabel = busy ? "Installing…" : desktop?.target ? `Update to ${desktop.target}` : "Check and install";
     const disabled = busy || desktop?.available === false;
@@ -3735,8 +3740,7 @@ const SHEETS = {
       ? `<div class="cap">${esc(option.label ?? "Effort")}</div><div class="seg-wrap">${opts.map((one) => `<button type="button" data-effort="${esc(one.id)}" aria-pressed="${one.id === value}">${esc(one.label)}</button>`).join("")}</div>`
       : "";
 
-    const doneBtn = `<button type="button" class="done-btn tap" data-do="close">Done</button>`;
-    return `${sheetHead("Model", doneBtn)}<div class="body">
+    return `${sheetHead("Model")}<div class="body">
       <div class="search-wrap">${icon("search", 15)}<input id="model-search" type="search" value="${esc(modelQuery)}" placeholder="Search models and accounts" autocomplete="off"></div>
       <div class="model-tabs">${tab("fav", "Favorites")}${tab("all", "All models")}${edit}</div>
       <p class="sheet-note model-note">${note}</p>
@@ -3775,7 +3779,7 @@ const SHEETS = {
 
     const g3 = row("menu-shelve", archived ? "archive-restore" : "archive", archived ? "Take out of Archive" : "Move to Archive");
 
-    return `${GRIP}<div class="menu-head"><b>${esc(thread.title || "New thread")}</b><small>${badge(thread.projectId, 14)}<span class="cut">${esc(nameOf(thread.projectId))}${prov ? ` · ${esc(prov)}` : ""}</span></small></div>
+    return `${GRIP}<div class="menu-head"><button type="button" class="icon-btn plain tap" data-do="close" aria-label="Close">${icon("x", 20)}</button><b>${esc(thread.title || "New thread")}</b><small>${badge(thread.projectId, 14)}<span class="cut">${esc(nameOf(thread.projectId))}${prov ? ` · ${esc(prov)}` : ""}</span></small></div>
     <div class="body">
       <div class="list">${g1}</div>
       <div class="list">${g2}</div>
@@ -4147,7 +4151,9 @@ const DO = {
     sheet("model", true);
   },
   new() {
-    fresh = { project: S.project === "all" ? (fresh.project ?? laptop) : S.project };
+    // From a chat, a new chat starts in that chat's project.
+    const inChat = S.open ? (shell.threads.get(S.open) ?? main?.open.thread)?.projectId : undefined;
+    fresh = { project: inChat ?? (S.project === "all" ? (fresh.project ?? laptop) : S.project) };
     if (!fresh.project) return toast("Still loading. Try again in a moment.");
     sheet("new");
   },
