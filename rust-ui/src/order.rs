@@ -24,7 +24,7 @@ const PULL: f32 = 10.0;
 /// Near an edge of the page a drag scrolls it.
 const EDGE: f32 = 48.0;
 
-pub const NOBODY: &str = "No account is in the order yet, so chats do not move to another account by themselves.";
+pub const NOBODY: &str = "No account is in the order yet. Drag them into the order you like to see them in.";
 
 /// The list as the settings have it.
 pub fn list(settings: &Value) -> Vec<ModelSelection> {
@@ -461,7 +461,7 @@ impl App {
         if self.is_order_empty() {
             NOBODY
         } else {
-            "Chats of an account that runs out go to the first one from the top that still has something left."
+            "Drag the accounts into the order you like to see them in. Chats do not move to another account by themselves."
         }
     }
 

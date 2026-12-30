@@ -55,11 +55,15 @@ pub async fn follow_limited_threads(app: App) {
     }
 }
 
+/// The owner ranks accounts only to see them in order (30 December 2026): chats do not move to another account by
+/// themselves. A thread that hit a limit still goes on with its own account after the reset.
+const MOVES_CHATS: bool = false;
+
 async fn sweep(app: &App, refused: &mut Refused, now: i64) -> Result<(), Failure> {
     let settings = app.settings.get();
     let list = settings["accountPriority"].as_array().cloned();
     let list = list.unwrap_or_default();
-    let has_list = !list.is_empty();
+    let has_list = MOVES_CHATS && !list.is_empty();
     let (limited, finished) = app
         .db
         .read(move |tx| {
@@ -90,7 +94,7 @@ async fn sweep(app: &App, refused: &mut Refused, now: i64) -> Result<(), Failure
         now,
     };
     for it in &limited {
-        let next = (now - it.at <= WINDOW_MS)
+        let next = (MOVES_CHATS && now - it.at <= WINDOW_MS)
             .then(|| choice.next(it, false))
             .flatten();
         if let Some(next) = next {

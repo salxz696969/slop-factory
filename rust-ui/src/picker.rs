@@ -1,47 +1,95 @@
-//! The accounts of one provider in the list of models: whose each one is, how much of it is used, and in which order
-//! they stand there. That order is only for the eye: which account takes over from which is in `order.rs`.
+//! The list of models, opened from the button in the message box or with Ctrl+Shift+M: the slots of Favorites in
+//! their rank, and every model of every account. A slot is one model on one account. Slot 1 is what new chats
+//! start with. The rank does nothing else: chats do not move to another account by themselves.
 
 use crate::app::App;
-use crate::limits::{Reading, color_in_popup};
+use crate::composer::provider_logo;
+use crate::limits::{Reading, color_in_popup, groups};
 use crate::model::ModelSelection;
 use crate::motion::{self, FOLD};
 use crate::order::slot_at;
-use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
-use eframe::egui::{self, CursorIcon, Id, Key, Modifiers, PointerButton, Rect, Sense, Ui, pos2, vec2};
-use serde_json::Value;
+use crate::theme::{self, MUTED, PRIMARY, TEXT, icons, sm, tint, xs};
+use eframe::egui::{self, CursorIcon, Event, Id, Key, Modifiers, Painter, PointerButton, Rect, Sense, Ui, pos2, vec2};
+use serde_json::{Value, json};
 
-/// An account with the room below it.
-const ROW: f32 = 60.0;
+/// A line of the list.
+const LINE: f32 = 40.0;
+/// The title of an agent in All models.
+const GROUP: f32 = 26.0;
+const WIDE: f32 = 620.0;
 
 #[derive(Default)]
 pub struct Picker {
-    /// The models lie open over the accounts.
-    pub open: bool,
-    /// A provider with the model that was chosen for it, until its account is chosen too.
-    pub picked: Option<(String, String)>,
-    /// The accounts get the keyboard in the next picture.
-    pub to_accounts: bool,
-    /// The account that is dragged, and where in it the mouse took it.
-    held: Option<(String, f32)>,
+    /// The All models tab is open, and not Favorites.
+    pub all: bool,
+    /// The lit line.
+    pub lit: usize,
+    /// The lit line comes into view in the next picture.
+    pub show_lit: bool,
+    /// The effort that a line takes after ← or →: its account, its model and the effort.
+    pub effort: Option<(String, String, String)>,
+    /// Older models are shown in All models.
+    pub old: bool,
+    /// The slot that is dragged, and where in it the mouse took it.
+    held: Option<(usize, f32)>,
 }
 
-/// How an account is drawn.
+/// A model on an account.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line {
+    pub instance: String,
+    pub slug: String,
+    pub name: String,
+    pub driver: String,
+    /// Its place in Favorites, from 1.
+    pub slot: Option<usize>,
+    pub old: bool,
+}
+
+/// What stands in the list.
+enum Item {
+    Group(String),
+    Line(Line),
+    /// The line that shows older models, and whether they are shown.
+    MoreOld(bool),
+}
+
 struct Look {
-    chosen: bool,
+    lit: bool,
     held: bool,
-    /// There are others, so it can be dragged.
-    sorts: bool,
-    focus: bool,
+    all: bool,
 }
 
-/// Accounts that were never dragged stay behind the others, as they came.
-fn sort(ids: &mut [String], order: &[String]) {
-    ids.sort_by_key(|id| order.iter().position(|known| known == id).unwrap_or(usize::MAX));
+/// The limits that count for a model of an account. An account with pools of models (Antigravity) has those of the
+/// pool the model is in.
+pub fn readings_for(provider: &Value, slug: &str, now: i64) -> Vec<Reading> {
+    let mut all = groups(&provider["usageLimits"], now);
+    if all.len() > 1 {
+        let gemini = slug.starts_with("gemini");
+        let place = all.iter().position(|group| {
+            let name = group.name.as_deref().unwrap_or_default().to_ascii_lowercase();
+            name.contains("gemini") == gemini
+        });
+        return all.swap_remove(place.unwrap_or(0)).readings;
+    }
+    all.pop().map(|group| group.readings).unwrap_or_default()
 }
 
-/// The whole order once these accounts stand like this. Those of other providers keep theirs.
-fn placed(order: &[String], ids: &[String]) -> Vec<String> {
-    order.iter().filter(|id| !ids.contains(id)).chain(ids).cloned().collect()
+/// The favorites as the settings have them, in their rank.
+pub fn favorites(settings: &Value) -> Vec<ModelSelection> {
+    let all = settings["favorites"].as_array().into_iter().flatten();
+    let one = |it: &Value| {
+        let (instance, model) = (it["provider"].as_str()?, it["model"].as_str()?);
+        Some(ModelSelection { instance_id: instance.to_owned(), model: model.to_owned(), options: None })
+    };
+    all.filter_map(one).collect()
+}
+
+/// The slot that a typed `1` to `9` takes.
+fn digit(event: &Event) -> Option<usize> {
+    let Event::Text(text) = event else { return None };
+    let number = text.parse::<usize>().ok()?;
+    (1..=9).contains(&number).then_some(number)
 }
 
 impl App {
@@ -61,318 +109,646 @@ impl App {
         drivers
     }
 
-    /// The accounts of a provider as the person sorted them.
-    pub fn accounts_of(&self, driver: &str) -> Vec<String> {
-        let on = |provider: &&Value| provider["enabled"] == true && provider["driver"] == driver;
-        let ids = self.config.providers.iter().filter(on).filter_map(|provider| provider["instanceId"].as_str());
-        let mut ids: Vec<String> = ids.map(str::to_owned).collect();
-        sort(&mut ids, &self.stored.account_order);
-        ids
-    }
-
     pub fn email_of(&self, id: &str) -> Option<String> {
         let email = self.config.provider(id)?["auth"]["email"].as_str()?.trim();
         (!email.is_empty()).then(|| email.to_owned())
     }
 
-    /// The model at the top of a provider: the one just picked there, the chosen one, or the usual one.
-    pub fn picked_model(&self, driver: &str, accounts: &[String], choice: &ModelSelection) -> String {
-        let picked = self.composer.picker.picked.as_ref().filter(|(known, _)| known == driver);
-        if let Some((_, slug)) = picked {
-            return slug.clone();
-        }
-        if accounts.contains(&choice.instance_id) {
-            return self.canonical_model(choice);
-        }
-        accounts.iter().find_map(|id| self.usual_model(id)).map(|usual| usual.model).unwrap_or_default()
+    /// The slots of Favorites whose account is on, in their rank.
+    pub fn slots(&self) -> Vec<ModelSelection> {
+        let on = |one: &ModelSelection| self.config.provider(&one.instance_id).is_some_and(|it| it["enabled"] == true);
+        favorites(&self.config.settings).into_iter().filter(on).collect()
     }
 
-    fn row_height(&self, id: &str, model: &str) -> f32 {
-        let wanted = ModelSelection { instance_id: id.to_owned(), model: model.to_owned(), options: None };
-        if self.model_entry(&wanted).is_none() {
-            return ROW;
-        }
-        let groups = self.groups_of(id);
-        if groups.len() > 1 { ROW + (groups.len() - 1) as f32 * 20.0 } else { ROW }
+    /// Saves Favorites in this rank, shown at once.
+    pub fn save_slots(&mut self, list: &[ModelSelection]) {
+        let favorites: Vec<Value> =
+            list.iter().map(|it| json!({ "provider": it.instance_id, "model": it.model })).collect();
+        self.config.settings["favorites"] = json!(favorites);
+        self.change_settings(json!({ "favorites": favorites }));
     }
 
-    /// Puts the dragged account where the mouse has it. Gives it with its top.
-    fn follow_account(&mut self, ui: &Ui, top: f32, ids: &mut Vec<String>, model: &str) -> Option<(String, f32)> {
-        let (id, grab) = self.composer.picker.held.clone()?;
-        let stops = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
-        let mouse = ui.input(|input| input.pointer.interact_pos()).filter(|_| !stops);
-        let (Some(mouse), Some(from)) = (mouse, ids.iter().position(|known| *known == id)) else {
-            self.composer.picker.held = None;
-            return None;
+    /// Adds a model of an account to Favorites as the last slot, or takes it out.
+    pub fn set_favorite_model(&mut self, account: &str, model: &str, favorite: bool) {
+        let mut list = favorites(&self.config.settings);
+        let is_it = |one: &ModelSelection| one.instance_id == account && one.model == model;
+        if favorite == list.iter().any(is_it) {
+            return;
+        }
+        if favorite {
+            list.push(ModelSelection { instance_id: account.to_owned(), model: model.to_owned(), options: None });
+        } else {
+            list.retain(|one| !is_it(one));
+        }
+        self.save_slots(&list);
+    }
+
+    /// Moves the slot shown at `from` to the place of the one shown at `to`.
+    pub fn move_slot(&mut self, from: usize, to: usize) {
+        let shown = self.slots();
+        let (Some(moving), Some(target)) = (shown.get(from).cloned(), shown.get(to).cloned()) else { return };
+        let mut list = favorites(&self.config.settings);
+        list.retain(|one| *one != moving);
+        let at = list.iter().position(|one| *one == target).map_or(list.len(), |at| at + usize::from(to > from));
+        list.insert(at, moving);
+        self.save_slots(&list);
+    }
+
+    fn line_of(&self, provider: &Value, model: &Value, slots: &[ModelSelection]) -> Line {
+        let instance = provider["instanceId"].as_str().unwrap_or_default().to_owned();
+        let slug = model["slug"].as_str().unwrap_or_default().to_owned();
+        let slot = slots.iter().position(|one| one.instance_id == instance && one.model == slug).map(|at| at + 1);
+        Line {
+            name: model["name"].as_str().unwrap_or(&slug).to_owned(),
+            driver: provider["driver"].as_str().unwrap_or_default().to_owned(),
+            old: model["isLegacy"] == true,
+            instance,
+            slug,
+            slot,
+        }
+    }
+
+    /// The lines of Favorites. A slot whose model the account no longer lists stays, so it can be taken out.
+    pub fn favorite_lines(&self) -> Vec<Line> {
+        let slots = self.slots();
+        let line = |(place, one): (usize, &ModelSelection)| {
+            let provider = self.config.provider(&one.instance_id).cloned().unwrap_or_default();
+            let known = self.model_entry(one).cloned().unwrap_or_else(|| json!({ "slug": one.model }));
+            Line { slot: Some(place + 1), slug: one.model.clone(), ..self.line_of(&provider, &known, &slots) }
         };
-        ids.remove(from);
-        let others: Vec<f32> = ids.iter().map(|other| self.row_height(other, model)).collect();
-        let total: f32 = others.iter().sum();
-        let at = (mouse.y - grab - top).clamp(0.0, total);
-        let to = slot_at(&others, at);
-        ids.insert(to, id.clone());
-        if !ui.input(|input| input.pointer.primary_down()) {
-            self.composer.picker.held = None;
-            if to != from {
-                self.stored.account_order = placed(&self.stored.account_order, ids);
+        slots.iter().enumerate().map(line).collect()
+    }
+
+    /// Every model of every account that is on, by agent, that fits the words. Older models only with `old`, when
+    /// they are a slot, or when they are the chosen one.
+    pub fn all_lines(&self, wanted: &str, old: bool, now: &ModelSelection) -> Vec<Line> {
+        let slots = self.slots();
+        let now_slug = self.canonical_model(now);
+        let mut lines = Vec::new();
+        for driver in self.drivers_in_use() {
+            let on = |it: &&Value| it["enabled"] == true && it["driver"] == driver.as_str();
+            for provider in self.config.providers.iter().filter(on) {
+                for model in provider["models"].as_array().into_iter().flatten() {
+                    let line = self.line_of(provider, model, &slots);
+                    let chosen = line.instance == now.instance_id && line.slug == now_slug;
+                    if !chosen && self.is_hidden_model(&line.instance, &line.slug) {
+                        continue;
+                    }
+                    let fits = if wanted.is_empty() {
+                        !line.old || old || line.slot.is_some() || chosen
+                    } else {
+                        let email = self.email_of(&line.instance).unwrap_or_default().to_lowercase();
+                        let words = format!("{} {} {email}", line.name.to_lowercase(), line.slug);
+                        wanted.split_whitespace().all(|word| words.contains(word))
+                    };
+                    if fits {
+                        lines.push(line);
+                    }
+                }
             }
         }
-        Some((id, at))
+        lines
     }
 
-    /// The accounts of a provider. Gives the one that was chosen, and whether a key chose it.
-    pub fn account_list(
+    /// The choice that a line makes from the one there is now, with the effort chosen for it.
+    fn choice_of(&self, line: &Line, now: &ModelSelection) -> ModelSelection {
+        let options = self.options_for(now, &line.instance, &line.slug);
+        let mut choice = ModelSelection { instance_id: line.instance.clone(), model: line.slug.clone(), options };
+        if let Some((instance, slug, effort)) = &self.composer.picker.effort
+            && *instance == line.instance
+            && *slug == line.slug
+            && let Some(option) = self.choices(&choice).first().map(|it| (*it).clone())
+        {
+            let mut options = choice.options.as_ref().and_then(Value::as_array).cloned().unwrap_or_default();
+            options.retain(|one| one["id"] != option["id"]);
+            options.push(json!({ "id": option["id"], "value": effort }));
+            choice.options = Some(options.into());
+        }
+        choice
+    }
+
+    /// Takes the next or the previous effort for a line, or with `round` the first after the last.
+    fn step_line_effort(&mut self, line: &Line, now: &ModelSelection, up: bool, round: bool) {
+        let choice = self.choice_of(line, now);
+        let Some(option) = self.choices(&choice).first().map(|it| (*it).clone()) else { return };
+        let words = option["promptInjectedValues"].as_array().cloned().unwrap_or_default();
+        let values = option["options"].as_array().into_iter().flatten().filter(|value| !words.contains(&value["id"]));
+        let values: Vec<String> = values.filter_map(|value| value["id"].as_str().map(str::to_owned)).collect();
+        if values.is_empty() {
+            return;
+        }
+        let chosen = Self::chosen_option(&choice, &option);
+        let place = values.iter().position(|value| Some(value) == chosen.as_ref()).unwrap_or(0);
+        let last = values.len() - 1;
+        let next = match (up, round) {
+            (true, true) if place == last => 0,
+            (true, _) => (place + 1).min(last),
+            (false, _) => place.saturating_sub(1),
+        };
+        self.composer.picker.effort = Some((line.instance.clone(), line.slug.clone(), values[next].clone()));
+    }
+
+    fn is_line_chosen(&self, line: &Line, now: &ModelSelection) -> bool {
+        line.instance == now.instance_id && line.slug == self.canonical_model(now)
+    }
+
+    /// The list of models in its popup.
+    pub fn model_picker(&mut self, ui: &mut Ui, now: &ModelSelection) {
+        let search_id = crate::keyboard::field_id(ui, "models");
+        if ui.ctx().read_response(search_id).is_none() {
+            self.composer.search.clear();
+            // Without favorites there is only All models to choose from. The chosen line is lit.
+            let all = self.slots().is_empty();
+            let shown = if all { self.all_lines("", false, now) } else { self.favorite_lines() };
+            let lit = shown.iter().position(|line| self.is_line_chosen(line, now));
+            self.composer.picker = Picker { all, lit: lit.unwrap_or(0), show_lit: true, ..Default::default() };
+            self.read_limits(false);
+        }
+        let wanted = self.composer.search.trim().to_lowercase();
+        // Words look in all models.
+        let all = self.composer.picker.all || !wanted.is_empty();
+        let lines = if all { self.all_lines(&wanted, self.composer.picker.old, now) } else { self.favorite_lines() };
+        let has_old =
+            all && wanted.is_empty() && self.all_lines("", true, now).len() > self.all_lines("", false, now).len();
+        let count = lines.len() + usize::from(has_old);
+        self.composer.picker.lit = self.composer.picker.lit.min(count.saturating_sub(1));
+        let mut take = self.picker_keys(ui, search_id, &lines, count, all, wanted.is_empty(), now);
+        if ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+            ui.close();
+            return;
+        }
+
+        let window = ui.ctx().content_rect().size() - vec2(24.0, 28.0);
+        let groups = if all {
+            lines.iter().map(|line| &line.driver).collect::<std::collections::BTreeSet<_>>().len()
+        } else {
+            0
+        };
+        let rows = groups as f32 * GROUP + count.max(1) as f32 * LINE;
+        let tall = (104.0 + rows + 52.0).min(window.y.min(600.0)).max(240.0);
+        let (area, _) = ui.allocate_exact_size(vec2(WIDE.min(window.x), tall), Sense::hover());
+        let painter = ui.painter().clone();
+        let foot = area.bottom() - 46.0;
+        let stroke = egui::Stroke::new(1.0, theme::BORDER);
+
+        // The field to search in.
+        let field = Rect::from_min_size(area.min + vec2(12.0, 12.0), vec2(area.width() - 24.0, 34.0));
+        theme::fill(&painter, field, 8.0, theme::POPUP_FIELD);
+        icons::SEARCH.draw(&painter, pos2(field.left() + 17.0, field.center().y), 15.0, tint(MUTED, 0.8));
+        let text = Rect::from_min_max(field.min + vec2(34.0, 8.0), field.max - vec2(10.0, 6.0));
+        let edit = egui::TextEdit::singleline(&mut self.composer.search).frame(egui::Frame::NONE);
+        let edit = edit.id(search_id).margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id);
+        let edit = ui.put(text, edit);
+        if ui.memory(|memory| memory.focused().is_none()) && !self.composer.picks_mode {
+            edit.request_focus();
+        }
+        if edit.changed() {
+            (self.composer.picker.lit, self.composer.picker.show_lit) = (0, true);
+        }
+        if self.composer.search.is_empty() {
+            sm(MUTED).at(&painter, text.min, "Search models and accounts…");
+        }
+
+        // The two tabs.
+        let tabs_top = field.bottom() + 14.0;
+        let mut left = field.left() + 2.0;
+        for (name, is_all) in [("Favorites", false), ("All models", true)] {
+            let on = all == is_all;
+            let look = sm(if on { TEXT } else { MUTED }).weight(if on { 600.0 } else { 500.0 });
+            let words = look.lay(&painter, name, 120.0);
+            let spot = Rect::from_min_size(pos2(left, tabs_top), vec2(words.size().x, 26.0));
+            let response = ui.interact(spot.expand2(vec2(6.0, 2.0)), ui.scope_id().with(("tab", name)), Sense::click());
+            painter.galley(spot.min, words, TEXT);
+            if on {
+                let under = Rect::from_min_max(pos2(spot.left(), spot.bottom() - 2.0), spot.max);
+                theme::fill(&painter, under, 1.0, PRIMARY);
+            }
+            if response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Tab").clicked() {
+                self.composer.picker.all = is_all;
+                self.composer.search.clear();
+                (self.composer.picker.lit, self.composer.picker.show_lit) = (0, true);
+            }
+            left = spot.right() + 18.0;
+        }
+        let aside =
+            if all { "Ctrl+D adds to Favorites" } else { "Drag or Alt+↑↓ to rank · slot 1 starts new chats" };
+        let aside = xs(MUTED).lay(&painter, aside, 340.0);
+        painter.galley(pos2(field.right() - aside.size().x, tabs_top + 4.0), aside, MUTED);
+        painter.hline(area.x_range(), tabs_top + 27.0, stroke);
+
+        // The lines, with what needs a newer agent below them.
+        let below = self.newer_models(ui, all, &wanted, area.left() + 14.0, area.right() - 14.0, foot);
+        let place = Rect::from_min_max(pos2(area.left() + 6.0, tabs_top + 32.0), pos2(area.right() - 6.0, below - 4.0));
+        let mut items = Vec::new();
+        let mut last = "";
+        for line in &lines {
+            if all && line.driver != last {
+                last = &line.driver;
+                items.push(Item::Group(line.driver.clone()));
+            }
+            items.push(Item::Line(line.clone()));
+        }
+        if has_old {
+            items.push(Item::MoreOld(self.composer.picker.old));
+        }
+        if let Some(number) = self.draw_lines(ui, place, items, all, now) {
+            take = Some(number);
+        }
+        if let Some(number) = take {
+            if let Some(line) = lines.get(number) {
+                let choice = self.choice_of(line, now);
+                self.choose(choice);
+                ui.close();
+            } else if has_old {
+                self.composer.picker.old = !self.composer.picker.old;
+            }
+        }
+
+        // At the end: the switches of the model, the keys and the access.
+        painter.hline(area.x_range(), foot, stroke);
+        let choice = self.chosen_model();
+        let end = self.toggles_in_picker(ui, &choice, pos2(area.left() + 12.0, foot + 9.0));
+        let keys = if all {
+            "↑↓ move   ←→ effort   Tab favorites   Enter use"
+        } else {
+            "↑↓ move   ←→ effort   1–9 slot   Tab all models"
+        };
+        let room = area.right() - 150.0 - end;
+        if room > 120.0 {
+            xs(tint(MUTED, 0.85)).within(&painter, pos2(end + 6.0, foot + 15.0), keys, room);
+        }
+        self.mode_in_picker(ui, area, foot);
+    }
+
+    /// The keys of the list, taken before the field to search in sees them. Gives the line that a key takes.
+    #[allow(clippy::too_many_arguments)]
+    fn picker_keys(
         &mut self,
         ui: &mut Ui,
-        area: Rect,
-        driver: &str,
-        model: &str,
-        chosen: &str,
-    ) -> Option<(String, bool)> {
-        let mut ids = self.accounts_of(driver);
-        let sorts = ids.len() > 1;
-        let title = if sorts { "Accounts" } else { "Account" };
-        xs(MUTED).weight(500.0).at(ui.painter(), area.min + vec2(4.0, 0.0), title);
-        if sorts {
-            let words = xs(MUTED).lay(ui.painter(), "Drag to sort", 100.0);
-            ui.painter().galley(pos2(area.right() - 4.0 - words.size().x, area.top()), words, MUTED);
+        search_id: Id,
+        lines: &[Line],
+        count: usize,
+        all: bool,
+        empty: bool,
+        now: &ModelSelection,
+    ) -> Option<usize> {
+        let typing = ui.memory(|memory| memory.has_focus(search_id) || memory.focused().is_none());
+        if !typing {
+            return None;
         }
-        let focus = std::mem::take(&mut self.composer.picker.to_accounts);
-        let mut out = None;
-        let list = Rect::from_min_max(area.min + vec2(-4.0, 24.0), area.max + vec2(4.0, 0.0));
-        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
-        egui::ScrollArea::vertical().id_salt(("accounts", driver)).auto_shrink(false).show(&mut inside, |ui| {
-            let total: f32 = ids.iter().map(|id| self.row_height(id, model)).sum();
-            let (all, _) = ui.allocate_exact_size(vec2(list.width(), total), Sense::hover());
-            let held = self.follow_account(ui, all.top(), &mut ids, model);
-            let heights: Vec<f32> = ids.iter().map(|id| self.row_height(id, model)).collect();
-            let mut tops = Vec::with_capacity(ids.len());
-            let mut cursor = 0.0;
-            for height in &heights {
-                tops.push(cursor);
-                cursor += *height;
+        let mut take = None;
+        let (tab, up, down, enter, left, right, star, raise, lower, out) = ui.input_mut(|input| {
+            let mut key = |modifiers, key| input.consume_key(modifiers, key);
+            let tab = key(Modifiers::NONE, Key::Tab) | key(Modifiers::SHIFT, Key::Tab);
+            let (raise, lower) = (key(Modifiers::ALT, Key::ArrowUp), key(Modifiers::ALT, Key::ArrowDown));
+            let (up, down) = (key(Modifiers::NONE, Key::ArrowUp), key(Modifiers::NONE, Key::ArrowDown));
+            let enter = key(Modifiers::NONE, Key::Enter);
+            // With words in the field the arrows move in them.
+            let left = empty && key(Modifiers::NONE, Key::ArrowLeft);
+            let right = empty && key(Modifiers::NONE, Key::ArrowRight);
+            let star = key(Modifiers::COMMAND, Key::D);
+            let out = empty && !all && key(Modifiers::NONE, Key::Delete);
+            (tab, up, down, enter, left, right, star, raise, lower, out)
+        });
+        if empty && !all {
+            let number = ui.input_mut(|input| {
+                let number = input.events.iter().find_map(digit);
+                input.events.retain(|event| digit(event).is_none());
+                number
+            });
+            take = number.filter(|number| *number <= lines.len()).map(|number| number - 1);
+        }
+        let picker = &mut self.composer.picker;
+        if tab {
+            picker.all = !picker.all;
+            (picker.lit, picker.show_lit) = (0, true);
+            self.composer.search.clear();
+            ui.ctx().request_repaint();
+            return None;
+        }
+        if up || down || raise || lower {
+            // egui would take the keyboard to another part of the window.
+            ui.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+        }
+        let picker = &mut self.composer.picker;
+        if (up || down) && count > 0 {
+            picker.lit = (picker.lit + if down { 1 } else { count - 1 }) % count;
+            picker.show_lit = true;
+        }
+        if enter {
+            take = Some(picker.lit);
+        }
+        let lit = picker.lit;
+        let Some(line) = lines.get(lit).cloned() else { return take };
+        if left || right {
+            self.step_line_effort(&line, now, right, false);
+        }
+        if star {
+            self.set_favorite_model(&line.instance, &line.slug, line.slot.is_none());
+        }
+        if !all && (raise || lower) {
+            let to = if raise { lit.checked_sub(1) } else { Some(lit + 1).filter(|to| *to < lines.len()) };
+            if let Some(to) = to {
+                self.move_slot(lit, to);
+                (self.composer.picker.lit, self.composer.picker.show_lit) = (to, true);
             }
-            let first = ids.iter().position(|id| id == chosen).unwrap_or(0);
-            let is_held = |id: &str| held.as_ref().is_some_and(|(known, _)| known == id);
-            // What is dragged lies over the others.
-            let mut places: Vec<usize> = (0..ids.len()).collect();
-            places.sort_by_key(|place| is_held(&ids[*place]));
-            for place in places {
-                let id = &ids[place];
-                let moving = Id::unique(("account in the list of models", id));
-                let top = match &held {
-                    Some((known, top)) if known == id => motion::hold(ui.ctx(), moving, *top),
-                    _ => motion::toward(ui.ctx(), moving, tops[place], FOLD),
+        }
+        if out {
+            self.set_favorite_model(&line.instance, &line.slug, false);
+        }
+        take
+    }
+
+    /// Draws the lines and gives the one that was clicked, counted without the titles.
+    fn draw_lines(
+        &mut self,
+        ui: &mut Ui,
+        place: Rect,
+        items: Vec<Item>,
+        all: bool,
+        now: &ModelSelection,
+    ) -> Option<usize> {
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(place));
+        let mut out = None;
+        let heights: Vec<f32> =
+            items.iter().map(|item| if matches!(item, Item::Group(_)) { GROUP } else { LINE }).collect();
+        let total: f32 = heights.iter().sum();
+        let lit = self.composer.picker.lit;
+        let show_lit = std::mem::take(&mut self.composer.picker.show_lit);
+        let mut numbers = Vec::with_capacity(items.len());
+        let mut number = 0;
+        for item in &items {
+            numbers.push((!matches!(item, Item::Group(_))).then_some(number));
+            number += usize::from(!matches!(item, Item::Group(_)));
+        }
+        egui::ScrollArea::vertical().id_salt(("models", all)).auto_shrink(false).show(&mut inside, |ui| {
+            let (whole, _) = ui.allocate_exact_size(vec2(place.width(), total.max(LINE)), Sense::hover());
+            if items.is_empty() {
+                let words =
+                    if all { "No model found" } else { "No favorites yet. Press Tab and add some with Ctrl+D." };
+                let words = sm(MUTED).lay(ui.painter(), words, place.width() - 20.0);
+                ui.painter().galley(pos2(whole.center().x - words.size().x / 2.0, whole.top() + 11.0), words, MUTED);
+                return;
+            }
+            // A dragged slot follows the mouse, and the others make room for it.
+            let mut order: Vec<usize> = (0..items.len()).collect();
+            let held = if all { None } else { self.follow_slot(ui, whole.top(), &mut order) };
+            let mut tops = vec![0.0; items.len()];
+            let mut cursor = 0.0;
+            for at in &order {
+                tops[*at] = cursor;
+                cursor += heights[*at];
+            }
+            let is_held = |at: usize| held.is_some_and(|(held, _)| held == at);
+            let mut drawn: Vec<usize> = (0..items.len()).collect();
+            drawn.sort_by_key(|at| is_held(*at));
+            for at in drawn {
+                let moving = Id::unique(("line of the models", all, at));
+                let top = match held {
+                    Some((held, top)) if held == at => motion::hold(ui.ctx(), moving, top),
+                    _ => motion::toward(ui.ctx(), moving, tops[at], FOLD),
                 };
-                let row = Rect::from_min_size(all.min + vec2(0.0, top), vec2(all.width(), heights[place] - 2.0));
-                let look = Look { chosen: id == chosen, held: is_held(id), sorts, focus: focus && place == first };
-                if let Some(by_key) = self.account_row(ui, row, id, model, &look) {
-                    out = Some((id.clone(), by_key));
+                let row = Rect::from_min_size(whole.min + vec2(0.0, top), vec2(whole.width(), heights[at] - 2.0));
+                let on = numbers[at] == Some(lit);
+                if on && show_lit {
+                    ui.scroll_to_rect(row, None);
+                }
+                match &items[at] {
+                    Item::Group(driver) => {
+                        provider_logo(ui.painter(), pos2(row.left() + 16.0, row.top() + 14.0), driver);
+                        let name = crate::order::name_of(driver);
+                        xs(MUTED).weight(600.0).at(ui.painter(), pos2(row.left() + 30.0, row.top() + 7.0), name);
+                    }
+                    Item::MoreOld(shown) => {
+                        let response = ui.interact(row, ui.scope_id().with("older models"), Sense::click());
+                        theme::row(ui.painter(), row, 8.0, on || response.hovered());
+                        let words = if *shown { "Show fewer models" } else { "Show older models" };
+                        sm(if on { TEXT } else { MUTED }).at(ui.painter(), row.min + vec2(12.0, 10.0), words);
+                        if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                            out = numbers[at];
+                        }
+                    }
+                    Item::Line(line) => {
+                        let look = Look { lit: on, held: is_held(at), all };
+                        if self.draw_line(ui, row, line, now, &look, numbers[at].unwrap_or_default()) {
+                            out = numbers[at];
+                        }
+                    }
                 }
             }
         });
         out
     }
 
-    /// One account with its email and its limits. Gives whether a key chose it, when it was chosen.
-    fn account_row(&mut self, ui: &mut Ui, row: Rect, id: &str, model: &str, look: &Look) -> Option<bool> {
-        let wanted = ModelSelection { instance_id: id.to_owned(), model: model.to_owned(), options: None };
-        let has_model = self.model_entry(&wanted).is_some();
-        let sense = if look.sorts { Sense::click_and_drag() } else { Sense::click() };
-        let response = ui.interact(row, ui.scope_id().with(("account", id)), sense);
-        let response = crate::keyboard::line(ui, response);
-        let account = self.config.account_name(id);
-        let name = self.email_of(id).unwrap_or_else(|| account.clone());
-        crate::keyboard::named(ui, &response, &name);
-        if look.focus {
-            response.request_focus();
+    /// Puts the dragged slot where the mouse has it. Gives it with its top.
+    fn follow_slot(&mut self, ui: &Ui, top: f32, order: &mut Vec<usize>) -> Option<(usize, f32)> {
+        let (from, grab) = self.composer.picker.held?;
+        let mouse = ui.input(|input| input.pointer.interact_pos());
+        let Some(mouse) = mouse.filter(|_| from < order.len()) else {
+            self.composer.picker.held = None;
+            return None;
+        };
+        order.remove(from);
+        let others = vec![LINE; order.len()];
+        let at = (mouse.y - grab - top).clamp(0.0, others.len() as f32 * LINE);
+        let to = slot_at(&others, at);
+        order.insert(to, from);
+        if !ui.input(|input| input.pointer.primary_down()) {
+            self.composer.picker.held = None;
+            if to != from {
+                self.move_slot(from, to);
+                self.composer.picker.lit = to;
+            }
         }
-        if look.sorts
+        Some((from, at))
+    }
+
+    /// One line: its slot, the model with its effort, the account and how much of the account is used. Gives
+    /// whether it was clicked.
+    fn draw_line(
+        &mut self,
+        ui: &mut Ui,
+        row: Rect,
+        line: &Line,
+        now: &ModelSelection,
+        look: &Look,
+        number: usize,
+    ) -> bool {
+        let sense = if look.all { Sense::click() } else { Sense::click_and_drag() };
+        let response = ui.interact(row, ui.scope_id().with(("model line", &line.instance, &line.slug)), sense);
+        if response.hovered() && ui.input(|input| input.pointer.is_moving()) {
+            self.composer.picker.lit = number;
+        }
+        if !look.all
             && response.drag_started_by(PointerButton::Primary)
             && let Some(start) = ui.input(|input| input.pointer.press_origin())
         {
-            self.composer.picker.held = Some((id.to_owned(), start.y - row.top()));
-            ui.ctx().request_repaint();
+            self.composer.picker.held = Some((number, start.y - row.top()));
         }
-
-        let mut painter = ui.painter().clone();
-        let lit = !look.held && (look.chosen || response.hovered());
+        let painter = ui.painter().clone();
         if look.held {
             theme::float_in(&painter, row, 8.0, theme::POPUP_CONTROL, theme::POPUP_LINE);
         } else {
-            theme::row(&painter, row, 8.0, lit);
+            theme::row(&painter, row, 8.0, look.lit);
         }
-        if response.has_focus() {
-            theme::outline(&painter, row, 8.0, theme::PRIMARY);
+        let small = theme::row_small(look.lit);
+        let middle = row.center().y;
+        let mut left = row.left() + 10.0;
+        if !look.all {
+            let tag = Rect::from_min_size(pos2(left, middle - 9.0), vec2(20.0, 18.0));
+            theme::fill(&painter, tag, 5.0, tint(TEXT, if look.lit { 0.16 } else { 0.08 }));
+            let digit = line.slot.map(|slot| slot.to_string()).unwrap_or_default();
+            let digit = xs(if look.lit { TEXT } else { MUTED }).weight(600.0).lay(&painter, &digit, 20.0);
+            painter.galley(tag.center() - digit.size() / 2.0, digit, TEXT);
+            left += 28.0;
         }
-        let small = theme::row_small(lit);
-        if look.sorts {
-            let color = tint(MUTED, if response.hovered() || look.held { 1.0 } else { 0.45 });
-            icons::GRIP_VERTICAL.draw(&painter, pos2(row.left() + 14.0, row.center().y), 14.0, color);
-        }
-        if !has_model {
-            painter.multiply_opacity(0.55);
-        }
-        let left = row.left() + if look.sorts { 32.0 } else { 12.0 };
-        let mut end = row.right() - 12.0;
-        if look.chosen {
-            icons::CHECK.at(&painter, pos2(end - 14.0, row.top() + 11.0), 14.0, theme::POPUP_ROW_ICON);
-            end -= 22.0;
-        }
-        let plan = self.config.provider(id).and_then(|provider| provider["auth"]["label"].as_str()).unwrap_or_default();
-        let plan = plan.trim_end_matches(" Subscription").trim_start_matches("Claude ").trim_start_matches("ChatGPT ");
-        let plan = xs(small).lay(&painter, plan, 90.0);
-        end -= plan.size().x;
-        painter.galley(pos2(end, row.top() + 10.0), plan, MUTED);
-        sm(TEXT).within(&painter, pos2(left, row.top() + 8.0), &name, end - 8.0 - left);
-
-        let groups = self.groups_of(id);
-        let line = Rect::from_min_max(pos2(left, row.top() + 32.0), pos2(row.right() - 12.0, row.top() + 48.0));
-        if !has_model {
-            xs(small).within(&painter, line.min, "This account does not have this model.", line.width());
-        } else if groups.is_empty() {
-            xs(small).within(&painter, line.min, &self.no_limits(id), line.width());
-        } else if groups.len() == 1 && groups[0].name.is_none() {
-            let readings = &groups[0].readings;
-            let full = readings.iter().rev().find(|reading| reading.used >= 100.0);
-            if let Some(full) = full {
-                xs(theme::ERROR_TEXT).within(&painter, line.min, &used_up(full), line.width());
-            } else {
-                bars(&painter, line, readings, small);
-            }
-        } else {
-            let label_width = 72.0_f32.min(line.width() * 0.32);
-            for (index, group) in groups.iter().enumerate() {
-                let y = row.top() + 32.0 + index as f32 * 20.0;
-                let group_line = Rect::from_min_max(pos2(left, y), pos2(row.right() - 12.0, y + 16.0));
-                let bars_line = if let Some(short) = group.short() {
-                    xs(small).within(&painter, group_line.min, short, label_width);
-                    Rect::from_min_max(pos2(left + label_width + 6.0, y), group_line.max)
-                } else {
-                    group_line
-                };
-                let full = group.readings.iter().rev().find(|reading| reading.used >= 100.0);
-                if let Some(full) = full {
-                    xs(theme::ERROR_TEXT).within(&painter, bars_line.min, &used_up(full), bars_line.width());
-                } else {
-                    bars(&painter, bars_line, &group.readings, small);
+        self.quiet_mark(&painter, pos2(left + 8.0, middle), 16.0, &line.instance);
+        left += 24.0;
+        let choice = self.choice_of(line, now);
+        let name = sm(TEXT).weight(500.0).lay(&painter, crate::composer::short(&line.name), 150.0);
+        let name_width = name.size().x;
+        painter.galley(pos2(left, middle - name.size().y / 2.0), name, TEXT);
+        left += name_width + 8.0;
+        if let Some(effort) = self.effort_name(&choice) {
+            if look.lit {
+                let words = xs(TEXT).lay(&painter, &effort, 80.0);
+                let pill = Rect::from_min_size(pos2(left, middle - 10.0), vec2(words.size().x + 26.0, 20.0));
+                let spot =
+                    ui.interact(pill, ui.scope_id().with(("effort of", &line.instance, &line.slug)), Sense::click());
+                theme::fill(&painter, pill, 6.0, tint(TEXT, if spot.hovered() { 0.2 } else { 0.12 }));
+                icons::GAUGE.draw(&painter, pos2(pill.left() + 10.0, middle), 11.0, theme::POPUP_ROW_ICON);
+                painter.galley(pos2(pill.left() + 19.0, middle - words.size().y / 2.0), words, TEXT);
+                if spot.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Next effort, or ← →").clicked() {
+                    self.step_line_effort(line, now, true, true);
                 }
+                left = pill.right() + 8.0;
+            } else {
+                left += xs(MUTED).within(&painter, pos2(left, middle - 7.0), &effort, 70.0) + 8.0;
             }
+        }
+        if self.is_line_chosen(line, now) {
+            icons::CHECK.at(&painter, pos2(left, middle - 7.0), 14.0, theme::row_icon(look.lit));
+            left += 20.0;
         }
 
-        let by_key = !response.clicked_by(PointerButton::Primary);
-        let clicked = response.clicked() && has_model;
-        if look.held {
-            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
-        } else {
-            let resets = groups.iter().flat_map(|group| {
-                let prefix = group.short().map(|short| format!("{short} · ")).unwrap_or_default();
-                group.readings.iter().filter_map(move |reading| {
-                    let left = reading.left.as_ref()?;
-                    Some(format!("\n{prefix}{}: {:.0}% used, resets in {left}", reading.short(), reading.used))
-                })
-            });
-            let about = account + &resets.collect::<String>();
-            // With the keyboard it would lie over the next account, and with the models open over them.
-            if response.contains_pointer() && !self.composer.picker.open {
-                response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(about);
+        // From the right: the star, the two limits, and the account in what is left.
+        let mut right = row.right() - 8.0;
+        let spot = Rect::from_center_size(pos2(right - 12.0, middle), vec2(24.0, 24.0));
+        if look.all || response.hovered() || look.lit {
+            let named =
+                if line.slot.is_some() { "Remove from Favorites (Ctrl+D)" } else { "Add to Favorites (Ctrl+D)" };
+            let star = ui.interact(spot, ui.scope_id().with(("star", &line.instance, &line.slug)), Sense::click());
+            let hover = if star.hovered() { 1.0 } else { 0.55 };
+            if look.all {
+                let color = if line.slot.is_some() { theme::INFO_TEXT } else { tint(MUTED, hover) };
+                icons::STAR.draw(&painter, spot.center(), 13.0, color);
+                if let Some(slot) = line.slot {
+                    let words = xs(theme::INFO_TEXT).weight(600.0).lay(&painter, &slot.to_string(), 20.0);
+                    painter.galley(
+                        pos2(spot.left() - words.size().x + 2.0, middle - words.size().y / 2.0),
+                        words,
+                        MUTED,
+                    );
+                }
+            } else {
+                icons::X.draw(&painter, spot.center(), 13.0, tint(MUTED, hover));
+            }
+            if star.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(named).clicked() {
+                self.set_favorite_model(&line.instance, &line.slug, line.slot.is_none());
             }
         }
-        clicked.then_some(by_key)
+        right = spot.left() - 14.0;
+        let provider = self.config.provider(&line.instance);
+        let readings = provider.map(|it| readings_for(it, &line.slug, self.now)).unwrap_or_default();
+        for reading in readings.iter().rev() {
+            right = meter(&painter, right, middle, reading, small) - 12.0;
+        }
+        let email = self.email_of(&line.instance).unwrap_or_else(|| self.config.account_name(&line.instance));
+        if right - left > 40.0 {
+            if let Some(color) = self.account_color(&line.instance) {
+                painter.circle_filled(pos2(left + 3.5, middle), 3.5, color);
+                left += 12.0;
+            }
+            xs(small).within(&painter, pos2(left, middle - 7.0), &email, right - left);
+        }
+        let cursor = if look.held { CursorIcon::Grabbing } else { CursorIcon::PointingHand };
+        let clicked = response.clicked_by(PointerButton::Primary) && !look.held;
+        response.on_hover_cursor(cursor);
+        clicked
     }
 }
 
-fn used_up(reading: &Reading) -> String {
-    reading.left.as_ref().map_or("Used up".to_owned(), |left| format!("Used up, resets in {left}"))
-}
-
-/// How much of each limit is used, beside each other.
-fn bars(painter: &egui::Painter, line: Rect, readings: &[Reading], small: egui::Color32) {
-    const GAP: f32 = 14.0;
-    let count = readings.len() as f32;
-    let wide = (line.width() - GAP * (count - 1.0)) / count;
-    for (place, reading) in readings.iter().enumerate() {
-        let left = line.left() + place as f32 * (wide + GAP);
-        let from = left + xs(small).within(painter, pos2(left, line.top()), reading.short(), wide * 0.4) + 6.0;
-        let number = xs(TEXT).weight(500.0).lay(painter, &format!("{:.0}%", reading.used), 40.0);
-        painter.galley(pos2(left + wide - number.size().x, line.top()), number, TEXT);
-        let track = Rect::from_min_max(pos2(from, line.top() + 6.0), pos2(left + wide - 34.0, line.top() + 10.0));
-        if track.width() > 2.0 {
-            theme::fill(painter, track, 2.0, tint(TEXT, 0.12));
-            let used = track.with_max_x(track.left() + track.width() * reading.used / 100.0);
-            theme::fill(painter, used, 2.0, color_in_popup(reading.used));
-        }
-    }
+/// How much of one limit is used, ending at `right`: `5h ▬▬▬ 34%`. Gives where it begins.
+fn meter(painter: &Painter, right: f32, middle: f32, reading: &Reading, small: egui::Color32) -> f32 {
+    let number = xs(TEXT).weight(500.0).lay(painter, &format!("{:.0}%", reading.used), 40.0);
+    painter.galley(pos2(right - number.size().x, middle - number.size().y / 2.0), number, TEXT);
+    let track = Rect::from_min_max(pos2(right - 66.0, middle - 2.0), pos2(right - 34.0, middle + 2.0));
+    theme::fill(painter, track, 2.0, tint(TEXT, 0.12));
+    let used = track.with_max_x(track.left() + track.width() * reading.used.clamp(0.0, 100.0) / 100.0);
+    theme::fill(painter, used, 2.0, color_in_popup(reading.used));
+    let name = xs(small).lay(painter, reading.short(), 40.0);
+    let start = track.left() - 5.0 - name.size().x;
+    painter.galley(pos2(start, middle - name.size().y / 2.0), name, small);
+    start
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::fake;
-    use eframe::egui::{Event, Pos2, RawInput};
-    use serde_json::json;
 
-    fn ids(words: &str) -> Vec<String> {
-        words.split(' ').map(str::to_owned).collect()
+    fn one(instance: &str, model: &str) -> ModelSelection {
+        ModelSelection { instance_id: instance.to_owned(), model: model.to_owned(), options: None }
     }
 
     #[test]
-    fn a_new_account_comes_last_and_other_providers_keep_their_order() {
-        let mut all = ids("new a b");
-        sort(&mut all, &ids("b x a"));
-        assert_eq!(all, ids("b a new"));
-        assert_eq!(placed(&ids("b x a"), &ids("a new b")), ids("x a new b"));
-    }
-
-    fn draw(app: &mut App, time: &mut f64, events: Vec<Event>) -> Option<(String, bool)> {
-        let ctx = app.ctx.clone();
-        *time += 0.3;
-        let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 400.0)));
-        let input = RawInput { screen_rect, time: Some(*time), events, ..RawInput::default() };
-        let mut chosen = None;
-        ctx.run_ui(input, |ui| {
-            theme::install(ui.ctx());
-            let area = Rect::from_min_size(pos2(10.0, 0.0), vec2(330.0, 300.0));
-            chosen = app.account_list(ui, area, "codex", "m", "a").or(chosen.take());
-        })
-        .textures_delta
-        .clear();
-        chosen
-    }
-
-    #[test]
-    fn accounts_are_chosen_with_a_click_and_sorted_with_a_drag() {
+    fn slots_follow_their_rank() {
         let (mut app, mut wire) = fake::window();
-        let provider = |id: &str, models: Value| {
-            json!({ "instanceId": id, "driver": "codex", "enabled": true, "models": models,
-                "auth": { "email": format!("{id}@example.com") } })
-        };
-        let model = json!([{ "slug": "m", "name": "M" }]);
-        app.config.providers = vec![provider("a", model.clone()), provider("b", model), provider("c", json!([]))];
-        let button = |y: f32, pressed: bool| Event::PointerButton {
-            pos: pos2(200.0, y),
-            button: PointerButton::Primary,
-            pressed,
-            modifiers: Modifiers::NONE,
-        };
-        let to = |y: f32| Event::PointerMoved(pos2(200.0, y));
-        let mut time = 0.0;
-        // `a` stands from 24, `b` from 84 and `c`, which does not have the model, from 144.
-        for (y, wanted) in [(110.0, Some(("b".to_owned(), false))), (170.0, None)] {
-            draw(&mut app, &mut time, vec![]);
-            draw(&mut app, &mut time, vec![to(y)]);
-            draw(&mut app, &mut time, vec![button(y, true)]);
-            assert_eq!(draw(&mut app, &mut time, vec![button(y, false)]), wanted);
-        }
-        assert!(app.stored.account_order.is_empty());
+        crate::shots::tests::with_accounts(&mut app);
+        let first = [
+            one("claude-work", "claude-opus-4-5"),
+            one("claude-home", "claude-sonnet-4-5"),
+            one("codex", "gpt-5.2-codex"),
+        ];
+        assert_eq!(app.slots(), first);
+        app.move_slot(2, 0);
+        assert_eq!(app.slots()[0], one("codex", "gpt-5.2-codex"));
+        let (_, asked) = wire.asked("server.updateSettings");
+        assert_eq!(asked["patch"]["favorites"][0], json!({ "provider": "codex", "model": "gpt-5.2-codex" }));
+        assert!(asked["patch"]["accountPriority"].is_null(), "the rank moves no chats");
+        app.move_slot(0, 2);
+        assert_eq!(app.slots(), first);
+        app.set_favorite_model("claude-home", "claude-haiku-4-5", true);
+        assert_eq!(app.slots().last(), Some(&one("claude-home", "claude-haiku-4-5")));
+        app.set_favorite_model("codex", "gpt-5.2-codex", false);
+        assert_eq!(app.slots().len(), 3);
+    }
 
-        draw(&mut app, &mut time, vec![to(110.0)]);
-        draw(&mut app, &mut time, vec![button(110.0, true)]);
-        draw(&mut app, &mut time, vec![to(100.0)]);
-        draw(&mut app, &mut time, vec![to(40.0)]);
-        assert_eq!(draw(&mut app, &mut time, vec![button(40.0, false)]), None, "a drag chooses nothing");
-        assert_eq!(app.accounts_of("codex"), ids("b a c"));
-        // Chats do not begin to move to other accounts because of it.
-        assert!(!wire.has_asked("", "") && wire.open.iter().all(|(_, tag, _)| *tag != "server.updateSettings"));
+    #[test]
+    fn new_chats_start_with_the_first_slot() {
+        let (mut app, _wire) = fake::window();
+        crate::shots::tests::with_accounts(&mut app);
+        app.config.settings["favorites"] = json!([{ "provider": "codex", "model": "gpt-5.2" }]);
+        assert_eq!(app.new_model(), one("codex", "gpt-5.2"));
+    }
+
+    #[test]
+    fn a_pool_of_models_has_its_own_limits() {
+        let at = |group: &str, used: f64| json!({ "kind": "session", "group": group, "usedPercent": used });
+        let windows = json!([at("Gemini Models", 10.0), at("Claude and GPT models", 70.0)]);
+        let provider = json!({ "usageLimits": { "windows": windows } });
+        assert_eq!(readings_for(&provider, "gemini-3-pro", 0)[0].used, 10.0);
+        assert_eq!(readings_for(&provider, "claude-sonnet-4-5", 0)[0].used, 70.0);
+    }
+
+    #[test]
+    fn search_finds_models_and_accounts_of_all_agents() {
+        let (mut app, _wire) = fake::window();
+        crate::shots::tests::with_accounts(&mut app);
+        let now = one("claude-work", "claude-opus-4-5");
+        let found = app.all_lines("home sonnet", false, &now);
+        assert_eq!(found.iter().map(|line| line.instance.as_str()).collect::<Vec<_>>(), ["claude-home"]);
+        assert_eq!(found[0].slot, Some(2));
+        assert_eq!(app.all_lines("gpt", false, &now).len(), 2);
     }
 }

@@ -138,7 +138,7 @@ pub fn save(picture: &image::RgbaImage, name: &str) {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::app::fake;
     use crate::pages::Sheet;
@@ -244,7 +244,7 @@ mod tests {
     #[ignore = "makes pictures to look at"]
     fn picker_shots() {
         let size = Vec2::new(1400.0, 900.0);
-        for tab in [None, Some("claudeAgent"), Some("codex")] {
+        for (tab, words) in [("favorites", ""), ("all", ""), ("search", "son"), ("empty", "")] {
             let (mut app, _wire) = fake::window();
             crate::theme::install(&app.ctx);
             with_accounts(&mut app);
@@ -252,10 +252,13 @@ mod tests {
             let mut camera = Camera::default();
             camera.take(&ctx, size, 1.0, 4, |ui| app.window(ui));
             app.composer.show_models = true;
+            if tab == "empty" {
+                app.config.settings["favorites"] = serde_json::json!([]);
+            }
             camera.take(&ctx, size, 1.0, 2, |ui| app.window(ui));
-            app.composer.shown_provider = Some(tab.unwrap_or("favorites").to_owned());
-            let name = tab.unwrap_or("favorites");
-            save(&camera.take(&ctx, size, 1.0, 12, |ui| app.window(ui)), &format!("picker-{name}"));
+            app.composer.picker.all = tab == "all";
+            app.composer.search = words.to_owned();
+            save(&camera.take(&ctx, size, 1.0, 12, |ui| app.window(ui)), &format!("picker-{tab}"));
         }
     }
 }

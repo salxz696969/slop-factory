@@ -10,7 +10,7 @@ use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
 use eframe::egui::{self, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
-const ABOUT: &str = "When an account has 5% usage left or runs out, its chats move to the first account here, from top to bottom, that still has some. New chats skip those accounts. Drag the provider you like best to the top, and the accounts inside it into their order.";
+const ABOUT: &str = "The order in which your accounts are listed here and on the usage page. It is only for the eye: chats never move to another account by themselves. Drag the provider you like best to the top, and the accounts inside it into their order.";
 
 /// A button that opens a list, ending at `right`.
 fn opener(ui: &Ui, right: f32, top: f32, name: &str, words: &str, mark: f32) -> (Response, Rect) {
