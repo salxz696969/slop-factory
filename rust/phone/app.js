@@ -1212,10 +1212,15 @@ function home() {
   pick.classList.toggle("colored", !!color);
   fill(pick, `${badge(S.project, 20)}<span class="cut">${esc(all ? "All projects" : nameOf(S.project))}</span>${icon("chevron-up", 14)}`);
 
-  // Floating bottom group bar
+  renderTabs();
+  tick();
+}
+
+function renderTabs() {
+  const only = S.project === "all" ? undefined : S.project;
   const bar = $("tabs");
   const counts = shell.badgeCounts(only);
-  const active = $("ideas-page").hidden ? S.tab : "ideas";
+  const active = $("ideas-page").hidden ? $("app").dataset.group : "ideas";
   const tabIndex = TABS.indexOf(active);
   if (!bar.children.length) {
     const buttons = TABS.map((one) => {
@@ -1242,7 +1247,6 @@ function home() {
       }
     }
   }
-  tick();
 }
 
 /* ---------- Conversation Renderer (Talk) ---------- */
@@ -3154,6 +3158,7 @@ function changed() {
         ensureSideMounted(S.open);
       }
       thead();
+      renderTabs();
       main?.changed();
       if (side) {
         side.changed();
@@ -4068,6 +4073,12 @@ const TAPS = {
     if (name === "ideas") {
       if ($("ideas-page").hidden) return DO.ideas();
       return $("ideas").scrollTo({ top: 0, behavior: reducedMotion.matches ? "auto" : "smooth" });
+    }
+    if (S.open) {
+      S.tab = name;
+      more = 0;
+      $("list").scrollTop = 0;
+      return back();
     }
     if ($("ideas-page").hidden && S.tab === name) return void $("list").scrollTo({ top: 0, behavior: reducedMotion.matches ? "auto" : "smooth" });
     hideIdeas();

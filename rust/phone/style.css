@@ -985,6 +985,9 @@ img.brand {
     transform var(--d-med) var(--ease-ios),
     opacity var(--d-fast);
 }
+#app.pushed #tabs {
+  right: 12px;
+}
 .tab-pill {
   position: absolute;
   top: 4px;
@@ -2173,6 +2176,9 @@ img.brand {
   bottom: 0;
   z-index: var(--z-float);
   padding-bottom: calc(var(--safe-b) + 8px);
+}
+:root:not(.typing) #stack {
+  padding-bottom: calc(var(--dock-b) + var(--tab-h) + 8px);
 }
 #stack::before {
   content: "";
@@ -3507,7 +3513,7 @@ img.brand {
 #home:has(#ideas-page:not([hidden])) :is(#head, #list, #project-pick) {
   display: none;
 }
-#ideas-page:not([hidden]) + #tabs {
+#home:has(#ideas-page:not([hidden])) ~ #tabs {
   --g: var(--input);
 }
 #ideas-page {
