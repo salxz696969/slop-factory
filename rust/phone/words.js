@@ -5,24 +5,29 @@ export const esc = (text) => String(text ?? "").replace(/[&<>"']/g, (sign) => `&
 
 const COPY_SVG = `<svg class="i" style="--s:14px" viewBox="0 0 24 24" aria-hidden="true">${ICONS.copy}</svg>`;
 const INLINE =
-  /\\([\\`*_{}[\]()#+\-.!|~<>])|(`+)([\s\S]*?[^`])\2(?!`)|!?\[((?:[^[\]]|\[[^[\]]*\])*)\]\(\s*(<[^>]*>|[^()\s]*(?:\([^()\s]*\)[^()\s]*)*)(?:\s+"[^"]*")?\s*\)|\*\*(?=\S)([\s\S]*?\S)\*\*|__(?=\S)([\s\S]*?\S)__(?!\w)|~~(?=\S)([\s\S]*?\S)~~|\*(?=[^\s*])([\s\S]*?[^\s*])\*(?!\*)|_(?=[^\s_])([\s\S]*?[^\s_])_(?!\w)|(https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]}*_])/g;
+  /\\([\\`*_{}[\]()#+\-.!|~<>])|(`+)([\s\S]*?[^`])\2(?!`)|(!?)\[((?:[^[\]]|\[[^[\]]*\])*)\]\(\s*(<[^>]*>|[^()\s]*(?:\([^()\s]*\)[^()\s]*)*)(?:\s+"[^"]*")?\s*\)|\*\*(?=\S)([\s\S]*?\S)\*\*|__(?=\S)([\s\S]*?\S)__(?!\w)|~~(?=\S)([\s\S]*?\S)~~|\*(?=[^\s*])([\s\S]*?[^\s*])\*(?!\*)|_(?=[^\s_])([\s\S]*?[^\s_])_(?!\w)|(https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]}*_])/g;
 
-function link(label, target, deep) {
+function link(label, target, deep, isMedia, opts) {
   const address = target.replace(/^<|>$/g, "");
-  const words = inline(label, deep) || esc(address);
+  if (isMedia && opts?.media && !/^(https?|mailto):/i.test(address)) {
+    const rendered = opts.media(address, label);
+    if (rendered) return rendered;
+  }
+  const words = inline(label, deep, opts) || esc(address);
   if (/^(https?|mailto):/i.test(address)) {
     const kind = /^mailto:/i.test(address) ? "mail" : /^https?:\/\/(localhost|127\.)/i.test(address) ? "here" : "web";
     return `<a class="${kind}" href="${esc(address)}" target="_blank" rel="noopener noreferrer">${words}</a>`;
   }
-  return `<span class="${address.startsWith("t3-context:") ? "thread" : "file"}">${words}</span>`;
+  if (address.startsWith("t3-context:")) return `<span class="thread">${words}</span>`;
+  return `<button type="button" class="file file-link tap" data-open-file="${esc(address)}">${words}</button>`;
 }
 
-export function inline(text, deep = 0) {
+export function inline(text, deep = 0, opts) {
   if (deep > 6) return esc(text);
   const find = new RegExp(INLINE.source, "g");
   let [out, from] = ["", 0];
   for (let found; (found = find.exec(text)); ) {
-    const [all, sign, , code, label, target, bold, bold2, gone, slanted, slanted2, address] = found;
+    const [all, sign, , code, bang, label, target, bold, bold2, gone, slanted, slanted2, address] = found;
     // Underscores inside of a name are a part of it.
     if (all[0] === "_" && found.index && /\w/.test(text[found.index - 1])) {
       find.lastIndex = found.index + 1;
@@ -32,11 +37,11 @@ export function inline(text, deep = 0) {
     from = find.lastIndex;
     if (sign !== undefined) out += esc(sign);
     else if (code !== undefined) out += `<code>${esc(code.trim() || code)}</code>`;
-    else if (label !== undefined) out += link(label, target, deep + 1);
-    else if (bold ?? bold2) out += `<b>${inline(bold ?? bold2, deep + 1)}</b>`;
-    else if (gone) out += `<s>${inline(gone, deep + 1)}</s>`;
-    else if (slanted ?? slanted2) out += `<i>${inline(slanted ?? slanted2, deep + 1)}</i>`;
-    else out += link(address, address, 7);
+    else if (label !== undefined) out += link(label, target, deep + 1, bang === "!", opts);
+    else if (bold ?? bold2) out += `<b>${inline(bold ?? bold2, deep + 1, opts)}</b>`;
+    else if (gone) out += `<s>${inline(gone, deep + 1, opts)}</s>`;
+    else if (slanted ?? slanted2) out += `<i>${inline(slanted ?? slanted2, deep + 1, opts)}</i>`;
+    else out += link(address, address, 7, false, opts);
   }
   return out + esc(text.slice(from));
 }
@@ -60,11 +65,11 @@ function langLabel(raw) {
   return SHELL_LANGS.has(clean) ? "shell" : clean;
 }
 
-export function markdown(text) {
-  return blocks((text ?? "").replaceAll("\r\n", "\n").replaceAll("\t", "    ").split("\n"), 0);
+export function markdown(text, opts) {
+  return blocks((text ?? "").replaceAll("\r\n", "\n").replaceAll("\t", "    ").split("\n"), 0, opts);
 }
 
-function blocks(lines, deep) {
+function blocks(lines, deep, opts) {
   let out = "";
   for (let at = 0; at < lines.length; ) {
     const line = lines[at];
@@ -92,7 +97,7 @@ function blocks(lines, deep) {
     const head = HEAD.exec(line);
     if (head) {
       const level = Math.min(6, head[1].length + 2);
-      out += `<h${level}>${inline(head[2])}</h${level}>`;
+      out += `<h${level}>${inline(head[2], 0, opts)}</h${level}>`;
       at++;
       continue;
     }
@@ -105,11 +110,11 @@ function blocks(lines, deep) {
       const body = [];
       for (; at < lines.length && lines[at].trim() && (/^\s{0,3}>/.test(lines[at]) || !begins(lines, at)); at++)
         body.push(lines[at].replace(/^\s{0,3}> ?/, ""));
-      out += `<blockquote>${deep < 8 ? blocks(body, deep + 1) : esc(body.join("\n"))}</blockquote>`;
+      out += `<blockquote>${deep < 8 ? blocks(body, deep + 1, opts) : esc(body.join("\n"))}</blockquote>`;
       continue;
     }
     if (isTable(lines, at)) {
-      const row = (one, tag) => `<tr>${cells(one).map((cell) => `<${tag}>${inline(cell)}</${tag}>`).join("")}</tr>`;
+      const row = (one, tag) => `<tr>${cells(one).map((cell) => `<${tag}>${inline(cell, 0, opts)}</${tag}>`).join("")}</tr>`;
       out += `<div class="table-wrap"><table>${row(line, "th")}`;
       for (at += 2; at < lines.length && lines[at].trim() && lines[at].includes("|"); at++) out += row(lines[at], "td");
       out += "</table></div>";
@@ -117,17 +122,17 @@ function blocks(lines, deep) {
     }
     const mark = MARK.exec(line);
     if (mark) {
-      [out, at] = list(lines, at, mark, deep, out);
+      [out, at] = list(lines, at, mark, deep, out, opts);
       continue;
     }
     const body = [line.trim()];
     for (at++; at < lines.length && lines[at].trim() && !begins(lines, at); at++) body.push(lines[at].trim());
-    out += `<p>${inline(body.join("\n"))}</p>`;
+    out += `<p>${inline(body.join("\n"), 0, opts)}</p>`;
   }
   return out;
 }
 
-function list(lines, at, mark, deep, out) {
+function list(lines, at, mark, deep, out, opts) {
   const numbered = /\d/.test(mark[2]);
   const start = numbered ? Number.parseInt(mark[2], 10) : 1;
   let items = "";
@@ -148,7 +153,7 @@ function list(lines, at, mark, deep, out) {
       else if (!loose && !begins(lines, at)) body.push(lines[at].trim());
       else break;
     }
-    const inner = deep < 8 ? blocks(body, deep + 1) : esc(body.join("\n"));
+    const inner = deep < 8 ? blocks(body, deep + 1, opts) : esc(body.join("\n"));
     const task = /^<p>\[([ xX])\]\s/.exec(inner);
     const words = task ? inner.replace(task[0], `<p>${task[1] === " " ? "☐" : "☑"} `) : inner;
     items += `<li>${words.replace(/^<p>([\s\S]*?)<\/p>/, "$1")}</li>`;

@@ -410,18 +410,152 @@ function ringBadge(id, size = 24, glyphSize = 12) {
 
 let glyphs;
 const pictures = new Map();
-function picture(key, resource) {
-  if (!pictures.has(key) && net.connected) {
-    pictures.set(key, "");
+let picturesVersion = 0;
+
+function pictureEntry(key, resource) {
+  const existing = pictures.get(key);
+  const expired = existing?.expiresAt && existing.expiresAt - 60_000 < Date.now();
+  if ((!existing || expired) && net.connected) {
+    const entry = { url: "", state: "loading", expiresAt: 0, resource };
+    pictures.set(key, entry);
     net
       .ask("assets.createUrl", { resource })
-      .then(({ relativeUrl }) => {
-        pictures.set(key, /\/project-favicon-missing(?:$|[?#])/.test(relativeUrl) ? "" : relativeUrl);
+      .then(({ relativeUrl, expiresAt }) => {
+        const missing = !relativeUrl || /\/project-favicon-missing(?:$|[?#])/.test(relativeUrl);
+        pictures.set(key, {
+          url: missing ? "" : relativeUrl,
+          state: missing ? "missing" : "ready",
+          expiresAt: expiresAt ?? 0,
+          resource,
+        });
+        picturesVersion++;
         changed();
       })
-      .catch(() => {});
+      .catch(() => {
+        pictures.set(key, { url: "", state: "error", expiresAt: 0, resource });
+        picturesVersion++;
+        changed();
+      });
   }
-  return pictures.get(key);
+  return pictures.get(key) ?? { url: "", state: net.connected ? "loading" : "error", expiresAt: 0, resource };
+}
+
+function picture(key, resource) {
+  return pictureEntry(key, resource).url;
+}
+
+function retryPicture(key) {
+  const existing = pictures.get(key);
+  if (!existing?.resource) return;
+  pictures.delete(key);
+  picturesVersion++;
+  pictureEntry(key, existing.resource);
+  changed();
+}
+
+const IMAGE_EXT = /\.(apng|avif|bmp|gif|heic|heif|ico|jfif|jpe?g|png|svg|tiff?|webp)$/i;
+const VIDEO_EXT = /\.(avi|m2ts?|m4v|mkv|mov|mp4|ogv|webm|3gp)$/i;
+const AUDIO_EXT = /\.(aac|aiff|flac|m4a|mp3|oga|ogg|opus|wav|weba)$/i;
+
+function normalizeFilePath(raw, stripLine = false) {
+  let path = String(raw ?? "").trim();
+  if (!path) return "";
+  if (/^file:\/\//i.test(path)) {
+    path = path.replace(/^file:\/\//i, "");
+    if (/^\/[a-zA-Z]:/.test(path)) path = path.slice(1);
+    try {
+      path = decodeURIComponent(path);
+    } catch {
+      // Keep original path if percent-encoding is malformed.
+    }
+  }
+  if (stripLine) {
+    path = path.replace(/#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/i, "").replace(/:\d+(?::\d+)?$/, "");
+  }
+  return path;
+}
+
+function mediaKind(path, mime = "") {
+  const cleanMime = String(mime ?? "").toLowerCase();
+  if (cleanMime.startsWith("image/") || IMAGE_EXT.test(path)) return "image";
+  if (cleanMime.startsWith("video/") || VIDEO_EXT.test(path)) return "video";
+  if (cleanMime.startsWith("audio/") || AUDIO_EXT.test(path)) return "audio";
+  return "file";
+}
+
+function fileBaseName(path) {
+  const parts = String(path ?? "").split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] || path || "File";
+}
+
+function fileIconFor(name, mime = "") {
+  const kind = mediaKind(name ?? "", mime);
+  if (kind === "image") return "image";
+  if (kind === "video") return "film";
+  if (kind === "audio") return "music";
+  return "file-text";
+}
+
+async function openSignedUrl(fetchUrl, label) {
+  if (!net.connected) return toast("Not connected to your laptop.");
+  // Open synchronously within the tap gesture so mobile Safari doesn't block the tab.
+  const win = window.open("", "_blank");
+  try {
+    const { relativeUrl } = await fetchUrl();
+    if (!relativeUrl) throw new Error("No file URL returned.");
+    if (win && !win.closed) {
+      win.location.href = relativeUrl;
+    } else {
+      const a = document.createElement("a");
+      a.href = relativeUrl;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+  } catch (error) {
+    try {
+      win?.close();
+    } catch {
+      // Ignore close errors.
+    }
+    toast(`Could not open ${label || "file"}. ${error.message}`);
+  }
+}
+
+function openFileLink(rawAddress, threadId) {
+  const path = normalizeFilePath(rawAddress, true);
+  if (!path) return;
+  const label = fileBaseName(path);
+  void openSignedUrl(async () => {
+    try {
+      return await net.ask("assets.createUrl", {
+        resource: { _tag: "media-file", threadId: threadId ?? "", path, disposition: "inline" },
+      });
+    } catch {
+      return await net.ask("assets.createUrl", {
+        resource: { _tag: "media-file", threadId: threadId ?? "", path, disposition: "attachment" },
+      });
+    }
+  }, label);
+}
+
+function openAttachment(attachmentId, fileName, mimeType) {
+  if (!attachmentId) return;
+  void openSignedUrl(
+    () =>
+      net.ask("assets.createUrl", {
+        resource: {
+          _tag: "attachment",
+          attachmentId,
+          ...(fileName ? { fileName } : {}),
+          ...(mimeType ? { mimeType } : {}),
+          disposition: "inline",
+        },
+      }),
+    fileName || "file",
+  );
 }
 
 const nameOf = (id) => (id === laptop ? "Home" : (shell.project(id)?.title ?? ""));
@@ -861,9 +995,44 @@ class Talk {
 
   markdown(item, text) {
     const known = this.words.get(item.id);
-    if (known?.text === text) return known.html;
-    const html = markdown(text);
-    this.words.set(item.id, { text, html });
+    if (known?.text === text && known?.pv === picturesVersion) return known.html;
+    const threadId = this.id ?? "";
+    const html = markdown(text, {
+      media: (target, label) => {
+        const path = normalizeFilePath(target, false);
+        if (!path || path.startsWith("//")) return "";
+        const kind = mediaKind(path);
+        const name = label?.trim() || fileBaseName(path);
+        const key = `media ${item.id} ${path}`;
+        const entry = pictureEntry(key, { _tag: "media-file", threadId, path, disposition: "inline" });
+        if (kind === "video") {
+          if (entry.state === "ready") {
+            return `<figure class="ai-media"><video class="ai-video" src="${esc(entry.url)}" controls playsinline preload="metadata"></video></figure>`;
+          }
+          if (entry.state === "loading") {
+            return `<div class="ai-img-box loading">${icon("film", 20)}<span>Loading ${esc(name)}…</span></div>`;
+          }
+          return `<button type="button" class="me-file tap" data-open-file="${esc(path)}">${icon("film", 15)}<span class="cut">${esc(name)}</span>${icon("external-link", 13)}</button>`;
+        }
+        if (kind === "audio") {
+          if (entry.state === "ready") {
+            return `<figure class="ai-media"><audio class="ai-audio" src="${esc(entry.url)}" controls preload="metadata"></audio></figure>`;
+          }
+          if (entry.state === "loading") {
+            return `<div class="ai-img-box loading">${icon("music", 20)}<span>Loading ${esc(name)}…</span></div>`;
+          }
+          return `<button type="button" class="me-file tap" data-open-file="${esc(path)}">${icon("music", 15)}<span class="cut">${esc(name)}</span>${icon("external-link", 13)}</button>`;
+        }
+        if (entry.state === "ready") {
+          return `<figure class="ai-media"><button type="button" class="img-tap ai-img-btn" data-preview-img="${esc(entry.url)}" data-preview-name="${esc(name)}"><img src="${esc(entry.url)}" alt="${esc(name)}" loading="lazy"></button></figure>`;
+        }
+        if (entry.state === "loading") {
+          return `<div class="ai-img-box loading">${icon("image", 20)}<span>Loading photo…</span></div>`;
+        }
+        return `<button type="button" class="ai-img-box error tap" data-retry-pic="${esc(key)}">${icon("refresh-cw", 16)}<span>Could not load ${esc(name)} · Tap to retry</span></button>`;
+      },
+    });
+    this.words.set(item.id, { text, html, pv: picturesVersion });
     return html;
   }
 
@@ -975,13 +1144,32 @@ class Talk {
             ? `<button type="button" class="read-now" data-now="${esc(item.runId)}">Read now</button>`
             : "";
         const imgs = [];
-        const fileLabels = [];
+        const fileChips = [];
         for (const file of item.attachments ?? []) {
-          const address = file.type === "image" && picture(`file ${file.id}`, { _tag: "attachment", attachmentId: file.id });
-          if (address) imgs.push(`<img alt="${esc(file.name)}" src="${esc(address)}">`);
-          else fileLabels.push(`<small class="muted">${esc(file.name ?? "File")}</small>`);
+          const fname = file.name ?? "File";
+          const isImg = file.type === "image" || mediaKind(fname, file.mimeType) === "image";
+          if (isImg) {
+            const key = `file ${file.id}`;
+            const entry = pictureEntry(key, { _tag: "attachment", attachmentId: file.id, fileName: fname, mimeType: file.mimeType, disposition: "inline" });
+            if (entry.state === "ready") {
+              imgs.push(
+                `<button type="button" class="img-tap" data-preview-img="${esc(entry.url)}" data-preview-name="${esc(fname)}"><img alt="${esc(fname)}" src="${esc(entry.url)}" loading="lazy"></button>`,
+              );
+            } else if (entry.state === "loading") {
+              imgs.push(`<span class="me-img-state loading" aria-label="Loading photo">${icon("image", 20)}</span>`);
+            } else {
+              imgs.push(
+                `<button type="button" class="me-img-state error tap" data-retry-pic="${esc(key)}" aria-label="Retry loading photo">${icon("refresh-cw", 18)}<span class="cut">${esc(fname)}</span></button>`,
+              );
+            }
+          } else {
+            fileChips.push(
+              `<button type="button" class="me-file tap" data-open-attachment="${esc(file.id)}" data-file-name="${esc(fname)}" data-file-mime="${esc(file.mimeType ?? "")}">${icon(fileIconFor(fname, file.mimeType), 15)}<span class="cut">${esc(fname)}</span>${icon("external-link", 13)}</button>`,
+            );
+          }
         }
         const imgGrid = imgs.length ? `<div class="me-imgs${imgs.length === 1 ? " one" : ""}">${imgs.join("")}</div>` : "";
+        const filesRow = fileChips.length ? `<div class="me-files">${fileChips.join("")}</div>` : "";
         const text = item.text?.trim() ?? "";
         if (text) this.rawText.set(row.key, text);
         const words = text ? `<p data-me-bubble="1">${plain(text)}</p>` : "";
@@ -992,7 +1180,7 @@ class Talk {
         const tools = text
           ? `<div class="me-tools">${time ? `<span class="num">${esc(time)}</span>` : ""}<button type="button" class="me-copy tap" data-copy-msg="${esc(row.key)}">${icon("copy", 13)}<span>Copy</span></button></div>`
           : "";
-        return `<div class="me${pendingSteer ? " pending-steer" : ""}">${imgGrid}${fileLabels.join("")}${words}${meta}${tools}</div>`;
+        return `<div class="me${pendingSteer ? " pending-steer" : ""}">${imgGrid}${filesRow}${words}${meta}${tools}</div>`;
       }
       case "text": {
         this.rawText.set(row.key, item.text ?? "");
@@ -1338,7 +1526,7 @@ function showPhotos(element, photos) {
               : "";
         const view = photo.video
           ? `<video src="${esc(photo.url)}#t=0.1" muted playsinline preload="metadata"></video><span class="ph-video">${icon("play", 12)}</span>`
-          : `<img src="${esc(photo.url)}" alt="">`;
+          : `<button type="button" class="draft-img-tap" data-preview-img="${esc(photo.url)}" data-preview-name="${esc(photo.file?.name || "Photo")}"><img src="${esc(photo.url)}" alt=""></button>`;
         return `<div class="draft-photo${photo.state === "failed" ? " failed" : ""}">${view}${veil}<button type="button" class="ph-rm tap" data-remove-photo="${photo.key}" aria-label="Remove photo">${icon("x", 12)}</button></div>`;
       })
       .join(""),
@@ -1822,6 +2010,7 @@ addEventListener("popstate", ({ state: place, hasUAVisualTransition }) => {
     $("app").classList.add("still");
     setTimeout(() => $("app").classList.remove("still"), 120);
   }
+  if (isLightboxOpen()) closeLightbox();
   if (isDialogOpen()) closeDialog(null);
   closeSheet();
   if (isBtwOpen()) collapseBtw(true);
@@ -2254,7 +2443,7 @@ const READ_AFTER = 10_000;
 let watched;
 function read() {
   const thread = shell.threads.get(S.open);
-  const covered = document.hidden || kind || isBtwOpen() || isDialogOpen() || !main?.open.loaded;
+  const covered = document.hidden || kind || isBtwOpen() || isDialogOpen() || isLightboxOpen() || !main?.open.loaded;
   const waits = !thread || !model.isUnread(thread) || model.status(thread) === "checking" || !!S.drafts[S.open];
   if (covered || waits) return void (watched = undefined);
   const done = thread.latestRunCompletedAt;
@@ -3014,6 +3203,35 @@ const DO = {
 };
 
 const TAPS = {
+  retryPic(key) {
+    retryPicture(key);
+  },
+  openFile(address, button) {
+    const talk = button.closest("#sidetalk") ? side : main;
+    openFileLink(address, talk?.id ?? S.open);
+  },
+  openAttachment(id, button) {
+    openAttachment(id, button.dataset.fileName, button.dataset.fileMime);
+  },
+  previewImg(src, button) {
+    const scope = button.closest("#sidetalk, #talk, .draft-photos") ?? document;
+    const nodes = [...scope.querySelectorAll("[data-preview-img]")];
+    const items = nodes.map((el) => ({
+      src: el.dataset.previewImg,
+      name: el.dataset.previewName || "Photo",
+    }));
+    const index = Math.max(0, nodes.indexOf(button));
+    openLightbox(items.length ? items : [{ src, name: button.dataset.previewName || "Photo" }], index);
+  },
+  lbPrev() {
+    stepLightbox(-1);
+  },
+  lbNext() {
+    stepLightbox(1);
+  },
+  lbClose() {
+    closeLightbox();
+  },
   slash(name, button) {
     const boxEl = button.closest(".box");
     const text = boxEl.querySelector("textarea");
@@ -3169,6 +3387,99 @@ const TAPS = {
   },
 };
 
+/* ---------- Fullscreen Photo Lightbox (#lightbox) ---------- */
+
+let lightbox = null;
+const isLightboxOpen = () => !!lightbox;
+
+function openLightbox(items, index = 0) {
+  if (!items?.length) return;
+  lightbox = { items, index: Math.max(0, Math.min(index, items.length - 1)) };
+  renderLightbox();
+  const el = $("lightbox");
+  el.hidden = false;
+  requestAnimationFrame(() => el.classList.add("on"));
+}
+
+function closeLightbox() {
+  if (!lightbox) return;
+  lightbox = null;
+  const el = $("lightbox");
+  el.classList.remove("on");
+  setTimeout(() => {
+    if (!lightbox) {
+      el.hidden = true;
+      el.innerHTML = "";
+    }
+  }, reducedMotion.matches ? 0 : 180);
+}
+
+function stepLightbox(delta) {
+  if (!lightbox || lightbox.items.length < 2) return;
+  lightbox.index = (lightbox.index + delta + lightbox.items.length) % lightbox.items.length;
+  renderLightbox();
+}
+
+function renderLightbox() {
+  if (!lightbox) return;
+  const { items, index } = lightbox;
+  const current = items[index];
+  const count = items.length > 1 ? `<span class="lb-count num">${index + 1} / ${items.length}</span>` : "";
+  const nav =
+    items.length > 1
+      ? `<button type="button" class="lb-nav prev tap" data-lb-prev="1" aria-label="Previous photo">${icon("chevron-left", 24)}</button><button type="button" class="lb-nav next tap" data-lb-next="1" aria-label="Next photo">${icon("chevron-right", 24)}</button>`
+      : "";
+  const openBtn = !current.src.startsWith("blob:")
+    ? `<a class="lb-btn tap" href="${esc(current.src)}" target="_blank" rel="noopener noreferrer" aria-label="Open in default app">${icon("external-link", 18)}</a>`
+    : "";
+  $("lightbox").innerHTML = `<div class="lb-stage"><img src="${esc(current.src)}" alt="${esc(current.name)}">${nav}</div>
+    <header class="lb-bar">
+      <span class="lb-name cut">${esc(current.name)}</span>
+      ${count}
+      ${openBtn}
+      <button type="button" class="lb-btn tap" data-lb-close="1" aria-label="Close preview">${icon("x", 20)}</button>
+    </header>`;
+}
+
+// Swipe left/right to browse photos and tap backdrop to close.
+(() => {
+  const el = $("lightbox");
+  let startX = 0;
+  let startY = 0;
+  let tracking = false;
+  el.addEventListener("click", (event) => {
+    if (event.target === el || event.target.classList.contains("lb-stage")) closeLightbox();
+  });
+  el.addEventListener(
+    "touchstart",
+    (event) => {
+      if (event.touches.length !== 1) {
+        tracking = false;
+        return;
+      }
+      startX = event.touches[0].clientX;
+      startY = event.touches[0].clientY;
+      tracking = true;
+    },
+    { passive: true },
+  );
+  el.addEventListener(
+    "touchend",
+    (event) => {
+      if (!tracking || !lightbox || event.changedTouches.length !== 1) return;
+      tracking = false;
+      const dx = event.changedTouches[0].clientX - startX;
+      const dy = event.changedTouches[0].clientY - startY;
+      if (Math.abs(dx) > 54 && Math.abs(dx) > Math.abs(dy) * 1.4 && lightbox.items.length > 1) {
+        stepLightbox(dx < 0 ? 1 : -1);
+      } else if (dy > 90 && Math.abs(dy) > Math.abs(dx) * 1.5) {
+        closeLightbox();
+      }
+    },
+    { passive: true },
+  );
+})();
+
 /* ---------- Global Event Delegation & Gestures ---------- */
 
 $("app").addEventListener("click", (event) => {
@@ -3192,6 +3503,12 @@ $("scrim").onclick = () => {
 };
 
 addEventListener("keydown", (event) => {
+  if (isLightboxOpen()) {
+    if (event.key === "Escape") closeLightbox();
+    else if (event.key === "ArrowLeft") stepLightbox(-1);
+    else if (event.key === "ArrowRight") stepLightbox(1);
+    return;
+  }
   if (isDialogOpen()) return;
   if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
     const place = event.target.closest?.(".box")?.id ?? event.target.closest?.("#ideabox")?.id;
@@ -3209,8 +3526,19 @@ document.addEventListener(
   "error",
   ({ target }) => {
     if (target.tagName !== "IMG") return;
-    for (const [key, address] of pictures) if (address && target.getAttribute("src") === address) pictures.set(key, "");
-    changed();
+    const src = target.getAttribute("src");
+    if (!src) return;
+    let updated = false;
+    for (const [key, entry] of pictures) {
+      if (entry?.url && entry.url === src) {
+        pictures.set(key, { ...entry, url: "", state: "error", expiresAt: 0 });
+        updated = true;
+      }
+    }
+    if (updated) {
+      picturesVersion++;
+      changed();
+    }
   },
   true,
 );
@@ -3238,7 +3566,7 @@ setupEdgeBack({
   home: $("home"),
   thread: $("thread"),
   shade: $("edge-shade"),
-  canStart: () => !!S.open && !kind && !isBtwOpen() && !isDialogOpen() && !document.documentElement.classList.contains("typing"),
+  canStart: () => !!S.open && !kind && !isBtwOpen() && !isDialogOpen() && !isLightboxOpen() && !document.documentElement.classList.contains("typing"),
   onComplete: back,
   reducedMotion,
 });
@@ -3383,6 +3711,15 @@ const net = new Net({
   up() {
     const wasLost = lostAt !== undefined;
     lostAt = undefined;
+    // Retry any photos that failed while disconnected or with expired URLs.
+    let cleared = false;
+    for (const [key, entry] of pictures) {
+      if (entry?.state === "error") {
+        pictures.delete(key);
+        cleared = true;
+      }
+    }
+    if (cleared) picturesVersion++;
     void readDesktop(false);
     void readBarColors();
     const pill = $("offline");

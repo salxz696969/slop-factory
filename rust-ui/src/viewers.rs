@@ -1579,11 +1579,32 @@ pub fn picture_rect(area: Rect, picture: Option<&Picture>) -> Option<Rect> {
     Some(Rect::from_center_size(area.center(), size * scale))
 }
 
+/// Where a picture sits inside `area`, scaling up to fill the space while capping tiny icons.
+pub fn picture_rect_fit(area: Rect, picture: Option<&Picture>) -> Option<Rect> {
+    let Some(Picture::Ready(texture)) = picture else { return None };
+    let size = texture.resolution_vec2();
+    if size.x <= 0.0 || size.y <= 0.0 {
+        return None;
+    }
+    let max_scale = if size.x.min(size.y) < 128.0 { 4.0 } else { 8.0 };
+    let scale = (area.width() / size.x).min(area.height() / size.y).min(max_scale);
+    Some(Rect::from_center_size(area.center(), size * scale))
+}
+
 /// A picture in the middle of its place, never larger than it is.
 pub fn draw_picture(ui: &Ui, area: Rect, picture: Option<&Picture>) {
+    draw_picture_in(ui, area, picture, picture_rect);
+}
+
+/// A picture in the middle of its place, scaled to fill as much space as possible.
+pub fn draw_picture_fit(ui: &Ui, area: Rect, picture: Option<&Picture>) {
+    draw_picture_in(ui, area, picture, picture_rect_fit);
+}
+
+fn draw_picture_in(ui: &Ui, area: Rect, picture: Option<&Picture>, fit: fn(Rect, Option<&Picture>) -> Option<Rect>) {
     match picture {
         Some(Picture::Ready(texture)) => {
-            if let Some(place) = picture_rect(area, picture) {
+            if let Some(place) = fit(area, picture) {
                 let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
                 ui.painter().image(texture.id(), place, whole, Color32::WHITE);
             }

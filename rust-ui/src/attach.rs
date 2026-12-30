@@ -1025,10 +1025,10 @@ impl App {
         let drawing_now = self.attachments.drawing.clone();
         let modal = egui::Modal::new(egui::Id::unique("enlarged")).frame(egui::Frame::NONE);
         let shown = modal.backdrop_color(tint(Color32::BLACK, 0.82)).show(ui.ctx(), |ui| {
-            let (rect, response) = ui.allocate_exact_size(area.size() - vec2(48.0, 48.0), Sense::click());
-            let frame = rect.with_min_y(rect.top() + 44.0);
-            crate::viewers::draw_picture(ui, frame, picture);
-            let place = crate::viewers::picture_rect(frame, picture);
+            let (rect, response) = ui.allocate_exact_size(area.size() - vec2(16.0, 16.0), Sense::click());
+            let frame = rect.with_min_y(rect.top() + 36.0);
+            crate::viewers::draw_picture_fit(ui, frame, picture);
+            let place = crate::viewers::picture_rect_fit(frame, picture);
             let mut toolbar_rect = None;
             if own && let Some(place) = place {
                 let draw_zone = ui
@@ -1116,10 +1116,12 @@ impl App {
                     clear = true;
                 }
                 if !has_marks && drawing_now.is_none() {
-                    let hint = xs(MUTED).lay(ui.painter(), "Drag on photo to circle or highlight", 240.0);
-                    let hy = (place.bottom() + 8.0).min(rect.bottom() - 16.0);
-                    let at = pos2(place.center().x - hint.size().x * 0.5, hy);
-                    ui.painter().galley(at, hint, MUTED);
+                    let hint = xs(TEXT).lay(ui.painter(), "Drag on photo to circle or highlight", 240.0);
+                    let pill_size = hint.size() + vec2(16.0, 8.0);
+                    let pill_top = (place.bottom() + 8.0).min(rect.bottom() - pill_size.y - 4.0);
+                    let pill = Rect::from_min_size(pos2(place.center().x - pill_size.x * 0.5, pill_top), pill_size);
+                    theme::fill(ui.painter(), pill, 8.0, tint(Color32::BLACK, 0.65));
+                    ui.painter().galley(pill.min + vec2(8.0, 4.0), hint, TEXT);
                 }
             }
             egui::Popup::context_menu(&response).frame(crate::title_menu::frame()).show(|ui| {
