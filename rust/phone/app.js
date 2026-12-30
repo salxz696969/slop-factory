@@ -3506,9 +3506,9 @@ const SHEETS = {
       const tick = isNow(id, slug) ? `<span class="tick">${icon("check", 18)}</span>` : "";
       const starred = slotOf(id, slug);
       const side = all
-        ? `<button type="button" class="icon-btn plain tap star${starred ? " on" : ""}" data-star="${esc(id)}|${esc(slug)}" aria-label="${starred ? `Remove from Favorites, slot ${starred}` : "Add to Favorites"}">${starred ? `<small class="num">${starred}</small>` : ""}${icon("star", 17)}</button>`
+        ? `<button type="button" class="icon-btn plain tap fav${starred ? " on" : ""}" data-fav="${esc(id)}|${esc(slug)}" aria-label="${starred ? `Remove from Favorites, slot ${starred}` : "Add to Favorites"}">${starred ? `<small class="num">${starred}</small>` : ""}${icon("star", 17)}</button>`
         : ranking
-          ? `<button type="button" class="icon-btn plain tap" data-rank="${slot - 1}|-1" aria-label="Move up"${slot === 1 ? " disabled" : ""}>${icon("chevron-up", 18)}</button><button type="button" class="icon-btn plain tap" data-rank="${slot - 1}|1" aria-label="Move down"${slot === ranked.length ? " disabled" : ""}>${icon("chevron-down", 18)}</button><button type="button" class="icon-btn plain tap" data-star="${esc(id)}|${esc(slug)}" aria-label="Remove from Favorites">${icon("x", 17)}</button>`
+          ? `<button type="button" class="icon-btn plain tap" data-rank="${slot - 1}|-1" aria-label="Move up"${slot === 1 ? " disabled" : ""}>${icon("chevron-up", 18)}</button><button type="button" class="icon-btn plain tap" data-rank="${slot - 1}|1" aria-label="Move down"${slot === ranked.length ? " disabled" : ""}>${icon("chevron-down", 18)}</button><button type="button" class="icon-btn plain tap" data-fav="${esc(id)}|${esc(slug)}" aria-label="Remove from Favorites">${icon("x", 17)}</button>`
           : tick;
       const rank = all ? "" : `<span class="slot num">${slot}</span>`;
       const pick = `<button type="button" class="model-line tap" data-pick="${esc(id)}|${esc(slug)}">${rank}${logo(id, 18)}<span class="grow"><span class="model-name cut">${esc(name)}${effort ? ` <span class="m-eff">${esc(effort)}</span>` : ""}</span><small class="cut">${dot}${esc(email)}</small><span class="meters">${meters(id, slug)}</span></span></button>`;
@@ -4342,7 +4342,8 @@ const TAPS = {
     const [id, slug] = value.split("|");
     choose(choiceFor(chosen(modelKey(forBox)), id, slug));
   },
-  star(value) {
+  // Not `star`: `data-star` is the moving star of work, whose picture changes every 0.12 s.
+  fav(value) {
     const [id, slug] = value.split("|");
     const on = !(config.settings.favorites ?? []).some((one) => one.provider === id && one.model === slug);
     setFavorite(id, slug, on);
