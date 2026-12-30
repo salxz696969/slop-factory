@@ -23,6 +23,34 @@ use tokio::time::timeout;
 const GEMINI_WINDOW: i64 = 1_000_000;
 const LEAST_WINDOW: i64 = 100_000;
 const MAX_TOOL_OUTPUT: usize = 16_000;
+/// `agy acp` 1.5.0+ treats an overlapping `session/prompt` as a mid-turn steer.
+const PROMPT_STEERING_VERSION: (u64, u64, u64) = (1, 5, 0);
+
+fn parse_acp_version(raw: &str) -> Option<(u64, u64, u64)> {
+    for (idx, ch) in raw.char_indices() {
+        if !ch.is_ascii_digit() {
+            continue;
+        }
+        let rest = &raw[idx..];
+        let mut parts = rest.split('.');
+        let (Some(a), Some(b), Some(c)) = (parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
+        let (Ok(major), Ok(minor)) = (a.parse::<u64>(), b.parse::<u64>()) else {
+            continue;
+        };
+        let patch_digits: String = c.chars().take_while(|ch| ch.is_ascii_digit()).collect();
+        if let Ok(patch) = patch_digits.parse::<u64>() {
+            return Some((major, minor, patch));
+        }
+    }
+    None
+}
+
+fn supports_prompt_steering(init: &Value) -> bool {
+    let version = text(&init["agentInfo"], "version");
+    parse_acp_version(version).is_some_and(|v| v >= PROMPT_STEERING_VERSION)
+}
 
 /// Effort levels recognized on `agy models` entries, in display order.
 const EFFORTS: [(&str, &str, &str, &[&str]); 6] = [
@@ -505,16 +533,133 @@ impl Waiting {
     }
 }
 
+struct PendingSteer {
+    prompt_id: u64,
+    message_id: String,
+    ready: bool,
+}
+
+struct PromptOutcome {
+    all_done: bool,
+    steered: Vec<String>,
+}
+
+struct SessionState {
+    next_id: u64,
+    in_flight: Vec<u64>,
+    steers: Vec<PendingSteer>,
+    ended: bool,
+}
+
+impl SessionState {
+    fn new(next_id: u64, prompt_id: u64) -> Self {
+        Self {
+            next_id,
+            in_flight: vec![prompt_id],
+            steers: Vec::new(),
+            ended: false,
+        }
+    }
+
+    fn has_pending_steers(&self) -> bool {
+        !self.steers.is_empty()
+    }
+
+    fn mark_steers_ready(&mut self) {
+        for steer in &mut self.steers {
+            steer.ready = true;
+        }
+    }
+
+    fn take_ready_steers(&mut self, idle: bool) -> Vec<String> {
+        if self.steers.is_empty() {
+            return Vec::new();
+        }
+        let mut ready = Vec::new();
+        let mut remaining = Vec::new();
+        for steer in std::mem::take(&mut self.steers) {
+            if idle || steer.ready {
+                ready.push(steer.message_id);
+            } else {
+                remaining.push(steer);
+            }
+        }
+        self.steers = remaining;
+        ready
+    }
+
+    fn finish_prompt(&mut self, resp_id: u64, ok: bool) -> Option<PromptOutcome> {
+        let pos = self.in_flight.iter().position(|id| *id == resp_id)?;
+        self.in_flight.remove(pos);
+        let mut steered = Vec::new();
+        if let Some(idx) = self.steers.iter().position(|s| s.prompt_id == resp_id) {
+            let steer = self.steers.remove(idx);
+            if ok {
+                steered.push(steer.message_id);
+            }
+        }
+        let all_done = self.in_flight.is_empty();
+        if all_done {
+            self.ended = true;
+            if ok {
+                for steer in std::mem::take(&mut self.steers) {
+                    steered.push(steer.message_id);
+                }
+            }
+        } else {
+            self.mark_steers_ready();
+        }
+        Some(PromptOutcome { all_done, steered })
+    }
+}
+
 pub struct Session {
     pub instance: String,
     session_id: String,
     program: Program,
+    can_steer: bool,
     stopped: AtomicBool,
     waiting: Mutex<HashMap<String, Waiting>>,
+    state: Mutex<SessionState>,
     ends: watch::Sender<bool>,
 }
 
 impl Session {
+    /// Sends a follow-up `session/prompt` on the live `agy acp` session while a turn is running.
+    pub async fn steer(&self, app: &App, message: &Value) -> Result<bool, Failure> {
+        if !self.can_steer || self.stopped.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        let read = prompt::read(&app.identity.data_dir, message);
+        let body = read.text.clone();
+        let blocks = read.for_acp(body).await;
+        let mut state = self.state.lock().unwrap_or_else(|held| held.into_inner());
+        if state.ended || state.in_flight.is_empty() || self.stopped.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        let prompt_id = state.next_id;
+        state.next_id += 1;
+        let sent = self.program.send(&json!({
+            "jsonrpc": "2.0",
+            "id": prompt_id,
+            "method": "session/prompt",
+            "params": {
+                "sessionId": self.session_id,
+                "prompt": blocks,
+            },
+        }));
+        if !sent {
+            return Ok(false);
+        }
+        state.in_flight.push(prompt_id);
+        state.steers.push(PendingSteer {
+            prompt_id,
+            message_id: text(message, "id").to_owned(),
+            ready: false,
+        });
+        Ok(true)
+    }
+
     pub fn answer(&self, request: &str, answer: &Value) -> bool {
         let waiting = self
             .waiting
@@ -685,6 +830,7 @@ struct Started {
     next_id: u64,
     session_id: String,
     resumed: bool,
+    can_steer: bool,
 }
 
 async fn start_acp(
@@ -720,6 +866,7 @@ async fn start_acp(
             Duration::from_secs(45),
         )
         .await?;
+        let can_steer = supports_prompt_steering(&init);
         if let Some(methods) = init["authMethods"].as_array()
             && !methods.is_empty()
         {
@@ -832,16 +979,17 @@ async fn start_acp(
             )
             .await?;
         }
-        Ok::<_, Failure>((session_id, resumed))
+        Ok::<_, Failure>((session_id, resumed, can_steer))
     }
     .await;
     match setup {
-        Ok((session_id, resumed)) => Ok(Started {
+        Ok((session_id, resumed, can_steer)) => Ok(Started {
             program,
             output,
             next_id,
             session_id,
             resumed,
+            can_steer,
         }),
         Err(error) => {
             program.kill().await;
@@ -908,8 +1056,10 @@ pub async fn begin(app: &App, plan: &Plan) -> Result<Arc<Session>, Failure> {
         instance: account.id,
         session_id: started.session_id,
         program: started.program,
+        can_steer: started.can_steer,
         stopped: AtomicBool::new(false),
         waiting: Mutex::new(HashMap::new()),
+        state: Mutex::new(SessionState::new(prompt_id + 1, prompt_id)),
         ends,
     });
     let active = session.clone();
@@ -922,10 +1072,14 @@ pub async fn begin(app: &App, plan: &Plan) -> Result<Arc<Session>, Failure> {
             &active,
             &mut tracker,
             &mut started.output,
-            prompt_id,
             full_access,
         )
         .await;
+        active
+            .state
+            .lock()
+            .unwrap_or_else(|held| held.into_inner())
+            .ended = true;
         let _ = active.ends.send(true);
         active.cancel_waiting();
         active.program.kill().await;
@@ -994,7 +1148,7 @@ async fn prepare(app: &App, plan: &Plan, native: &str, resumed: bool) -> Result<
         "cwd": turn.cwd,
         "model": plan.run["modelSelection"]["model"],
         "lastError": null,
-        "capabilities": {},
+        "capabilities": super::providers::capabilities(GOOGLE),
         "startupPhase": if resumed { "resume" } else { "launch" },
         "createdAt": now,
         "updatedAt": now,
@@ -1022,6 +1176,7 @@ struct ToolState {
 
 struct ThoughtState {
     id: String,
+    native: String,
     started: String,
     text: String,
 }
@@ -1034,6 +1189,8 @@ struct Active {
     thought: Option<ThoughtState>,
     tools: HashMap<String, ToolState>,
     plan_id: Option<(String, String)>,
+    reply_open: bool,
+    segment: u64,
     window: i64,
     /// Latest per-call context window usage reported by `usage_update`, kept separate from cumulative turn totals.
     context_used: Option<i64>,
@@ -1060,6 +1217,8 @@ impl Active {
             thought: None,
             tools: HashMap::new(),
             plan_id: None,
+            reply_open: false,
+            segment: 0,
             window: GEMINI_WINDOW,
             context_used: None,
             last_usage: Value::Null,
@@ -1070,6 +1229,16 @@ impl Active {
             has_usage: false,
             said: String::new(),
         }
+    }
+
+    /// Closes any open reply/thought at a steer boundary so post-steer output starts a fresh segment.
+    fn begin_new_segment(&mut self) -> Vec<Event> {
+        let mut events = self.close_thought("completed");
+        events.extend(self.close_writing("completed"));
+        self.segment += 1;
+        self.reply_open = false;
+        self.said.clear();
+        events
     }
 
     fn due(&self) -> Option<std::time::Instant> {
@@ -1113,9 +1282,8 @@ impl Active {
         if trimmed.is_empty() {
             return Vec::new();
         }
-        let native = format!("{}:thought:{}", self.turn.native, thought.id);
         let item = Item {
-            native: &native,
+            native: &thought.native,
             reference: None,
             node: &self.turn.node,
             kind: "reasoning",
@@ -1124,10 +1292,8 @@ impl Active {
             title: json!("Thinking"),
             fields: json!({ "text": trimmed, "streaming": false }),
         };
-        vec![
-            self.turn
-                .item(&ids::item("turn-item", self.turn.driver, &native), &item),
-        ]
+        let id = ids::item("turn-item", self.turn.driver, &thought.native);
+        vec![self.turn.item(&id, &item)]
     }
 
     fn record_usage(&mut self, used: Option<i64>, size: Option<i64>, usage: &Value) -> Vec<Event> {
@@ -1173,6 +1339,7 @@ impl Active {
                 if delta.is_empty() {
                     return events;
                 }
+                self.reply_open = true;
                 if self.said.len() < SAID {
                     self.said.push_str(delta);
                 }
@@ -1186,8 +1353,13 @@ impl Active {
                     events.extend(self.close_writing("completed"));
                 }
                 let created = self.writing.is_none();
+                let segment = self.segment;
                 let (_, writing) = self.writing.get_or_insert_with(|| {
-                    let native = format!("{}:msg:{key}", self.turn.native);
+                    let native = if segment == 0 {
+                        format!("{}:msg:{key}", self.turn.native)
+                    } else {
+                        format!("{}:msg:s{segment}:{key}", self.turn.native)
+                    };
                     (key.to_owned(), Writing::new(native, self.mode))
                 });
                 if created {
@@ -1208,6 +1380,7 @@ impl Active {
                 if delta.is_empty() {
                     return events;
                 }
+                self.reply_open = true;
                 let id = text(update, "messageId");
                 let key = if id.is_empty() { "thought" } else { id };
                 if self
@@ -1217,8 +1390,14 @@ impl Active {
                 {
                     events.extend(self.close_thought("completed"));
                 }
+                let segment = self.segment;
                 let thought = self.thought.get_or_insert_with(|| ThoughtState {
                     id: key.to_owned(),
+                    native: if segment == 0 {
+                        format!("{}:thought:{key}", self.turn.native)
+                    } else {
+                        format!("{}:thought:s{segment}:{key}", self.turn.native)
+                    },
                     started: time::now(),
                     text: String::new(),
                 });
@@ -1295,6 +1474,7 @@ impl Active {
                 events.extend(shown);
                 if finished {
                     self.tools.remove(tool_id);
+                    self.reply_open = false;
                 }
                 events
             }
@@ -1333,11 +1513,14 @@ impl Active {
                 self.turn
                     .todo((&native, None), &plan_id, &started, &steps, None)
             }
-            "usage_update" => self.record_usage(
-                update["used"].as_i64(),
-                update["size"].as_i64(),
-                &update["_meta"]["antigravity"]["turnUsage"],
-            ),
+            "usage_update" => {
+                self.reply_open = false;
+                self.record_usage(
+                    update["used"].as_i64(),
+                    update["size"].as_i64(),
+                    &update["_meta"]["antigravity"]["turnUsage"],
+                )
+            }
             _ => Vec::new(),
         }
     }
@@ -1547,12 +1730,33 @@ async fn handle_permission(
     store(app, &active.turn.thread, events).await
 }
 
+async fn release_steers(
+    app: &App,
+    session: &Session,
+    active: &mut Active,
+    idle: bool,
+) -> Result<(), Failure> {
+    let ready = session
+        .state
+        .lock()
+        .unwrap_or_else(|held| held.into_inner())
+        .take_ready_steers(idle);
+    if ready.is_empty() {
+        return Ok(());
+    }
+    let mut events = active.begin_new_segment();
+    events.extend(runs::steered(app, &active.turn, ready.into_iter()).await?);
+    if !events.is_empty() {
+        store(app, &active.turn.thread, events).await?;
+    }
+    Ok(())
+}
+
 async fn listen(
     app: &App,
     session: &Session,
     active: &mut Active,
     output: &mut Output,
-    prompt_id: u64,
     full_access: bool,
 ) -> Result<(), Failure> {
     loop {
@@ -1575,28 +1779,51 @@ async fn listen(
         };
         let method = text(&value, "method");
         if method.is_empty() {
-            if value["id"].as_u64() == Some(prompt_id) {
-                if !value["error"].is_null() {
-                    return Err(rpc_error_message(&value["error"]).into());
-                }
-                let result = &value["result"];
-                if result["usage"].is_object() {
-                    let events = active.record_usage(None, None, &result["usage"]);
-                    if !events.is_empty() {
-                        store(app, &active.turn.thread, events).await?;
-                    }
-                }
-                if text(result, "stopReason") == "cancelled" {
-                    session.stopped.store(true, Ordering::Release);
-                }
-                return Ok(());
+            let Some(resp_id) = value["id"].as_u64() else {
+                continue;
+            };
+            let has_error = !value["error"].is_null();
+            let result = &value["result"];
+            let cancelled = text(result, "stopReason") == "cancelled";
+            let ok = !has_error && !cancelled;
+            let outcome = session
+                .state
+                .lock()
+                .unwrap_or_else(|held| held.into_inner())
+                .finish_prompt(resp_id, ok);
+            let Some(outcome) = outcome else {
+                continue;
+            };
+            let mut events = Vec::new();
+            if result["usage"].is_object() {
+                events.extend(active.record_usage(None, None, &result["usage"]));
             }
-            continue;
+            if !outcome.all_done {
+                events.extend(active.begin_new_segment());
+            }
+            if !outcome.steered.is_empty() {
+                let ids = outcome.steered.into_iter();
+                events.extend(runs::steered(app, &active.turn, ids).await?);
+            }
+            if !events.is_empty() {
+                store(app, &active.turn.thread, events).await?;
+            }
+            if !outcome.all_done {
+                continue;
+            }
+            if has_error {
+                return Err(rpc_error_message(&value["error"]).into());
+            }
+            if cancelled {
+                session.stopped.store(true, Ordering::Release);
+            }
+            return Ok(());
         }
         if !value["id"].is_null() {
             let rpc_id = value["id"].clone();
             match method {
                 "session/request_permission" => {
+                    release_steers(app, session, active, !active.reply_open).await?;
                     handle_permission(app, session, active, rpc_id, &value["params"], full_access)
                         .await?;
                 }
@@ -1618,7 +1845,38 @@ async fn listen(
             continue;
         }
         if method == "session/update" {
-            let events = active.handle_update(&value["params"]["update"]);
+            let update = &value["params"]["update"];
+            let kind = text(update, "sessionUpdate");
+            let is_known_tool = matches!(kind, "tool_call" | "tool_call_update")
+                && active.tools.contains_key(text(update, "toolCallId"));
+            let starts_new_step = matches!(kind, "agent_message_chunk" | "agent_thought_chunk")
+                || (matches!(kind, "tool_call" | "tool_call_update") && !is_known_tool);
+            if starts_new_step {
+                release_steers(app, session, active, !active.reply_open).await?;
+            }
+            let mut events = active.handle_update(update);
+            if kind == "usage_update" {
+                let mut state = session
+                    .state
+                    .lock()
+                    .unwrap_or_else(|held| held.into_inner());
+                if state.has_pending_steers() {
+                    state.mark_steers_ready();
+                    drop(state);
+                    events.extend(active.begin_new_segment());
+                }
+            } else if is_known_tool
+                && matches!(text(update, "status"), "completed" | "failed")
+                && !active.reply_open
+            {
+                let mut state = session
+                    .state
+                    .lock()
+                    .unwrap_or_else(|held| held.into_inner());
+                if state.has_pending_steers() {
+                    state.mark_steers_ready();
+                }
+            }
             if !events.is_empty() {
                 store(app, &active.turn.thread, events).await?;
             }
@@ -2283,5 +2541,95 @@ claude-opus-5-5-high\tClaude Opus 5.5 (High)
         assert_eq!(kind, "dynamic_tool");
         assert_eq!(fields["toolName"], "Read");
         assert_eq!(title, "Read a.rs");
+    }
+
+    #[test]
+    fn detects_agy_acp_prompt_steering_support_from_version() {
+        assert!(!supports_prompt_steering(&json!({
+            "agentInfo": { "version": "agy_acp_server_1.1.1" }
+        })));
+        assert!(!supports_prompt_steering(&json!({
+            "agentInfo": { "version": "agy_acp_server_1.4.9" }
+        })));
+        assert!(supports_prompt_steering(&json!({
+            "agentInfo": { "version": "agy_acp_server_1.5.0" }
+        })));
+        assert!(supports_prompt_steering(&json!({
+            "agentInfo": { "version": "1.6.5" }
+        })));
+        assert!(supports_prompt_steering(&json!({
+            "agentInfo": { "version": "agy_v2_1.5.26-rc1" }
+        })));
+        assert!(!supports_prompt_steering(&json!({})));
+        assert_eq!(
+            super::super::providers::capabilities(GOOGLE)["turns"]["supportsActiveSteering"],
+            true
+        );
+    }
+
+    #[test]
+    fn tracks_overlapping_steer_prompts_until_all_complete() {
+        let mut state = SessionState::new(6, 5);
+        state.in_flight.push(6);
+        state.steers.push(PendingSteer {
+            prompt_id: 6,
+            message_id: "msg-steer-1".to_owned(),
+            ready: false,
+        });
+        assert!(state.take_ready_steers(false).is_empty());
+        state.mark_steers_ready();
+        assert_eq!(state.take_ready_steers(false), vec!["msg-steer-1"]);
+
+        // First prompt settles while steer prompt 6 is still running.
+        let first = state.finish_prompt(5, true).unwrap();
+        assert!(!first.all_done);
+        assert!(!state.ended);
+
+        // Second steer arrives and finishes without an earlier boundary release.
+        state.in_flight.push(7);
+        state.steers.push(PendingSteer {
+            prompt_id: 7,
+            message_id: "msg-steer-2".to_owned(),
+            ready: false,
+        });
+        let second = state.finish_prompt(6, true).unwrap();
+        assert!(!second.all_done);
+        assert!(state.steers[0].ready);
+
+        // Cancelled prompt does not mark its unread steer as delivered.
+        let cancelled = state.finish_prompt(7, false).unwrap();
+        assert!(cancelled.all_done);
+        assert!(cancelled.steered.is_empty());
+        assert!(state.ended);
+    }
+
+    #[test]
+    fn post_steer_reply_starts_a_new_message_segment() {
+        let mut active = Active::new(sample_turn(), Mode::Paragraphs, "gemini-4-neon".to_owned());
+        let pre = active.handle_update(&json!({
+            "sessionUpdate": "agent_message_chunk",
+            "content": { "type": "text", "text": "First reply.\n\n" }
+        }));
+        let pre_id = pre
+            .iter()
+            .find(|ev| ev.kind == "message.updated")
+            .unwrap()
+            .payload["id"]
+            .clone();
+        let closed = active.begin_new_segment();
+        assert!(!closed.is_empty());
+        assert!(active.said.is_empty());
+
+        let post = active.handle_update(&json!({
+            "sessionUpdate": "agent_message_chunk",
+            "content": { "type": "text", "text": "After steer.\n\n" }
+        }));
+        let post_id = post
+            .iter()
+            .find(|ev| ev.kind == "message.updated")
+            .unwrap()
+            .payload["id"]
+            .clone();
+        assert_ne!(pre_id, post_id);
     }
 }

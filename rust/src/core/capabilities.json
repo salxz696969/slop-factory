@@ -193,7 +193,7 @@
       "terminalStatusQuality": "strong"
     }
   },
-  "google": {
+  "antigravity": {
     "approvals": {
       "approvalCallbacksAreLiveOnly": true,
       "approvalsCanOriginateFromSubagents": false,
@@ -282,7 +282,7 @@
       "emitsTurnCompleted": true,
       "emitsTurnStarted": true,
       "exposesNativeTurnId": false,
-      "supportsActiveSteering": false,
+      "supportsActiveSteering": true,
       "supportsInterrupt": true,
       "supportsNativeResume": true,
       "supportsQueuedMessages": true,

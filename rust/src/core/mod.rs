@@ -85,7 +85,7 @@ impl Agent {
     /// Hands over a message while a turn runs. `false` when there is no turn any more.
     async fn steer(&self, app: &App, message: &Value) -> Result<bool, Failure> {
         match self {
-            Agent::Google(_) => Ok(false),
+            Agent::Google(session) => session.steer(app, message).await,
             Agent::Claude(session) => session.steer(app, message).await,
             Agent::Codex(conversation) => conversation.steer(app, message).await,
         }
