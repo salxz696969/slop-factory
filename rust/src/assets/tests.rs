@@ -150,7 +150,7 @@ fn shows_files_of_the_project_and_not_the_servers_own() {
 fn a_file_always_needs_the_permission_for_files() {
     let lab = Lab::new();
     let path = text(&lab.base.join("else/c.png"));
-    for kind in ["workspace-file", "media-file", "draft-workspace-file"] {
+    for kind in ["workspace-file", "draft-workspace-file"] {
         for tag in [
             kind.to_owned(),
             format!("{kind} "),
@@ -165,6 +165,8 @@ fn a_file_always_needs_the_permission_for_files() {
             );
         }
     }
+    let media = json!({ "_tag": "media-file", "path": path, "disposition": "inline" });
+    assert_eq!(scope_of(&media), "orchestration:read");
 }
 
 #[test]

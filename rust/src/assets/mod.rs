@@ -269,10 +269,7 @@ fn kind_of(resource: &Value) -> &str {
 }
 
 fn scope_of(resource: &Value) -> &'static str {
-    let file = matches!(
-        kind_of(resource),
-        "workspace-file" | "media-file" | "draft-workspace-file"
-    );
+    let file = matches!(kind_of(resource), "workspace-file" | "draft-workspace-file");
     if file || resource["app"]["_tag"] == "app-path" {
         "filesystem:read"
     } else {

@@ -104,7 +104,7 @@ fn make_scan(address: &str, cookie: &str) -> Result<Scan, String> {
         address,
         cookie,
         "/api/auth/pairing-token",
-        &json!({ "label": "iPhone", "scopes": ["orchestration:read", "orchestration:operate"] }),
+        &json!({ "label": "iPhone", "scopes": ["orchestration:read", "orchestration:operate", "filesystem:read"] }),
     )
     .map_err(|_| "Slop Factory could not create a pairing link.")?;
     let credential = answer["credential"].as_str().ok_or("The pairing link did not include a code.")?;
