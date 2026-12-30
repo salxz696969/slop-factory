@@ -139,9 +139,7 @@ impl Agent {
 
     async fn close(&self) {
         match self {
-            Agent::Google(session) => {
-                session.stop().await;
-            }
+            Agent::Google(session) => session.close().await,
             Agent::Claude(session) => session.close().await,
             Agent::Codex(conversation) => conversation.close().await,
         }

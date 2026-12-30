@@ -138,7 +138,8 @@ impl Checkpoints {
         let folder = self.folder(cwd);
         let take = async {
             let _turn = folder.lock().await;
-            if is_repository(cwd).await? && commit_of(cwd, &reference).await?.is_none() {
+            let (repo, existing) = tokio::join!(is_repository(cwd), commit_of(cwd, &reference));
+            if repo? && existing?.is_none() {
                 capture(cwd, &reference, None, &[]).await?;
             }
             Ok::<_, Failure>(())

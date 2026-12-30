@@ -203,25 +203,31 @@ fn records(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
         .filter(|record| !record.is_empty())
 }
 
-/// Files that are staged although the repository ignores them. `git add -A` would skip these, and
-/// going back to the snapshot would then delete them.
-async fn add_forced(
-    cwd: &Path,
-    scratch: &Scratch,
-    exclude: &[String],
-    all: bool,
-    ignore_case: bool,
-) -> Result<(), Failure> {
-    let staged = Git::new(cwd)
+/// Reads staged additions/deletions from the real index so they can be checked in parallel with
+/// other read-only git queries before touching the scratch index.
+async fn staged_forced(cwd: &Path, exclude: &[String]) -> Result<Vec<u8>, Failure> {
+    Git::new(cwd)
         .args(["-c", "diff.relative=false", "diff", "--cached", "--raw"])
         .args(["--no-abbrev", "--no-renames", "--ignore-submodules=none"])
         .args(["--no-color", "--no-ext-diff", "--no-textconv", "-z"])
         .args(["--ita-visible-in-index", "--diff-filter=AD", "--", "."])
         .args(excluded(exclude))
         .whole()
-        .await?;
+        .await
+}
+
+/// Files that are staged although the repository ignores them. `git add -A` would skip these, and
+/// going back to the snapshot would then delete them.
+async fn apply_forced(
+    cwd: &Path,
+    scratch: &Scratch,
+    exclude: &[String],
+    staged: &[u8],
+    all: bool,
+    ignore_case: bool,
+) -> Result<(), Failure> {
     let (mut added, mut deleted) = (Vec::new(), Vec::new());
-    let mut fields = records(&staged);
+    let mut fields = records(staged);
     while let (Some(about), Some(path)) = (fields.next(), fields.next()) {
         let about = String::from_utf8_lossy(about).into_owned();
         let parts: Vec<&str> = about.trim_start_matches(':').split(' ').collect();
@@ -495,18 +501,31 @@ async fn take(
         .filter(|path| !skipped.contains(*path))
         .cloned()
         .collect();
-    let repository = repository(cwd).await?;
-    // Before anything is staged, so a switch from now on belongs to the next snapshot.
-    let moves = match repository.head {
-        Some(_) => head_moves(cwd).await,
-        None => Vec::new(),
-    };
-    let config = Git::new(cwd)
+    let config_fut = Git::new(cwd)
         .args(["config", "--null", "--get-regexp"])
         .args(["^core\\.(sparsecheckout|ignorecase)$"])
-        .any()
-        .await?
-        .text();
+        .any();
+    let prev_fut = async {
+        match before {
+            Some(before) => previous(cwd, before).await,
+            None => None,
+        }
+    };
+    // Read-only git queries share no state and run before anything is staged, so run them together.
+    let (repository, moves, config, staged, previous) = tokio::join!(
+        repository(cwd),
+        head_moves(cwd),
+        config_fut,
+        staged_forced(cwd, &exclude),
+        prev_fut,
+    );
+    let repository = repository?;
+    let moves = if repository.head.is_some() {
+        moves
+    } else {
+        Vec::new()
+    };
+    let config = config?.text();
     if is_set(&config, "core.sparsecheckout") {
         return Err("The Rust server takes no snapshots of a sparse checkout yet".into());
     }
@@ -522,7 +541,16 @@ async fn take(
         prepare(cwd, &repository.index, &scratch).await?;
     }
     let ignore_case = is_set(&config, "core.ignorecase");
-    add_forced(cwd, &scratch, &exclude, folder_ignored, ignore_case).await?;
+    let staged = staged?;
+    apply_forced(
+        cwd,
+        &scratch,
+        &exclude,
+        &staged,
+        folder_ignored,
+        ignore_case,
+    )
+    .await?;
     if folder_ignored {
         let tracked = Git::new(cwd)
             .args(["ls-files", "--cached", "-z", "--", "."])
@@ -549,10 +577,6 @@ async fn take(
             let count = moves.iter().filter(|entry| entry.at == last.at).count();
             format!("{} {count}", last.at)
         });
-    let previous = match before {
-        Some(before) => previous(cwd, before).await,
-        None => None,
-    };
     let start = match (&previous, &mark) {
         (Some(previous), Some(_)) => {
             let start = turn_start(cwd, &scratch, previous, &moves, reference).await;

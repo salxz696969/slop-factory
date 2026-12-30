@@ -191,13 +191,17 @@ async fn begin(app: &App, thread: &str, run: &str) -> Result<(), Failure> {
         .await;
     let started = match plan.turn.driver {
         super::accounts::GOOGLE => {
-            if let Some(old) = agent.take() {
+            if let Some(old) = agent.take_if(|old| !matches!(old, Agent::Google(_))) {
                 old.close().await;
             }
-            Agent::Google(super::google::begin(app, &plan).await?)
+            let known = match agent.take() {
+                Some(Agent::Google(known)) => Some(known),
+                _ => None,
+            };
+            Agent::Google(super::google::begin(app, &plan, known).await?)
         }
         "codex" => {
-            if let Some(Agent::Claude(old)) = agent.take_if(|old| matches!(old, Agent::Claude(_))) {
+            if let Some(old) = agent.take_if(|old| !matches!(old, Agent::Codex(_))) {
                 old.close().await;
             }
             let known = match agent.as_ref() {
@@ -207,7 +211,7 @@ async fn begin(app: &App, thread: &str, run: &str) -> Result<(), Failure> {
             Agent::Codex(codex::begin(app, &core.codex, &plan, known).await?)
         }
         _ => {
-            if let Some(Agent::Codex(old)) = agent.take_if(|old| matches!(old, Agent::Codex(_))) {
+            if let Some(old) = agent.take_if(|old| !matches!(old, Agent::Claude(_))) {
                 old.close().await;
             }
             let known = match agent.take() {

@@ -12,11 +12,11 @@ use crate::db::Failure;
 use crate::time;
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
 
 /// Standard Gemini context window in tokens.
@@ -738,28 +738,55 @@ impl SessionState {
     }
 }
 
+/// What a live `agy acp` process was started with. Changing any of these needs a fresh process.
+#[derive(Clone, PartialEq)]
+struct Launch {
+    program: PathBuf,
+    account: Account,
+    cwd: String,
+    full_access: bool,
+}
+
+/// Live session metadata kept between turns while the `agy acp` process stays warm.
+struct Idle {
+    next_id: u64,
+    model: String,
+    mode: String,
+}
+
 pub struct Session {
     pub instance: String,
     session_id: String,
+    launch: Launch,
     program: Program,
     can_steer: bool,
+    gone: AtomicBool,
     stopped: AtomicBool,
     waiting: Mutex<HashMap<String, Waiting>>,
     state: Mutex<SessionState>,
-    ends: watch::Sender<bool>,
+    /// Receives parsed JSON-RPC messages from the background stdout reader during an active turn.
+    sink: Mutex<Option<mpsc::UnboundedSender<Value>>>,
+    /// Present only while the session is idle between turns and ready to be reused.
+    idle: tokio::sync::Mutex<Option<Idle>>,
+    /// Counts finished turns so `stop` can wait for the active turn to settle.
+    ends: watch::Sender<u64>,
 }
 
 impl Session {
     /// Sends a follow-up `session/prompt` on the live `agy acp` session while a turn is running.
     pub async fn steer(&self, app: &App, message: &Value) -> Result<bool, Failure> {
-        if !self.can_steer || self.stopped.load(Ordering::Acquire) {
+        if !self.can_steer
+            || self.stopped.load(Ordering::Acquire)
+            || self.gone.load(Ordering::Acquire)
+        {
             return Ok(false);
         }
         let read = prompt::read(&app.identity.data_dir, message);
         let body = read.text.clone();
         let blocks = read.for_acp(body).await;
         let mut state = self.state.lock().unwrap_or_else(|held| held.into_inner());
-        if state.ended || self.stopped.load(Ordering::Acquire) {
+        if state.ended || self.stopped.load(Ordering::Acquire) || self.gone.load(Ordering::Acquire)
+        {
             return Ok(false);
         }
         let prompt_id = state.next_id;
@@ -809,19 +836,47 @@ impl Session {
 
     pub async fn stop(&self) -> bool {
         self.stopped.store(true, Ordering::Release);
+        self.gone.store(true, Ordering::Release);
         self.cancel_waiting();
         let mut ends = self.ends.subscribe();
-        if !*ends.borrow_and_update()
+        let before = *ends.borrow_and_update();
+        let active = !self
+            .state
+            .lock()
+            .unwrap_or_else(|held| held.into_inner())
+            .ended;
+        if active
             && self.program.send(&json!({
                 "jsonrpc": "2.0",
                 "method": "session/cancel",
                 "params": { "sessionId": self.session_id },
             }))
         {
-            let _ = timeout(Duration::from_secs(3), ends.wait_for(|done| *done)).await;
+            let _ = timeout(
+                Duration::from_secs(3),
+                ends.wait_for(|count| *count > before),
+            )
+            .await;
         }
+        self.sink
+            .lock()
+            .unwrap_or_else(|held| held.into_inner())
+            .take();
+        self.idle.lock().await.take();
         self.program.kill().await;
         true
+    }
+
+    /// Closes an idle or retired `agy acp` process immediately.
+    pub async fn close(&self) {
+        self.gone.store(true, Ordering::Release);
+        self.cancel_waiting();
+        self.sink
+            .lock()
+            .unwrap_or_else(|held| held.into_inner())
+            .take();
+        self.idle.lock().await.take();
+        self.program.kill().await;
     }
 }
 
@@ -1123,7 +1178,274 @@ async fn start_acp(
     }
 }
 
-pub async fn begin(app: &App, plan: &Plan) -> Result<Arc<Session>, Failure> {
+async fn rpc_call_rx(
+    program: &Program,
+    rx: &mut mpsc::UnboundedReceiver<Value>,
+    next_id: &mut u64,
+    method: &str,
+    params: Value,
+    wait: Duration,
+) -> Result<Value, Failure> {
+    let id = *next_id;
+    *next_id += 1;
+    if !program.send(&json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": method,
+        "params": params,
+    })) {
+        return Err(non_empty_error(program, "Google closed before answering").into());
+    }
+    let received = timeout(wait, async {
+        loop {
+            let Some(value) = rx.recv().await else {
+                return Err(Failure::from(non_empty_error(
+                    program,
+                    "Google closed before answering. Check agy login",
+                )));
+            };
+            if value["method"].is_string() {
+                if !value["id"].is_null() {
+                    let _ = program.send(&json!({
+                        "jsonrpc": "2.0",
+                        "id": value["id"],
+                        "error": { "code": -32601, "message": "Method not supported during setup" },
+                    }));
+                }
+                continue;
+            }
+            if value["id"].as_u64() == Some(id) {
+                if !value["error"].is_null() {
+                    return Err(rpc_error_message(&value["error"]).into());
+                }
+                return Ok(value["result"].clone());
+            }
+        }
+    })
+    .await;
+    match received {
+        Ok(result) => result,
+        Err(_) => Err(format!("Google timed out during {method}.").into()),
+    }
+}
+
+fn spawn_reader(session: Arc<Session>, mut output: Output) {
+    tokio::spawn(async move {
+        while let Ok(Some(value)) = next_event(&mut output).await {
+            let mut rejected = None;
+            {
+                let mut sink = session.sink.lock().unwrap_or_else(|held| held.into_inner());
+                match sink.as_ref() {
+                    Some(tx) => {
+                        if let Err(err) = tx.send(value) {
+                            *sink = None;
+                            rejected = Some(err.0);
+                        }
+                    }
+                    None => rejected = Some(value),
+                }
+            }
+            if let Some(value) = rejected
+                && value["method"].is_string()
+                && !value["id"].is_null()
+            {
+                let _ = session.program.send(&json!({
+                    "jsonrpc": "2.0",
+                    "id": value["id"],
+                    "error": { "code": -32601, "message": "Session is idle" },
+                }));
+            }
+        }
+        session.gone.store(true, Ordering::Release);
+        session
+            .sink
+            .lock()
+            .unwrap_or_else(|held| held.into_inner())
+            .take();
+    });
+}
+
+fn spawn_turn(
+    session: Arc<Session>,
+    app: App,
+    turn: Turn,
+    model: String,
+    mode: String,
+    runtime_mode: &'static str,
+    mut rx: mpsc::UnboundedReceiver<Value>,
+) {
+    tokio::spawn(async move {
+        let mut tracker = Active::new(turn.clone(), Mode::of(&app), model.clone());
+        let result = listen(&app, &session, &mut tracker, &mut rx, runtime_mode).await;
+        session
+            .sink
+            .lock()
+            .unwrap_or_else(|held| held.into_inner())
+            .take();
+        let next_id = {
+            let mut state = session
+                .state
+                .lock()
+                .unwrap_or_else(|held| held.into_inner());
+            state.ended = true;
+            state.next_id
+        };
+        let (status, problem) = if session.stopped.load(Ordering::Acquire) {
+            ("interrupted", None)
+        } else if let Err(error) = &result {
+            let text = error.to_string();
+            let detail = if text.is_empty() {
+                non_empty_error(&session.program, "Google could not complete the turn")
+            } else {
+                text
+            };
+            ("failed", Some(classify_error(&detail)))
+        } else if let Some(limit) = quota_notice(&tracker.said, time::now_ms()) {
+            // Antigravity ends a turn at its quota as if it were done, with a warning as its reply.
+            ("failed", Some(limit))
+        } else {
+            ("completed", None)
+        };
+        let reusable = matches!(result, Ok(true))
+            && status == "completed"
+            && !session.stopped.load(Ordering::Acquire)
+            && !session.gone.load(Ordering::Acquire);
+        if reusable {
+            *session.idle.lock().await = Some(Idle {
+                next_id,
+                model,
+                mode,
+            });
+        } else {
+            session.gone.store(true, Ordering::Release);
+            session.cancel_waiting();
+            session.program.kill().await;
+        }
+        session.ends.send_modify(|count| *count += 1);
+        let (events, turn_fields, conversation) = tracker.finish(status);
+        let end = End {
+            status,
+            failure: problem,
+            turn: turn_fields,
+            conversation,
+        };
+        if runs::finish(&app, &turn, end, events).await.is_err() {
+            eprintln!("Could not store the end of a Google turn");
+        }
+        let refresh_app = app.clone();
+        let instance_id = turn.instance.clone();
+        tokio::spawn(async move {
+            super::providers::look_at_instance_limits(&refresh_app, &instance_id).await;
+        });
+    });
+}
+
+async fn try_reuse(
+    session: &Arc<Session>,
+    app: &App,
+    plan: &Plan,
+    model: &str,
+    mode: &str,
+    runtime_mode: &'static str,
+) -> Result<bool, Failure> {
+    let Some(mut idle) = session.idle.lock().await.take() else {
+        return Ok(false);
+    };
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    {
+        let mut sink = session.sink.lock().unwrap_or_else(|held| held.into_inner());
+        *sink = Some(tx);
+    }
+    let configured = async {
+        if idle.model != model {
+            rpc_call_rx(
+                &session.program,
+                &mut rx,
+                &mut idle.next_id,
+                "session/set_model",
+                json!({
+                    "sessionId": session.session_id,
+                    "modelId": model,
+                }),
+                Duration::from_secs(20),
+            )
+            .await?;
+        }
+        if idle.mode != mode {
+            let set = rpc_call_rx(
+                &session.program,
+                &mut rx,
+                &mut idle.next_id,
+                "session/set_mode",
+                json!({
+                    "sessionId": session.session_id,
+                    "modeId": mode,
+                }),
+                Duration::from_secs(20),
+            )
+            .await;
+            if mode != "auto" {
+                set?;
+            }
+        }
+        Ok::<_, Failure>(())
+    }
+    .await;
+    if configured.is_err() || session.gone.load(Ordering::Acquire) {
+        session
+            .sink
+            .lock()
+            .unwrap_or_else(|held| held.into_inner())
+            .take();
+        return Ok(false);
+    }
+    let prompt_blocks = match prepare(app, plan, &session.session_id, true, false).await {
+        Ok(blocks) => blocks,
+        Err(error) => {
+            session.close().await;
+            return Err(error);
+        }
+    };
+    let prompt_id = idle.next_id;
+    session.stopped.store(false, Ordering::Release);
+    {
+        let mut state = session
+            .state
+            .lock()
+            .unwrap_or_else(|held| held.into_inner());
+        *state = SessionState::new(prompt_id + 1, prompt_id);
+    }
+    let sent = session.program.send(&json!({
+        "jsonrpc": "2.0",
+        "id": prompt_id,
+        "method": "session/prompt",
+        "params": {
+            "sessionId": session.session_id,
+            "prompt": prompt_blocks,
+        },
+    }));
+    if !sent {
+        session.close().await;
+        return Err("Google closed before receiving the prompt.".into());
+    }
+    spawn_turn(
+        session.clone(),
+        app.clone(),
+        plan.turn.clone(),
+        model.to_owned(),
+        mode.to_owned(),
+        runtime_mode,
+        rx,
+    );
+    Ok(true)
+}
+
+/// Starts a turn, reusing the live `agy acp` process when it fits.
+pub async fn begin(
+    app: &App,
+    plan: &Plan,
+    known: Option<Arc<Session>>,
+) -> Result<Arc<Session>, Failure> {
     let account = accounts::find(app, &plan.turn.instance).ok_or(accounts::GONE)?;
     let program_path = account.program()?;
     if !text(&plan.run["modelSelection"], "model").starts_with("gemini-") {
@@ -1143,10 +1465,25 @@ pub async fn begin(app: &App, plan: &Plan) -> Result<Arc<Session>, Failure> {
     let model = resolve_model(&plan.run["modelSelection"], &discovered)?;
     let (mode, runtime_mode) = mode_of(plan)?;
     let full_access = runtime_mode == "full-access";
+    let launch = Launch {
+        program: program_path.clone(),
+        account: account.clone(),
+        cwd: plan.turn.cwd.clone(),
+        full_access,
+    };
     let mut plan = plan.clone();
     plan.without_copy();
+    if let Some(known) = known {
+        let fits = known.launch == launch
+            && plan.native_thread() == Some(known.session_id.as_str())
+            && !known.gone.load(Ordering::Acquire);
+        if fits && try_reuse(&known, app, &plan, &model, mode, runtime_mode).await? {
+            return Ok(known);
+        }
+        known.close().await;
+    }
     let resume = plan.native_thread().map(str::to_owned);
-    let mut started = start_acp(
+    let started = start_acp(
         &program_path,
         &account,
         &mut plan,
@@ -1156,7 +1493,8 @@ pub async fn begin(app: &App, plan: &Plan) -> Result<Arc<Session>, Failure> {
         resume.as_deref(),
     )
     .await?;
-    let prompt_blocks = match prepare(app, &plan, &started.session_id, started.resumed).await {
+    let prompt_blocks = match prepare(app, &plan, &started.session_id, started.resumed, true).await
+    {
         Ok(blocks) => blocks,
         Err(error) => {
             started.program.kill().await;
@@ -1164,87 +1502,54 @@ pub async fn begin(app: &App, plan: &Plan) -> Result<Arc<Session>, Failure> {
         }
     };
     let prompt_id = started.next_id;
-    let sent = started.program.send(&json!({
+    let (tx, rx) = mpsc::unbounded_channel();
+    let session = Arc::new(Session {
+        instance: account.id,
+        session_id: started.session_id,
+        launch,
+        program: started.program,
+        can_steer: started.can_steer,
+        gone: AtomicBool::new(false),
+        stopped: AtomicBool::new(false),
+        waiting: Mutex::new(HashMap::new()),
+        state: Mutex::new(SessionState::new(prompt_id + 1, prompt_id)),
+        sink: Mutex::new(Some(tx)),
+        idle: tokio::sync::Mutex::new(None),
+        ends: watch::Sender::new(0),
+    });
+    spawn_reader(session.clone(), started.output);
+    let sent = session.program.send(&json!({
         "jsonrpc": "2.0",
         "id": prompt_id,
         "method": "session/prompt",
         "params": {
-            "sessionId": started.session_id,
+            "sessionId": session.session_id,
             "prompt": prompt_blocks,
         },
     }));
     if !sent {
-        started.program.kill().await;
+        session.close().await;
         return Err("Google closed before receiving the prompt.".into());
     }
-    let (ends, _) = watch::channel(false);
-    let session = Arc::new(Session {
-        instance: account.id,
-        session_id: started.session_id,
-        program: started.program,
-        can_steer: started.can_steer,
-        stopped: AtomicBool::new(false),
-        waiting: Mutex::new(HashMap::new()),
-        state: Mutex::new(SessionState::new(prompt_id + 1, prompt_id)),
-        ends,
-    });
-    let active = session.clone();
-    let app = app.clone();
-    tokio::spawn(async move {
-        let turn = plan.turn.clone();
-        let mut tracker = Active::new(turn.clone(), Mode::of(&app), model);
-        let result = listen(
-            &app,
-            &active,
-            &mut tracker,
-            &mut started.output,
-            runtime_mode,
-        )
-        .await;
-        active
-            .state
-            .lock()
-            .unwrap_or_else(|held| held.into_inner())
-            .ended = true;
-        let _ = active.ends.send(true);
-        active.cancel_waiting();
-        active.program.kill().await;
-        let (status, problem) = if active.stopped.load(Ordering::Acquire) {
-            ("interrupted", None)
-        } else if let Err(error) = result {
-            let text = error.to_string();
-            let detail = if text.is_empty() {
-                non_empty_error(&active.program, "Google could not complete the turn")
-            } else {
-                text
-            };
-            ("failed", Some(classify_error(&detail)))
-        } else if let Some(limit) = quota_notice(&tracker.said, time::now_ms()) {
-            // Antigravity ends a turn at its quota as if it were done, with a warning as its reply.
-            ("failed", Some(limit))
-        } else {
-            ("completed", None)
-        };
-        let (events, turn_fields, conversation) = tracker.finish(status);
-        let end = End {
-            status,
-            failure: problem,
-            turn: turn_fields,
-            conversation,
-        };
-        if runs::finish(&app, &turn, end, events).await.is_err() {
-            eprintln!("Could not store the end of a Google turn");
-        }
-        let refresh_app = app.clone();
-        let instance_id = turn.instance.clone();
-        tokio::spawn(async move {
-            super::providers::look_at_instance_limits(&refresh_app, &instance_id).await;
-        });
-    });
+    spawn_turn(
+        session.clone(),
+        app.clone(),
+        plan.turn.clone(),
+        model,
+        mode.to_owned(),
+        runtime_mode,
+        rx,
+    );
     Ok(session)
 }
 
-async fn prepare(app: &App, plan: &Plan, native: &str, resumed: bool) -> Result<Value, Failure> {
+async fn prepare(
+    app: &App,
+    plan: &Plan,
+    native: &str,
+    resumed: bool,
+    attach_session: bool,
+) -> Result<Value, Failure> {
     let (whole, id, scratch) = (
         plan.clone(),
         native.to_owned(),
@@ -1266,20 +1571,22 @@ async fn prepare(app: &App, plan: &Plan, native: &str, resumed: bool) -> Result<
     let body = before.note + &before.earlier.before(&message.text);
     let turn = &plan.turn;
     let now = time::now();
-    let session = json!({
-        "id": turn.session,
-        "driver": GOOGLE,
-        "providerInstanceId": turn.instance,
-        "status": "ready",
-        "cwd": turn.cwd,
-        "model": plan.run["modelSelection"]["model"],
-        "lastError": null,
-        "capabilities": super::providers::capabilities(GOOGLE),
-        "startupPhase": if resumed { "resume" } else { "launch" },
-        "createdAt": now,
-        "updatedAt": now,
+    let session = attach_session.then(|| {
+        json!({
+            "id": turn.session,
+            "driver": GOOGLE,
+            "providerInstanceId": turn.instance,
+            "status": "ready",
+            "cwd": turn.cwd,
+            "model": plan.run["modelSelection"]["model"],
+            "lastError": null,
+            "capabilities": super::providers::capabilities(GOOGLE),
+            "startupPhase": if resumed { "resume" } else { "launch" },
+            "createdAt": now,
+            "updatedAt": now,
+        })
     });
-    let mut events = runs::running(plan, native, Some(session), &json!({}));
+    let mut events = runs::running(plan, native, session, &json!({}));
     events.push(turn.record(&json!({})));
     events.extend(before.earlier.delivered(native, "inline", &turn.run_meta()));
     runs::store_running(app, plan, native, events).await?;
@@ -2117,16 +2424,16 @@ async fn listen(
     app: &App,
     session: &Session,
     active: &mut Active,
-    output: &mut Output,
+    rx: &mut mpsc::UnboundedReceiver<Value>,
     runtime_mode: &str,
-) -> Result<(), Failure> {
+) -> Result<bool, Failure> {
     let mut post_settle_deadline: Option<std::time::Instant> = None;
     let mut post_settle_idle_at: Option<std::time::Instant> = None;
     loop {
         let flush_due = active.due();
         let hold_due = earliest_instant(post_settle_deadline, post_settle_idle_at);
         let next = tokio::select! {
-            item = next_event(output) => item?,
+            item = rx.recv() => item,
             () = streaming::until(flush_due) => {
                 let events = active.flush();
                 if !events.is_empty() {
@@ -2141,7 +2448,7 @@ async fn listen(
                     .unwrap_or_else(|held| held.into_inner());
                 if state.in_flight.is_empty() {
                     state.ended = true;
-                    return Ok(());
+                    return Ok(true);
                 }
                 post_settle_deadline = None;
                 post_settle_idle_at = None;
@@ -2150,7 +2457,7 @@ async fn listen(
         };
         let Some(value) = next else {
             if session.stopped.load(Ordering::Acquire) || post_settle_deadline.is_some() {
-                return Ok(());
+                return Ok(false);
             }
             return Err("Google closed the conversation unexpectedly. Check agy login.".into());
         };
@@ -2204,8 +2511,9 @@ async fn listen(
             }
             if cancelled {
                 session.stopped.store(true, Ordering::Release);
+                return Ok(false);
             }
-            return Ok(());
+            return Ok(true);
         }
         if !value["id"].is_null() {
             let rpc_id = value["id"].clone();
@@ -2269,7 +2577,7 @@ async fn listen(
                     if !events.is_empty() {
                         store(app, &active.turn.thread, events).await?;
                     }
-                    return Ok(());
+                    return Ok(true);
                 }
             } else if !is_child
                 && is_known_tool
