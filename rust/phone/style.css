@@ -594,6 +594,28 @@ img.brand {
   padding-bottom: calc(var(--tab-h) + var(--dock-b) + 92px);
 }
 
+#alert-invite {
+  display: flex;
+  align-items: center;
+  margin: 0 var(--list-margin) 10px;
+  background: var(--selected);
+  border-radius: var(--list-radius);
+  color: var(--info);
+}
+#alert-invite button {
+  min-height: 44px;
+  min-width: 44px;
+  font: 500 14px/20px var(--font);
+}
+#alert-invite button:first-child {
+  flex: 1;
+  padding-left: 12px;
+  text-align: start;
+}
+#alert-invite button:last-child {
+  color: var(--t2);
+}
+
 /* Home search */
 .search-row {
   display: flex;
@@ -3233,6 +3255,25 @@ img.brand {
   position: relative;
   font: 400 16px/22px var(--font);
   color: var(--t1);
+}
+.project-choice {
+  display: flex;
+  align-items: center;
+}
+.project-choice .list-row {
+  flex: 1;
+  min-width: 0;
+}
+.project-alert {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  color: var(--t3);
+}
+.project-alert[aria-pressed="true"] {
+  color: var(--info);
 }
 .list-row:active {
   background: var(--selected);

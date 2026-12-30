@@ -36,9 +36,11 @@ slop rpc slop.phoneAlerts
 
 A missing step returns `null`. The alerts command reports the number of active subscriptions in `devices`. The `enabled` field refers to the calling session.
 
-On iPhone, use Safari's **Add to Home Screen**, launch the icon, and tap **Projects → Notifications**. Allow notifications when prompted. The desktop app must be running. Tap an alert to open its thread.
+On iPhone, use Safari's **Add to Home Screen**, launch the icon, and tap **Allow alerts for all projects** if prompted. Once permission is granted, every project, including each new project, sends alerts by default. The desktop app must be running. Tap an alert to open its thread.
 
-Only the phone can grant browser permission. After permission, `slop rpc slop.setPhoneAlerts -` accepts a JSON object with the browser's `subscription` from standard input. Passing `{"subscription":null}` disables alerts for that session. Check the returned `enabled` value. Keep subscription data private.
+Open **Projects** and tap a project's bell to mute it on this phone or turn it back on. Muted projects do not count toward the Home Screen badge. **Projects → Notifications** switches all alerts off or on and preserves individual mutes.
+
+Only the phone can grant browser permission. After permission, `slop rpc slop.setPhoneAlerts -` accepts a JSON object with the browser's `subscription` from standard input. Inside `subscription`, pass `mutedProjectIds` as an array of project IDs to exclude. Omit it for all projects. Verify the list using `slop rpc slop.phoneAlerts` in the same session. Passing `{"subscription":null}` disables alerts for that session. Check the returned `enabled` value. Keep subscription data private.
 
 ## Desktop updates
 

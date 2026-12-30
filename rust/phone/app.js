@@ -108,6 +108,8 @@ const S = {
   models: {},
   idea: "",
   speechRate: 1,
+  alertsOff: false,
+  mutedProjects: [],
   ...saved(),
 };
 S.tab = "input";
@@ -117,9 +119,9 @@ let searchFocused = false;
 let projectFilter = "";
 
 function keep() {
-  const { project, last, drafts, chips, models, idea, speechRate } = S;
+  const { project, last, drafts, chips, models, idea, speechRate, alertsOff, mutedProjects } = S;
   try {
-    localStorage.setItem(KEPT, JSON.stringify({ project, last, drafts, chips, models, idea, speechRate }));
+    localStorage.setItem(KEPT, JSON.stringify({ project, last, drafts, chips, models, idea, speechRate, alertsOff, mutedProjects }));
   } catch {
     // Private browsing ignores storage errors.
   }
@@ -449,33 +451,59 @@ function notifyStatusText() {
   if (Notification.permission === "denied") return "Blocked";
   if (changingAlerts) return "Updating…";
   if (!pushKey) return "Connect";
+  if (!S.alertsOff && !subscribed) return "Allow";
   return subscribed && Notification.permission === "granted" ? "On" : "Off";
+}
+
+function drawAlerts() {
+  const invite = $("alert-invite");
+  invite.hidden = !pushKey || subscribed || S.alertsOff || Notification.permission === "denied";
+  if (!invite.hidden) fill(invite.lastElementChild, icon("x", 16));
+  updateBadge();
+  if (kind === "projects") sheet(kind, true);
+}
+
+function saveSubscription(sub, mutedProjectIds = S.mutedProjects) {
+  const subscription = sub ? { ...sub.toJSON(), mutedProjectIds } : null;
+  return net.ask("slop.setPhoneAlerts", { subscription });
+}
+
+function subscribePhone() {
+  return registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: pushKey });
 }
 
 async function prepareAlerts() {
   if (!hasPush || changingAlerts || (isIos && !homeScreen)) return;
   changingAlerts = true;
   try {
-    await navigator.serviceWorker.register("/sw.js");
-    registration = await navigator.serviceWorker.ready;
+    if (!registration) {
+      await navigator.serviceWorker.register("/sw.js");
+      registration = await navigator.serviceWorker.ready;
+    }
     const status = await net.ask("slop.phoneAlerts", {});
     const base64 = status.publicKey.replaceAll("-", "+").replaceAll("_", "/");
     pushKey = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-    const sub = await registration.pushManager.getSubscription();
-    const matches = sub && (!sub.options?.applicationServerKey ||
-      String(new Uint8Array(sub.options.applicationServerKey)) === String(pushKey));
-    if (sub && !matches) await sub.unsubscribe();
-    subscribed = !!matches && Notification.permission === "granted";
-    // A fresh pairing can keep the browser's subscription but has a new server session.
-    if (subscribed || status.enabled) {
-      await net.ask("slop.setPhoneAlerts", { subscription: subscribed ? sub.toJSON() : null });
+    let sub = await registration.pushManager.getSubscription();
+    const key = sub?.options?.applicationServerKey;
+    if (sub && (S.alertsOff || (key && String(new Uint8Array(key)) !== String(pushKey)))) {
+      await sub.unsubscribe();
+      sub = null;
     }
+    // A browser may still require a tap even after permission was granted.
+    if (!S.alertsOff && Notification.permission === "granted") {
+      sub ??= await subscribePhone().catch(() => null);
+    } else sub = null;
+    if (status.enabled && !S.alertsOff && status.mutedProjectIds) {
+      S.mutedProjects = status.mutedProjectIds;
+      keep();
+    }
+    if (sub || status.enabled) await saveSubscription(sub);
+    subscribed = !!sub;
   } catch {
     pushKey = undefined;
   } finally {
     changingAlerts = false;
-    updateBadge();
-    if (kind === "projects") sheet(kind, true);
+    drawAlerts();
   }
 }
 
@@ -487,27 +515,31 @@ async function toggleNotifications() {
   if (!net.connected) return toast("Reconnect to your laptop first.");
   if (!pushKey) {
     await prepareAlerts();
-    return toast(pushKey ? "Ready. Tap Notifications again." : "Could not connect to the notification service.");
+    return toast(!pushKey ? "Could not connect to the notification service." :
+      subscribed ? "Notifications are on" : "Ready. Tap Notifications again.");
   }
   changingAlerts = true;
   try {
-    const manager = registration.pushManager;
     if (subscribed) {
-      await net.ask("slop.setPhoneAlerts", { subscription: null });
+      await saveSubscription(null);
       subscribed = false;
-      const sub = await manager.getSubscription();
+      S.alertsOff = true;
+      keep();
+      const sub = await registration.pushManager.getSubscription();
       await sub?.unsubscribe();
       for (const n of await registration.getNotifications?.() ?? []) n.close();
     } else {
       // Safari needs the subscription request directly inside the tap.
-      const sub = await manager.subscribe({ userVisibleOnly: true, applicationServerKey: pushKey });
+      const sub = await subscribePhone();
       try {
-        await net.ask("slop.setPhoneAlerts", { subscription: sub.toJSON() });
+        await saveSubscription(sub);
       } catch (error) {
         await sub.unsubscribe();
         throw error;
       }
       subscribed = true;
+      S.alertsOff = false;
+      keep();
     }
     toast(subscribed ? "Notifications turned on" : "Notifications turned off");
   } catch (error) {
@@ -515,8 +547,28 @@ async function toggleNotifications() {
       error?.message || "Could not change notifications. Try again.");
   } finally {
     changingAlerts = false;
-    updateBadge();
-    if (kind === "projects") sheet(kind, true);
+    drawAlerts();
+  }
+}
+
+async function toggleProjectAlerts(id) {
+  if (!subscribed || changingAlerts) return;
+  if (!net.connected) return toast("Reconnect to your laptop first.");
+  changingAlerts = true;
+  const mute = !S.mutedProjects.includes(id);
+  const next = mute ? [...S.mutedProjects, id] : S.mutedProjects.filter((other) => other !== id);
+  try {
+    const sub = await registration.pushManager.getSubscription();
+    if (!sub) throw new Error("Reconnect notifications first.");
+    await saveSubscription(sub, next);
+    S.mutedProjects = next;
+    keep();
+    toast(mute ? "Project muted" : "Project alerts on");
+  } catch (error) {
+    toast(error?.message || "Could not change project alerts.");
+  } finally {
+    changingAlerts = false;
+    drawAlerts();
   }
 }
 
@@ -531,7 +583,7 @@ function updateBadge() {
   let total = 0;
   if (subscribed && Notification.permission === "granted") {
     for (const thread of shell.threads.values()) {
-      if (!model.isListed(thread)) continue;
+      if (!model.isListed(thread) || S.mutedProjects.includes(thread.projectId)) continue;
       const group = model.group(thread);
       if (group === "input" || (group === "done" && model.isUnread(thread))) total++;
     }
@@ -3255,7 +3307,10 @@ const SHEETS = {
       const wait = shell.inGroup("input", id === "all" ? undefined : id).length;
       const pill = wait ? `<span class="input-pill num" aria-label="${wait} need you">${wait}</span>` : "";
       const tick = S.project === id ? `<span class="tick">${icon("check", 18)}</span>` : "";
-      return `<button type="button" class="list-row" data-project="${esc(id)}">${badge(id, 28)}<span class="grow cut">${esc(label)}</span>${pill}${tick}</button>`;
+      const row = `<button type="button" class="list-row" data-project="${esc(id)}">${badge(id, 28)}<span class="grow cut">${esc(label)}</span>${pill}${tick}</button>`;
+      if (id === "all" || !subscribed) return row;
+      const muted = S.mutedProjects.includes(id);
+      return `<div class="project-choice">${row}<button type="button" class="project-alert tap" data-project-alert="${esc(id)}" aria-label="Notifications for ${esc(label)}" aria-pressed="${!muted}">${icon(muted ? "bell-off" : "bell", 17)}</button></div>`;
     };
 
     const g1 = [laptop ? makeRow(laptop, "Home") : "", makeRow("all", "All projects")].filter(Boolean).join("");
@@ -3763,6 +3818,12 @@ const DO = {
     void readDesktop(false);
   },
   toggleNotify: () => void toggleNotifications(),
+  dismissAlerts() {
+    if (changingAlerts || subscribed) return;
+    S.alertsOff = true;
+    keep();
+    drawAlerts();
+  },
   installDesktop: () => void readDesktop(true),
   usage() {
     sheet("usage");
@@ -3948,6 +4009,7 @@ const DO = {
 };
 
 const TAPS = {
+  projectAlert: (id) => void toggleProjectAlerts(id),
   retryPic(key) {
     retryPicture(key);
   },
@@ -4623,7 +4685,10 @@ const wake = () => {
   updateBadge();
   void clearThreadNotice(S.open);
   net.wake();
-  if (net.connected) void readBarColors();
+  if (net.connected) {
+    void readBarColors();
+    if (hasPush && subscribed !== (!S.alertsOff && Notification.permission === "granted")) void prepareAlerts();
+  }
   if (S.open) keepLimits(chosen(S.open)?.instanceId);
 };
 document.addEventListener("visibilitychange", wake);
