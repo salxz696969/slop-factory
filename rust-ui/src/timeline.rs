@@ -2383,7 +2383,12 @@ mod tests {
         assert!(last - before < whole(&app) * 0.9);
         draw_at(&mut app, 1.3, vec![]);
         draw_at(&mut app, 1.5, vec![]);
-        assert!(!draw_at(&mut app, 1.6, vec![]) && app.timeline.writing.is_empty());
+        assert!(app.timeline.writing.is_empty());
+        // Once written, the buttons under the reply fade in, which is the last motion.
+        for step in [1.6, 1.8, 2.0] {
+            draw_at(&mut app, step, vec![]);
+        }
+        assert!(!draw_at(&mut app, 2.1, vec![]));
         assert!(app.timeline.total - before > whole(&app));
     }
 
