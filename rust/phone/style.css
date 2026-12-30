@@ -458,6 +458,22 @@ img.brand {
 #app.pushed #edge-shade {
   opacity: 0.35;
 }
+/* Under a chat swiped to the left: what letting go does, in the Archive group's gray. */
+#swipe-under {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-shade);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-right: 28px;
+  background: color-mix(in srgb, var(--arch) 55%, #000);
+  color: #fff;
+  font: 600 15px/20px var(--font);
+  opacity: 0;
+  pointer-events: none;
+}
 #thread {
   z-index: var(--z-thread);
   transform: translateX(100%);
@@ -581,6 +597,30 @@ img.brand {
 }
 .usage-trigger > * {
   position: relative;
+}
+/* One circle, 5-hour limit on top and weekly below, the number of the one that matters in the middle. */
+.split-ring {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.split-ring svg {
+  position: absolute;
+  inset: 0;
+  fill: none;
+  stroke-width: 3.4;
+  stroke-linecap: round;
+}
+.split-ring .ring-track {
+  stroke: rgba(255, 255, 255, 0.14);
+}
+.split-ring .num {
+  position: relative;
+  font: 700 11px/1 var(--font);
+  letter-spacing: -0.2px;
 }
 .usage-trigger .pct {
   font: 600 13px/18px var(--font);
@@ -1743,10 +1783,11 @@ img.brand {
 /* Reply footer actions (copy + timestamp) */
 .reply-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 0 4px;
   margin-top: 8px;
-  height: 36px;
+  min-height: 36px;
   color: var(--t3);
   font: 500 13px/18px var(--font);
 }

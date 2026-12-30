@@ -2053,16 +2053,11 @@ impl App {
 
     fn foot(&mut self, ui: &mut Ui, item: usize, stopped: bool, rect: Rect) {
         let stopped = stopped || self.conversation.items[item].status == "interrupted";
-        let near = self.timeline.near == Some(item);
         // The last words are written where it stands.
         let written = self.timeline.writing.contains_key(&self.conversation.items[item].id);
         let id = ui.scope_id().with(("foot of", &self.conversation.items[item].id));
-        let shown = motion::shows(
-            ui.ctx(),
-            id,
-            (near || stopped || self.speech.playing(&self.conversation.items[item].id)) && !written,
-            motion::SLOWER,
-        );
+        // The owner wants the buttons of every reply there without the mouse over it.
+        let shown = motion::shows(ui.ctx(), id, !written, motion::SLOWER);
         if shown == 0.0 {
             return;
         }
