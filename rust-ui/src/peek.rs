@@ -1,19 +1,40 @@
-//! Hold Ctrl to see the shortcut of every control on screen, hold a moment longer for the rest, and click any tag to
+//! Hold Ctrl to see the shortcut of every control on screen, grouped into compact strips, and click any item to
 //! change its keys in place.
 
 use crate::app::App;
-use crate::commands::{ACTIONS, Action, Part, find};
+use crate::commands::find;
 use crate::keys::{Chord, as_typed, names, read};
-use crate::log::Area;
-use crate::pages::Sheet;
 use crate::shortcuts::{Clash, is_held, usual_chords};
-use crate::theme::{self, ERROR_TEXT, MUTED, TEXT, WARNING_TEXT, sm, xs};
+use crate::theme::{self, ERROR_TEXT, Icon, MUTED, TEXT, WARNING_TEXT, icons, sm, xs};
 use eframe::egui::{self, Color32, Event, Id, Key, Order, PointerButton, Rect, Response, Sense, Ui, pos2, vec2};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 const EDITOR_WIDTH: f32 = 280.0;
-const TAG_HEIGHT: f32 = 20.0;
+const STRIP_HEIGHT: f32 = 26.0;
+const STRIP_PAD: f32 = 6.0;
+const CELL_PAD: f32 = 4.0;
+const DIVIDER_GAP: f32 = 9.0;
+const GROUP_DY: f32 = 18.0;
+const GROUP_GAP_X: f32 = 80.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Badge {
+    Icon(Icon),
+    Word(&'static str),
+}
+
+struct Entry {
+    rect: Rect,
+    command: &'static str,
+    label: String,
+    badge: Badge,
+}
+
+struct Group {
+    bounds: Rect,
+    items: Vec<Entry>,
+}
 
 #[derive(Clone, Copy)]
 struct Spot {
@@ -39,9 +60,9 @@ struct Editor {
 pub struct Peek {
     /// Controls drawn in this picture that have a shortcut command.
     spots: RefCell<Vec<Spot>>,
-    /// Tags and sheet rows drawn in the last picture, hit-tested on a primary press.
+    /// Strip items drawn in the last picture, hit-tested on a primary press.
     shown: Vec<Tag>,
-    /// Small in-place editor opened by clicking a tag or sheet row.
+    /// Small in-place editor opened by clicking a strip item.
     editor: Option<Editor>,
     /// Cached `webview::held_elsewhere` results by `chord.text()`.
     held: RefCell<HashMap<String, bool>>,
@@ -88,14 +109,56 @@ impl Peek {
     }
 }
 
-/// Places a tag below `control` (or above when near the bottom edge), shifting away from earlier tags.
-fn place_tag(control: Rect, size: egui::Vec2, screen: Rect, placed: &[Rect]) -> Rect {
-    let x = (control.center().x - size.x * 0.5).clamp(screen.left() + 6.0, (screen.right() - size.x - 6.0).max(6.0));
-    let above = control.bottom() + 4.0 + size.y > screen.bottom() - 4.0;
+fn badge_of(command: &'static str) -> Badge {
+    match command {
+        "shortcuts.open" => Badge::Icon(icons::MESSAGE_CIRCLE_QUESTION_MARK),
+        "modelPicker.toggle" => Badge::Word("Model"),
+        "composer.mode" => Badge::Word("Mode"),
+        "composer.context" => Badge::Word("Context"),
+        "composer.workspace" => Badge::Word("Folder"),
+        "preview.focusUrl" => Badge::Word("URL"),
+        "thread.steerQueuedMessage" => Badge::Word("Send now"),
+        _ => find(command).map_or(Badge::Word(command), |action| Badge::Icon(action.icon)),
+    }
+}
+
+/// Groups nearby controls on the same horizontal row into one compact strip.
+fn group_entries(mut entries: Vec<Entry>) -> Vec<Group> {
+    let by_place = |a: &Entry, b: &Entry| {
+        a.rect.left().total_cmp(&b.rect.left()).then_with(|| a.rect.top().total_cmp(&b.rect.top()))
+    };
+    entries.sort_by(by_place);
+    let mut groups: Vec<Group> = Vec::new();
+    for entry in entries {
+        let best = groups
+            .iter_mut()
+            .filter(|group| {
+                (group.bounds.center().y - entry.rect.center().y).abs() <= GROUP_DY
+                    && entry.rect.left() - group.bounds.right() <= GROUP_GAP_X
+            })
+            .min_by(|a, b| {
+                (a.bounds.center().y - entry.rect.center().y)
+                    .abs()
+                    .total_cmp(&(b.bounds.center().y - entry.rect.center().y).abs())
+            });
+        if let Some(group) = best {
+            group.bounds = group.bounds.union(entry.rect);
+            group.items.push(entry);
+        } else {
+            groups.push(Group { bounds: entry.rect, items: vec![entry] });
+        }
+    }
+    groups
+}
+
+/// Places a strip below `bounds` (or above when near the bottom edge), shifting away from earlier strips.
+fn place_strip(bounds: Rect, size: egui::Vec2, screen: Rect, placed: &[Rect]) -> Rect {
+    let x = (bounds.center().x - size.x * 0.5).clamp(screen.left() + 6.0, (screen.right() - size.x - 6.0).max(6.0));
+    let above = bounds.bottom() + 4.0 + size.y > screen.bottom() - 4.0;
     let y = if above {
-        (control.top() - size.y - 4.0).max(screen.top() + 4.0)
+        (bounds.top() - size.y - 4.0).max(screen.top() + 4.0)
     } else {
-        (control.bottom() + 4.0).max(screen.top() + 4.0)
+        (bounds.bottom() + 4.0).max(screen.top() + 4.0)
     };
     let mut rect = Rect::from_min_size(pos2(x, y), size);
     for _ in 0..16 {
@@ -177,7 +240,7 @@ impl App {
         out
     }
 
-    /// Draws the hold-Ctrl tags, the off-screen shortcut sheet (after 0.6 s), or the in-place shortcut editor.
+    /// Draws the hold-Ctrl shortcut strips or the in-place shortcut editor.
     pub fn peek_overlay(&mut self, ui: &mut Ui, area: Rect) {
         if self.peek.editor.is_some() {
             self.peek.shown.clear();
@@ -191,9 +254,7 @@ impl App {
         let spots = self.peek.spots.borrow().clone();
         let screen = ui.ctx().content_rect();
         let mut seen = HashSet::new();
-        let mut placed = Vec::new();
-        let mut shown = Vec::new();
-        let measure = ui.painter().clone();
+        let mut entries = Vec::new();
         for spot in spots {
             if !screen.intersects(spot.rect) || !seen.insert(spot.command) {
                 continue;
@@ -202,13 +263,33 @@ impl App {
             if label.is_empty() {
                 continue;
             }
-            let words = xs(theme::KEYS_LIT).weight(500.0).lay(&measure, &label, 160.0);
-            let size = vec2((words.size().x + 12.0).max(24.0), TAG_HEIGHT);
-            let rect = place_tag(spot.rect, size, screen, &placed);
+            entries.push(Entry { rect: spot.rect, command: spot.command, label, badge: badge_of(spot.command) });
+        }
+        let groups = group_entries(entries);
+        let mut placed = Vec::new();
+        let mut shown = Vec::new();
+        let measure = ui.painter().clone();
+        for group in groups {
+            let first = group.items[0].command;
+            let measured: Vec<_> = group
+                .items
+                .into_iter()
+                .map(|entry| {
+                    let keys_w = xs(theme::KEYS_LIT).weight(500.0).lay(&measure, &entry.label, 140.0).size().x;
+                    let badge_w = match entry.badge {
+                        Badge::Icon(_) => 13.0,
+                        Badge::Word(word) => xs(MUTED).lay(&measure, word, 90.0).size().x,
+                    };
+                    let cell_w = CELL_PAD + badge_w + 5.0 + keys_w + CELL_PAD;
+                    (entry, cell_w)
+                })
+                .collect();
+            let gaps = measured.len().saturating_sub(1) as f32 * DIVIDER_GAP;
+            let total = STRIP_PAD * 2.0 + measured.iter().map(|(_, w)| *w).sum::<f32>() + gaps;
+            let width = total.min((screen.width() - 12.0).max(40.0));
+            let rect = place_strip(group.bounds, vec2(width, STRIP_HEIGHT), screen, &placed);
             placed.push(rect);
-            shown.push(Tag { rect, command: spot.command });
-            let tip = self.action_label(spot.command);
-            egui::Area::new(Id::unique(("peek tag", spot.command)))
+            egui::Area::new(Id::unique(("peek strip", first)))
                 .order(Order::Tooltip)
                 .fixed_pos(rect.min)
                 .constrain(false)
@@ -216,154 +297,60 @@ impl App {
                 .fade_in(false)
                 .interactable(true)
                 .show(ui.ctx(), |ui| {
-                    let (tag_rect, response) = ui.allocate_exact_size(rect.size(), Sense::click());
-                    let hovered = response.hovered();
-                    let fill = if hovered { theme::POPUP_CONTROL_HOVER } else { theme::POPUP };
-                    let border = if hovered { theme::FOCUS } else { theme::POPUP_LINE };
-                    theme::float_in(ui.painter(), tag_rect, 5.0, fill, border);
-                    let galley = xs(theme::KEYS_LIT).weight(500.0).lay(ui.painter(), &label, 160.0);
-                    ui.painter().galley(tag_rect.center() - galley.size() / 2.0, galley, theme::KEYS_LIT);
-                    response
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text(format!("{tip}\nClick to change shortcut"));
+                    let (strip_rect, _) = ui.allocate_exact_size(rect.size(), Sense::hover());
+                    theme::float_in(ui.painter(), strip_rect, 7.0, theme::POPUP, theme::POPUP_LINE);
+                    let mut x = strip_rect.left() + STRIP_PAD;
+                    for (i, (entry, cell_w)) in measured.into_iter().enumerate() {
+                        if x + cell_w > strip_rect.right() - STRIP_PAD + 0.5 {
+                            break;
+                        }
+                        if i > 0 {
+                            let sep = Rect::from_min_size(
+                                pos2(x - DIVIDER_GAP * 0.5 - 0.5, strip_rect.top() + 6.0),
+                                vec2(1.0, 14.0),
+                            );
+                            theme::fill(ui.painter(), sep, 0.0, theme::BORDER);
+                        }
+                        let cell =
+                            Rect::from_min_size(pos2(x, strip_rect.top() + 3.0), vec2(cell_w, STRIP_HEIGHT - 6.0));
+                        let id = ui.scope_id().with(("peek item", entry.command));
+                        let response = ui.interact(cell, id, Sense::click());
+                        if response.hovered() {
+                            theme::fill(ui.painter(), cell, 4.0, theme::POPUP_CONTROL_HOVER);
+                        }
+                        let mut cx = cell.left() + CELL_PAD;
+                        match entry.badge {
+                            Badge::Icon(icon) => {
+                                icon.draw(ui.painter(), pos2(cx + 6.5, strip_rect.center().y), 13.0, MUTED);
+                                cx += 18.0;
+                            }
+                            Badge::Word(word) => {
+                                let g = xs(MUTED).lay(ui.painter(), word, 90.0);
+                                let w = g.size().x;
+                                ui.painter().galley(pos2(cx, strip_rect.center().y - g.size().y * 0.5), g, MUTED);
+                                cx += w + 5.0;
+                            }
+                        }
+                        let galley = xs(theme::KEYS_LIT).weight(500.0).lay(ui.painter(), &entry.label, 140.0);
+                        ui.painter().galley(
+                            pos2(cx, strip_rect.center().y - galley.size().y * 0.5),
+                            galley,
+                            theme::KEYS_LIT,
+                        );
+                        let tip = self.action_label(entry.command);
+                        response
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text(format!("{tip}\nClick to change shortcut"));
+                        shown.push(Tag { rect: cell, command: entry.command });
+                        x += cell_w + DIVIDER_GAP;
+                    }
                 });
-        }
-        if self.reveals_sheet() {
-            self.peek_sheet(ui, area, &seen, &mut shown);
         }
         self.peek.shown = shown;
     }
 
     fn action_label(&self, command: &str) -> String {
         find(command).map_or_else(|| command.to_owned(), |action| self.action_name(action))
-    }
-
-    fn place_fits(&self, ui: &Ui, place: &str) -> bool {
-        match place {
-            "" => true,
-            "on the usage page" => self.sheet == Some(Sheet::Usage),
-            "in a page of the browser" => self.browser_shown(),
-            "in the file editor" => self.focused_editor(),
-            "in the terminal" => self.terminals.shown && self.area == Area::Terminal,
-            "in the message box" => self.holds_now(ui, "composerFocus", false),
-            "with an empty message box" => self.is_box_empty(ui.ctx()),
-            _ => true,
-        }
-    }
-
-    /// Actions that work here and have keys, but have no control on screen.
-    fn off_screen_actions(&self, ui: &Ui, on_screen: &HashSet<&'static str>) -> Vec<(Part, Vec<&'static Action>)> {
-        let mut groups = Vec::new();
-        for part in Part::ALL {
-            let items: Vec<&'static Action> = ACTIONS
-                .iter()
-                .filter(|action| {
-                    action.part == part
-                        && !on_screen.contains(action.id)
-                        && !self.shortcuts.label(action.id).is_empty()
-                        && self.place_fits(ui, self.shortcuts.place(action.id))
-                        && self.why_not(action.id).is_none()
-                })
-                .collect();
-            if !items.is_empty() {
-                groups.push((part, items));
-            }
-        }
-        groups
-    }
-
-    fn peek_sheet(&self, ui: &Ui, area: Rect, on_screen: &HashSet<&'static str>, shown: &mut Vec<Tag>) {
-        let groups = self.off_screen_actions(ui, on_screen);
-        if groups.is_empty() {
-            return;
-        }
-        let cols = if area.width() >= 680.0 { 2 } else { 1 };
-        let width = (area.width() - 96.0).clamp(320.0, if cols == 2 { 720.0 } else { 420.0 });
-        let max_height = (area.height() - 180.0).clamp(180.0, 560.0);
-        let pad = 16.0;
-        let col_gap = 20.0;
-        let col_width = (width - pad * 2.0 - if cols == 2 { col_gap } else { 0.0 }) / cols as f32;
-        let head_h = 26.0;
-        let row_h = 22.0;
-        let group_h = |items: &[&Action]| 22.0 + items.len() as f32 * row_h + 10.0;
-        let (left_groups, right_groups) = if cols == 2 {
-            let total: f32 = groups.iter().map(|(_, items)| group_h(items)).sum();
-            let mut left_h = 0.0;
-            let mut split = groups.len();
-            for (index, (_, items)) in groups.iter().enumerate() {
-                let h = group_h(items);
-                if left_h > 0.0 && left_h + h * 0.5 > total * 0.5 {
-                    split = index;
-                    break;
-                }
-                left_h += h;
-            }
-            (&groups[..split], &groups[split..])
-        } else {
-            (&groups[..], &groups[0..0])
-        };
-        let col_height = |list: &[(Part, Vec<&Action>)]| list.iter().map(|(_, items)| group_h(items)).sum::<f32>();
-        let body_h = col_height(left_groups).max(col_height(right_groups));
-        let height = (pad * 2.0 + head_h + body_h).min(max_height);
-        let rect = Rect::from_center_size(area.center(), vec2(width, height));
-        egui::Area::new(Id::unique("peek sheet"))
-            .order(Order::Tooltip)
-            .fixed_pos(rect.min)
-            .constrain(false)
-            .movable(false)
-            .fade_in(false)
-            .interactable(true)
-            .show(ui.ctx(), |ui| {
-                let (box_rect, _) = ui.allocate_exact_size(rect.size(), Sense::hover());
-                theme::float_in(ui.painter(), box_rect, 12.0, theme::POPUP, theme::POPUP_LINE);
-                let title_at = pos2(box_rect.left() + pad, box_rect.top() + pad - 2.0);
-                sm(TEXT).weight(600.0).at(ui.painter(), title_at, "More shortcuts");
-                let hint = "Click any shortcut to change it";
-                let hint_g = xs(MUTED).lay(ui.painter(), hint, width - 160.0);
-                ui.painter().galley(pos2(box_rect.right() - pad - hint_g.size().x, title_at.y + 3.0), hint_g, MUTED);
-                let body_top = box_rect.top() + pad + head_h;
-                theme::rule(ui.painter(), box_rect.left() + pad, box_rect.right() - pad, body_top - 6.0, theme::BORDER);
-                let mut draw_col = |x: f32, list: &[(Part, Vec<&Action>)]| {
-                    let mut y = body_top;
-                    for (part, items) in list {
-                        if y + 22.0 > box_rect.bottom() - pad {
-                            break;
-                        }
-                        xs(MUTED).weight(600.0).at(ui.painter(), pos2(x, y + 2.0), part.name());
-                        y += 22.0;
-                        for action in items {
-                            if y + row_h > box_rect.bottom() - pad {
-                                break;
-                            }
-                            let row = Rect::from_min_size(pos2(x - 6.0, y), vec2(col_width + 12.0, row_h));
-                            let row_id = ui.scope_id().with(("sheet row", action.id));
-                            let response = ui.interact(row, row_id, Sense::click());
-                            if response.hovered() {
-                                theme::fill(ui.painter(), row, 5.0, theme::HOVER);
-                            }
-                            let keys = self.shortcuts.label(action.id);
-                            let keys_g = xs(theme::KEYS_LIT).weight(500.0).lay(ui.painter(), &keys, 120.0);
-                            let keys_w = keys_g.size().x;
-                            let name = self.action_name(action);
-                            let name_room = (col_width - keys_w - 12.0).max(40.0);
-                            xs(TEXT).within(ui.painter(), pos2(x, y + 3.0), &name, name_room);
-                            ui.painter().galley(
-                                pos2(x + col_width - keys_w, y + (row_h - keys_g.size().y) * 0.5),
-                                keys_g,
-                                theme::KEYS_LIT,
-                            );
-                            response.on_hover_cursor(egui::CursorIcon::PointingHand);
-                            shown.push(Tag { rect: row, command: action.id });
-                            y += row_h;
-                        }
-                        y += 10.0;
-                    }
-                };
-                draw_col(box_rect.left() + pad, left_groups);
-                if cols == 2 {
-                    draw_col(box_rect.left() + pad + col_width + col_gap, right_groups);
-                }
-            });
     }
 
     fn peek_editor(&mut self, ui: &mut Ui, area: Rect) {
@@ -546,27 +533,53 @@ mod tests {
     }
 
     #[test]
-    fn overlapping_tags_move_down_without_colliding() {
+    fn nearby_row_controls_group_into_one_strip() {
+        let entry = |x: f32, y: f32, command: &'static str| Entry {
+            rect: Rect::from_min_size(pos2(x, y), vec2(28.0, 28.0)),
+            command,
+            label: "Ctrl+X".into(),
+            badge: badge_of(command),
+        };
+        let groups = group_entries(vec![
+            entry(1100.0, 8.5, "shortcuts.open"),
+            entry(1132.0, 8.5, "idea.write"),
+            entry(1164.0, 8.5, "preview.toggle"),
+            entry(10.0, 8.5, "sidebar.toggle"),
+            entry(1100.0, 60.0, "file.save"),
+        ]);
+        assert_eq!(groups.len(), 3);
+        assert_eq!(groups[0].items.len(), 1);
+        assert_eq!(groups[1].items.len(), 3);
+        assert_eq!(groups[2].items.len(), 1);
+    }
+
+    #[test]
+    fn overlapping_strips_move_down_without_colliding() {
         let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1400.0, 900.0));
-        let size = vec2(60.0, TAG_HEIGHT);
-        let a = place_tag(Rect::from_min_size(pos2(100.0, 10.0), vec2(28.0, 28.0)), size, screen, &[]);
-        let b = place_tag(Rect::from_min_size(pos2(120.0, 10.0), vec2(28.0, 28.0)), size, screen, &[a]);
+        let size = vec2(120.0, STRIP_HEIGHT);
+        let a = place_strip(Rect::from_min_size(pos2(100.0, 10.0), vec2(28.0, 28.0)), size, screen, &[]);
+        let b = place_strip(Rect::from_min_size(pos2(120.0, 10.0), vec2(28.0, 28.0)), size, screen, &[a]);
         assert!(!a.intersects(b));
         assert!(b.top() >= a.bottom() + 4.0);
     }
 
     #[test]
-    fn holding_ctrl_shows_tags_then_sheet_and_clicking_tag_edits_in_place() {
+    fn holding_ctrl_shows_grouped_strips_without_center_sheet_and_clicking_edits_in_place() {
         let (mut app, mut wire) = fake::window();
         crate::theme::install(&app.ctx);
         draw_at(&mut app, 0.5, Modifiers::NONE, Vec::new());
         draw_at(&mut app, 1.0, Modifiers::CTRL, vec![key(Key::ControlLeft, Modifiers::CTRL)]);
         draw_at(&mut app, 1.25, Modifiers::CTRL, Vec::new());
-        assert!(app.reveals_keys() && !app.reveals_sheet());
+        assert!(app.reveals_keys());
         let tag = app.peek.shown.iter().find(|tag| tag.command == "sidebar.toggle").copied().expect("sidebar tag");
-        draw_at(&mut app, 1.65, Modifiers::CTRL, Vec::new());
-        assert!(app.reveals_sheet());
-        assert!(app.peek.shown.len() > 5);
+        let count_at_250ms = app.peek.shown.len();
+        // Top-right launcher controls share one horizontal strip.
+        let ideas = app.peek.shown.iter().find(|tag| tag.command == "idea.write").copied().expect("ideas tag");
+        let term = app.peek.shown.iter().find(|tag| tag.command == "terminal.toggle").copied().expect("terminal tag");
+        assert!((ideas.rect.top() - term.rect.top()).abs() < 0.5);
+        // Holding longer does not open a center popup sheet.
+        draw_at(&mut app, 1.8, Modifiers::CTRL, Vec::new());
+        assert_eq!(app.peek.shown.len(), count_at_250ms);
         // Click the tag: opens editor instead of toggling the sidebar.
         let had_list = app.sees_list();
         let press = Event::PointerButton {
@@ -575,13 +588,13 @@ mod tests {
             pressed: true,
             modifiers: Modifiers::CTRL,
         };
-        draw_at(&mut app, 1.7, Modifiers::CTRL, vec![press]);
+        draw_at(&mut app, 1.9, Modifiers::CTRL, vec![press]);
         assert!(app.peek.is_editing() && app.writes_shortcut());
         assert_eq!(app.sees_list(), had_list);
         // Press Alt+Q and Enter to save.
-        draw_at(&mut app, 1.8, Modifiers::ALT, vec![key(Key::Q, Modifiers::ALT)]);
+        draw_at(&mut app, 2.0, Modifiers::ALT, vec![key(Key::Q, Modifiers::ALT)]);
         assert_eq!(app.peek.editor.as_ref().unwrap().text, "Alt+Q");
-        draw_at(&mut app, 1.9, Modifiers::NONE, vec![key(Key::Enter, Modifiers::NONE)]);
+        draw_at(&mut app, 2.1, Modifiers::NONE, vec![key(Key::Enter, Modifiers::NONE)]);
         assert!(!app.peek.is_editing());
         assert_eq!(wire.asked("slopFactory.changeShortcuts").1["changes"][0]["rules"][0]["key"], "alt+q");
     }

@@ -45,7 +45,6 @@ pub struct Keyboard {
     ctrl_since: Option<f64>,
     ctrl_used: bool,
     reveals_keys: bool,
-    reveals_sheet: bool,
 }
 
 /// The id of a text field. Without one of its own egui counts the parts drawn before it, and a field whose
@@ -249,11 +248,6 @@ impl App {
         self.keyboard.reveals_keys
     }
 
-    /// Whether holding Ctrl alone long enough has opened the sheet of off-screen shortcuts.
-    pub fn reveals_sheet(&self) -> bool {
-        self.keyboard.reveals_sheet
-    }
-
     /// Before anything listens to the keys: gives the keyboard back to a field that lost it by itself.
     pub fn watch_keyboard(&mut self, ui: &Ui) {
         let (ctrl_only, any_ctrl, now, ctrl_action) = ui.input(|input| {
@@ -271,21 +265,15 @@ impl App {
             self.keyboard.ctrl_since = None;
             self.keyboard.ctrl_used = false;
             self.keyboard.reveals_keys = false;
-            self.keyboard.reveals_sheet = false;
         } else if !ctrl_only || ctrl_action || blocked {
             self.keyboard.ctrl_used = true;
             self.keyboard.reveals_keys = false;
-            self.keyboard.reveals_sheet = false;
         } else if !self.keyboard.ctrl_used {
             let since = *self.keyboard.ctrl_since.get_or_insert(now);
             let reveal_at = since + 0.2;
-            let sheet_at = since + 0.6;
             self.keyboard.reveals_keys = now >= reveal_at;
-            self.keyboard.reveals_sheet = now >= sheet_at;
             if !self.keyboard.reveals_keys {
                 ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(reveal_at - now));
-            } else if !self.keyboard.reveals_sheet {
-                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(sheet_at - now));
             }
         }
         let (left, clicked, typed, writes) = ui.input(|input| {
