@@ -106,15 +106,17 @@
   --stack-h: 112px;
   --vvh: 100dvh;
 
-  /* Motion */
+  /* Motion (matched to rust-ui/src/motion.rs: no spring overshoot) */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-usual: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-fold: cubic-bezier(0, 0, 0.58, 1);
+  --ease-note: cubic-bezier(0, 0, 0.2, 1);
   --ease-ios: cubic-bezier(0.32, 0.72, 0, 1);
-  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
-  --d-press: 90ms;
-  --d-fast: 160ms;
-  --d-med: 240ms;
-  --d-push: 340ms;
-  --d-sheet: 400ms;
+  --d-press: 120ms;
+  --d-fast: 150ms;
+  --d-med: 200ms;
+  --d-push: 320ms;
+  --d-sheet: 360ms;
 
   /* Layers */
   --z-screen: 1;
@@ -252,13 +254,13 @@ img.brand {
 }
 .tap {
   transition:
-    transform 180ms var(--ease-spring),
-    background-color var(--d-fast),
-    color var(--d-fast),
-    opacity var(--d-fast);
+    transform var(--d-fast) var(--ease-usual),
+    background-color var(--d-fast) var(--ease-usual),
+    color var(--d-fast) var(--ease-usual),
+    opacity var(--d-fast) var(--ease-usual);
 }
 .tap:active:enabled {
-  transform: scale(0.96);
+  transform: scale(0.97);
   transition-duration: var(--d-press);
 }
 
@@ -993,7 +995,7 @@ img.brand {
   background: color-mix(in srgb, var(--g) 20%, transparent);
   box-shadow: inset 0 0 0 var(--hair) color-mix(in srgb, var(--g) 35%, transparent);
   transform: translateX(calc(var(--i, 1) * 100%));
-  transition: transform 360ms var(--ease-spring);
+  transition: transform 220ms var(--ease-out);
   pointer-events: none;
 }
 .tab {
@@ -1042,11 +1044,11 @@ img.brand {
   color: var(--done);
 }
 .tab .badge.pop {
-  animation: badgePop 280ms var(--ease-spring);
+  animation: badgePop 180ms var(--ease-out);
 }
 @keyframes badgePop {
   from {
-    transform: scale(1.25);
+    transform: scale(1.16);
   }
   to {
     transform: scale(1);
@@ -1189,6 +1191,25 @@ img.brand {
   }
 }
 
+/* Top scroll fade under #thead (matching fade_below_heading in rust-ui/src/timeline.rs). */
+#thread::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(var(--bar-h) + var(--safe-t));
+  height: 24px;
+  background: linear-gradient(
+    to bottom,
+    var(--bg) 0%,
+    rgba(10, 10, 13, 0.7) 24%,
+    rgba(10, 10, 13, 0.18) 62%,
+    transparent 100%
+  );
+  pointer-events: none;
+  z-index: 4;
+}
+
 /* Conversation scroller */
 .talk {
   padding: calc(var(--bar-h) + var(--safe-t) + 12px) 16px calc(var(--stack-h) + 18px);
@@ -1200,9 +1221,9 @@ img.brand {
   place-items: center;
   height: 55vh;
   margin: 0;
-  color: var(--t3);
+  color: var(--t2);
   font-size: 16px;
-  animation: chatFade 150ms ease-out both;
+  animation: chatFade 150ms var(--ease-usual) both;
 }
 @keyframes chatFade {
   from {
@@ -1222,7 +1243,8 @@ img.brand {
   flex-direction: column;
   align-items: flex-end;
 }
-.me p {
+.me .me-bubble,
+.me > p {
   margin: 0;
   width: fit-content;
   max-width: 100%;
@@ -1236,10 +1258,47 @@ img.brand {
   overflow-wrap: anywhere;
   cursor: pointer;
 }
-.me.waits p,
-.me.pending-steer p {
+.me .me-bubble p {
+  margin: 0;
+  padding: 0;
+  background: none;
+  border-radius: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.me .me-quote {
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--t2);
+  font: 400 14px/20px var(--font);
+  white-space: nowrap;
+}
+.me .me-link {
+  color: #a8d4ff;
+  text-decoration: underline;
+  text-decoration-color: rgba(168, 212, 255, 0.45);
+  text-underline-offset: 3px;
+}
+.me.waits .me-bubble,
+.me.waits > p,
+.me.pending-steer .me-bubble,
+.me.pending-steer > p {
   opacity: 0.72;
   box-shadow: inset 0 0 0 1px var(--line-3);
+}
+.me .me-medias {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  margin-bottom: 6px;
+  max-width: 100%;
+}
+.me .me-media {
+  display: block;
+  max-width: 100%;
 }
 .me .me-imgs {
   display: grid;
@@ -1479,7 +1538,29 @@ img.brand {
   text-underline-offset: 3px;
   cursor: pointer;
 }
+.code-file {
+  text-decoration: none;
+}
+.code-file code {
+  color: #ffb454;
+  text-decoration: underline;
+  text-decoration-color: rgba(255, 180, 84, 0.38);
+  text-underline-offset: 2px;
+}
+.thread-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 38%, transparent);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
 .ai-media {
+  display: block;
   margin: 8px 0 12px;
 }
 .ai-img-btn {
@@ -1661,6 +1742,16 @@ img.brand {
 .reply-copy.ok {
   color: var(--done);
 }
+.interrupted-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 11px;
+  background: var(--composer);
+  color: var(--t2);
+  font: 500 11px/14px var(--mono);
+}
 
 /* Work folds & lines of work, as rust-ui/src/timeline.rs draws them: rows of 28, text of 14 on 22.75, icons of 16 at 6. */
 .fold {
@@ -1807,12 +1898,19 @@ img.brand {
   color: #ffb900;
 }
 /* The light: 72 wide, once over the words in 2.2 s, in 30 steps, white at its middle (rust-ui/src/light.rs). */
-.live .shimmer::after {
+.shimmer {
+  position: relative;
+  display: inline-block;
+}
+.shimmer::after {
   content: attr(data-text);
   position: absolute;
   inset: 0;
   color: #fff;
   pointer-events: none;
+  white-space: inherit;
+  overflow: hidden;
+  text-overflow: inherit;
   -webkit-mask: linear-gradient(
       90deg,
       transparent 0,
@@ -1850,7 +1948,7 @@ img.brand {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .live .shimmer::after {
+  .shimmer::after {
     display: none;
   }
 }
@@ -1961,15 +2059,15 @@ img.brand {
     0 8px 24px rgba(0, 0, 0, 0.48),
     inset 0 0 0 var(--hair) color-mix(in srgb, var(--btw) 32%, transparent);
   transition:
-    box-shadow var(--d-fast),
-    transform 240ms var(--ease-spring),
-    opacity 180ms var(--ease-out);
-  animation: pillEnter 260ms var(--ease-spring);
+    box-shadow var(--d-fast) var(--ease-usual),
+    transform 200ms var(--ease-out),
+    opacity 150ms var(--ease-usual);
+  animation: pillEnter 200ms var(--ease-out);
 }
 @keyframes pillEnter {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.92);
+    transform: translateY(6px) scale(0.97);
   }
 }
 #btw-pill.unseen {
@@ -1978,7 +2076,7 @@ img.brand {
     inset 0 0 0 1px color-mix(in srgb, var(--btw) 58%, transparent);
 }
 #btw-pill.hop {
-  animation: pillHop 400ms var(--ease-spring);
+  animation: pillHop 260ms var(--ease-out);
 }
 @keyframes pillHop {
   0% {
@@ -2117,7 +2215,6 @@ img.brand {
   justify-content: center;
   color: var(--t1);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  animation: fadeUp 180ms var(--ease-out);
 }
 #to-bottom {
   grid-column: 2;
@@ -2131,6 +2228,17 @@ img.brand {
     0 8px 24px rgba(0, 0, 0, 0.45),
     inset 0 0 0 var(--hair) var(--line-2);
   font: 600 14px/20px var(--font);
+  opacity: 0;
+  transform: translateY(4px);
+  pointer-events: none;
+  transition:
+    opacity var(--d-fast) var(--ease-usual),
+    transform var(--d-fast) var(--ease-usual);
+}
+#to-bottom.on {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
 }
 #chat-options {
   width: 40px;
@@ -2273,7 +2381,7 @@ img.brand {
   border-radius: 11px;
   background: var(--s4);
   position: relative;
-  transition: background-color var(--d-fast);
+  transition: background-color 200ms var(--ease-usual);
   flex: none;
 }
 .switch::after {
@@ -2285,10 +2393,10 @@ img.brand {
   height: 17px;
   border-radius: 50%;
   background: #fff;
-  transition: transform 200ms var(--ease-spring);
+  transition: transform 150ms ease;
 }
 .toggle-row[aria-pressed="true"] .switch {
-  background: var(--done);
+  background: #2080f5;
 }
 .toggle-row[aria-pressed="true"] .switch::after {
   transform: translateX(15px);
@@ -2545,9 +2653,9 @@ img.brand {
   place-items: center;
   flex: none;
   transition:
-    background-color var(--d-fast),
-    color var(--d-fast),
-    transform 180ms var(--ease-spring);
+    background-color var(--d-fast) var(--ease-usual),
+    color var(--d-fast) var(--ease-usual),
+    transform var(--d-fast) var(--ease-usual);
 }
 .send.idle {
   opacity: 0.5;
@@ -2610,6 +2718,35 @@ img.brand {
 .draft-photo.failed {
   box-shadow: inset 0 0 0 1.5px var(--danger);
 }
+.draft-photo.draft-file {
+  width: auto;
+  min-width: 148px;
+  max-width: 220px;
+  height: 64px;
+  padding: 0 30px 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  background: var(--s2);
+  color: var(--t2);
+}
+.draft-file .df-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.draft-file .df-meta b {
+  font: 500 13.5px/18px var(--font);
+  color: var(--t1);
+}
+.draft-file .df-meta small {
+  font: 400 12px/16px var(--font);
+  color: var(--t3);
+}
+.draft-file.failed .df-meta small {
+  color: var(--danger);
+}
 .draft-photo img,
 .draft-photo video {
   width: 100%;
@@ -2661,12 +2798,12 @@ img.brand {
 
 /* Floating Slash Command Popover */
 /* The list after "/", as menu_list in rust-ui/src/menu.rs: POPUP with corners of 16 and a line of 12%, rows of 8
-   that turn blue at 22% when pressed, the name in 12 and 500, what it does in 12 and quiet. */
+   that turn blue at 22% when pressed; rises in 130 ms and tucks back down in 100 ms (Kind::Rise in motion.rs). */
 .slash:not([hidden]) {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: calc(100% + 8px);
+  bottom: calc(100% + 6px);
   max-height: 248px;
   overflow-y: auto;
   padding: 6px;
@@ -2678,7 +2815,20 @@ img.brand {
   display: grid;
   gap: 0;
   z-index: 25;
-  animation: fadeUp 150ms var(--ease-out);
+  opacity: 0;
+  transform: translateY(10px);
+  pointer-events: none;
+  transition:
+    opacity 100ms var(--ease-out),
+    transform 100ms var(--ease-out);
+}
+.slash.on {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+  transition:
+    opacity 130ms var(--ease-out),
+    transform 130ms var(--ease-out);
 }
 .slash button {
   display: grid;
@@ -3395,10 +3545,14 @@ img.brand {
   position: relative;
   z-index: 1;
 }
-#sidetalk .me p {
+#sidetalk .me .me-bubble,
+#sidetalk .me > p {
   /* In the side chat a message of the person is only a blue line (message_line in timeline.rs). */
   background: var(--btw-bubble);
   box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--blue) 70%, transparent);
+}
+#sidetalk .me .me-quote {
+  background: rgba(255, 255, 255, 0.07);
 }
 .btw-empty {
   display: flex;
@@ -3445,17 +3599,18 @@ img.brand {
 #dialog-scrim {
   position: absolute;
   inset: 0;
-  background: rgba(0, 0, 0, 0.58);
+  background: rgba(0, 0, 0, 0.54);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
   opacity: 0;
-  transition: opacity 180ms var(--ease-out);
+  transition: opacity 200ms var(--ease-usual);
   z-index: var(--z-dialog-scrim);
 }
 #dialog-scrim.on {
   opacity: 1;
 }
 
-/* A dialog as the desktop's (dialogs.rs, theme::frame): POPUP with a line of 12% and corners of 12, the title in 14
-   and 500, the words quiet, buttons of 8 at the right; it comes in 250 ms from 97% and invisible. */
+/* A dialog as the desktop's (dialogs.rs, motion.rs Kind::Popup): opens 250 ms from 97%, closes 150 ms to 99%. */
 #dialog {
   position: absolute;
   left: 50%;
@@ -3472,15 +3627,18 @@ img.brand {
   opacity: 0;
   transform: translate(-50%, -50%) scale(0.97);
   transition:
-    opacity 150ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 150ms var(--ease-out),
+    transform 150ms var(--ease-out);
+}
+#dialog.closing {
+  transform: translate(-50%, -50%) scale(0.99);
 }
 #dialog.on {
   opacity: 1;
   transform: translate(-50%, -50%) scale(1);
   transition:
-    opacity 250ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 250ms cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 250ms var(--ease-out),
+    transform 250ms var(--ease-out);
 }
 #dialog:has(.icon) {
   padding-left: 40px;
@@ -3619,8 +3777,8 @@ img.brand {
   opacity: 0;
   pointer-events: none;
   transition:
-    opacity 220ms var(--ease-out),
-    transform 240ms var(--ease-spring);
+    opacity 200ms var(--ease-note),
+    transform 200ms var(--ease-note);
   z-index: var(--z-banner);
 }
 #offline.on {
@@ -3642,9 +3800,9 @@ img.brand {
 #toast {
   position: absolute;
   left: 50%;
-  /* A notice of the desktop (dialogs.rs): POPUP with a line of 12% and corners of 12, the words in 14 and 500. */
+  /* A notice of the desktop (dialogs.rs, motion.rs NOTE): POPUP with 12% line, 200 ms ease-out, no bounce. */
   bottom: calc(var(--tab-h) + var(--dock-b) + 76px);
-  transform: translate(-50%, 14px);
+  transform: translate(-50%, 8px);
   max-width: calc(100% - 32px);
   min-height: 44px;
   padding: 0 14px;
@@ -3661,8 +3819,8 @@ img.brand {
   opacity: 0;
   pointer-events: none;
   transition:
-    opacity 200ms var(--ease-out),
-    transform 260ms var(--ease-spring);
+    opacity 200ms var(--ease-note),
+    transform 200ms var(--ease-note);
   z-index: var(--z-banner);
 }
 #app.pushed #toast {
@@ -3811,6 +3969,7 @@ img.brand {
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: auto;
   padding: calc(var(--safe-t) + 46px) 6px calc(var(--safe-b) + 8px);
 }
 #lightbox .lb-stage img {
@@ -3822,6 +3981,39 @@ img.brand {
   object-fit: contain;
   user-select: none;
   -webkit-user-drag: none;
+  transition: transform 200ms var(--ease-usual);
+}
+#lightbox .lb-stage img.zoomed {
+  transform: scale(2);
+  cursor: zoom-out;
+}
+#lightbox .lb-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 24px;
+  max-width: 300px;
+  text-align: center;
+  color: var(--t2);
+}
+#lightbox .lb-error b {
+  font: 600 17px/22px var(--font);
+  color: var(--t1);
+}
+#lightbox .lb-error p {
+  margin: 0 0 6px;
+  max-width: 100%;
+  font: 400 14px/20px var(--font);
+  color: var(--t3);
+}
+#lightbox .lb-error-acts {
+  display: flex;
+  gap: 8px;
+}
+#lightbox .lb-error-acts .dock-btn {
+  min-width: 96px;
+  text-decoration: none;
 }
 #lightbox .lb-bar {
   position: relative;

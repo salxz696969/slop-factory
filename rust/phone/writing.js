@@ -48,10 +48,10 @@ export class Writing {
   }
 }
 
-/** Skip UI chrome inside code blocks so headers and buttons appear immediately. */
+/** Skip UI chrome and embedded media so headers, buttons, and media appear immediately. */
 function isChrome(textNode) {
   const el = textNode.parentElement;
-  return !!el?.closest(".code > header, .code > .more, .reply-actions");
+  return !!el?.closest(".code > header, .code > .more, .reply-actions, .ai-media, .ai-img-box, .me-file");
 }
 
 function collectTextNodes(node) {
@@ -65,6 +65,31 @@ function collectTextNodes(node) {
 
 export function visibleProse(node) {
   return collectTextNodes(node).map((t) => t.data).join("");
+}
+
+/** Splits text into reveal units: lines for code blocks, words (grouped up to `size`) for prose. */
+function splitUnits(text, inCode, size) {
+  if (inCode) {
+    return text.match(/[^\n]*\n|[^\n]+$/g) ?? [text];
+  }
+  const words = text.match(/\S+\s*|\s+/g) ?? [text];
+  if (size <= 1) return words;
+  const grouped = [];
+  let buf = "";
+  let len = 0;
+  for (const word of words) {
+    const wLen = Array.from(word).length;
+    if (len > 0 && len + wLen > size) {
+      grouped.push(buf);
+      buf = word;
+      len = wLen;
+    } else {
+      buf += word;
+      len += wLen;
+    }
+  }
+  if (buf) grouped.push(buf);
+  return grouped;
 }
 
 export class ReplyReveal {
@@ -83,40 +108,63 @@ export class ReplyReveal {
     this.height = before?.height ?? 0;
     this.measured = now;
     this.parts = [];
+    this.rows = [];
     this.first = 0;
-    if (common === letters.length) return;
+    this.firstRow = 0;
+    const stillWriting =
+      common === old.length && before?.writing && before.writing.at(now) < letters.length + before.writing.edge;
+    if (common === letters.length && !stillWriting) return;
 
     const writing = this.writing;
-    writing.grow(letters.length, now);
-    // About one span per frame, with a bound on large bursts.
+    if (common < letters.length) writing.grow(letters.length, now);
+    // Word-by-word for prose, line-by-line for code, row-by-row for tables (matching rust-ui/src/markdown.rs).
     const size = Math.max(1, Math.ceil(writing.speed / 60), Math.ceil((letters.length - writing.solid) / 180));
+    const seenRows = new Set();
     let from = 0;
     for (const text of texts) {
       const chars = Array.from(text.data);
       const start = clamp(writing.solid - from, 0, chars.length);
+      const tr = text.parentElement?.closest("tr");
+      if (tr) {
+        if (start < chars.length && !seenRows.has(tr)) {
+          seenRows.add(tr);
+          tr.style.opacity = "0";
+          this.rows.push({ el: tr, at: from + start });
+        }
+        from += chars.length;
+        continue;
+      }
       if (start < chars.length) {
+        const inCode = !!text.parentElement?.closest("pre");
         const pieces = document.createDocumentFragment();
-        pieces.append(chars.slice(0, start).join(""));
-        for (let at = start; at < chars.length; at += size) {
+        if (start > 0) pieces.append(chars.slice(0, start).join(""));
+        const units = splitUnits(chars.slice(start).join(""), inCode, size);
+        let offset = start;
+        for (const unit of units) {
           const span = document.createElement("span");
-          span.textContent = chars.slice(at, at + size).join("");
+          span.textContent = unit;
           span.style.opacity = "0";
-          this.parts.push({ span, at: from + at });
+          this.parts.push({ span, at: from + offset });
           pieces.append(span);
+          offset += Array.from(unit).length;
         }
         text.replaceWith(pieces);
       }
       from += chars.length;
     }
-    if (this.parts.length) {
+    if (this.parts.length || this.rows.length) {
       this.full = node.getBoundingClientRect().height;
       this.frame(now);
     }
   }
 
+  get active() {
+    return this.parts.length > 0 || this.rows.length > 0;
+  }
+
   frame(now) {
-    if (!this.parts.length) return false;
-    const { node, parts, writing } = this;
+    if (!this.active) return false;
+    const { node, parts, rows, writing } = this;
     const at = writing.at(now);
     if (at >= writing.total + writing.edge && this.full - this.height < 0.2) {
       this.finish();
@@ -130,6 +178,14 @@ export class ReplyReveal {
       part.span.style.opacity = opacity;
       if (opacity === 1) this.first = i + 1;
       this.last = part.span;
+    }
+    for (let i = this.firstRow; i < rows.length; i++) {
+      const row = rows[i];
+      if (row.at >= at) break;
+      const opacity = clamp((at - row.at) / writing.edge, 0, 1);
+      row.el.style.opacity = opacity;
+      if (opacity === 1) this.firstRow = i + 1;
+      this.last = row.el;
     }
     const top = node.getBoundingClientRect().top;
     const goal = at >= writing.total + writing.edge
@@ -145,11 +201,19 @@ export class ReplyReveal {
   }
 
   finish() {
-    for (const { span } of this.parts) span.replaceWith(span.firstChild);
-    this.node.normalize();
-    this.node.style.removeProperty("height");
-    this.node.style.removeProperty("overflow");
+    for (const { span } of this.parts) {
+      if (span.isConnected && span.firstChild) span.replaceWith(span.firstChild);
+    }
+    for (const { el } of this.rows) {
+      if (el.isConnected) el.style.removeProperty("opacity");
+    }
+    if (this.node.isConnected) {
+      this.node.normalize();
+      this.node.style.removeProperty("height");
+      this.node.style.removeProperty("overflow");
+    }
     this.parts = [];
+    this.rows = [];
   }
 }
 

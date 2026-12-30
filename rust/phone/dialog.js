@@ -14,14 +14,16 @@ export function closeDialog(value = null) {
   cleanup();
   const dialog = $("dialog");
   const scrim = $("dialog-scrim");
+  dialog.classList.add("closing");
   dialog.classList.remove("on");
   scrim.classList.remove("on");
   setTimeout(() => {
     if (active) return;
+    dialog.classList.remove("closing");
     dialog.hidden = true;
     scrim.hidden = true;
     dialog.innerHTML = "";
-  }, 150);
+  }, 160);
   if (opener && typeof opener.focus === "function" && opener.isConnected) {
     try {
       opener.focus({ preventScroll: true });
@@ -38,6 +40,7 @@ function openBase(html, onKey, initialFocusSelector) {
   const dialog = $("dialog");
   const scrim = $("dialog-scrim");
   dialog.innerHTML = html;
+  dialog.classList.remove("closing");
   dialog.hidden = false;
   scrim.hidden = false;
   // Force reflow so entry animation plays.

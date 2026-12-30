@@ -1,7 +1,7 @@
 // Slop Factory Mobile: Home, Thread, ChatGPT-style collapsible Btw side chat, Sheets & Gestures.
 import { ICONS } from "./icons.js";
 import { LOST, Net } from "./net.js";
-import { esc, highlightMatch, markdown, plain, plainSnippet } from "./words.js";
+import { esc, highlightMatch, markdown, plain, plainSnippet, splitReference } from "./words.js";
 import * as model from "./model.js";
 import { ReplyReveal, settled, visibleProse } from "./writing.js";
 import { closeDialog, confirmDialog, isDialogOpen, promptDialog } from "./dialog.js";
@@ -180,9 +180,31 @@ function fill(element, html) {
   return true;
 }
 
-function patch(element, rows) {
+/** Updates `.ai` children at block granularity so unchanged paragraphs, code blocks, and media never flicker. */
+function patchAiBlocks(target, nextNode, nextBlocks) {
+  const prevBlocks = target._blocks ?? [];
+  const nextChildren = [...nextNode.children];
+  let diffAt = 0;
+  while (diffAt < prevBlocks.length && diffAt < nextBlocks.length && prevBlocks[diffAt] === nextBlocks[diffAt]) {
+    diffAt++;
+  }
+  while (target.children.length > diffAt) target.lastElementChild.remove();
+  for (let i = diffAt; i < nextChildren.length; i++) target.append(nextChildren[i]);
+  target._blocks = nextBlocks;
+  return diffAt;
+}
+
+function patch(element, rows, animate = false) {
   const known = element.rows ?? new Map();
+  const canMove = animate && !reducedMotion.matches && known.size > 0;
+  const beforeTops = canMove ? new Map() : null;
+  if (beforeTops) {
+    for (const [key, { node }] of known) {
+      if (node.isConnected) beforeTops.set(key, node.getBoundingClientRect().top);
+    }
+  }
   const next = new Map();
+  const added = [];
   let place = element.firstElementChild;
   for (const [name, html] of rows) {
     let key = name;
@@ -201,13 +223,23 @@ function patch(element, rows) {
       ) {
         one.node.ariaExpanded = node.ariaExpanded;
         one.html = html;
+      } else if (one && one.node.classList.contains("ai") && node.classList.contains("ai") && one.node.className === node.className) {
+        const nextBlocks = [...node.children].map((child) => child.outerHTML);
+        patchAiBlocks(one.node, node, nextBlocks);
+        one.html = html;
+        one.patched = true;
       } else {
+        if (node.classList.contains("ai")) node._blocks = [...node.children].map((child) => child.outerHTML);
         if (one) {
           if (place === one.node) place = node;
           one.node.replaceWith(node);
+        } else if (canMove) {
+          added.push(node);
         }
-        one = { html, node };
+        one = { html, node, patched: true };
       }
+    } else {
+      one.patched = false;
     }
     next.set(key, one);
     if (place === one.node) place = place.nextElementSibling;
@@ -215,6 +247,24 @@ function patch(element, rows) {
   }
   for (const [key, one] of known) if (!next.has(key)) one.node.remove();
   element.rows = next;
+  if (beforeTops && added.length + beforeTops.size <= 80) {
+    for (const [key, { node }] of next) {
+      const oldTop = beforeTops.get(key);
+      if (oldTop === undefined || !node.isConnected) continue;
+      const dy = oldTop - node.getBoundingClientRect().top;
+      if (Math.abs(dy) > 1 && Math.abs(dy) < 420) {
+        node.animate([{ transform: `translateY(${dy}px)` }, { transform: "translateY(0)" }], {
+          duration: 150,
+          easing: "cubic-bezier(0, 0, 0.58, 1)",
+        });
+      }
+    }
+    for (const node of added) {
+      if (node.isConnected && !node.classList.contains("ai")) {
+        node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: "cubic-bezier(0.4, 0, 0.2, 1)" });
+      }
+    }
+  }
 }
 
 function execCopy(value) {
@@ -371,21 +421,49 @@ function chosen(key) {
   return S.models[key] ?? shell.threads.get(key)?.modelSelection ?? shell.threads.get(S.open)?.modelSelection;
 }
 
-const entryOf = (choice) => provider(choice?.instanceId)?.models?.find((one) => one.slug === choice.model);
+const entryOf = (choice) =>
+  provider(choice?.instanceId)?.models?.find(
+    (one) => one.slug === choice.model || (Array.isArray(one.aliases) && one.aliases.includes(choice.model)),
+  );
 const effortOf = (choice) =>
   entryOf(choice)?.capabilities?.optionDescriptors?.find((option) => option.type === "select" && option.id !== "contextWindow");
 
+function splitTrailingEffort(name) {
+  const trimmed = String(name ?? "").trim();
+  const m = /^(.+?)\s+\((minimal|low|medium|high|xhigh|extra high|max)\)$/i.exec(trimmed);
+  if (!m) return [trimmed, ""];
+  const label = {
+    minimal: "Minimal",
+    low: "Low",
+    medium: "Medium",
+    high: "High",
+    xhigh: "Extra High",
+    "extra high": "Extra High",
+    max: "Max",
+  }[m[2].toLowerCase()];
+  return label ? [m[1].trim(), label] : [trimmed, ""];
+}
+
 function effortValue(choice, option) {
   const set = (Array.isArray(choice.options) ? choice.options : []).find((one) => one.id === option.id)?.value;
-  return set ?? option.options?.find((one) => one.isDefault)?.id;
+  if (set) return set;
+  if (option.id === "effort" || option.id === "reasoningEffort") {
+    const slug = String(choice.model ?? "");
+    const fromSlug = (option.options ?? []).find((one) => slug.endsWith(`-${one.id}`));
+    if (fromSlug) return fromSlug.id;
+  }
+  return option.options?.find((one) => one.isDefault)?.id;
 }
 
 function modelWords(choice) {
   if (!choice) return ["No model", ""];
-  const name = (entryOf(choice)?.name ?? choice.model).replace(/^(Claude |GPT-)/, "");
+  const raw = (entryOf(choice)?.name ?? choice.model).replace(/^(Claude |GPT-)/, "");
   const option = effortOf(choice);
-  const value = option && effortValue(choice, option);
-  return [name, option?.options?.find((one) => one.id === value)?.label ?? ""];
+  if (option) {
+    const value = effortValue(choice, option);
+    return [raw, option.options?.find((one) => one.id === value)?.label ?? ""];
+  }
+  return splitTrailingEffort(raw);
 }
 
 function usageColor(pct) {
@@ -412,14 +490,49 @@ let glyphs;
 const pictures = new Map();
 let picturesVersion = 0;
 
+function isAbsolutePath(path) {
+  return path.startsWith("/") || path.startsWith("~") || /^[a-zA-Z]:[\\/]/.test(path);
+}
+
+/** Resolves a shorthand relative path (missing leading folders) via `projects.searchEntries`, matching `links.rs`. */
+async function resolveProjectPath(path, threadId) {
+  if (!path || isAbsolutePath(path) || !threadId || !net.connected) return undefined;
+  const thread = shell.threads.get(threadId) ?? main?.open.thread;
+  const cwd = thread?.worktreePath ?? shell.project(thread?.projectId)?.workspaceRoot;
+  if (!cwd) return undefined;
+  try {
+    const { entries } = await net.ask("projects.searchEntries", { cwd, query: path, limit: 25, kind: "file" });
+    const files = (entries ?? []).filter((e) => e.kind !== "directory" && typeof e.path === "string").map((e) => e.path);
+    if (files.includes(path)) return path;
+    const end = `/${path.replaceAll("\\", "/")}`;
+    const fits = files.filter((f) => f.replaceAll("\\", "/").endsWith(end));
+    if (!fits.length) return undefined;
+    return !path.includes("/") || fits.length === 1 ? fits[0] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function pictureEntry(key, resource) {
   const existing = pictures.get(key);
   const expired = existing?.expiresAt && existing.expiresAt - 60_000 < Date.now();
   if ((!existing || expired) && net.connected) {
     const entry = { url: "", state: "loading", expiresAt: 0, resource };
     pictures.set(key, entry);
-    net
-      .ask("assets.createUrl", { resource })
+    const requestUrl = async () => {
+      try {
+        return await net.ask("assets.createUrl", { resource });
+      } catch (firstError) {
+        if (resource._tag === "media-file" && resource.path && !isAbsolutePath(resource.path)) {
+          const resolved = await resolveProjectPath(resource.path, resource.threadId);
+          if (resolved && resolved !== resource.path) {
+            return await net.ask("assets.createUrl", { resource: { ...resource, path: resolved } });
+          }
+        }
+        throw firstError;
+      }
+    };
+    requestUrl()
       .then(({ relativeUrl, expiresAt }) => {
         const missing = !relativeUrl || /\/project-favicon-missing(?:$|[?#])/.test(relativeUrl);
         pictures.set(key, {
@@ -456,21 +569,26 @@ function retryPicture(key) {
 const IMAGE_EXT = /\.(apng|avif|bmp|gif|heic|heif|ico|jfif|jpe?g|png|svg|tiff?|webp)$/i;
 const VIDEO_EXT = /\.(avi|m2ts?|m4v|mkv|mov|mp4|ogv|webm|3gp)$/i;
 const AUDIO_EXT = /\.(aac|aiff|flac|m4a|mp3|oga|ogg|opus|wav|weba)$/i;
+/** Extensions the server serves inline (matching `media::preview_type` in `rust/src/media.rs`). */
+const INLINE_PREVIEW_EXT =
+  /\.(apng|avif|bmp|heic|heif|gif|ico|jfif|jpe?g|png|svg|tiff?|webp|avi|m2ts?|m4v|mkv|mov|mp4|ogv|webm|3gp|mp3|wav|ogg|oga|flac|aac|m4a|opus|aiff|weba|html?|pdf|ttf|otf|woff2?|zip|jar|tar|gz|tgz|dmg|sqlite3?|db|epub|rtf|ipynb|odt|odp|docx|xlsx|pptx|ods)$/i;
 
 function normalizeFilePath(raw, stripLine = false) {
   let path = String(raw ?? "").trim();
   if (!path) return "";
-  if (/^file:\/\//i.test(path)) {
-    path = path.replace(/^file:\/\//i, "");
-    if (/^\/[a-zA-Z]:/.test(path)) path = path.slice(1);
+  path = path.replace(/^(?:file:\/\/|sandbox:)/i, "");
+  if (/%[0-9a-f]{2}/i.test(path)) {
     try {
       path = decodeURIComponent(path);
     } catch {
       // Keep original path if percent-encoding is malformed.
     }
   }
+  // Collapse Markdown-escaped Windows drive paths like `C:\\Users\\a.png`, keeping UNC `\\host` untouched.
+  if (/^[a-zA-Z]:\\\\/.test(path)) path = path.replaceAll("\\\\", "\\");
+  if (/^\/[a-zA-Z]:/.test(path)) path = path.slice(1);
   if (stripLine) {
-    path = path.replace(/#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/i, "").replace(/:\d+(?::\d+)?$/, "");
+    path = path.replace(/#[Ll]\d+(?:[Cc]\d+)?(?:-[Ll]?\d+(?:[Cc]\d+)?)?$/, "").replace(/:\d+(?:-\d+)?(?::\d+)?$/, "");
   }
   return path;
 }
@@ -496,10 +614,18 @@ function fileIconFor(name, mime = "") {
   return "file-text";
 }
 
-async function openSignedUrl(fetchUrl, label) {
+function sizeName(bytes) {
+  const kb = Math.ceil((bytes ?? 0) / 1024);
+  if (kb <= 0) return "0 B";
+  if (kb < 1024) return `${kb} KB`;
+  return `${(kb / 1024).toFixed(1)} MB`;
+}
+
+async function openSignedUrl(fetchUrl, label, inline = true) {
   if (!net.connected) return toast("Not connected to your laptop.");
-  // Open synchronously within the tap gesture so mobile Safari doesn't block the tab.
-  const win = window.open("", "_blank");
+  // Only open a new tab synchronously for inline-viewable files (PDF, media, docs).
+  // Attachment downloads trigger directly via `<a download>` so iOS doesn't leave an orphaned blank tab.
+  const win = inline ? window.open("", "_blank") : null;
   try {
     const { relativeUrl } = await fetchUrl();
     if (!relativeUrl) throw new Error("No file URL returned.");
@@ -508,8 +634,12 @@ async function openSignedUrl(fetchUrl, label) {
     } else {
       const a = document.createElement("a");
       a.href = relativeUrl;
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
+      if (inline) {
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+      } else {
+        a.download = label || "";
+      }
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -528,21 +658,37 @@ function openFileLink(rawAddress, threadId) {
   const path = normalizeFilePath(rawAddress, true);
   if (!path) return;
   const label = fileBaseName(path);
-  void openSignedUrl(async () => {
-    try {
-      return await net.ask("assets.createUrl", {
-        resource: { _tag: "media-file", threadId: threadId ?? "", path, disposition: "inline" },
-      });
-    } catch {
-      return await net.ask("assets.createUrl", {
-        resource: { _tag: "media-file", threadId: threadId ?? "", path, disposition: "attachment" },
-      });
-    }
-  }, label);
+  const inline = INLINE_PREVIEW_EXT.test(path);
+  const ask = async (targetPath, disposition) =>
+    net.ask("assets.createUrl", { resource: { _tag: "media-file", threadId: threadId ?? "", path: targetPath, disposition } });
+  void openSignedUrl(
+    async () => {
+      const run = async (targetPath) => {
+        if (!inline) return await ask(targetPath, "attachment");
+        try {
+          return await ask(targetPath, "inline");
+        } catch {
+          return await ask(targetPath, "attachment");
+        }
+      };
+      try {
+        return await run(path);
+      } catch (firstError) {
+        const resolved = await resolveProjectPath(path, threadId);
+        if (resolved && resolved !== path) return await run(resolved);
+        throw firstError;
+      }
+    },
+    label,
+    inline,
+  );
 }
 
 function openAttachment(attachmentId, fileName, mimeType) {
   if (!attachmentId) return;
+  const inline =
+    INLINE_PREVIEW_EXT.test(fileName || "") ||
+    /^(image|video|audio)\/|application\/pdf/i.test(mimeType || "");
   void openSignedUrl(
     () =>
       net.ask("assets.createUrl", {
@@ -551,10 +697,11 @@ function openAttachment(attachmentId, fileName, mimeType) {
           attachmentId,
           ...(fileName ? { fileName } : {}),
           ...(mimeType ? { mimeType } : {}),
-          disposition: "inline",
+          disposition: inline ? "inline" : "attachment",
         },
       }),
     fileName || "file",
+    inline,
   );
 }
 
@@ -743,12 +890,16 @@ function usageButton(id, pct) {
   return `<button type="button" class="usage-trigger tap" data-do="usage" aria-label="AI usage${value ? `, ${pct}% used` : ""}">${ringBadge(id, 24, 12)}${value}</button>`;
 }
 
+let lastHomeScope = "";
 function home() {
   if (S.project !== "all" && shell.loaded && !shell.project(S.project)) S.project = "all";
   syncAppGroup();
   const all = S.project === "all";
   const only = all ? undefined : S.project;
   const [, groupIcon, , emptyTitle, emptySub] = GROUPS[S.tab];
+  const scopeKey = `${S.project}|${S.tab}|${searchQuery.trim()}`;
+  const animateList = lastHomeScope === scopeKey && !S.open;
+  lastHomeScope = scopeKey;
 
   // Header
   colorHeader($("head"), only);
@@ -817,7 +968,7 @@ function home() {
     if (currentList.length > most) {
       rows.push(["more", `<button type="button" class="load-more tap" data-do="more">Show more</button>`]);
     }
-    patch($("group"), rows);
+    patch($("group"), rows, animateList);
   }
 
   renderSearchRow();
@@ -888,6 +1039,11 @@ class Talk {
     this.hasNewContent = false;
     element.rows = undefined;
     element.innerHTML = "";
+    this.onInteract = (event) => {
+      if (!this.reveals.size) return;
+      if (event.target?.closest?.(".ai")) this.showWhole();
+    };
+    element.addEventListener("pointerdown", this.onInteract, { passive: true });
     let scrollRaf = 0;
     element.onscroll = () => {
       if (scrollRaf) return;
@@ -947,6 +1103,12 @@ class Talk {
     this.reveals.clear();
     this.end?.();
     this.element.onscroll = null;
+    this.element.removeEventListener("pointerdown", this.onInteract);
+  }
+
+  showWhole() {
+    for (const reveal of this.reveals.values()) reveal.finish();
+    this.reveals.clear();
   }
 
   changed(firstSnapshot = false) {
@@ -1003,31 +1165,34 @@ class Talk {
         if (!path || path.startsWith("//")) return "";
         const kind = mediaKind(path);
         const name = label?.trim() || fileBaseName(path);
+        if (kind === "file") {
+          return `<button type="button" class="me-file tap" data-open-file="${esc(path)}">${icon(fileIconFor(name), 15)}<span class="cut">${esc(name)}</span>${icon("external-link", 13)}</button>`;
+        }
         const key = `media ${item.id} ${path}`;
         const entry = pictureEntry(key, { _tag: "media-file", threadId, path, disposition: "inline" });
         if (kind === "video") {
           if (entry.state === "ready") {
-            return `<figure class="ai-media"><video class="ai-video" src="${esc(entry.url)}" controls playsinline preload="metadata"></video></figure>`;
+            return `<span class="ai-media"><video class="ai-video" src="${esc(entry.url)}" controls playsinline preload="metadata" data-media-path="${esc(path)}" data-media-name="${esc(name)}"></video></span>`;
           }
           if (entry.state === "loading") {
-            return `<div class="ai-img-box loading">${icon("film", 20)}<span>Loading ${esc(name)}…</span></div>`;
+            return `<span class="ai-img-box loading">${icon("film", 20)}<span>Loading ${esc(name)}…</span></span>`;
           }
           return `<button type="button" class="me-file tap" data-open-file="${esc(path)}">${icon("film", 15)}<span class="cut">${esc(name)}</span>${icon("external-link", 13)}</button>`;
         }
         if (kind === "audio") {
           if (entry.state === "ready") {
-            return `<figure class="ai-media"><audio class="ai-audio" src="${esc(entry.url)}" controls preload="metadata"></audio></figure>`;
+            return `<span class="ai-media"><audio class="ai-audio" src="${esc(entry.url)}" controls preload="metadata" data-media-path="${esc(path)}" data-media-name="${esc(name)}"></audio></span>`;
           }
           if (entry.state === "loading") {
-            return `<div class="ai-img-box loading">${icon("music", 20)}<span>Loading ${esc(name)}…</span></div>`;
+            return `<span class="ai-img-box loading">${icon("music", 20)}<span>Loading ${esc(name)}…</span></span>`;
           }
           return `<button type="button" class="me-file tap" data-open-file="${esc(path)}">${icon("music", 15)}<span class="cut">${esc(name)}</span>${icon("external-link", 13)}</button>`;
         }
         if (entry.state === "ready") {
-          return `<figure class="ai-media"><button type="button" class="img-tap ai-img-btn" data-preview-img="${esc(entry.url)}" data-preview-name="${esc(name)}"><img src="${esc(entry.url)}" alt="${esc(name)}" loading="lazy"></button></figure>`;
+          return `<span class="ai-media"><button type="button" class="img-tap ai-img-btn" data-preview-img="${esc(entry.url)}" data-preview-name="${esc(name)}"><img src="${esc(entry.url)}" alt="${esc(name)}" loading="lazy"></button></span>`;
         }
         if (entry.state === "loading") {
-          return `<div class="ai-img-box loading">${icon("image", 20)}<span>Loading photo…</span></div>`;
+          return `<span class="ai-img-box loading">${icon("image", 20)}<span>Loading photo…</span></span>`;
         }
         return `<button type="button" class="ai-img-box error tap" data-retry-pic="${esc(key)}">${icon("refresh-cw", 16)}<span>Could not load ${esc(name)} · Tap to retry</span></button>`;
       },
@@ -1065,7 +1230,7 @@ class Talk {
     }
     const loading = this.id && !open.loaded;
     if (!rows.length) {
-      if (loading) rows.push(["loading", '<p class="chat-loading" role="status">Loading…</p>']);
+      if (loading) rows.push(["loading", '<p class="chat-loading" role="status"><span class="shimmer" data-text="Loading…">Loading…</span></p>']);
       else if (this.isSide) {
         rows.push([
           "hint",
@@ -1076,21 +1241,29 @@ class Talk {
 
     const before = element.rows;
     const heights = new Map();
+    const prevTexts = new Map();
     if (!this.motion.matches && this.ready && !this.preview) {
       for (const [key, html] of rows) {
         const old = before?.get(key);
-        if (old && old.html !== html && !this.reveals.has(key) && old.node.classList.contains("ai")) {
-          heights.set(key, old.node.getBoundingClientRect().height);
+        if (old && old.html !== html && old.node.classList.contains("ai")) {
+          if (!this.reveals.has(key)) {
+            heights.set(key, old.node.getBoundingClientRect().height);
+            prevTexts.set(key, visibleProse(old.node));
+          } else {
+            this.reveals.get(key).finish();
+          }
         }
       }
     }
-    patch(element, rows);
-    this.reveal(visible, items, before, heights);
+    const animateRows = this.ready && !this.preview && !!this.flowNext;
+    this.flowNext = false;
+    patch(element, rows, animateRows);
+    this.reveal(visible, items, before, heights, prevTexts);
     if (open.loaded && !this.ready) {
       this.ready = true;
       if (!this.motion.matches) {
         this.arrival = element.animate([{ opacity: 0 }, { opacity: 1 }], {
-          duration: 120,
+          duration: 100,
           easing: "cubic-bezier(0.4, 0, 0.2, 1)",
         });
       }
@@ -1100,21 +1273,22 @@ class Talk {
     this.painted?.();
   }
 
-  reveal(rows, items, before, heights) {
+  reveal(rows, items, before, heights, prevTexts) {
     const now = performance.now() / 1000;
     const next = new Map();
     for (const { key, kind: rowKind, place } of rows) {
       if (rowKind !== "text") continue;
-      const node = this.element.rows.get(key)?.node;
+      const entry = this.element.rows.get(key);
+      const node = entry?.node;
       if (!node) continue;
       const active = this.reveals.get(key);
       const old = before?.get(key)?.node;
-      if (node === old) {
+      if (!entry.patched && node === old) {
         if (active) next.set(key, active);
-      } else if (!this.motion.matches && this.ready && !this.preview && !this.instant.has(items[place])) {
-        const baseline = active ?? (old && { text: visibleProse(old), height: heights.get(key) });
+      } else if (!this.motion.matches && this.ready && !this.preview && (!this.instant.has(items[place]) || active)) {
+        const baseline = active ?? (prevTexts.has(key) ? { text: prevTexts.get(key), height: heights.get(key) } : undefined);
         const reveal = new ReplyReveal(node, baseline, now);
-        if (reveal.parts.length) next.set(key, reveal);
+        if (reveal.active) next.set(key, reveal);
       }
       this.instant.add(items[place]);
     }
@@ -1139,16 +1313,17 @@ class Talk {
       case "person": {
         const label = model.delivery(items, row.place);
         const pendingSteer = item.status === "pending" && label === "Read at the next step";
-        const now =
-          pendingSteer && item.runId
-            ? `<button type="button" class="read-now" data-now="${esc(item.runId)}">Read now</button>`
-            : "";
+        const canReadNow = pendingSteer && item.runId && isClaude(open.thread?.modelSelection?.instanceId);
+        const now = canReadNow
+          ? `<button type="button" class="read-now" data-now="${esc(item.runId)}">Read now</button>`
+          : "";
         const imgs = [];
+        const mediaEls = [];
         const fileChips = [];
         for (const file of item.attachments ?? []) {
           const fname = file.name ?? "File";
-          const isImg = file.type === "image" || mediaKind(fname, file.mimeType) === "image";
-          if (isImg) {
+          const mKind = file.type === "image" ? "image" : mediaKind(fname, file.mimeType);
+          if (mKind === "image") {
             const key = `file ${file.id}`;
             const entry = pictureEntry(key, { _tag: "attachment", attachmentId: file.id, fileName: fname, mimeType: file.mimeType, disposition: "inline" });
             if (entry.state === "ready") {
@@ -1162,6 +1337,19 @@ class Talk {
                 `<button type="button" class="me-img-state error tap" data-retry-pic="${esc(key)}" aria-label="Retry loading photo">${icon("refresh-cw", 18)}<span class="cut">${esc(fname)}</span></button>`,
               );
             }
+          } else if (mKind === "video" || mKind === "audio") {
+            const key = `file ${file.id}`;
+            const entry = pictureEntry(key, { _tag: "attachment", attachmentId: file.id, fileName: fname, mimeType: file.mimeType, disposition: "inline" });
+            if (entry.state === "ready") {
+              const tag = mKind === "video"
+                ? `<video class="ai-video" src="${esc(entry.url)}" controls playsinline preload="metadata" data-media-att="${esc(file.id)}" data-media-name="${esc(fname)}" data-media-mime="${esc(file.mimeType ?? "")}"></video>`
+                : `<audio class="ai-audio" src="${esc(entry.url)}" controls preload="metadata" data-media-att="${esc(file.id)}" data-media-name="${esc(fname)}" data-media-mime="${esc(file.mimeType ?? "")}"></audio>`;
+              mediaEls.push(`<span class="me-media">${tag}</span>`);
+            } else {
+              fileChips.push(
+                `<button type="button" class="me-file tap" data-open-attachment="${esc(file.id)}" data-file-name="${esc(fname)}" data-file-mime="${esc(file.mimeType ?? "")}">${icon(fileIconFor(fname, file.mimeType), 15)}<span class="cut">${esc(fname)}</span>${icon("external-link", 13)}</button>`,
+              );
+            }
           } else {
             fileChips.push(
               `<button type="button" class="me-file tap" data-open-attachment="${esc(file.id)}" data-file-name="${esc(fname)}" data-file-mime="${esc(file.mimeType ?? "")}">${icon(fileIconFor(fname, file.mimeType), 15)}<span class="cut">${esc(fname)}</span>${icon("external-link", 13)}</button>`,
@@ -1169,10 +1357,14 @@ class Talk {
           }
         }
         const imgGrid = imgs.length ? `<div class="me-imgs${imgs.length === 1 ? " one" : ""}">${imgs.join("")}</div>` : "";
+        const mediaRow = mediaEls.length ? `<div class="me-medias">${mediaEls.join("")}</div>` : "";
         const filesRow = fileChips.length ? `<div class="me-files">${fileChips.join("")}</div>` : "";
-        const text = item.text?.trim() ?? "";
+        const rawText = item.text?.trim() ?? "";
+        const { quote, body } = splitReference(rawText);
+        const text = body.trim();
         if (text) this.rawText.set(row.key, text);
-        const words = text ? `<p data-me-bubble="1">${plain(text)}</p>` : "";
+        const quoteHtml = quote ? `<div class="me-quote cut">${esc(quote)}</div>` : "";
+        const words = text || quote ? `<div class="me-bubble" data-me-bubble="1">${quoteHtml}${text ? `<p>${plain(text)}</p>` : ""}</div>` : "";
         const meta = label
           ? `<div class="me-meta${item.status === "failed" ? " bad" : ""}"><span>${esc(label === "Read at the next step" ? "Waits for the next step" : label)}</span>${now ? `<span>·</span>${now}` : ""}</div>`
           : "";
@@ -1180,19 +1372,24 @@ class Talk {
         const tools = text
           ? `<div class="me-tools">${time ? `<span class="num">${esc(time)}</span>` : ""}<button type="button" class="me-copy tap" data-copy-msg="${esc(row.key)}">${icon("copy", 13)}<span>Copy</span></button></div>`
           : "";
-        return `<div class="me${pendingSteer ? " pending-steer" : ""}">${imgGrid}${filesRow}${words}${meta}${tools}</div>`;
+        return `<div class="me${pendingSteer ? " pending-steer" : ""}">${imgGrid}${mediaRow}${filesRow}${words}${meta}${tools}</div>`;
       }
       case "text": {
         this.rawText.set(row.key, item.text ?? "");
         let footer = "";
         if (showFooter) {
           const run = open.runs.get(item.runId);
+          const interrupted =
+            item.status === "interrupted" ||
+            run?.status === "interrupted" ||
+            open.items.some((one) => one.runId === item.runId && one.type === "run_interrupt_result");
           const time = model.clockTime(item.completedAt ?? run?.completedAt ?? item.createdAt);
           const from = at(run?.startedAt) ?? at(run?.requestedAt);
           const to = at(run?.completedAt);
           const dur = from && to && to > from ? model.took(to - from) : "";
           const stamp = [time, dur].filter(Boolean).join(" · ");
-          footer = `<div class="reply-actions"><button type="button" class="reply-copy tap" data-copy-msg="${esc(row.key)}" aria-label="Copy reply">${icon("copy", 14)}<span>Copy</span></button>${stamp ? `<span class="num">${esc(stamp)}</span>` : ""}</div>`;
+          const intPill = interrupted ? '<span class="interrupted-pill">interrupted</span>' : "";
+          footer = `<div class="reply-actions">${intPill}<button type="button" class="reply-copy tap" data-copy-msg="${esc(row.key)}" aria-label="Copy reply">${icon("copy", 14)}<span>Copy</span></button>${stamp ? `<span class="num">${esc(stamp)}</span>` : ""}</div>`;
         }
         // While a reply comes, half-written Markdown waits for its other end, as on the desktop.
         const shown = item.streaming ? settled(item.text ?? "") : item.text;
@@ -1211,10 +1408,13 @@ class Talk {
       {
         // The star, a word for what the agent does, and for how long (live_line in rust-ui/src/timeline.rs).
         const since = row.since ?? Date.now();
+        const elapsedSec = Math.max(0, Math.floor((Date.now() - since) / 1000));
+        const tookText = elapsedSec ? model.took(elapsedSec * 1000) : "0s";
         if (open.request?.())
-          return `<div class="live waiting">${STAR}<span class="live-word">Waiting for you</span><span class="live-about">(<span data-took="${since}"></span>)</span></div>`;
+          return `<div class="live waiting">${STAR}<span class="live-word">Waiting for you</span><span class="live-about">(<span data-took="${since}">${esc(tookText)}</span>)</span></div>`;
         const accent = accentOf(open.thread?.modelSelection?.instanceId);
-        return `<div class="live" style="--accent:${accent}"><span class="live-star" data-star>${STAR}</span><span class="live-word shimmer" data-word="${esc(row.run)}" data-since="${since}"></span><span class="live-about">(<span data-took="${since}"></span>${row.thinks ? " · thinking" : ""})</span></div>`;
+        const wordText = `${model.word(row.run, elapsedSec)}…`;
+        return `<div class="live" style="--accent:${accent}"><span class="live-star" data-star>${STAR}</span><span class="live-word shimmer" data-word="${esc(row.run)}" data-since="${since}" data-text="${esc(wordText)}">${esc(wordText)}</span><span class="live-about">(<span data-took="${since}">${esc(tookText)}</span>${row.thinks ? " · thinking" : ""})</span></div>`;
       }
       default: {
         if (item.type === "proposed_plan" && item.markdown) {
@@ -1227,15 +1427,23 @@ class Talk {
         if (item.type === "run_interrupt_result" && item.message) shown += `<br>${esc(item.message)}`;
         // A call has one color from its sign to its last word; other lines are quiet (work_line in timeline.rs).
         const isCall = model.isTool(item) || item.type === "subagent";
+        const runs = model.itemRuns(item) || item.streaming;
         if (isCall) {
           const end = endOf(item);
           const hue = END_COLORS[end] ?? HUES[name] ?? HUE_OTHER;
-          return `<div class="step call${row.inset ? " inset" : ""}" style="--hue:${hue}"><span class="step-node">${icon(name, 16)}</span><span class="grow cut">${pieces(words.split("\n")[0], false)}</span></div>`;
+          const lineText = words.split("\n")[0];
+          const textEl = runs
+            ? `<span class="grow cut"><span class="shimmer" data-text="${esc(lineText)}">${pieces(lineText, false)}</span></span>`
+            : `<span class="grow cut">${pieces(lineText, false)}</span>`;
+          return `<div class="step call${row.inset ? " inset" : ""}${runs ? " running" : ""}" style="--hue:${hue}"><span class="step-node">${icon(name, 16)}</span>${textEl}</div>`;
         }
-        const runs = model.itemRuns(item) || item.streaming;
         const alert = name === "circle-alert";
         const hue = alert ? "#ffb900" : runs ? HUES[name] ?? HUE_OTHER : "";
-        return `<div class="step${row.inset ? " inset" : ""}${alert ? " alert" : ""}"${hue ? ` style="--hue:${hue}"` : ""}><span class="step-node${hue ? " lit" : ""}">${icon(name, 16)}</span><span class="grow few">${shown}</span></div>`;
+        const plainFirst = words.split("\n")[0];
+        const bodyEl = runs
+          ? `<span class="grow few"><span class="shimmer" data-text="${esc(plainFirst)}">${shown}</span></span>`
+          : `<span class="grow few">${shown}</span>`;
+        return `<div class="step${row.inset ? " inset" : ""}${alert ? " alert" : ""}${runs ? " running" : ""}"${hue ? ` style="--hue:${hue}"` : ""}><span class="step-node${hue ? " lit" : ""}">${icon(name, 16)}</span>${bodyEl}</div>`;
       }
     }
   }
@@ -1251,16 +1459,24 @@ function errorWords(text) {
 
 /* ---------- Scroll-to-Bottom Pill & Stack Measurement ---------- */
 
+let toBottomHideTimer;
 function renderToBottom() {
   const btn = $("to-bottom");
   if (!btn) return;
   const show = !!main && main.showToBottom;
-  btn.hidden = !show;
+  clearTimeout(toBottomHideTimer);
   if (show) {
     const html = main.hasNewContent
       ? `${icon("arrow-down", 15)}<i class="new-dot"></i><span class="to-label">New reply</span>`
       : icon("arrow-down", 18);
     fill(btn, html);
+    btn.hidden = false;
+    requestAnimationFrame(() => btn.classList.add("on"));
+  } else {
+    btn.classList.remove("on");
+    toBottomHideTimer = setTimeout(() => {
+      if (!btn.classList.contains("on")) btn.hidden = true;
+    }, reducedMotion.matches ? 0 : 150);
   }
   measureStack();
 }
@@ -1422,10 +1638,29 @@ const modelKey = (place) => ({ mainbox: S.open, sidebox: btwOf(S.open).sideId ??
 
 const draftPhotos = new Map();
 const PHOTO_LIMIT = 10 * 1024 * 1024;
-/** A video goes as a file, which the server takes up to 2 GB, as the desktop does (MAX_FILE in rust/src/attachments.rs). */
-const VIDEO_LIMIT = 2 * 1024 * 1024 * 1024;
-const isVideo = (file) => file.type.startsWith("video/") || /\.(mov|mp4|m4v|webm|3gp)$/i.test(file.name);
-const VIDEO_TYPES = { mov: "video/quicktime", mp4: "video/mp4", m4v: "video/x-m4v", webm: "video/webm", "3gp": "video/3gpp" };
+/** Any non-image file (video, PDF, audio, text, etc.) goes up to 2 GB, matching `MAX_FILE` in `rust/src/attachments.rs`. */
+const FILE_LIMIT = 2 * 1024 * 1024 * 1024;
+const isImageFile = (file) =>
+  file.type.startsWith("image/") || /\.(heic|heif|avif|jpe?g|png|webp|gif|bmp)$/i.test(file.name);
+const isVideo = (file) => file.type.startsWith("video/") || /\.(mov|mp4|m4v|webm|3gp|mkv|avi|ogv)$/i.test(file.name);
+const FILE_MIMES = {
+  mov: "video/quicktime",
+  mp4: "video/mp4",
+  m4v: "video/x-m4v",
+  webm: "video/webm",
+  "3gp": "video/3gpp",
+  mkv: "video/x-matroska",
+  avi: "video/x-msvideo",
+  pdf: "application/pdf",
+  json: "application/json",
+  zip: "application/zip",
+  csv: "text/csv",
+  html: "text/html",
+  htm: "text/html",
+  md: "text/markdown",
+  txt: "text/plain",
+  log: "text/plain",
+};
 const photoTypes = new Set(["image/gif", "image/jpeg", "image/png", "image/webp"]);
 
 function photosChanged(key) {
@@ -1437,23 +1672,27 @@ function photosChanged(key) {
 
 function addPhotos(place, files) {
   if (place === "mainbox" && main?.open.request()) return false;
-  const images = [...files].filter(
-    (file) => file.type.startsWith("image/") || /\.(heic|heif|avif|jpe?g|png|webp|gif)$/i.test(file.name) || isVideo(file),
-  );
-  if (!images.length) return false;
+  const picked = [...files].filter(Boolean);
+  if (!picked.length) return false;
   const { key } = boxes[place]();
   const photos = draftPhotos.get(key) ?? [];
   draftPhotos.set(key, photos);
-  for (const file of images) {
+  for (const file of picked) {
     if (photos.length >= 100) {
-      toast("A message can have up to 100 photos.");
+      toast("A message can have up to 100 attachments.");
       break;
     }
-    if (isVideo(file) && file.size > VIDEO_LIMIT) {
-      toast(`${file.name || "This video"} is larger than 2 GB, so it cannot be attached.`);
+    if (file.size === 0) {
+      toast(`${file.name || "This file"} is empty, so it cannot be attached.`);
       continue;
     }
-    const photo = { key: uuid(), file, url: URL.createObjectURL(file), video: isVideo(file) };
+    if (file.size > FILE_LIMIT) {
+      toast(`${file.name || "This file"} is larger than 2 GB, so it cannot be attached.`);
+      continue;
+    }
+    const kind = isImageFile(file) ? "image" : isVideo(file) ? "video" : "file";
+    const url = kind === "file" ? "" : URL.createObjectURL(file);
+    const photo = { key: uuid(), file, url, kind, video: kind === "video" };
     photos.push(photo);
     void uploadPhoto(key, photo);
   }
@@ -1486,28 +1725,46 @@ function deleteUpload(id) {
 async function uploadPhoto(key, photo) {
   const present = () => draftPhotos.get(key)?.includes(photo);
   photo.state = "uploading";
+  photo.error = "";
   photosChanged(key);
   try {
-    const file = photo.video ? photo.file : await photoBody(photo);
+    let file = photo.file;
+    let asImage = photo.kind === "image";
+    if (asImage) {
+      try {
+        file = await photoBody(photo);
+      } catch (convertError) {
+        // Formats the browser cannot decode (e.g. HEIC/RAW/TIFF) or oversized photos fall back to `type: "file"`.
+        if (photo.file.size <= FILE_LIMIT && !photoTypes.has(photo.file.type)) {
+          asImage = false;
+          photo.kind = "file";
+          file = photo.file;
+        } else {
+          throw convertError;
+        }
+      }
+    }
     if (!present()) return;
     const ending = file.name.split(".").pop()?.toLowerCase() ?? "";
-    const info = photo.video
-      ? {
+    const info = asImage
+      ? { type: "image", name: (file.name.trim() || "Photo").slice(0, 255), mimeType: file.type, sizeBytes: file.size }
+      : {
           type: "file",
-          name: (file.name.trim() || "Video.mov").slice(0, 255),
-          mimeType: file.type || VIDEO_TYPES[ending] || "application/octet-stream",
+          name: (file.name.trim() || (photo.video ? "Video.mov" : "File")).slice(0, 255),
+          mimeType: file.type || FILE_MIMES[ending] || "application/octet-stream",
           sizeBytes: file.size,
-        }
-      : { type: "image", name: (file.name.trim() || "Photo").slice(0, 255), mimeType: file.type, sizeBytes: file.size };
+        };
     const { attachmentId, relativeUrl } = await net.ask("attachments.createUploadUrl", info);
     if (!present()) return;
     const sent = await fetch(relativeUrl, { method: "POST", body: file });
-    if (!sent.ok) throw Error("The upload did not finish.");
+    if (!sent.ok) throw Error(`Upload failed (${sent.status}).`);
     if (!present()) return deleteUpload(attachmentId);
     photo.attachment = { ...info, id: attachmentId };
     photo.state = "ready";
-  } catch {
+  } catch (error) {
     photo.state = "failed";
+    photo.error = error?.message || "Upload failed.";
+    if (present()) toast(`Could not attach ${photo.file?.name || "file"}. ${photo.error}`);
   }
   if (present()) photosChanged(key);
 }
@@ -1522,19 +1779,23 @@ function showPhotos(element, photos) {
           photo.state === "uploading"
             ? '<span class="ph-veil" role="status" aria-label="Uploading"><i class="ph-spin"></i></span>'
             : photo.state === "failed"
-              ? `<button type="button" class="ph-veil" data-retry-photo="${photo.key}" aria-label="Retry photo upload">${icon("refresh-cw", 18)}</button>`
+              ? `<button type="button" class="ph-veil" data-retry-photo="${photo.key}" aria-label="Retry upload" title="${esc(photo.error || "Retry upload")}">${icon("refresh-cw", 18)}</button>`
               : "";
+        if (photo.kind === "file") {
+          const fname = photo.file?.name || "File";
+          return `<div class="draft-photo draft-file${photo.state === "failed" ? " failed" : ""}" title="${esc(photo.error || fname)}">${icon(fileIconFor(fname, photo.file?.type), 18)}<span class="df-meta"><b class="cut">${esc(fname)}</b><small>${esc(photo.state === "failed" ? photo.error || "Failed" : sizeName(photo.file?.size))}</small></span>${veil}<button type="button" class="ph-rm tap" data-remove-photo="${photo.key}" aria-label="Remove file">${icon("x", 12)}</button></div>`;
+        }
         const view = photo.video
           ? `<video src="${esc(photo.url)}#t=0.1" muted playsinline preload="metadata"></video><span class="ph-video">${icon("play", 12)}</span>`
           : `<button type="button" class="draft-img-tap" data-preview-img="${esc(photo.url)}" data-preview-name="${esc(photo.file?.name || "Photo")}"><img src="${esc(photo.url)}" alt=""></button>`;
-        return `<div class="draft-photo${photo.state === "failed" ? " failed" : ""}">${view}${veil}<button type="button" class="ph-rm tap" data-remove-photo="${photo.key}" aria-label="Remove photo">${icon("x", 12)}</button></div>`;
+        return `<div class="draft-photo${photo.state === "failed" ? " failed" : ""}">${view}${veil}<button type="button" class="ph-rm tap" data-remove-photo="${photo.key}" aria-label="Remove attachment">${icon("x", 12)}</button></div>`;
       })
       .join(""),
   );
 }
 
 function box(place, hint) {
-  $(place).innerHTML = `<div class="slash" aria-label="Slash commands" hidden></div><div class="chips"></div><div class="draft-photos"></div><textarea rows="1" aria-label="Message" enterkeyhint="enter" autocomplete="off" placeholder="${esc(hint)}"></textarea><div class="tools"><input type="file" accept="image/*,video/*" multiple hidden><button type="button" class="attach-btn tap" data-photos="${place}" aria-label="Add photos or videos">${icon("paperclip", 18)}</button><button type="button" class="model-pill tap" data-model="${place}"></button><button type="button" class="send tap" data-send="${place}" aria-label="Send"></button></div>`;
+  $(place).innerHTML = `<div class="slash" aria-label="Slash commands" hidden></div><div class="chips"></div><div class="draft-photos"></div><textarea rows="1" aria-label="Message" enterkeyhint="enter" autocomplete="off" placeholder="${esc(hint)}"></textarea><div class="tools"><input type="file" multiple hidden><button type="button" class="attach-btn tap" data-photos="${place}" aria-label="Attach files">${icon("paperclip", 18)}</button><button type="button" class="model-pill tap" data-model="${place}"></button><button type="button" class="send tap" data-send="${place}" aria-label="Send"></button></div>`;
   const text = $(place).querySelector("textarea");
   const picker = $(place).querySelector('input[type="file"]');
   picker.onchange = () => {
@@ -1566,11 +1827,20 @@ const OWN_SLASH = {
   idea: "Open Ideas checklist",
 };
 
+function hideSlash(menu) {
+  if (menu.hidden && !menu.classList.contains("on")) return;
+  menu.classList.remove("on");
+  clearTimeout(menu._hideTimer);
+  menu._hideTimer = setTimeout(() => {
+    if (!menu.classList.contains("on")) menu.hidden = true;
+  }, reducedMotion.matches ? 0 : 110);
+}
+
 function slashMenu(place, element, text, choice, request) {
   const menu = element.querySelector(".slash");
   const prefix = /^\/([\w-]*)$/.exec(text)?.[1]?.toLowerCase();
   if (request || prefix === undefined) {
-    menu.hidden = true;
+    hideSlash(menu);
     return;
   }
   const commands = new Map();
@@ -1581,7 +1851,10 @@ function slashMenu(place, element, text, choice, request) {
     if (/^[\w-]+$/.test(name) && !commands.has(name)) commands.set(name, description);
   }
   const matches = [...commands].filter(([name]) => name.toLowerCase().startsWith(prefix));
-  menu.hidden = !matches.length;
+  if (!matches.length) {
+    hideSlash(menu);
+    return;
+  }
   fill(
     menu,
     matches
@@ -1591,6 +1864,12 @@ function slashMenu(place, element, text, choice, request) {
       )
       .join(""),
   );
+  clearTimeout(menu._hideTimer);
+  if (menu.hidden) {
+    menu.hidden = false;
+    void menu.offsetWidth;
+  }
+  menu.classList.add("on");
 }
 
 function size(text) {
@@ -1671,7 +1950,7 @@ function take(place, withPhotos = true) {
     chip,
     attachments: photos.map((photo) => photo.attachment),
     done() {
-      for (const photo of photos) URL.revokeObjectURL(photo.url);
+      for (const photo of photos) if (photo.url) URL.revokeObjectURL(photo.url);
     },
     back() {
       S.drafts[key] = [text, S.drafts[key]].filter(Boolean).join("\n\n");
@@ -1733,10 +2012,12 @@ async function dispatch(talk, thread, words, choice, taken) {
 }
 
 function photoProblem(photos) {
-  if (photos.some((photo) => photo.state === "uploading")) return "Wait for the photos to finish uploading.";
-  if (photos.some((photo) => photo.state === "failed")) return "Retry or remove failed photos.";
-  if (photos.reduce((sum, photo) => sum + photo.attachment.sizeBytes, 0) > 8 * PHOTO_LIMIT)
-    return "Photos in one message can total up to 80 MB.";
+  if (photos.some((photo) => photo.state === "uploading")) return "Wait for attachments to finish uploading.";
+  if (photos.some((photo) => photo.state === "failed")) return "Retry or remove failed attachments.";
+  const imageBytes = photos
+    .filter((photo) => photo.attachment?.type === "image")
+    .reduce((sum, photo) => sum + (photo.attachment?.sizeBytes ?? 0), 0);
+  if (imageBytes > 8 * PHOTO_LIMIT) return "Photos in one message can total up to 80 MB.";
 }
 
 async function send(place) {
@@ -1982,6 +2263,7 @@ function show(id) {
   } else {
     main = undefined;
     $("btw-pill").hidden = true;
+    $("to-bottom").classList.remove("on");
     $("to-bottom").hidden = true;
   }
   $("app").classList.toggle("pushed", !!id);
@@ -2274,7 +2556,7 @@ async function closeBtwCompletely(parentId) {
   delete S.drafts[key];
   draftPhotos.delete(key);
   for (const ph of photos) {
-    URL.revokeObjectURL(ph.url);
+    if (ph.url) URL.revokeObjectURL(ph.url);
     deleteUpload(ph.attachment?.id);
   }
   keep();
@@ -3206,6 +3488,12 @@ const TAPS = {
   retryPic(key) {
     retryPicture(key);
   },
+  openThread(id) {
+    if (!id) return;
+    if (isBtwOpen()) collapseBtw();
+    if (S.open === id) return;
+    openThread(id);
+  },
   openFile(address, button) {
     const talk = button.closest("#sidetalk") ? side : main;
     openFileLink(address, talk?.id ?? S.open);
@@ -3231,6 +3519,13 @@ const TAPS = {
   },
   lbClose() {
     closeLightbox();
+  },
+  lbRetry() {
+    if (!lightbox) return;
+    const current = lightbox.items[lightbox.index];
+    if (!current) return;
+    current.failed = false;
+    renderLightbox();
   },
   slash(name, button) {
     const boxEl = button.closest(".box");
@@ -3273,15 +3568,14 @@ const TAPS = {
     if (!item) return;
     const { source, done } = item;
     tellIdeas({ op: "idea.done", source, done: !done }, "Could not update idea.");
-    const next = `- [x]${source.slice(5)}`;
-    if (!done) toast("Marked as done", () => tellIdeas({ op: "idea.done", source: next, done: false }, "Could not undo."));
+    if (!done) toast("Marked as done", () => tellIdeas({ op: "idea.undo" }, "Could not undo."));
   },
   forget(place) {
     const item = ideas?.[Number(place)];
     if (!item) return;
-    const { source, text, project } = item;
+    const { source } = item;
     tellIdeas({ op: "idea.delete", source }, "Could not delete idea.");
-    toast("Idea deleted", () => tellIdeas({ op: "idea.add", text, where: project ?? "" }, "Could not restore idea."));
+    toast("Idea deleted", () => tellIdeas({ op: "idea.undo" }, "Could not restore idea."));
   },
   photos: (place) => $(place).querySelector('input[type="file"]').click(),
   retryPhoto(id, button) {
@@ -3297,7 +3591,7 @@ const TAPS = {
     const rest = photos.filter((one) => one !== photo);
     if (rest.length) draftPhotos.set(key, rest);
     else draftPhotos.delete(key);
-    URL.revokeObjectURL(photo.url);
+    if (photo.url) URL.revokeObjectURL(photo.url);
     deleteUpload(photo.attachment?.id);
     photosChanged(key);
   },
@@ -3325,6 +3619,7 @@ const TAPS = {
     const talk = button.closest("#sidetalk") ? side : main;
     if (!talk.opened.delete(key)) talk.opened.add(key);
     talk.stick = false;
+    talk.flowNext = true;
     talk.paint();
   },
   now: (runId) => tell("Agent did not stop to read it", { type: "run.read-now", threadId: S.open, runId }),
@@ -3432,7 +3727,10 @@ function renderLightbox() {
   const openBtn = !current.src.startsWith("blob:")
     ? `<a class="lb-btn tap" href="${esc(current.src)}" target="_blank" rel="noopener noreferrer" aria-label="Open in default app">${icon("external-link", 18)}</a>`
     : "";
-  $("lightbox").innerHTML = `<div class="lb-stage"><img src="${esc(current.src)}" alt="${esc(current.name)}">${nav}</div>
+  const stageBody = current.failed
+    ? `<div class="lb-error">${icon("circle-alert", 28)}<b>Could not load photo</b><p class="cut">${esc(current.name)}</p><div class="lb-error-acts"><button type="button" class="dock-btn tap" data-lb-retry="1">${icon("refresh-cw", 15)}Retry</button>${!current.src.startsWith("blob:") ? `<a class="dock-btn primary tap" href="${esc(current.src)}" target="_blank" rel="noopener noreferrer">${icon("external-link", 15)}Open</a>` : ""}</div></div>`
+    : `<img src="${esc(current.src)}" alt="${esc(current.name)}"${current.zoomed ? ' class="zoomed"' : ""}>`;
+  $("lightbox").innerHTML = `<div class="lb-stage">${stageBody}${nav}</div>
     <header class="lb-bar">
       <span class="lb-name cut">${esc(current.name)}</span>
       ${count}
@@ -3441,14 +3739,28 @@ function renderLightbox() {
     </header>`;
 }
 
-// Swipe left/right to browse photos and tap backdrop to close.
+// Swipe left/right to browse photos, double-tap to zoom, and tap backdrop to close.
 (() => {
   const el = $("lightbox");
   let startX = 0;
   let startY = 0;
   let tracking = false;
+  let lastTap = 0;
   el.addEventListener("click", (event) => {
-    if (event.target === el || event.target.classList.contains("lb-stage")) closeLightbox();
+    if (event.target === el || event.target.classList.contains("lb-stage")) return void closeLightbox();
+    if (event.target.tagName === "IMG" && lightbox) {
+      const now = Date.now();
+      if (now - lastTap < 300) {
+        lastTap = 0;
+        const cur = lightbox.items[lightbox.index];
+        if (cur) {
+          cur.zoomed = !cur.zoomed;
+          event.target.classList.toggle("zoomed", cur.zoomed);
+        }
+      } else {
+        lastTap = now;
+      }
+    }
   });
   el.addEventListener(
     "touchstart",
@@ -3483,17 +3795,16 @@ function renderLightbox() {
 /* ---------- Global Event Delegation & Gestures ---------- */
 
 $("app").addEventListener("click", (event) => {
+  const button = event.target.closest("button");
+  if (button && !button.disabled) {
+    for (const [name, value] of Object.entries(button.dataset)) {
+      if (TAPS[name]) return void TAPS[name](value, button);
+    }
+  }
+  if (event.target.closest("a")) return;
   // Tap on user bubble toggles its timestamp + copy action row.
   const bubble = event.target.closest("[data-me-bubble]");
-  if (bubble) {
-    bubble.closest(".me")?.classList.toggle("show-meta");
-    return;
-  }
-  const button = event.target.closest("button");
-  if (!button || button.disabled) return;
-  for (const [name, value] of Object.entries(button.dataset)) {
-    if (TAPS[name]) return void TAPS[name](value, button);
-  }
+  if (bubble) bubble.closest(".me")?.classList.toggle("show-meta");
 });
 
 $("scrim").onclick = () => {
@@ -3525,7 +3836,34 @@ addEventListener("keydown", (event) => {
 document.addEventListener(
   "error",
   ({ target }) => {
+    if (target.tagName === "VIDEO" || target.tagName === "AUDIO") {
+      const wrap = target.closest(".ai-media, .me-media");
+      if (!wrap) return;
+      const name = target.dataset.mediaName || "Media";
+      const ic = target.tagName === "VIDEO" ? "film" : "music";
+      const fallback = document.createElement("button");
+      fallback.type = "button";
+      fallback.className = "me-file tap";
+      if (target.dataset.mediaPath) {
+        fallback.dataset.openFile = target.dataset.mediaPath;
+      } else if (target.dataset.mediaAtt) {
+        fallback.dataset.openAttachment = target.dataset.mediaAtt;
+        fallback.dataset.fileName = name;
+        fallback.dataset.fileMime = target.dataset.mediaMime || "";
+      }
+      fallback.innerHTML = `${icon(ic, 15)}<span class="cut">Open ${esc(name)}</span>${icon("external-link", 13)}`;
+      wrap.replaceWith(fallback);
+      return;
+    }
     if (target.tagName !== "IMG") return;
+    if (target.closest("#lightbox") && lightbox) {
+      const cur = lightbox.items[lightbox.index];
+      if (cur && !cur.failed) {
+        cur.failed = true;
+        renderLightbox();
+      }
+      return;
+    }
     const src = target.getAttribute("src");
     if (!src) return;
     let updated = false;

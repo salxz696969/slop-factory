@@ -5,17 +5,79 @@ export const esc = (text) => String(text ?? "").replace(/[&<>"']/g, (sign) => `&
 
 const COPY_SVG = `<svg class="i" style="--s:14px" viewBox="0 0 24 24" aria-hidden="true">${ICONS.copy}</svg>`;
 const INLINE =
-  /\\([\\`*_{}[\]()#+\-.!|~<>])|(`+)([\s\S]*?[^`])\2(?!`)|(!?)\[((?:[^[\]]|\[[^[\]]*\])*)\]\(\s*(<[^>]*>|[^()\s]*(?:\([^()\s]*\)[^()\s]*)*)(?:\s+"[^"]*")?\s*\)|\*\*(?=\S)([\s\S]*?\S)\*\*|__(?=\S)([\s\S]*?\S)__(?!\w)|~~(?=\S)([\s\S]*?\S)~~|\*(?=[^\s*])([\s\S]*?[^\s*])\*(?!\*)|_(?=[^\s_])([\s\S]*?[^\s_])_(?!\w)|(https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]}*_])/g;
+  /\\([\\`*_{}[\]()#+\-.!|~<>])|(`+)([\s\S]*?[^`])\2(?!`)|(!?)\[((?:[^[\]]|\[[^[\]]*\])*)\]\(\s*(<[^>\n]*>|(?:[^()\n"]|\([^()\n"]*\))+?)(?:\s+"[^"\n]*")?\s*\)|\*\*(?=\S)([\s\S]*?\S)\*\*|__(?=\S)([\s\S]*?\S)__(?!\w)|~~(?=\S)([\s\S]*?\S)~~|\*(?=[^\s*])([\s\S]*?[^\s*])\*(?!\*)|_(?=[^\s_])([\s\S]*?[^\s_])_(?!\w)|(https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]}*_])/g;
+
+const REFERENCE = "t3-context://v1/";
+
+/** Extracts the thread id from a thread link (`t3-context://v1/thread/...`, `t3-thread://v1/...`, or web thread URL). */
+export function threadOf(address) {
+  const clean = String(address ?? "").trim();
+  const ctx = /^t3-context:\/\/v1\/thread\/(?:thread_)?([^\s/?#]+)/i.exec(clean);
+  if (ctx) return ctx[1];
+  const direct = /^t3-thread:\/\/v1\/([^\s/?#]+)/i.exec(clean);
+  if (direct) return direct[1];
+  const web = /^https?:\/\/app\.t3\.codes\/threads\/[^/\s]+\/([^\s/?#]+)/i.exec(clean);
+  return web ? web[1] : undefined;
+}
+
+/** Whether an inline code span clearly names a file path, matching `links::is_file` in `rust-ui/src/links.rs`. */
+export function isFileCode(code) {
+  const raw = String(code ?? "").trim();
+  if (!raw || raw.startsWith("$") || raw.includes("...") || /^(https?|mailto|javascript|data|t3-):/i.test(raw)) return false;
+  if (!/^[A-Za-z0-9/\\._\-+@()[\]:#~$]+$/.test(raw)) return false;
+  let path = raw.replace(/^(?:file:\/\/|sandbox:)/i, "");
+  let hasLine = false;
+  const hashIdx = path.indexOf("#");
+  if (hashIdx >= 0) {
+    hasLine = /^#[Ll]\d+/.test(path.slice(hashIdx));
+    path = path.slice(0, hashIdx);
+  }
+  path = path.replaceAll("\\", "/");
+  for (let i = 0; i < 2; i++) {
+    const colon = path.lastIndexOf(":");
+    if (colon < 2) break;
+    const tail = path.slice(colon + 1);
+    if (!/^\d+(?:-\d+)?$/.test(tail)) break;
+    hasLine = true;
+    path = path.slice(0, colon);
+  }
+  if (/^\/[A-Za-z]:/.test(path)) path = path.slice(1);
+  const rest = /^[A-Za-z]:/.test(path) ? path.slice(2) : path;
+  if (!rest.replace(/^\/+|\/+$/g, "") || rest.includes(":")) return false;
+  if (/^[\d.]+$/.test(path)) return false;
+  const name = path.split("/").pop() ?? "";
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return false;
+  const ext = name.slice(dot + 1);
+  if (!ext || ext.length >= 12 || !/^[A-Za-z0-9_]+$/.test(ext)) return false;
+  return path.includes("/") || hasLine;
+}
+
+/** Splits a desktop quote-reply prefix `[label](t3-context://v1/response/id) body` from a user message. */
+export function splitReference(text) {
+  const raw = String(text ?? "");
+  if (!raw.startsWith("[")) return { quote: undefined, body: raw };
+  const close = raw.indexOf("](");
+  if (close < 1) return { quote: undefined, body: raw };
+  const label = raw.slice(1, close);
+  const after = raw.slice(close + 2);
+  if (!after.startsWith(`${REFERENCE}response/`)) return { quote: undefined, body: raw };
+  const end = after.indexOf(")");
+  if (end < 0) return { quote: undefined, body: raw };
+  return { quote: label, body: after.slice(end + 1).replace(/^\s+/, "") };
+}
 
 function link(label, target, deep, isMedia, opts) {
-  const address = target.replace(/^<|>$/g, "");
+  const address = target.replace(/^<|>$/g, "").trim();
   if (isMedia && opts?.media && !/^(https?|mailto):/i.test(address)) {
     const rendered = opts.media(address, label);
     if (rendered) return rendered;
   }
   const words = inline(label, deep, opts) || esc(address);
+  const tid = threadOf(address);
+  if (tid) return `<button type="button" class="thread thread-link tap" data-open-thread="${esc(tid)}">${words}</button>`;
   if (/^(https?|mailto):/i.test(address)) {
-    const kind = /^mailto:/i.test(address) ? "mail" : /^https?:\/\/(localhost|127\.)/i.test(address) ? "here" : "web";
+    const kind = /^mailto:/i.test(address) ? "mail" : /^https?:\/\/(localhost|127\.|\[::1\])/i.test(address) ? "here" : "web";
     return `<a class="${kind}" href="${esc(address)}" target="_blank" rel="noopener noreferrer">${words}</a>`;
   }
   if (address.startsWith("t3-context:")) return `<span class="thread">${words}</span>`;
@@ -36,8 +98,14 @@ export function inline(text, deep = 0, opts) {
     out += esc(text.slice(from, found.index));
     from = find.lastIndex;
     if (sign !== undefined) out += esc(sign);
-    else if (code !== undefined) out += `<code>${esc(code.trim() || code)}</code>`;
-    else if (label !== undefined) out += link(label, target, deep + 1, bang === "!", opts);
+    else if (code !== undefined) {
+      const shown = code.trim() || code;
+      if (isFileCode(shown)) {
+        out += `<button type="button" class="file file-link code-file tap" data-open-file="${esc(shown)}"><code>${esc(shown)}</code></button>`;
+      } else {
+        out += `<code>${esc(shown)}</code>`;
+      }
+    } else if (label !== undefined) out += link(label, target, deep + 1, bang === "!", opts);
     else if (bold ?? bold2) out += `<b>${inline(bold ?? bold2, deep + 1, opts)}</b>`;
     else if (gone) out += `<s>${inline(gone, deep + 1, opts)}</s>`;
     else if (slanted ?? slanted2) out += `<i>${inline(slanted ?? slanted2, deep + 1, opts)}</i>`;
@@ -162,9 +230,29 @@ function list(lines, at, mark, deep, out, opts) {
   return [`${out}<${tag}${numbered && start !== 1 ? ` start="${start}"` : ""}>${items}</${tag}>`, at];
 }
 
-/** A message of the person: plain words, in which names of files and chats are chips. */
-export const plain = (text) =>
-  esc(text).replace(/\[([^\n[\]]+)\]\((?:t3-context:\/\/[^\s()]+|(?![\w-]+:\/\/)[^\s()]+)\)/g, (_, label) => `<span class="chip">${label}</span>`);
+/** A message of the person: plain words, with clickable file/thread chips and URLs. */
+export function plain(text) {
+  const FIND = /\[([^\n[\]]+)\]\((t3-context:\/\/[^\s()]+|(?![\w-]+:\/\/)[^\s()]+)\)|(https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]}*_])/g;
+  const raw = String(text ?? "");
+  let out = "";
+  let from = 0;
+  for (let m; (m = FIND.exec(raw)); ) {
+    out += esc(raw.slice(from, m.index));
+    from = FIND.lastIndex;
+    const [, label, target, url] = m;
+    if (label !== undefined) {
+      const tid = threadOf(target);
+      if (tid) out += `<button type="button" class="chip tap" data-open-thread="${esc(tid)}">${esc(label)}</button>`;
+      else if (target.startsWith("t3-context:")) out += `<span class="chip">${esc(label)}</span>`;
+      else out += `<button type="button" class="chip tap" data-open-file="${esc(target)}">${esc(label)}</button>`;
+    } else {
+      const tid = threadOf(url);
+      if (tid) out += `<button type="button" class="me-link tap" data-open-thread="${esc(tid)}">${esc(url)}</button>`;
+      else out += `<a class="me-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)}</a>`;
+    }
+  }
+  return out + esc(raw.slice(from));
+}
 
 /** Short plain-text preview for the collapsed Btw pill. */
 export function plainSnippet(text, max = 72) {
