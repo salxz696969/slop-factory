@@ -5,7 +5,7 @@ use crate::model::{Group, Shell, Status, Thread};
 use crate::webview::notices::{self, Notice};
 use eframe::egui::{Context, ViewportId};
 use std::collections::{HashMap, HashSet};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
 /// What a thread needs from the person: words for it, and a key that is another one for the next request.
 fn need(thread: &Thread) -> Option<(&'static str, String)> {
@@ -101,17 +101,16 @@ impl Notices {
         });
         let news = self.news(shell);
         if !news.is_empty() {
-            let count = shell
-                .threads
-                .values()
-                .filter(|thread| {
-                    thread.is_listed()
-                        && (thread.group() == Group::Input || (thread.group() == Group::Done && thread.is_unread()))
-                })
-                .count();
+            let mut counts = HashMap::new();
+            for thread in shell.threads.values().filter(|thread| thread.is_listed()) {
+                if thread.group() == Group::Input || (thread.group() == Group::Done && thread.is_unread()) {
+                    *counts.entry(thread.project_id.clone()).or_insert(0usize) += 1;
+                }
+            }
+            let counts = Arc::new(counts);
             for (id, message) in &news {
                 if let Some(thread) = shell.threads.get(id) {
-                    slop_factory_server::notify_phone(id, &thread.title, message, count);
+                    slop_factory_server::notify_phone(id, &thread.project_id, &thread.title, message, counts.clone());
                 }
             }
         }

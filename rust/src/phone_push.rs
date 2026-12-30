@@ -6,18 +6,57 @@ use ring::{
     rand::SystemRandom,
     signature::{self, EcdsaKeyPair, KeyPair},
 };
+use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::json;
-use std::{path::Path, sync::OnceLock, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 use tokio::sync::mpsc;
 
-static QUEUE: OnceLock<mpsc::Sender<String>> = OnceLock::new();
+static QUEUE: OnceLock<mpsc::Sender<Notice>> = OnceLock::new();
 
-pub fn notify_phone(id: &str, title: &str, message: &str, count: usize) {
+struct Notice {
+    project: String,
+    data: serde_json::Value,
+    counts: Arc<HashMap<String, usize>>,
+}
+
+pub fn notify_phone(
+    id: &str,
+    project: &str,
+    title: &str,
+    message: &str,
+    counts: Arc<HashMap<String, usize>>,
+) {
     if let Some(queue) = QUEUE.get() {
         let title: String = title.chars().take(120).collect();
-        let data = json!({"threadId": id, "title": title, "body": message, "count": count});
-        let _ = queue.try_send(data.to_string());
+        let data = json!({"threadId": id, "title": title, "body": message});
+        let _ = queue.try_send(Notice {
+            project: project.to_owned(),
+            data,
+            counts,
+        });
+    }
+}
+
+impl Notice {
+    fn for_phone(&self, muted: &HashSet<String>) -> Option<String> {
+        if muted.contains(&self.project) {
+            return None;
+        }
+        let count: usize = self
+            .counts
+            .iter()
+            .filter(|(id, _)| !muted.contains(*id))
+            .map(|(_, n)| *n)
+            .sum();
+        let mut data = self.data.clone();
+        data["count"] = count.into();
+        Some(data.to_string())
     }
 }
 
@@ -44,6 +83,8 @@ fn signing_key(folder: &Path) -> Result<EcdsaKeyPair, Failure> {
 struct Subscription {
     endpoint: String,
     keys: Keys,
+    #[serde(default, rename = "mutedProjectIds")]
+    muted: HashSet<String>,
 }
 
 #[derive(Deserialize)]
@@ -88,14 +129,16 @@ pub fn register(registry: &mut Registry) {
         let folder = call.app.identity.data_dir.clone();
         let key = tokio::task::spawn_blocking(move || signing_key(&folder)).await??;
         let session = call.session.id.clone();
-        let (enabled, devices) = call.app.db.write(move |db| {
+        let (muted, devices) = call.app.db.write(move |db| {
             db.execute_batch(TABLE)?;
-            let sql = "SELECT EXISTS(SELECT 1 FROM slop_phone_push WHERE session_id=?1)";
-            let enabled: bool = db.query_row(sql, [session], |r| r.get(0))?;
+            let sql = "SELECT json_extract(subscription, '$.mutedProjectIds') FROM slop_phone_push WHERE session_id=?1";
+            let muted = db.query_row(sql, [session], |r| r.get::<_, Option<String>>(0)).optional()?;
             let devices: i64 = db.query_row(&format!("SELECT count(*) FROM ({ACTIVE})"), [], |r| r.get(0))?;
-            Ok((enabled, devices))
+            Ok((muted, devices))
         }).await?;
-        let status = json!({"publicKey": B64.encode(key.public_key()), "enabled": enabled, "devices": devices});
+        let enabled = muted.is_some();
+        let muted: Vec<String> = serde_json::from_str(&muted.flatten().unwrap_or_else(|| "[]".into()))?;
+        let status = json!({"publicKey": B64.encode(key.public_key()), "enabled": enabled, "devices": devices, "mutedProjectIds": muted});
         Ok(Ok(status.to_string()))
     });
     registry.method_with_scopes("slop.setPhoneAlerts", |_| vec!["orchestration:read", "orchestration:operate"], |call| async move {
@@ -145,7 +188,7 @@ pub fn listen(app: &App) {
     });
 }
 
-async fn deliver(app: &App, data: String) -> Result<(), Failure> {
+async fn deliver(app: &App, notice: Notice) -> Result<(), Failure> {
     let subscriptions = app
         .db
         .read(|db| {
@@ -166,7 +209,9 @@ async fn deliver(app: &App, data: String) -> Result<(), Failure> {
     for raw in subscriptions {
         let sub: Subscription = serde_json::from_str(&raw)?;
         let folder = app.identity.data_dir.clone();
-        let body = data.clone();
+        let Some(body) = notice.for_phone(&sub.muted) else {
+            continue;
+        };
         let status = tokio::task::spawn_blocking(move || send(&folder, &sub, &body)).await?;
         match status {
             Ok(404 | 410) => {
@@ -273,9 +318,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn new_projects_are_on_and_only_the_muting_phone_skips_a_project() {
+        let legacy: Subscription = serde_json::from_value(json!({
+            "endpoint": "", "keys": { "auth": "", "p256dh": "" }
+        }))
+        .unwrap();
+        let mut notice = Notice {
+            project: "new".into(),
+            data: json!({}),
+            counts: Arc::new(HashMap::from([("new".into(), 2), ("quiet".into(), 3)])),
+        };
+        let muted = HashSet::from(["quiet".to_owned()]);
+        assert_eq!(notice.for_phone(&muted).as_deref(), Some(r#"{"count":2}"#));
+        notice.project = "quiet".into();
+        assert!(notice.for_phone(&muted).is_none());
+        assert_eq!(
+            notice.for_phone(&legacy.muted).as_deref(),
+            Some(r#"{"count":5}"#)
+        );
+    }
+
+    #[test]
     fn only_browser_push_services() {
         let mut sub = Subscription {
             endpoint: "https://web.push.apple.com/Q".into(),
+            muted: HashSet::new(),
             keys: Keys {
                 auth: String::new(),
                 p256dh: String::new(),
