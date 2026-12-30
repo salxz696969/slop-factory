@@ -44,7 +44,7 @@ pub struct Composer {
     pub worktrees: BTreeMap<String, String>,
     /// The folder of another thread that a new one works in too, by project.
     pub folders: BTreeMap<String, String>,
-    shown_provider: Option<String>,
+    pub shown_provider: Option<String>,
     pub picker: crate::picker::Picker,
     pub search: String,
     /// The model that Enter takes. Nothing until the list is there, and then the chosen one.
@@ -1666,6 +1666,8 @@ impl App {
         }
         let count = models.len() + usize::from(has_old);
         let marked = self.composer.marked.unwrap_or_else(|| models.iter().position(is_chosen).unwrap_or(0));
+        // A list that became shorter, such as favorites with one taken out, keeps a line lit.
+        let marked = marked.min(count.saturating_sub(1));
         let fresh = self.composer.marked.is_none();
         (self.composer.marked, self.composer.models_shown) = (Some(marked), count);
 

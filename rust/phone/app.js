@@ -730,7 +730,8 @@ function splitTrailingEffort(name) {
 
 function effortValue(choice, option) {
   const set = (Array.isArray(choice.options) ? choice.options : []).find((one) => one.id === option.id)?.value;
-  if (set) return set;
+  // An effort of the model before that this one does not have counts as none, as in `chosen_option` of the window.
+  if (set && (option.options ?? []).some((one) => one.id === set)) return set;
   if (option.id === "effort" || option.id === "reasoningEffort") {
     const slug = String(choice.model ?? "");
     const fromSlug = (option.options ?? []).find((one) => slug.endsWith(`-${one.id}`));
