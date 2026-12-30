@@ -565,9 +565,6 @@ img.brand {
   font: 600 17px/22px var(--font);
   color: var(--t1);
 }
-.switch-btn:active {
-  background: rgba(255, 255, 255, 0.06);
-}
 .switch-btn > .pi {
   background: none;
   box-shadow: none;
@@ -622,8 +619,12 @@ img.brand {
 }
 .split-ring .num {
   position: relative;
-  font: 700 11px/1 var(--font);
-  letter-spacing: -0.2px;
+  font: 700 10px/1 var(--font);
+  letter-spacing: -0.4px;
+}
+.split-ring .num small {
+  font-size: 7px;
+  font-weight: 700;
 }
 .usage-trigger .pct {
   font: 600 13px/18px var(--font);
@@ -1862,13 +1863,16 @@ img.brand {
   color: var(--t3);
   font: 500 13px/18px var(--font);
 }
+/* Icons only, each a square for the thumb; what they do is in their labels for VoiceOver. */
 .reply-copy,
 .reply-read {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  height: 36px;
-  padding: 0 8px 0 4px;
+  min-width: 40px;
+  height: 40px;
+  padding: 0 8px;
   border-radius: 8px;
   color: var(--t3);
   font: 500 13px/18px var(--font);
@@ -2544,11 +2548,13 @@ img.brand {
   transform: translateY(0);
   pointer-events: auto;
 }
+/* As big as New chat, so the two read as one family. */
 #chat-options {
-  width: 44px;
+  width: var(--fab);
+  height: var(--fab);
   padding: 0;
   margin-left: auto;
-  border-radius: var(--r-sm);
+  border-radius: 50%;
   background: var(--blue);
 }
 #chat-options:active {

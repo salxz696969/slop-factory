@@ -1236,7 +1236,7 @@ function splitRing(id) {
     `<path d="${path}" class="ring-track"/>${
       reading ? `<path d="${path}" stroke="${usageColor(reading.used)}" stroke-dasharray="${half.toFixed(2)}" stroke-dashoffset="${(half * (1 - reading.used / 100)).toFixed(2)}"/>` : ""
     }`;
-  const middle = shown ? `<span class="num" style="color:${usageColor(shown.used)}">${shown.used}</span>` : "";
+  const middle = shown ? `<span class="num" style="color:${usageColor(shown.used)}">${shown.used}<small>%</small></span>` : "";
   return `<span class="split-ring"><svg viewBox="0 0 36 36" aria-hidden="true">${arc(top, five)}${arc(bottom, week)}</svg>${middle}</span>`;
 }
 
@@ -1264,7 +1264,8 @@ function home() {
   const usageBtn = homeAccount ? usageButton(homeAccount) : "";
   fill(
     $("head"),
-    `<button type="button" class="switch-btn tap" data-do="projects">${badge(S.project, 28, true)}<span class="switch-text"><span class="cut">${esc(all ? "All projects" : nameOf(S.project))}</span></span><span class="chev">${icon("chevron-down", 15)}</span></button><span class="grow"></span>${usageBtn}`,
+    // Only shows the project: the button at the bottom left changes it.
+    `<span class="switch-btn">${badge(S.project, 28, true)}<span class="switch-text"><span class="cut">${esc(all ? "All projects" : nameOf(S.project))}</span></span></span><span class="grow"></span>${usageBtn}`,
   );
 
   // Large title
@@ -1959,18 +1960,18 @@ class Talk {
           const intPill = interrupted ? '<span class="interrupted-pill">interrupted</span>' : "";
           const reading = speech.key === row.key;
           const readBtn = hasSpeech
-            ? `<button type="button" class="reply-read tap${reading ? " on" : ""}" data-read-msg="${esc(row.key)}" aria-label="${reading ? "Stop reading aloud" : "Read aloud"}">${reading ? '<span class="stop-sq"></span><span>Stop</span>' : `${icon("volume-2", 14)}<span>Read</span>`}</button>`
+            ? `<button type="button" class="reply-read tap${reading ? " on" : ""}" data-read-msg="${esc(row.key)}" aria-label="${reading ? "Stop reading aloud" : "Read aloud"}">${reading ? '<span class="stop-sq"></span>' : icon("volume-2", 17)}</button>`
             : "";
           // Fork and Reply, as the four buttons under a reply on the desktop (`foot` in rust-ui/src/timeline.rs).
           const forkBtn =
             !this.isSide && !interrupted && run?.completedAt
-              ? `<button type="button" class="reply-read tap" data-fork-run="${esc(item.runId)}" aria-label="Fork from this response">${icon("git-fork", 14)}<span>Fork</span></button>`
+              ? `<button type="button" class="reply-read tap" data-fork-run="${esc(item.runId)}" aria-label="Fork from this response">${icon("git-fork", 17)}</button>`
               : "";
           const replyBtn =
             !this.isSide && !item.streaming && item.messageId && (item.text ?? "").trim()
-              ? `<button type="button" class="reply-read tap" data-reply-msg="${esc(row.key)}" data-reply-id="${esc(item.messageId)}" aria-label="Reply to this response">${icon("reply", 14)}<span>Reply</span></button>`
+              ? `<button type="button" class="reply-read tap" data-reply-msg="${esc(row.key)}" data-reply-id="${esc(item.messageId)}" aria-label="Reply to this response">${icon("reply", 17)}</button>`
               : "";
-          footer = `<div class="reply-actions">${intPill}<button type="button" class="reply-copy tap" data-copy-msg="${esc(row.key)}" aria-label="Copy reply">${icon("copy", 14)}<span>Copy</span></button>${readBtn}${forkBtn}${replyBtn}${stamp ? `<span class="num">${esc(stamp)}</span>` : ""}</div>`;
+          footer = `<div class="reply-actions">${intPill}<button type="button" class="reply-copy tap" data-copy-msg="${esc(row.key)}" aria-label="Copy reply">${icon("copy", 16)}</button>${readBtn}${forkBtn}${replyBtn}${stamp ? `<span class="num">${esc(stamp)}</span>` : ""}</div>`;
         }
         // While a reply comes, half-written Markdown waits for its other end, as on the desktop.
         const shown = item.streaming ? settled(item.text ?? "") : item.text;
@@ -5151,7 +5152,7 @@ async function begin() {
   const place = fromQuery || history.state?.thread;
   const code = location.pathname === "/pair" ? codeIn(location.hash) : "";
   history.replaceState(null, "", "/");
-  fill($("chat-options"), icon("ellipsis", 20));
+  fill($("chat-options"), icon("ellipsis", 24));
   fill($("new-thread"), icon("square-pen", 22));
   home();
   $("startup").remove();
