@@ -75,7 +75,6 @@
           </div>
         </section>
         <button class="tap" id="project-pick" data-do="projects" aria-label="Choose project"></button>
-        <button class="tap" id="new-thread" data-do="new" aria-label="New chat"></button>
       </main>
       <div id="edge-shade" aria-hidden="true"></div>
       <div id="swipe-under" aria-hidden="true"></div>
@@ -95,6 +94,8 @@
         </div>
       </section>
       <nav id="tabs" role="tablist" aria-label="Main navigation"></nav>
+      <!-- Out of the list's screen, so that New chat stays beside the tabs in a chat too. -->
+      <button class="tap" id="new-thread" data-do="new" aria-label="New chat"></button>
       <div id="scrim"></div>
       <section class="sheet btw" id="btw" aria-label="Btw chat" inert></section>
       <section class="sheet" id="sheet" inert></section>

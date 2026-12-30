@@ -405,6 +405,9 @@ img.brand {
   z-index: 1;
 }
 
+/* Buttons that do something share one shape: corners of --r-sm, 600 weight at 15, 44 high (48 for a sheet's main
+   button); pills stay round, icon buttons stay square. */
+
 /* ---------- App Shell, Group Glow & Push Transitions ---------- */
 
 #app {
@@ -1016,11 +1019,11 @@ img.brand {
   width: calc(100% - 32px);
   margin: 14px 16px;
   height: 44px;
-  border-radius: 12px;
+  border-radius: var(--r-sm);
   background: var(--s2);
   box-shadow: inset 0 0 0 var(--hair) var(--line-2);
   color: var(--t2);
-  font: 500 16px/22px var(--font);
+  font: 600 15px/20px var(--font);
   text-align: center;
 }
 
@@ -1046,9 +1049,6 @@ img.brand {
   transition:
     transform var(--d-med) var(--ease-ios),
     opacity var(--d-fast);
-}
-#app.pushed #tabs {
-  right: 12px;
 }
 .tab-pill {
   position: absolute;
@@ -2567,12 +2567,12 @@ img.brand {
 .dock-btn {
   /* The buttons of composer.rs: corners of 8, 14 in 500, gray or blue. Taller than its 28 to fit a finger. */
   height: 44px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  font: 500 15px/20px var(--font);
+  font: 600 15px/20px var(--font);
   padding: 0 12px;
   background: var(--control);
   color: var(--t1);
@@ -2754,7 +2754,7 @@ img.brand {
   width: 100%;
   min-height: 46px;
   padding: 5px 8px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: transparent;
   transition: background-color 150ms;
 }
@@ -3367,7 +3367,14 @@ img.brand {
 
 /* Thread menu header block */
 .menu-head {
-  padding: 2px 20px 12px;
+  position: relative;
+  padding: 2px 56px 12px 20px;
+}
+/* The same close button as on every other sheet. */
+.menu-head .icon-btn {
+  position: absolute;
+  top: -8px;
+  right: 8px;
 }
 .menu-head b {
   display: -webkit-box;
@@ -3400,7 +3407,7 @@ img.brand {
   overflow-wrap: anywhere;
   min-height: 44px;
   padding: 6px 12px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   text-align: center;
   font: 500 15px/20px var(--font);
   background: var(--s3);
@@ -3548,11 +3555,11 @@ img.brand {
 .full-primary {
   width: calc(100% - 32px);
   margin: 14px 16px 4px;
-  height: 52px;
-  border-radius: 14px;
+  height: 48px;
+  border-radius: var(--r-sm);
   background: var(--blue);
   color: var(--t1);
-  font: 600 16px/20px var(--font);
+  font: 600 15px/20px var(--font);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3676,7 +3683,7 @@ img.brand {
 .idea-add {
   height: 38px;
   padding: 0 14px;
-  border-radius: 17px;
+  border-radius: var(--r-sm);
   background: var(--blue);
   color: var(--t1);
   font: 600 15px/20px var(--font);
@@ -3934,10 +3941,11 @@ img.brand {
   position: absolute;
   left: 50%;
   bottom: calc(max(var(--safe-b), 8px) + 16px);
-  width: min(360px, calc(100% - 32px));
+  /* As wide as the sheets, with their corners, so that a dialog reads as one of them. */
+  width: min(420px, calc(100% - 16px));
   background: var(--sheet);
-  border-radius: 12px;
-  padding: 14px 14px 12px;
+  border-radius: var(--r-sheet);
+  padding: 18px 16px 14px;
   box-shadow:
     0 24px 60px rgba(0, 0, 0, 0.6),
     inset 0 0 0 1px var(--line-2);
@@ -4018,11 +4026,13 @@ img.brand {
   justify-content: flex-end;
 }
 #dialog .act button {
+  /* Buttons share the row, as in the sheets' full-width buttons, so each is easy to reach. */
+  flex: 1 1 0;
   min-width: 80px;
-  height: 44px;
+  height: 48px;
   padding: 0 14px;
-  border-radius: 8px;
-  font: 500 15px/20px var(--font);
+  border-radius: var(--r-sm);
+  font: 600 15px/20px var(--font);
   text-align: center;
 }
 #dialog .act button:disabled {
