@@ -1483,13 +1483,13 @@ mod tests {
         draw(&mut app);
         let (_, id) = front(&app);
         let alone = page(id).unwrap().place.area;
-        assert_eq!(alone.x, 256);
+        assert_eq!(alone.x, 258);
         assert!(app.viewers.tabs.is_empty());
         // Opening files puts them between the browser and the chat.
         app.open_view(View::Files);
         draw(&mut app);
         let beside_files = page(id).unwrap().place.area;
-        assert_eq!(beside_files.x, 256, "browser stays right of the sidebar");
+        assert_eq!(beside_files.x, 258, "browser stays right of the sidebar");
         assert!(beside_files.width < alone.width, "files open right of the browser");
         let chat = app.composer.place.unwrap();
         assert!(chat.left() > beside_files.right() as f32 + 200.0, "files stand between browser and chat");

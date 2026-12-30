@@ -111,18 +111,6 @@ impl App {
     pub fn browser_panel(&mut self, ui: &mut Ui, area: Rect) {
         let painter = ui.painter().clone();
         theme::fill(&painter, area.with_min_y(area.top() + HEADER), 0.0, theme::CANVAS);
-        let focused = self.browser_header_lit(ui.ctx());
-        let glow = motion::shows(ui.ctx(), ui.scope_id().with("browser glow"), focused, motion::COLORS);
-        if glow > 0.0 {
-            let header = area.with_max_y(area.top() + HEADER);
-            theme::fill(&painter, header, 0.0, tint(PRIMARY, 0.14 * glow));
-            for (h, alpha) in [(2.0, 0.95), (6.0, 0.22), (14.0, 0.09), (24.0, 0.04)] {
-                let band = Rect::from_min_size(header.min, vec2(header.width(), h));
-                theme::fill(&painter, band, 0.0, tint(theme::FOCUS, alpha * glow));
-            }
-            let bottom = Rect::from_min_size(pos2(header.left(), header.bottom() - 1.0), vec2(header.width(), 1.0));
-            theme::fill(&painter, bottom, 0.0, tint(theme::FOCUS, 0.55 * glow));
-        }
         let shades = self.shades();
         let top = area.top() + 14.0;
         let room = Rect::from_min_max(pos2(area.left() + 8.0, top), pos2(area.right() - 141.0, top + 24.0));
@@ -228,6 +216,15 @@ impl App {
         if let Some(id) = self.browser.order.get(self.browser.active_tab).cloned() {
             self.page_view(ui, below, &id);
         }
+        let focused = self.browser_header_lit(ui.ctx());
+        let glow = motion::shows(ui.ctx(), ui.scope_id().with("browser glow"), focused, motion::COLORS);
+        if glow > 0.0 {
+            let painter = ui.painter();
+            for (width, alpha) in [(6.0, 0.14), (3.5, 0.28), (1.5, 0.95)] {
+                let stroke = Stroke::new(width, tint(theme::FOCUS, alpha * glow));
+                painter.rect_stroke(area, 0.0, stroke, StrokeKind::Inside);
+            }
+        }
     }
 
     /// The browser in `area`, below its tabs.
@@ -238,16 +235,6 @@ impl App {
         let (loading, since, url) = (tab.loading, tab.since, tab.url.clone());
         let (is_empty, failed, gone) = (url.is_empty(), tab.failed.clone(), tab.gone.clone());
         theme::fill(ui.painter(), toolbar, 0.0, CONTROL);
-        let focused = self.browser_header_lit(ui.ctx());
-        let glow = motion::shows(ui.ctx(), ui.scope_id().with("browser toolbar glow"), focused, motion::COLORS);
-        if glow > 0.0 {
-            theme::fill(ui.painter(), toolbar, 0.0, tint(PRIMARY, 0.07 * glow));
-            if !loading {
-                let edge =
-                    Rect::from_min_size(pos2(toolbar.left(), toolbar.bottom() - 1.0), vec2(toolbar.width(), 1.0));
-                theme::fill(ui.painter(), edge, 0.0, tint(theme::FOCUS, 0.35 * glow));
-            }
-        }
         self.address_row(ui, row, id);
         if loading {
             let time = ui.input(|input| input.time) - since;
@@ -281,6 +268,11 @@ impl App {
     }
 
     fn page_place(&mut self, ui: &mut Ui, area: Rect, id: &str) {
+        let area = if area.width() > 8.0 && area.height() > 8.0 {
+            Rect::from_min_max(pos2(area.left() + 2.0, area.top()), pos2(area.right() - 2.0, area.bottom() - 2.0))
+        } else {
+            area
+        };
         self.browser.shown = Some((id.to_owned(), area));
         self.browser.draw_still(ui.painter(), id, area);
         let Some(tab) = self.browser.tabs.get(id) else { return };
