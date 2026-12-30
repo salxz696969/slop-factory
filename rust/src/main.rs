@@ -19,6 +19,7 @@ mod message_search;
 mod meters;
 mod paths;
 mod phone_page;
+mod phone_push;
 mod preferences;
 mod pressure;
 mod previews;
@@ -86,6 +87,7 @@ fn modules(
     rpc::register(registry);
     registry::register(registry);
     phone_page::register(registry);
+    phone_push::register(registry);
     previews::register(registry);
     activity::register(registry);
     clients::register(registry);
@@ -227,6 +229,7 @@ pub fn check_allowed(folder: &Path) -> Result<PathBuf, Failure> {
 pub use core::for_new_thread;
 pub use core::provide_cli;
 pub use phone_page::{provide_bar_colors, provide_update};
+pub use phone_push::notify_phone;
 
 /// Copies a data folder. The original is only read.
 pub fn import(from: &Path, to: &Path) -> Result<(), Failure> {
@@ -537,6 +540,7 @@ async fn serve(
     let terminals = app.shared::<terminal::Terminals>();
     removals::go_on(&options.data_dir).await?;
     core::recover(&app).await?;
+    phone_push::listen(&app);
     tokio::spawn(activity::follow_threads(app.clone()));
     tokio::spawn(preferences::follow(app.clone()));
     tokio::spawn(shortcuts::follow(app.clone()));

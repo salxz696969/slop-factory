@@ -100,6 +100,21 @@ impl Notices {
             stays
         });
         let news = self.news(shell);
+        if !news.is_empty() {
+            let count = shell
+                .threads
+                .values()
+                .filter(|thread| {
+                    thread.is_listed()
+                        && (thread.group() == Group::Input || (thread.group() == Group::Done && thread.is_unread()))
+                })
+                .count();
+            for (id, message) in &news {
+                if let Some(thread) = shell.threads.get(id) {
+                    slop_factory_server::notify_phone(id, &thread.title, message, count);
+                }
+            }
+        }
         if in_app {
             return;
         }

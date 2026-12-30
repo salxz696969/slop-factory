@@ -3649,6 +3649,7 @@ dependencies = [
  "process-wrap",
  "pulldown-cmark",
  "regex",
+ "ring",
  "rusqlite",
  "ruzstd",
  "serde",
