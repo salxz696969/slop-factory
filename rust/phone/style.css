@@ -565,9 +565,6 @@ img.brand {
   font: 600 17px/22px var(--font);
   color: var(--t1);
 }
-.switch-btn:active {
-  background: rgba(255, 255, 255, 0.06);
-}
 .switch-btn > .pi {
   background: none;
   box-shadow: none;
@@ -622,8 +619,12 @@ img.brand {
 }
 .split-ring .num {
   position: relative;
-  font: 700 11px/1 var(--font);
-  letter-spacing: -0.2px;
+  font: 700 10px/1 var(--font);
+  letter-spacing: -0.4px;
+}
+.split-ring .num small {
+  font-size: 7px;
+  font-weight: 700;
 }
 .usage-trigger .pct {
   font: 600 13px/18px var(--font);
@@ -756,6 +757,65 @@ img.brand {
 .swipe-row.swiping .swipe-bg {
   pointer-events: auto;
 }
+/* As a phone's own rows: the action grows with the drag, its sign rides at the row's edge, gray until letting go
+   would do it, then in its color. --drag-l and --drag-r are how far the row has come away on each side. */
+@property --drag-l {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+@property --drag-r {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+.swipe-row {
+  transition:
+    --drag-l 260ms var(--ease-ios),
+    --drag-r 260ms var(--ease-ios);
+}
+.swipe-row.swiping {
+  transition: none;
+}
+.swipe-row.leaving {
+  transition: --drag-l 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.swipe-reveal {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: var(--drag-l);
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 0 18px;
+  overflow: hidden;
+  white-space: nowrap;
+  color: #fff;
+  font: 600 14px/18px var(--font);
+  background: #3a3a40;
+  transition: background-color 150ms;
+}
+.swipe-row.full-left .swipe-reveal.del {
+  background: var(--danger);
+}
+.swipe-row.full-left .swipe-reveal:not(.del) {
+  background: color-mix(in srgb, var(--arch) 75%, #000);
+}
+.swipe-reveal svg {
+  transform: scale(calc(0.7 + 0.3 * var(--pull, 0)));
+  opacity: calc(0.4 + 0.6 * var(--pull, 0));
+  transition: transform 120ms;
+}
+.swipe-row.full-left .swipe-reveal {
+  background: color-mix(in srgb, var(--arch) 85%, #000);
+}
+.swipe-row.full-left .swipe-reveal svg {
+  transform: scale(1.12);
+}
+
 .swipe-left-acts {
   margin-left: auto;
   display: flex;
@@ -781,7 +841,19 @@ img.brand {
   background: var(--danger);
 }
 .swipe-act.unread {
-  width: 84px;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--drag-r);
+  align-items: flex-end;
+  padding-right: 14px;
+  overflow: hidden;
+  white-space: nowrap;
+  background: #3a3a40;
+  transition: background-color 150ms;
+}
+.swipe-row.full-right .swipe-act.unread {
   background: var(--work);
 }
 .swipe-row.full-left .swipe-act.arch,
@@ -1791,13 +1863,16 @@ img.brand {
   color: var(--t3);
   font: 500 13px/18px var(--font);
 }
+/* Icons only, each a square for the thumb; what they do is in their labels for VoiceOver. */
 .reply-copy,
 .reply-read {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  height: 36px;
-  padding: 0 8px 0 4px;
+  min-width: 40px;
+  height: 40px;
+  padding: 0 8px;
   border-radius: 8px;
   color: var(--t3);
   font: 500 13px/18px var(--font);
@@ -2473,11 +2548,13 @@ img.brand {
   transform: translateY(0);
   pointer-events: auto;
 }
+/* As big as New chat, so the two read as one family. */
 #chat-options {
-  width: 44px;
+  width: var(--fab);
+  height: var(--fab);
   padding: 0;
   margin-left: auto;
-  border-radius: var(--r-sm);
+  border-radius: 50%;
   background: var(--blue);
 }
 #chat-options:active {
@@ -4128,13 +4205,14 @@ img.brand {
 
 #toast {
   position: absolute;
-  left: 50%;
-  /* A notice of the desktop (dialogs.rs, motion.rs NOTE): POPUP with 12% line, 200 ms ease-out, no bounce. */
-  bottom: calc(var(--tab-h) + var(--dock-b) + 76px);
-  transform: translate(-50%, 8px);
-  max-width: calc(100% - 32px);
-  min-height: 44px;
-  padding: 0 14px;
+  /* A notice of the desktop (dialogs.rs, motion.rs NOTE): POPUP with 12% line, 200 ms ease-out, no bounce.
+     Every notice, with or without Undo, stands in one place: the width of the tabs, right above them. */
+  left: 12px;
+  right: 12px;
+  bottom: calc(var(--tab-h) + var(--dock-b) + 8px);
+  transform: translateY(8px);
+  min-height: 48px;
+  padding: 0 16px;
   border-radius: 12px;
   background: var(--sheet);
   box-shadow:
@@ -4153,11 +4231,14 @@ img.brand {
   z-index: var(--z-banner);
 }
 #app.pushed #toast {
-  bottom: calc(var(--stack-h) + 12px);
+  bottom: calc(var(--stack-h) + 8px);
+}
+:root.typing #toast {
+  bottom: calc(var(--stack-h) + 8px);
 }
 #toast.on {
   opacity: 1;
-  transform: translate(-50%, 0);
+  transform: translateY(0);
 }
 #toast.on button {
   pointer-events: auto;
@@ -4166,15 +4247,19 @@ img.brand {
   padding-right: 6px;
 }
 #toast span {
-  padding: 10px 0;
+  flex: 1;
+  padding: 12px 0;
 }
 #toast button {
   height: 40px;
-  padding: 0 10px 0 12px;
-  border-left: var(--hair) solid var(--line-2);
-  color: var(--t1);
+  padding: 0 12px;
+  border-radius: var(--r-sm);
+  color: var(--blue);
   font: 600 15px/20px var(--font);
   flex: none;
+}
+#toast button:active {
+  background: rgba(255, 255, 255, 0.08);
 }
 
 /* ---------- Pairing Door (#door) ---------- */
