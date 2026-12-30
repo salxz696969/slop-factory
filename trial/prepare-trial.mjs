@@ -367,6 +367,8 @@ function quiet(db) {
     "workflow_pool_places",
   ])
     run(`DELETE FROM ${table}`);
+  // Browser subscriptions contain private endpoints and keys, even after a session expires.
+  db.exec("DROP TABLE IF EXISTS slop_phone_push");
   let signedIn = 0;
   for (const table of [
     "auth_sessions",
