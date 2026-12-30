@@ -82,3 +82,9 @@ Stop bar), switch in the Browser card, `slop desktop status|stop`. Notes: "Agent
 - `flate2` is pinned at 1.1.11 in `rust/Cargo.lock`, as in `rust-ui/Cargo.lock`: 1.2.0 pulled two crates that are not
   otherwise used here (`sirocco`, `adler32furious`). Check them before taking it.
 - A thread's switch to outside applies from its next message; Codex only when its session starts again.
+
+## Model list on the phone (branch cloud/model-star, PR 29), 30 December 2026
+
+- The star on the phone's All models tab was replaced every 0.12 s by the moving star of work, because its button had `data-star`. It is `data-fav` with a `.fav` class now.
+- Starring or ranking on the phone failed with "missing required scope: settings:write": phones are paired with `orchestration:read`, `orchestration:operate` and `filesystem:read` only (rust-ui/src/phone_link.rs). `of_settings` in rust/src/extra/permissions.rs now asks only `orchestration:operate` for a patch that holds nothing but `favorites` or `setModelFavorites`, so paired phones work without pairing again. Test: `the_phone_may_star_and_rank_models`.
+- Not seen in a browser yet: the cloud box has none. Merge once Build passes, then check All models on the phone.
