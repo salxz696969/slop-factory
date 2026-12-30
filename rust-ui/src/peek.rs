@@ -1,4 +1,4 @@
-//! Hold Ctrl to see the shortcut of every control on screen, grouped into compact strips, and click any item to
+//! Hold Right Ctrl to see the shortcut of every control on screen, grouped into compact strips, and click any item to
 //! change its keys in place.
 
 use crate::app::App;
@@ -68,7 +68,7 @@ pub struct Peek {
     held: RefCell<HashMap<String, bool>>,
 }
 
-/// Records a control for the hold-Ctrl overlay and attaches its tooltip with keys.
+/// Records a control for the hold-Right-Ctrl overlay and attaches its tooltip with keys.
 pub trait Keyed {
     fn keys(self, app: &App, words: &str, command: &'static str) -> Self;
 }
@@ -240,7 +240,7 @@ impl App {
         out
     }
 
-    /// Draws the hold-Ctrl shortcut strips or the in-place shortcut editor.
+    /// Draws the hold-Right-Ctrl shortcut strips or the in-place shortcut editor.
     pub fn peek_overlay(&mut self, ui: &mut Ui, area: Rect) {
         if self.peek.editor.is_some() {
             self.peek.shown.clear();
@@ -568,7 +568,7 @@ mod tests {
         let (mut app, mut wire) = fake::window();
         crate::theme::install(&app.ctx);
         draw_at(&mut app, 0.5, Modifiers::NONE, Vec::new());
-        draw_at(&mut app, 1.0, Modifiers::CTRL, vec![key(Key::ControlLeft, Modifiers::CTRL)]);
+        draw_at(&mut app, 1.0, Modifiers::CTRL, vec![key(Key::ControlRight, Modifiers::CTRL)]);
         draw_at(&mut app, 1.25, Modifiers::CTRL, Vec::new());
         assert!(app.reveals_keys());
         let tag = app.peek.shown.iter().find(|tag| tag.command == "sidebar.toggle").copied().expect("sidebar tag");
@@ -604,7 +604,7 @@ mod tests {
         let (mut app, _wire) = fake::window();
         crate::theme::install(&app.ctx);
         draw_at(&mut app, 0.5, Modifiers::NONE, Vec::new());
-        draw_at(&mut app, 1.0, Modifiers::CTRL, vec![key(Key::ControlLeft, Modifiers::CTRL)]);
+        draw_at(&mut app, 1.0, Modifiers::CTRL, vec![key(Key::ControlRight, Modifiers::CTRL)]);
         draw_at(&mut app, 1.25, Modifiers::CTRL, Vec::new());
         let tag = app.peek.shown.iter().find(|tag| tag.command == "sidebar.toggle").copied().expect("sidebar tag");
         let press = Event::PointerButton {

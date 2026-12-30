@@ -41,7 +41,7 @@ pub struct Keyboard {
     /// What had the keyboard before something came over the window, and whether it waits for it.
     below: Option<Id>,
     is_covered: bool,
-    /// When Ctrl alone started being held, so a short hold peeks at shortcuts in place.
+    /// When Right Ctrl alone started being held, so a short hold peeks at shortcuts in place.
     ctrl_since: Option<f64>,
     ctrl_used: bool,
     reveals_keys: bool,
@@ -243,29 +243,31 @@ impl App {
         }
     }
 
-    /// Whether holding Ctrl alone is currently revealing shortcuts in place.
+    /// Whether holding Right Ctrl alone is currently revealing shortcuts in place.
     pub fn reveals_keys(&self) -> bool {
         self.keyboard.reveals_keys
     }
 
     /// Before anything listens to the keys: gives the keyboard back to a field that lost it by itself.
     pub fn watch_keyboard(&mut self, ui: &Ui) {
-        let (ctrl_only, any_ctrl, now, ctrl_action) = ui.input(|input| {
+        let (rctrl_only, any_rctrl, now, rctrl_action) = ui.input(|input| {
             let m = input.modifiers;
             let action = input.events.iter().any(|event| match event {
-                Event::Key { key, pressed: true, .. } => !matches!(key, Key::ControlLeft | Key::ControlRight),
+                Event::Key { key, pressed: true, .. } => *key != Key::ControlRight,
                 Event::Text(_) | Event::Paste(_) | Event::Copy | Event::Cut => true,
                 Event::PointerButton { pressed: true, .. } | Event::MouseWheel { .. } => true,
                 _ => false,
             });
-            (m.ctrl && !m.alt && !m.shift, m.ctrl && input.focused, input.time, action)
+            let rctrl = input.key_down(Key::ControlRight) && m.ctrl && input.focused;
+            let only = rctrl && !m.alt && !m.shift && !input.key_down(Key::ControlLeft);
+            (only, rctrl, input.time, action)
         });
         let blocked = self.switcher.is_some() || self.is_covered(ui.ctx()) || self.choosing;
-        if !any_ctrl {
+        if !any_rctrl {
             self.keyboard.ctrl_since = None;
             self.keyboard.ctrl_used = false;
             self.keyboard.reveals_keys = false;
-        } else if !ctrl_only || ctrl_action || blocked {
+        } else if !rctrl_only || rctrl_action || blocked {
             self.keyboard.ctrl_used = true;
             self.keyboard.reveals_keys = false;
         } else if !self.keyboard.ctrl_used {
@@ -652,7 +654,7 @@ mod tests {
     }
 
     #[test]
-    fn holding_ctrl_alone_reveals_keys_and_ctrl_tab_cancels_it() {
+    fn holding_right_ctrl_alone_reveals_keys_and_left_ctrl_does_not() {
         let (mut app, _wire) = window();
         let draw_at = |app: &mut App, time: f64, modifiers: Modifiers, mut events: Vec<Event>| {
             events.insert(0, Event::ModifiersChanged(modifiers));
@@ -665,15 +667,23 @@ mod tests {
             };
             app.ctx.clone().run_ui(input, |ui| app.window(ui)).textures_delta.clear();
         };
+        // Holding Left Ctrl never reveals shortcuts.
         draw_at(&mut app, 1.0, Modifiers::CTRL, vec![key(Key::ControlLeft, Modifiers::CTRL)]);
+        draw_at(&mut app, 1.5, Modifiers::CTRL, Vec::new());
         assert!(!app.reveals_keys());
-        draw_at(&mut app, 1.199, Modifiers::CTRL, Vec::new());
-        assert!(!app.reveals_keys());
-        draw_at(&mut app, 1.2, Modifiers::CTRL, Vec::new());
-        assert!(app.reveals_keys());
-        draw_at(&mut app, 1.7, Modifiers::NONE, Vec::new());
-        assert!(!app.reveals_keys());
+        let release_left = Event::Key {
+            key: Key::ControlLeft,
+            physical_key: Some(Key::ControlLeft),
+            pressed: false,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        draw_at(&mut app, 1.7, Modifiers::NONE, vec![release_left]);
+        // Holding Right Ctrl alone reveals shortcuts after 0.2s.
         draw_at(&mut app, 2.0, Modifiers::CTRL, vec![key(Key::ControlRight, Modifiers::CTRL)]);
+        assert!(!app.reveals_keys());
+        draw_at(&mut app, 2.199, Modifiers::CTRL, Vec::new());
+        assert!(!app.reveals_keys());
         draw_at(&mut app, 2.2, Modifiers::CTRL, Vec::new());
         assert!(app.reveals_keys());
         draw_at(&mut app, 2.7, Modifiers::CTRL, vec![key(Key::Tab, Modifiers::CTRL)]);
