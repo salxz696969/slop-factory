@@ -124,11 +124,16 @@ impl App {
         self.stored.floating.thread.as_deref()
     }
 
+    /// The thread of the floating chat while its panel is open on screen.
+    pub fn open_float(&self) -> Option<&str> {
+        self.floats().filter(|_| !self.stored.floating.aside)
+    }
+
     pub fn is_over_float(&self, at: egui::Pos2) -> bool {
         self.float.place.is_some_and(|place| place.contains(at))
     }
 
-    fn has_keyboard_in_float(&self, ctx: &Context) -> bool {
+    pub fn has_keyboard_in_float(&self, ctx: &Context) -> bool {
         let side = self.floats().and_then(|id| self.sides.get(id));
         side.is_some_and(|side| ctx.memory(|memory| memory.has_focus(side.message_box())))
     }
@@ -272,7 +277,7 @@ impl App {
         let aside = icon_control(ui, button(60.0), "Put the floating chat aside", icons::MINUS, 14.0, MUTED);
         let aside = aside.keys(self, "Put aside", COMMAND).clicked();
         let done = icon_control(ui, button(32.0), "Close floating chat", icons::X, 14.0, MUTED);
-        let done = done.on_hover_text(self.closed_hint()).clicked();
+        let done = done.keys(self, &self.closed_hint(), "rightPanel.close").clicked();
         let top = self.side_origin(&painter, head, &side);
         // The corners of the panel are round, and nothing of the chat reaches into them.
         let inner = Rect::from_min_max(pos2(place.left() + 2.0, top), place.max - vec2(2.0, 8.0));
@@ -596,6 +601,22 @@ mod tests {
             }
             assert_eq!(draft(&again, &id), "words");
         }
+    }
+
+    #[test]
+    fn ctrl_w_closes_an_open_floating_chat() {
+        let (mut app, _wire, id) = floating();
+        assert_eq!(app.open_float(), Some(id.as_str()));
+        let key = Event::Key {
+            key: Key::W,
+            physical_key: Some(Key::W),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::CTRL | Modifiers::COMMAND,
+        };
+        draw(&mut app, vec![key]);
+        rest(&mut app);
+        assert!(app.floats().is_none() && app.open_float().is_none());
     }
 
     #[test]

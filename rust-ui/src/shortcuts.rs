@@ -548,6 +548,10 @@ impl App {
             "rightPanel.toggle" if self.viewers.shown() => self.close_views(),
             "rightPanel.toggle" => self.viewers.show_empty_or_again(),
             "rightPanel.toggleMaximized" if self.viewers.shown() || self.browser_shown() => self.toggle_full_views(),
+            "rightPanel.close" if self.open_float().is_some() && self.has_keyboard_in_float(ui.ctx()) => {
+                let id = self.open_float().unwrap_or_default().to_owned();
+                self.end_side(&id);
+            }
             "rightPanel.close" if self.is_in_browser() => self.close_browser_tab(self.browser.active_tab),
             "rightPanel.close" if self.viewers.shown() => self.close_tab_of_view(self.viewers.active),
             "rightPanel.close" if self.column().is_some() => {
@@ -555,6 +559,10 @@ impl App {
                 self.end_side(&id);
             }
             "rightPanel.close" if self.browser_shown() => self.close_browser_tab(self.browser.active_tab),
+            "rightPanel.close" if self.open_float().is_some() => {
+                let id = self.open_float().unwrap_or_default().to_owned();
+                self.end_side(&id);
+            }
             "view.reopenClosed" => return self.reopen_closed(),
             "diff.toggle" if !self.has_git() && !self.viewers.tabs.contains(&View::Changes) => {}
             "diff.toggle" => self.toggle_view(View::Changes),

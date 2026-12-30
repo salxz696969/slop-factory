@@ -734,7 +734,7 @@ impl App {
             "file.selectNext" | "file.selectAllMatches" => no(!self.focused_editor(), "Focus a file editor"),
             "file.save" => no(!self.has_unsaved_file(), "No changed file is open"),
             "rightPanel.toggleMaximized" => views(),
-            "rightPanel.close" => views().filter(|_| self.column().is_none()),
+            "rightPanel.close" => views().filter(|_| self.column().is_none() && self.open_float().is_none()),
             "layout.chatWider" | "layout.chatNarrower" => views().filter(|_| self.column().is_none()),
             "view.reopenClosed" => no(
                 self.viewers.closed.is_empty()

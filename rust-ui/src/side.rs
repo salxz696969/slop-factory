@@ -201,7 +201,7 @@ impl App {
         self.side_name(ui, pos2(head.left() + 12.0, line), id, &title, head.width() - taken);
         let place = |right: f32| square(head.right() - right, top, 24.0);
         let done = icon_control(ui, place(28.0), "Close side chat", icons::X, 14.0, MUTED);
-        let done = done.on_hover_text(self.closed_hint()).clicked();
+        let done = done.keys(self, &self.closed_hint(), "rightPanel.close").clicked();
         let delete = icon_button(ui, place(56.0), "Delete side chat", icons::TRASH_2, 14.0, MUTED);
         let delete = delete.clicked();
         let floats = icon_control(ui, place(84.0), "Let it float", icons::PICTURE_IN_PICTURE_2, 14.0, MUTED);
