@@ -590,6 +590,32 @@ impl App {
         if self.question.is_some() || self.rewind.is_some() || self.renaming.is_some() || covered || writes {
             return;
         }
+        // Escape cancels editing a queued message or replying before anything else handles it.
+        if self.sheet.is_none()
+            && !self.choosing
+            && !self.search.open
+            && self.find.is_none()
+            && self.browser.find.is_none()
+            && !self.menu.is_open()
+            && !self.is_covered(ui.ctx())
+            && !self.is_in_other_field(ui)
+        {
+            let key = self.draft_key();
+            if self.stored.editing.contains_key(&key)
+                && ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape))
+            {
+                self.end_edit(&key);
+                self.composer.focus = true;
+                return;
+            }
+            if self.stored.replies.contains_key(&key)
+                && ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape))
+            {
+                self.stored.replies.remove(&key);
+                self.composer.focus = true;
+                return;
+            }
+        }
         self.run_shortcuts(ui);
         if self.sheet.is_some() {
             return;

@@ -680,7 +680,12 @@ impl App {
             let mut on_plus = false;
             if hovered && !is_dragged {
                 let tip = format!("New thread in {name}");
-                let plus = icon_control(ui, plus_rect, &tip, icons::PLUS, 14.0, MUTED).on_hover_text(tip);
+                let plus = icon_control(ui, plus_rect, &tip, icons::PLUS, 14.0, MUTED);
+                let plus = if self.project_id().as_deref() == Some(project.as_str()) {
+                    plus.keys(self, &tip, "chat.new")
+                } else {
+                    plus.on_hover_text(tip)
+                };
                 on_plus = plus.hovered();
                 if plus.clicked() {
                     new_thread = true;

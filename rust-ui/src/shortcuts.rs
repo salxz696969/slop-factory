@@ -624,6 +624,9 @@ impl App {
             "thread.steerQueuedMessage" => return self.send_first_waiting(),
             // With words in the box the key is for moving in them.
             "thread.editQueuedMessage" if !self.has_text() => return self.edit_last_waiting(),
+            "thread.cancelQueuedMessage" => return self.cancel_last_waiting(),
+            "thread.approve" => return self.decide_open_approval("accept"),
+            "thread.decline" => return self.decide_open_approval("decline"),
             "chat.new" => self.show_draft(),
             "chat.newWithoutProject" => {
                 self.stored.active = None;
@@ -687,6 +690,15 @@ impl App {
                 return self.select_matches(command == "file.selectAllMatches");
             }
             "file.save" => return self.save_front_file(),
+            "file.toggleWrap" => return self.toggle_view_wrap(),
+            "file.toggleTree" => return self.toggle_view_tree(),
+            "file.togglePreview" => return self.toggle_markdown_source(),
+            "file.toggleSplitPreview" => return self.toggle_markdown_split(),
+            "file.copyContents" => return self.copy_open_file(ui),
+            "file.refresh" => return self.refresh_active_view(),
+            "diff.toggleSplit" => return self.toggle_diff_split(),
+            "diff.toggleWhitespace" => return self.toggle_diff_whitespace(),
+            "diff.toggleFoldAll" => return self.toggle_fold_all(),
             "chat.newIn" => self.choose_project_for_new(),
             "project.new" if !self.config.new_projects.is_empty() => self.open_new_project(),
             "project.add" => self.open_add_project(),

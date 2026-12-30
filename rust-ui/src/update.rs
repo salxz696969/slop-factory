@@ -592,6 +592,9 @@ impl App {
         let (enabled, name) = (ui.is_enabled(), about.clone());
         response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if !self.is_side {
+            self.peek.record(rect, "update.open");
+        }
         if response.clicked() {
             self.update.check_notice = None;
             if state.wanted {
@@ -600,7 +603,7 @@ impl App {
                 self.update_at_once();
             }
         } else {
-            response.on_hover_text(about);
+            response.on_hover_text(self.with_keys(&about, "update.open"));
         }
     }
 

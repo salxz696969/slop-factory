@@ -324,6 +324,135 @@ impl App {
         self.shell.project(project).map(|project| project.workspace_root.clone())
     }
 
+    pub fn toggle_view_wrap(&mut self) -> bool {
+        if !self.viewers.shown() {
+            return false;
+        }
+        match self.viewers.tabs.get(self.viewers.active) {
+            Some(View::Changes) => self.stored.long_lines = !self.stored.long_lines,
+            Some(View::File(_)) => self.stored.long_file_lines = !self.stored.long_file_lines,
+            _ => return false,
+        }
+        true
+    }
+
+    pub fn toggle_view_tree(&mut self) -> bool {
+        if !self.viewers.shown() {
+            return false;
+        }
+        match self.viewers.tabs.get(self.viewers.active) {
+            Some(View::Changes) => self.stored.change_tree = !self.stored.change_tree,
+            Some(View::File(_)) => self.stored.tree_hidden = !self.stored.tree_hidden,
+            _ => return false,
+        }
+        true
+    }
+
+    pub fn toggle_markdown_source(&mut self) -> bool {
+        if !self.viewers.shown() {
+            return false;
+        }
+        let Some(View::File(path)) = self.viewers.tabs.get(self.viewers.active).cloned() else { return false };
+        if !is_markdown(&path) {
+            return false;
+        }
+        let as_source = self.stored.markdown_source || self.viewers.as_source.contains(&path);
+        self.viewers.split_markdown.remove(&path);
+        self.viewers.as_source.remove(&path);
+        self.stored.markdown_source = !as_source;
+        true
+    }
+
+    pub fn toggle_markdown_split(&mut self) -> bool {
+        if !self.viewers.shown() {
+            return false;
+        }
+        let Some(View::File(path)) = self.viewers.tabs.get(self.viewers.active).cloned() else { return false };
+        if !is_markdown(&path) {
+            return false;
+        }
+        if self.viewers.split_markdown.contains(&path) {
+            self.viewers.split_markdown.remove(&path);
+            self.viewers.as_source.insert(path);
+        } else {
+            self.viewers.split_markdown.insert(path);
+        }
+        true
+    }
+
+    pub fn copy_open_file(&mut self, ui: &Ui) -> bool {
+        if !self.viewers.shown() {
+            return false;
+        }
+        let Some(View::File(path)) = self.viewers.tabs.get(self.viewers.active).cloned() else { return false };
+        let place = crate::edit::place_of(&self.view_folder(), &path);
+        let text = self.edits.get(&place).map(crate::edit::Edit::contents);
+        let text = text.or_else(|| self.viewers.text_of(&path).map(str::to_owned));
+        let Some(text) = text else { return false };
+        ui.copy_text(text);
+        self.say("Copied");
+        true
+    }
+
+    pub fn refresh_active_view(&mut self) -> bool {
+        if !self.viewers.shown() {
+            return false;
+        }
+        match self.viewers.tabs.get(self.viewers.active) {
+            Some(View::Changes) => self.load_changes(),
+            Some(View::Files | View::File(_)) => self.refresh_views(),
+            _ => return false,
+        }
+        true
+    }
+
+    pub fn toggle_diff_split(&mut self) -> bool {
+        if !self.viewers.shown() || !matches!(self.viewers.tabs.get(self.viewers.active), Some(View::Changes)) {
+            return false;
+        }
+        self.stored.split_changes = !self.stored.split_changes;
+        true
+    }
+
+    pub fn toggle_diff_whitespace(&mut self) -> bool {
+        if !self.viewers.shown() || !matches!(self.viewers.tabs.get(self.viewers.active), Some(View::Changes)) {
+            return false;
+        }
+        self.viewers.whitespace = !self.viewers.whitespace;
+        self.load_changes();
+        true
+    }
+
+    pub fn toggle_fold_all(&mut self) -> bool {
+        if !self.viewers.shown() {
+            return false;
+        }
+        match self.viewers.tabs.get(self.viewers.active) {
+            Some(View::Changes) => {
+                let Some(Ok(files)) = &self.viewers.changes else { return false };
+                let paths: Vec<String> = files.iter().map(|file| file.path.clone()).collect();
+                let all_open = paths.iter().all(|path| self.viewers.open_changes.contains(path));
+                if all_open {
+                    self.viewers.open_changes.clear();
+                } else {
+                    self.viewers.open_changes.extend(paths);
+                }
+                true
+            }
+            Some(View::Files) => {
+                let open = self.viewers.expand_all || self.all_folders_open();
+                self.viewers.expand_all = !open;
+                if open {
+                    self.viewers.open_folders.clear();
+                } else {
+                    self.open_folders_in("");
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Reads everything that has a tab again when it is from another folder: another thread came to the
     /// screen, or this one got a worktree.
     fn settle_folder(&mut self) {
@@ -766,7 +895,8 @@ impl App {
         if !self.viewers.shown() {
             return;
         }
-        let plus = icon_button(ui, square(left, top, 24.0), "Open a view", icons::PLUS, 14.0, MUTED);
+        let plus = icon_control(ui, square(left, top, 24.0), "Open a view", icons::PLUS, 14.0, MUTED)
+            .keys(self, "Open a view", "rightPanel.toggle");
         egui::Popup::menu(&plus).show(|ui| {
             ui.set_width(200.0);
             for (view, icon, name, command) in [
@@ -915,7 +1045,7 @@ impl App {
             let preview = square(right - 56.0, area.top() + 2.0, 24.0);
             let label = if split { "Close live preview" } else { "Edit with live preview" };
             if icon_control(ui, preview, label, icons::COLUMNS_2, 14.0, if split { TEXT } else { MUTED })
-                .on_hover_text(label)
+                .keys(self, label, "file.toggleSplitPreview")
                 .clicked()
             {
                 if split {
@@ -931,7 +1061,7 @@ impl App {
                 (icons::CODE_XML, "Show markdown source")
             };
             if icon_control(ui, square(right - 28.0, area.top() + 2.0, 24.0), name, icon, 14.0, MUTED)
-                .on_hover_text(name)
+                .keys(self, name, "file.togglePreview")
                 .clicked()
             {
                 self.viewers.split_markdown.remove(path);
@@ -1080,23 +1210,36 @@ impl App {
         self.compare_choice(ui, area.left() + 8.0, area.top() + 1.5);
         let wraps = !self.stored.long_lines;
         let name = if wraps { "Disable line wrapping" } else { "Enable line wrapping" };
-        if review::toggle(ui, square(right - 4.0, row - 0.5, 28.0), name, icons::TEXT_WRAP, wraps) {
+        let wrap_rect = square(right - 4.0, row - 0.5, 28.0);
+        if !self.is_side {
+            self.peek.record(wrap_rect, "file.toggleWrap");
+        }
+        if review::toggle(ui, wrap_rect, &self.with_keys(name, "file.toggleWrap"), icons::TEXT_WRAP, wraps) {
             self.stored.long_lines = wraps;
         }
         let tree = self.stored.change_tree;
         let name = if tree { "Hide file tree" } else { "Show file tree" };
-        if area.width() > 480.0
-            && review::toggle(ui, square(right + 60.0, row - 0.5, 28.0), name, icons::FOLDER_TREE, tree)
-        {
-            self.stored.change_tree = !tree;
+        let tree_rect = square(right + 60.0, row - 0.5, 28.0);
+        if area.width() > 480.0 {
+            if !self.is_side {
+                self.peek.record(tree_rect, "file.toggleTree");
+            }
+            if review::toggle(ui, tree_rect, &self.with_keys(name, "file.toggleTree"), icons::FOLDER_TREE, tree) {
+                self.stored.change_tree = !tree;
+            }
         }
         let hides = !self.viewers.whitespace;
         let name = if hides { "Show whitespace changes" } else { "Hide whitespace changes" };
-        if review::toggle(ui, square(right + 28.0, row - 0.5, 28.0), name, icons::PILCROW, hides) {
+        let ws_rect = square(right + 28.0, row - 0.5, 28.0);
+        if !self.is_side {
+            self.peek.record(ws_rect, "diff.toggleWhitespace");
+        }
+        if review::toggle(ui, ws_rect, &self.with_keys(name, "diff.toggleWhitespace"), icons::PILCROW, hides) {
             self.viewers.whitespace = hides;
             self.load_changes();
         }
-        if icon_button(ui, square(right - 144.0, row - 0.5, 28.0), "Look again", icons::REFRESH_CW, 14.0, MUTED)
+        if icon_control(ui, square(right - 144.0, row - 0.5, 28.0), "Look again", icons::REFRESH_CW, 14.0, MUTED)
+            .keys(self, "Look again", "file.refresh")
             .clicked()
         {
             self.load_changes();
@@ -1118,6 +1261,9 @@ impl App {
         let picked = tree.and_then(|tree| self.change_tree(ui, tree, files, &mut closed));
         let body = tree.map_or(body, |tree| body.with_max_x(tree.left()));
         let split = self.stored.split_changes && body.width() > 420.0;
+        if !self.is_side {
+            self.peek.record(Rect::from_min_size(pos2(right - 76.0, row - 0.5), vec2(68.0, 28.0)), "diff.toggleSplit");
+        }
         let chosen = review::layout_buttons(ui, right - 8.0, row - 0.5, split);
         let mut writing = self.viewers.comment.take();
         let records: Vec<Value> = self.open_comments().cloned().collect();
@@ -1127,7 +1273,9 @@ impl App {
         let all_open = files.iter().all(|file| self.viewers.open_changes.contains(&file.path));
         let fold = square(right - 112.0, row - 0.5, 28.0);
         let name = if all_open { "Close all files" } else { "Open all files" };
-        let fold = icon_button(ui, fold, name, icons::CHEVRONS_UP_DOWN, 14.0, MUTED).clicked();
+        let fold = icon_control(ui, fold, name, icons::CHEVRONS_UP_DOWN, 14.0, MUTED)
+            .keys(self, name, "diff.toggleFoldAll")
+            .clicked();
         let added: usize = files.iter().map(|file| file.added).sum();
         let removed: usize = files.iter().map(|file| file.removed).sum();
         let small = |color| xs(color).size(11.0, 16.0).mono();

@@ -749,6 +749,22 @@ impl App {
         last.inspect(|run| self.edit_waiting(run)).is_some()
     }
 
+    /// Removes the last message that waits in the queue.
+    pub fn cancel_last_waiting(&mut self) -> bool {
+        let Some(run) = self.conversation.queued().last().map(|run| run.id.clone()) else { return false };
+        let command = json!({ "type": "queued-run.cancel", "threadId": self.open, "runId": run });
+        self.command("The message was not removed", command);
+        true
+    }
+
+    /// Approves or declines the open approval request, if one is waiting.
+    pub fn decide_open_approval(&mut self, decision: &str) -> bool {
+        let request = self.conversation.open_request().filter(|request| request.kind != "user_input");
+        let Some(id) = request.map(|request| request.id.clone()) else { return false };
+        self.decide(&id, decision);
+        true
+    }
+
     /// A message that waits, and what it names by its links.
     fn waiting(&self, run: &str) -> Option<(String, Vec<Value>)> {
         let queued = self.conversation.queued();
@@ -791,7 +807,7 @@ impl App {
     }
 
     /// Puts what was in the box before a change of a waiting message back.
-    fn end_edit(&mut self, thread: &str) {
+    pub(crate) fn end_edit(&mut self, thread: &str) {
         if let Some(editing) = self.stored.editing.remove(thread) {
             self.stored.set_draft(thread, editing.before);
         }
@@ -1357,10 +1373,10 @@ impl App {
         icons::ELLIPSIS.draw(&painter, more.center(), 16.0, MUTED);
         let accept = Rect::from_min_size(pos2(more.left() - 84.58, line), vec2(76.58, 28.0));
         let decline = Rect::from_min_size(pos2(accept.left() - 78.11, line), vec2(70.11, 28.0));
-        if button(ui, accept, "Approve", "Approve", true).clicked() {
+        if button(ui, accept, "Approve", "Approve", true).keys(self, "Approve", "thread.approve").clicked() {
             self.decide(&request.id, "accept");
         }
-        if button(ui, decline, "Decline", "Decline", false).clicked() {
+        if button(ui, decline, "Decline", "Decline", false).keys(self, "Decline", "thread.decline").clicked() {
             self.decide(&request.id, "decline");
         }
         egui::Popup::menu(&menu).show(|ui| {
@@ -2205,7 +2221,11 @@ impl App {
             }
             crate::keyboard::named(ui, &response, "or use Home");
             crate::keyboard::ring(&painter, &response, 6.0);
-            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            if response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .keys(self, "New thread in Home", "chat.newWithoutProject")
+                .clicked()
+            {
                 self.show_project(None);
             }
         }
@@ -2248,36 +2268,51 @@ impl App {
                 painter.galley(bubble.min + vec2(13.0, 9.0), words, MUTED);
                 let line = top + 45.0;
                 let thread = self.open.clone();
-                if icon_control(ui, square(right - 28.0, line, 24.0), &format!("Remove {run}"), icons::X, 14.0, MUTED)
-                    .on_hover_text("Remove waiting message")
-                    .clicked()
-                {
+                let is_last = place + 1 == queued.len();
+                let remove = icon_control(
+                    ui,
+                    square(right - 28.0, line, 24.0),
+                    &format!("Remove {run}"),
+                    icons::X,
+                    14.0,
+                    MUTED,
+                );
+                let remove = if is_last {
+                    remove.keys(self, "Remove waiting message", "thread.cancelQueuedMessage")
+                } else {
+                    remove.on_hover_text("Remove waiting message")
+                };
+                if remove.clicked() {
+                    if is_last {
+                        self.log_command("thread.cancelQueuedMessage", None);
+                    }
                     let command = json!({ "type": "queued-run.cancel", "threadId": thread, "runId": run });
                     self.command("The message was not removed", command);
                 }
-                let edit_hint = if place + 1 == queued.len() {
-                    self.with_keys("Edit waiting message with an empty message box", "thread.editQueuedMessage")
-                } else {
-                    "Edit waiting message".to_owned()
-                };
-                if icon_control(
+                let edit = icon_control(
                     ui,
                     square(right - 54.0, line, 24.0),
                     &format!("Edit {run}"),
                     icons::PENCIL,
                     14.0,
                     MUTED,
-                )
-                .on_hover_text(edit_hint)
-                .clicked()
-                {
-                    if place + 1 == queued.len() {
+                );
+                let edit = if is_last {
+                    edit.keys(self, "Edit waiting message with an empty message box", "thread.editQueuedMessage")
+                } else {
+                    edit.on_hover_text("Edit waiting message")
+                };
+                if edit.clicked() {
+                    if is_last {
                         self.log_command("thread.editQueuedMessage", None);
                     }
                     self.edit_waiting(run);
                 }
                 let wide = 88.86;
                 let send = Rect::from_min_size(pos2(right - 56.0 - wide, line - 3.0), vec2(wide, 30.0));
+                if place == 0 && !self.is_side {
+                    self.peek.record(send, "thread.steerQueuedMessage");
+                }
                 let response = ui.interact(send, ui.scope_id().with(("now", run)), Sense::click());
                 theme::fill(
                     &painter,

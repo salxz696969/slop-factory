@@ -205,7 +205,7 @@ impl App {
         let delete = icon_button(ui, place(56.0), "Delete side chat", icons::TRASH_2, 14.0, MUTED);
         let delete = delete.clicked();
         let floats = icon_control(ui, place(84.0), "Let it float", icons::PICTURE_IN_PICTURE_2, 14.0, MUTED);
-        let floats = floats.on_hover_text("Let it float over the window").clicked();
+        let floats = floats.keys(self, "Let it float over the window", crate::floating::COMMAND).clicked();
         // Without room for both, this is the way back with the mouse.
         let main = narrow
             && icon_control(ui, place(112.0), "Show the main chat", icons::MESSAGE_SQUARE, 14.0, MUTED)

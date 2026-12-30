@@ -244,7 +244,7 @@ pub const ACTIONS: &[Action] = &[
         "Change the context window",
         GAUGE,
         "size tokens memory summarize compact limit",
-        &[],
+        &[("ctrl+alt+c", HERE)],
     ),
     action(
         "composer.workspace",
@@ -277,7 +277,31 @@ pub const ACTIONS: &[Action] = &[
         "Change the last waiting message",
         PENCIL,
         "queue edit",
-        &[("alt+arrowup", "composerFocus")],
+        &[("alt+arrowup", HERE)],
+    ),
+    action(
+        "thread.cancelQueuedMessage",
+        Message,
+        "Remove the last waiting message",
+        X,
+        "queue cancel delete",
+        &[("ctrl+shift+backspace", HERE)],
+    ),
+    action(
+        "thread.approve",
+        Message,
+        "Approve the request",
+        CHECK,
+        "permission allow accept",
+        &[("alt+y", HERE)],
+    ),
+    action(
+        "thread.decline",
+        Message,
+        "Decline the request",
+        X,
+        "permission deny reject",
+        &[("alt+d", HERE)],
     ),
     action("layout.chat", Views, "Show the chat", MESSAGE_SQUARE, "main back views", &[("alt+shift+1", "")]),
     action(
@@ -470,6 +494,36 @@ pub const ACTIONS: &[Action] = &[
         &[("ctrl+shift+l", "fileEditorFocus && !terminalFocus")],
     ),
     action("file.save", Files, "Save the open file", SAVE, "write edit", &[("ctrl+s", HERE)]),
+    action("file.toggleWrap", Files, "Toggle word wrap", TEXT_WRAP, "line wrap long lines file diff", &[("alt+z", HERE)]),
+    action("file.toggleTree", Files, "Show or hide the file tree", FOLDER_TREE, "explorer sidebar file diff", &[("ctrl+alt+f", HERE)]),
+    action(
+        "file.togglePreview",
+        Files,
+        "Toggle markdown source",
+        CODE_XML,
+        "rendered preview editor markdown",
+        &[("ctrl+shift+v", HERE)],
+    ),
+    action(
+        "file.toggleSplitPreview",
+        Files,
+        "Toggle markdown live preview",
+        COLUMNS_2,
+        "split side by side markdown",
+        &[("ctrl+alt+v", HERE)],
+    ),
+    action("file.copyContents", Files, "Copy file contents", COPY, "clipboard text file", &[("alt+shift+y", HERE)]),
+    action("file.refresh", Files, "Refresh files or changes", REFRESH_CW, "reload diff tree look again", &[("alt+r", HERE)]),
+    action("diff.toggleSplit", Files, "Side by side or unified changes", COLUMNS_2, "diff split layout", &[("alt+s", HERE)]),
+    action("diff.toggleWhitespace", Files, "Show or hide whitespace changes", PILCROW, "diff spaces", &[("alt+w", HERE)]),
+    action(
+        "diff.toggleFoldAll",
+        Files,
+        "Open or close all changed files",
+        CHEVRONS_UP_DOWN,
+        "diff expand collapse folders",
+        &[("alt+x", HERE)],
+    ),
     action(
         "project.existing",
         Projects,
@@ -529,7 +583,7 @@ pub const ACTIONS: &[Action] = &[
         &[("?", "!editableFocus && !terminalFocus && !previewFocus")],
     ),
     action("upstream.open", Whole, "T3 Code updates", DOWNLOAD, "upstream release review rewrite rust queue news", &[]),
-    action("update.open", Whole, "Update Slop Factory", DOWNLOAD, "new version release check upgrade restart", &[]),
+    action("update.open", Whole, "Update Slop Factory", DOWNLOAD, "new version release check upgrade restart", &[("ctrl+alt+r", HERE)]),
     action(
         "tips.toggle",
         Whole,
@@ -619,11 +673,12 @@ pub const FIRST: [(&str, Group); 4] = [
 ];
 
 /// Keys that nobody can change, and where they work.
-pub const FIXED: [(&str, &str, &str); 14] = [
+pub const FIXED: [(&str, &str, &str); 15] = [
     ("Send the message", "Enter", "in the message box"),
     ("Begin a new line", "Shift+Enter", "in the message box"),
     ("Send it the other way: at once or after the reply", "Ctrl+Enter", "in the message box"),
     ("Send the waiting message now", "Ctrl+Enter", "in an empty message box"),
+    ("Cancel editing a waiting message or replying", "Esc", "in the message box"),
     ("Bring back what you sent before", "Up, Down", "in an empty message box"),
     ("Choose an answer of a question", "Alt+1 to 9", "while an agent asks"),
     ("Close a menu or a dialog, or leave a field", "Esc", ""),
@@ -709,9 +764,13 @@ impl App {
                 let none = self.conversation.queued().is_empty() && self.can_read_now().is_none();
                 missing.or_else(|| no(none, "No message is waiting"))
             }
-            "thread.editQueuedMessage" => {
+            "thread.editQueuedMessage" | "thread.cancelQueuedMessage" => {
                 missing.or_else(|| no(self.conversation.queued().is_empty(), "No message is waiting"))
             }
+            "thread.approve" | "thread.decline" => missing.or_else(|| {
+                let open = self.conversation.open_request().is_some_and(|request| request.kind != "user_input");
+                no(!open, "No approval is open")
+            }),
             "chat.find" | "side.toggle" => missing,
             crate::floating::COMMAND => missing.filter(|_| self.floats().is_none()),
             "composer.decreaseEffort" | "composer.increaseEffort" => {
@@ -733,6 +792,37 @@ impl App {
             }
             "file.selectNext" | "file.selectAllMatches" => no(!self.focused_editor(), "Focus a file editor"),
             "file.save" => no(!self.has_unsaved_file(), "No changed file is open"),
+            "file.toggleWrap" | "file.toggleTree" | "file.refresh" => {
+                let active = self.viewers.shown()
+                    && matches!(
+                        self.viewers.tabs.get(self.viewers.active),
+                        Some(View::File(_) | View::Files | View::Changes)
+                    );
+                no(!active, "No file or changes view is open")
+            }
+            "file.copyContents" => {
+                let active = self.viewers.shown()
+                    && matches!(self.viewers.tabs.get(self.viewers.active), Some(View::File(_)));
+                no(!active, "No file is open")
+            }
+            "file.togglePreview" | "file.toggleSplitPreview" => {
+                let active = self.viewers.shown()
+                    && matches!(
+                        self.viewers.tabs.get(self.viewers.active),
+                        Some(View::File(path)) if crate::viewers::is_markdown(path)
+                    );
+                no(!active, "No markdown file is open")
+            }
+            "diff.toggleSplit" | "diff.toggleWhitespace" => {
+                let active = self.viewers.shown()
+                    && matches!(self.viewers.tabs.get(self.viewers.active), Some(View::Changes));
+                no(!active, "Changes view is not open")
+            }
+            "diff.toggleFoldAll" => {
+                let active = self.viewers.shown()
+                    && matches!(self.viewers.tabs.get(self.viewers.active), Some(View::Changes | View::Files));
+                no(!active, "No files or changes view is open")
+            }
             "rightPanel.toggleMaximized" => views(),
             "rightPanel.close" => views().filter(|_| self.column().is_none() && self.open_float().is_none()),
             "layout.chatWider" | "layout.chatNarrower" => views().filter(|_| self.column().is_none()),

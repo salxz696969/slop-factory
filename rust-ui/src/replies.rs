@@ -328,7 +328,7 @@ pub fn strip(ui: &Ui, frame: Rect, icon: Icon, end: &str) -> (Rect, bool) {
     painter.rect_stroke(strip, round, egui::Stroke::new(1.0, tint(TEXT, 0.05)), egui::StrokeKind::Inside);
     icon.at(painter, strip.min + vec2(10.0, 10.0), 12.0, MUTED);
     let cross = square(strip.right() - 27.0, strip.top() + 4.0, 24.0);
-    (strip, icon_button(ui, cross, end, icons::X, 14.0, MUTED).clicked())
+    (strip, crate::bar::icon_control(ui, cross, end, icons::X, 14.0, MUTED).on_hover_text(format!("{end} (Esc)")).clicked())
 }
 
 /// A small button with an icon below a message, with the words of the web app as its hint.

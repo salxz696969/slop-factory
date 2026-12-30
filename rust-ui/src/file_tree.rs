@@ -1,7 +1,8 @@
 //! The tree of files at the left of the file that was opened from it, as in VS Code, and the line above that file.
 
 use crate::app::{App, Topic};
-use crate::bar::{icon_button, square};
+use crate::bar::{icon_control, square};
+use crate::peek::Keyed;
 use crate::file_icons;
 use crate::keyboard::field_id;
 use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
@@ -89,7 +90,7 @@ impl App {
         }
     }
 
-    fn all_folders_open(&self) -> bool {
+    pub(crate) fn all_folders_open(&self) -> bool {
         let known = self.viewers.folders.values().flatten().flatten().filter(|entry| entry.folder && !entry.ignored);
         known.clone().next().is_some() && known.into_iter().all(|it| self.viewers.open_folders.contains(&it.path))
     }
@@ -119,23 +120,28 @@ impl App {
     pub fn file_head(&mut self, ui: &mut Ui, area: Rect, path: &str, has_text: bool, is_source: bool) -> f32 {
         let mut right = area.right() - 8.0;
         let external = crate::links::absolute(path);
-        let button = |ui: &Ui, name: &str, icon, on: bool, right: &mut f32| {
+        let button = |app: &App, ui: &Ui, name: &str, icon, on: bool, command: &'static str, right: &mut f32| {
             *right -= 28.0;
             let place = square(*right, area.top() + 2.0, 24.0);
             if on {
                 theme::fill(ui.painter(), place, 6.0, theme::CONTROL);
             }
-            icon_button(ui, place, name, icon, 14.0, if on { TEXT } else { MUTED }).clicked()
+            icon_control(ui, place, name, icon, 14.0, if on { TEXT } else { MUTED })
+                .keys(app, name, command)
+                .clicked()
         };
         let shown = !self.stored.tree_hidden;
         let name = if shown { "Hide file explorer" } else { "Show file explorer" };
-        if !external && has_tree_room(area) && button(ui, name, icons::FOLDER_TREE, shown, &mut right) {
+        if !external && has_tree_room(area) && button(self, ui, name, icons::FOLDER_TREE, shown, "file.toggleTree", &mut right) {
             self.stored.tree_hidden = shown;
         }
-        if !external && !has_tree_room(area) && button(ui, "Show the files", icons::FOLDER_TREE, false, &mut right) {
+        if !external
+            && !has_tree_room(area)
+            && button(self, ui, "Show the files", icons::FOLDER_TREE, false, "layout.files", &mut right)
+        {
             self.open_view(View::Files);
         }
-        if has_text && button(ui, "Copy contents", icons::COPY, false, &mut right) {
+        if has_text && button(self, ui, "Copy contents", icons::COPY, false, "file.copyContents", &mut right) {
             // What was typed and not saved belongs to it.
             let place = crate::edit::place_of(&self.view_folder(), path);
             let text = self.edits.get(&place).map(crate::edit::Edit::contents);
@@ -146,7 +152,7 @@ impl App {
         if has_text && is_source {
             let wraps = !self.stored.long_file_lines;
             let name = if wraps { "Disable word wrap" } else { "Enable word wrap" };
-            if button(ui, name, icons::TEXT_WRAP, wraps, &mut right) {
+            if button(self, ui, name, icons::TEXT_WRAP, wraps, "file.toggleWrap", &mut right) {
                 self.stored.long_file_lines = wraps;
             }
         }
@@ -196,7 +202,7 @@ impl App {
                 false => (icons::CHEVRONS_UP_DOWN, "Expand all folders"),
             };
             let place = square(end - 24.0, area.top() + 2.0, 24.0);
-            if icon_button(ui, place, name, icon, 14.0, MUTED).clicked() {
+            if icon_control(ui, place, name, icon, 14.0, MUTED).keys(self, name, "diff.toggleFoldAll").clicked() {
                 self.viewers.expand_all = !open;
                 match open {
                     true => self.viewers.open_folders.clear(),
@@ -207,7 +213,7 @@ impl App {
         }
         let refresh = square(end - 24.0, area.top() + 2.0, 24.0);
         let name = "Read the files again";
-        if icon_button(ui, refresh, name, icons::REFRESH_CW, 14.0, MUTED).clicked() {
+        if icon_control(ui, refresh, name, icons::REFRESH_CW, 14.0, MUTED).keys(self, name, "file.refresh").clicked() {
             self.refresh_views();
         }
         let folder = self.view_folder();

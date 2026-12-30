@@ -51,6 +51,12 @@ pub struct Menu {
     loading: bool,
 }
 
+impl Menu {
+    pub fn is_open(&self) -> bool {
+        self.word.is_some() && self.word != self.closed && !self.choices.is_empty()
+    }
+}
+
 /// A command started with `!`.
 pub struct Run {
     command: String,
