@@ -258,9 +258,10 @@ impl App {
                 Event::PointerButton { pressed: true, .. } | Event::MouseWheel { .. } => true,
                 _ => false,
             });
+            let page_ctrl = self.browser.page_ctrl.is_some();
             let rctrl = input.key_down(Key::ControlRight) && m.ctrl && input.focused;
             let only = rctrl && !m.alt && !m.shift && !input.key_down(Key::ControlLeft);
-            (only, rctrl, input.time, action)
+            (page_ctrl || only, page_ctrl || rctrl, input.time, action)
         });
         let blocked = self.switcher.is_some() || self.is_covered(ui.ctx()) || self.choosing;
         if !any_rctrl {

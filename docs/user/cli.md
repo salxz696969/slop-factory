@@ -63,6 +63,15 @@ Use `move` with `x` and `y` to hover. Use `button` with a position, a button nam
 
 ## Browser controls
 
+Hold **Right Ctrl** to see the browser shortcuts. To check the current bindings from the CLI, run
+`slop commands` and read the `shortcuts` array for each command. The first key appears in the overlay.
+
+| Command | Default key | Effect |
+| --- | --- | --- |
+| `slop run preview.focusToggle` | F6 | Move between the web page and the chat input |
+| `slop run chat.focus` | Alt+C | Return to the chat input |
+| `slop run preview.toggle` | Ctrl+Shift+J | Open or focus the browser, or hide it when focused |
+
 Open a tab alongside a thread with `slop page <url> <thread-id>`. Use the returned `tabId` with `slop browser status`, `snapshot`, `screen`, `navigate`, and `act`. The browser preserves the user's control of any tab they are using. `snapshot` returns page text and locators. `screen` returns PNG data in base64.
 
 ```powershell

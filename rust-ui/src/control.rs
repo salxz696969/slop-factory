@@ -304,7 +304,7 @@ impl App {
                         .iter()
                         .map(|command| json!({
                             "id": command.id, "name": self.action_name(command), "group": command.part.name(),
-                            "unavailable": self.why_not(command.id),
+                            "shortcuts": self.shortcuts.labels(command.id), "unavailable": self.why_not(command.id),
                         }))
                         .collect::<Vec<_>>()
                 )),

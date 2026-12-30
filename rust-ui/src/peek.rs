@@ -2,7 +2,7 @@
 //! change its keys in place.
 
 use crate::app::App;
-use crate::commands::find;
+use crate::commands::{FOCUS_PAGE, find};
 use crate::keys::{Chord, as_typed, names, read};
 use crate::shortcuts::{Clash, is_held, usual_chords};
 use crate::theme::{self, ERROR_TEXT, Icon, MUTED, TEXT, WARNING_TEXT, icons, sm, xs};
@@ -116,6 +116,9 @@ fn badge_of(command: &'static str) -> Badge {
         "composer.mode" => Badge::Word("Mode"),
         "composer.context" => Badge::Word("Context"),
         "composer.workspace" => Badge::Word("Folder"),
+        "preview.toggle" => Badge::Word("Browser"),
+        FOCUS_PAGE => Badge::Word("Page ↔ chat"),
+        crate::to_box::COMMAND => Badge::Word("Focus chat"),
         "preview.focusUrl" => Badge::Word("URL"),
         "thread.steerQueuedMessage" => Badge::Word("Send now"),
         "thread.editQueuedMessage" => Badge::Word("Edit"),
@@ -265,13 +268,16 @@ impl App {
             self.peek.shown.clear();
             return;
         }
-        let spots = self.peek.spots.borrow().clone();
         let screen = ui.ctx().content_rect();
         let mut seen = HashSet::new();
         let mut entries = Vec::new();
-        for spot in spots {
+        let mut browser = None;
+        for spot in self.peek.spots.borrow().iter() {
             if !screen.intersects(spot.rect) || !seen.insert(spot.command) {
                 continue;
+            }
+            if spot.command == "preview.toggle" {
+                browser = Some(spot.rect);
             }
             let label = self.shortcuts.label(spot.command);
             if label.is_empty() {
@@ -279,7 +285,20 @@ impl App {
             }
             entries.push(Entry { rect: spot.rect, command: spot.command, label, badge: badge_of(spot.command) });
         }
-        let groups = group_entries(entries);
+        let mut groups = group_entries(entries);
+        // Keep the two focus shortcuts together under the browser button, even when the top strip is full.
+        if let Some(rect) = browser {
+            let mut items = Vec::new();
+            for command in [FOCUS_PAGE, crate::to_box::COMMAND] {
+                let label = self.shortcuts.label(command);
+                if !label.is_empty() && seen.insert(command) {
+                    items.push(Entry { rect, command, label, badge: badge_of(command) });
+                }
+            }
+            if !items.is_empty() {
+                groups.push(Group { bounds: rect, items });
+            }
+        }
         let mut placed = Vec::new();
         let mut shown = Vec::new();
         let measure = ui.painter().clone();
@@ -591,6 +610,13 @@ mod tests {
         let ideas = app.peek.shown.iter().find(|tag| tag.command == "idea.write").copied().expect("ideas tag");
         let term = app.peek.shown.iter().find(|tag| tag.command == "terminal.toggle").copied().expect("terminal tag");
         assert!((ideas.rect.top() - term.rect.top()).abs() < 0.5);
+        let hint = |command| app.peek.shown.iter().find(|tag| tag.command == command).unwrap().rect;
+        let browser = hint("preview.toggle");
+        let switch = hint(FOCUS_PAGE);
+        let chat = hint(crate::to_box::COMMAND);
+        assert!(switch.top() > browser.bottom());
+        assert_eq!(switch.top(), chat.top());
+        assert!(!switch.intersects(chat));
         // Holding longer does not open a center popup sheet.
         draw_at(&mut app, 1.8, Modifiers::CTRL, Vec::new());
         assert_eq!(app.peek.shown.len(), count_at_250ms);

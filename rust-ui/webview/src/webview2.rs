@@ -27,8 +27,8 @@ use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
 use windows::Win32::System::Com::{IStream, STREAM_SEEK_SET};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetActiveWindow, GetAsyncKeyState, GetFocus, GetKeyState, SetFocus, VK_CONTROL, VK_LBUTTON, VK_LWIN, VK_MBUTTON,
-    VK_MENU, VK_RBUTTON, VK_RMENU, VK_RWIN, VK_SHIFT, VK_XBUTTON1, VK_XBUTTON2,
+    GetActiveWindow, GetAsyncKeyState, GetFocus, GetKeyState, SetFocus, VK_CONTROL, VK_LBUTTON, VK_LCONTROL, VK_LWIN,
+    VK_MBUTTON, VK_MENU, VK_RBUTTON, VK_RCONTROL, VK_RMENU, VK_RWIN, VK_SHIFT, VK_XBUTTON1, VK_XBUTTON2,
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -1214,14 +1214,21 @@ unsafe fn take_key(id: PageId, arguments: &ICoreWebView2AcceleratorKeyPressedEve
     unsafe {
         let mut kind = COREWEBVIEW2_KEY_EVENT_KIND_KEY_UP;
         arguments.KeyEventKind(&mut kind)?;
-        if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN {
-            return Ok(());
-        }
+        let press = kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN || kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN;
         let mut key = 0;
         arguments.VirtualKey(&mut key)?;
+        let down = |key: u16| GetKeyState(key.into()) < 0;
+        let ctrl = key == u32::from(VK_CONTROL.0) || key == u32::from(VK_RCONTROL.0);
+        if ctrl || (press && down(VK_RCONTROL.0)) {
+            // Observe the hold without consuming Ctrl or moving focus out of the page.
+            let alone = press && ctrl && down(VK_RCONTROL.0) && !down(VK_LCONTROL.0);
+            tell(id, Event::RightCtrl(alone && !down(VK_MENU.0) && !down(VK_SHIFT.0)));
+        }
+        if !press {
+            return Ok(());
+        }
         let mut status = COREWEBVIEW2_PHYSICAL_KEY_STATUS::default();
         arguments.PhysicalKeyStatus(&mut status)?;
-        let down = |key: u16| GetKeyState(key.into()) < 0;
         let chord = Chord { key, ctrl: down(VK_CONTROL.0), alt: down(VK_MENU.0), shift: down(VK_SHIFT.0) };
         // The right Alt key of many keyboards is Ctrl+Alt, and writes signs.
         let writes = chord.ctrl && down(VK_RMENU.0);

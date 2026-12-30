@@ -285,6 +285,8 @@ pub struct Browser {
     to_page: Option<String>,
     /// A page has the keyboard, so egui does not know that somebody is at work.
     pub active: bool,
+    /// The page that saw Right Ctrl go down, until release or loss of focus.
+    pub page_ctrl: Option<PageId>,
     /// A key of this picture was pressed in a page, which has lost the keyboard to the app because of it.
     key_from_page: bool,
     /// How many keys of this picture came from pages.
@@ -318,6 +320,7 @@ impl Default for Browser {
             to_address: false,
             to_page: None,
             active: false,
+            page_ctrl: None,
             key_from_page: false,
             page_keys: 0,
             front: None,
@@ -899,6 +902,7 @@ impl App {
                 self.hear_page(ui, &tab, event);
             }
         }
+        self.browser.page_ctrl = self.browser.page_ctrl.filter(|page| webview::has_person(*page));
         if self.browser.has_keyboard() {
             self.browser.active = true;
         }
@@ -945,6 +949,7 @@ impl App {
                     find.from_page = true;
                 }
             }
+            Event::RightCtrl(held) => self.browser.page_ctrl = tab.page.filter(|_| held),
             Event::Key { chord, repeat } => {
                 let Some(key) = key_of(chord) else { return };
                 let modifiers = modifiers_of(chord);
@@ -1610,6 +1615,24 @@ mod tests {
         let (_, id) = front(&app);
         let place = page(id).unwrap().place;
         assert!(place.shown && !place.covered);
+    }
+
+    #[test]
+    fn right_ctrl_in_the_page_shows_shortcuts_without_taking_focus() {
+        let (mut app, _wire, id) = in_page();
+        let draw_at = |app: &mut App, time| {
+            let screen_rect = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1400.0, 900.0)));
+            let input = RawInput { time: Some(time), screen_rect, focused: false, ..Default::default() };
+            app.ctx.clone().run_ui(input, |ui| app.window(ui)).textures_delta.clear();
+        };
+        say(id, Event::RightCtrl(true));
+        draw_at(&mut app, 1.0);
+        assert!(!app.reveals_keys());
+        draw_at(&mut app, 1.25);
+        assert!(app.reveals_keys() && gets_keys(id));
+        say(id, Event::RightCtrl(false));
+        draw_at(&mut app, 1.3);
+        assert!(!app.reveals_keys() && gets_keys(id));
     }
 
     #[test]

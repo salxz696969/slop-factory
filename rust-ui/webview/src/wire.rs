@@ -151,6 +151,8 @@ pub enum Event {
     Focus,
     /// The page took the keyboard, and nobody is known to have wanted that. Looking for words does it.
     FocusAlone,
+    /// Right Ctrl alone went down in a page, or the hold ended.
+    RightCtrl(bool),
     /// A key of the app that was pressed in the page.
     Key {
         chord: Chord,
