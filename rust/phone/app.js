@@ -1216,9 +1216,37 @@ function mostUsedAccount() {
   return { id: best.instanceId, pct: bestPct };
 }
 
-function usageButton(id, pct) {
-  const value = pct == null ? "" : `<span class="pct num" style="color:${usageColor(pct)}">${pct}%</span>`;
-  return `<button type="button" class="usage-trigger tap" data-do="usage" aria-label="AI usage${value ? `, ${pct}% used` : ""}">${ringBadge(id, 24, 12)}${value}</button>`;
+/** A point on the usage circle, at an angle in degrees from the right going clockwise. */
+function ringPoint(angle) {
+  const rad = (angle * Math.PI) / 180;
+  return `${(18 + 15 * Math.cos(rad)).toFixed(2)} ${(18 + 15 * Math.sin(rad)).toFixed(2)}`;
+}
+
+/**
+ * One circle for an account's limits, as ChatGPT shows them: the 5-hour limit fills the top half and the weekly one
+ * the bottom half, both from the left. The middle says the 5-hour use, or the weekly one once that reaches 90%.
+ */
+function splitRing(id) {
+  const list = model.readings(provider(id)?.usageLimits, Date.now());
+  const five = list.find((one) => one.name === "5-hour") ?? list[0];
+  const week = list.find((one) => one.name === "Weekly") ?? list.find((one) => one !== five);
+  const shown = week && week.used >= 90 ? week : (five ?? week);
+  const gap = 9;
+  const half = (Math.PI * 15 * (180 - 2 * gap)) / 180;
+  const top = `M ${ringPoint(180 + gap)} A 15 15 0 0 1 ${ringPoint(360 - gap)}`;
+  const bottom = `M ${ringPoint(180 - gap)} A 15 15 0 0 0 ${ringPoint(gap)}`;
+  const arc = (path, reading) =>
+    `<path d="${path}" class="ring-track"/>${
+      reading ? `<path d="${path}" stroke="${usageColor(reading.used)}" stroke-dasharray="${half.toFixed(2)}" stroke-dashoffset="${(half * (1 - reading.used / 100)).toFixed(2)}"/>` : ""
+    }`;
+  const middle = shown ? `<span class="num" style="color:${usageColor(shown.used)}">${shown.used}</span>` : "";
+  return `<span class="split-ring"><svg viewBox="0 0 36 36" aria-hidden="true">${arc(top, five)}${arc(bottom, week)}</svg>${middle}</span>`;
+}
+
+function usageButton(id) {
+  const list = model.readings(provider(id)?.usageLimits, Date.now());
+  const said = list.map((one) => `${one.name} ${one.used}%`).join(", ");
+  return `<button type="button" class="usage-trigger tap" data-do="usage" aria-label="AI usage${said ? `: ${said}` : ""}">${logo(id, 14)}${splitRing(id)}</button>`;
 }
 
 let lastHomeScope = "";
@@ -1234,8 +1262,9 @@ function home() {
 
   // Header
   colorHeader($("head"), only);
-  const topAcc = mostUsedAccount();
-  const usageBtn = topAcc ? usageButton(topAcc.id, topAcc.pct >= 70 ? topAcc.pct : undefined) : "";
+  // The account a new chat here would use, as in the usage sheet.
+  const homeAccount = newModel(all ? laptop : S.project)?.instanceId ?? mostUsedAccount()?.id;
+  const usageBtn = homeAccount ? usageButton(homeAccount) : "";
   fill(
     $("head"),
     `<button type="button" class="switch-btn tap" data-do="projects">${badge(S.project, 28, true)}<span class="switch-text"><span class="cut">${esc(all ? "All projects" : nameOf(S.project))}</span></span><span class="chev">${icon("chevron-down", 15)}</span></button><span class="grow"></span>${usageBtn}`,
@@ -1313,6 +1342,40 @@ function home() {
 
   renderTabs();
   tick();
+}
+
+/**
+ * The chat that was open in each group when another group's tab was chosen, so that its tab opens it again, as the
+ * tabs of a phone app keep their own place. Going back to the list of that group forgets it.
+ */
+const keptChats = {};
+/** Set while a tab leaves a chat, so that leaving does not forget the chat just kept. */
+let keepingChat = false;
+
+function keepChat(group, id) {
+  keptChats[group] = id;
+  keepingChat = true;
+}
+
+function keptChat(group) {
+  const id = keptChats[group];
+  const thread = id && shell.threads.get(id);
+  if (thread && model.group(thread) === group) return id;
+  delete keptChats[group];
+  return undefined;
+}
+
+/** Slides a group's list in from the side of its tab, as the pages of a phone app's tab bar do. */
+function slideIn(element, from, to) {
+  if (reducedMotion.matches || from === to || !element.animate) return;
+  const side = TABS.indexOf(to) > TABS.indexOf(from) ? 1 : -1;
+  element.animate(
+    [
+      { transform: `translateX(${side * 24}%)`, opacity: 0.35 },
+      { transform: "translateX(0)", opacity: 1 },
+    ],
+    { duration: 260, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+  );
 }
 
 function renderTabs() {
@@ -1901,7 +1964,16 @@ class Talk {
           const readBtn = hasSpeech
             ? `<button type="button" class="reply-read tap${reading ? " on" : ""}" data-read-msg="${esc(row.key)}" aria-label="${reading ? "Stop reading aloud" : "Read aloud"}">${reading ? '<span class="stop-sq"></span><span>Stop</span>' : `${icon("volume-2", 14)}<span>Read</span>`}</button>`
             : "";
-          footer = `<div class="reply-actions">${intPill}<button type="button" class="reply-copy tap" data-copy-msg="${esc(row.key)}" aria-label="Copy reply">${icon("copy", 14)}<span>Copy</span></button>${readBtn}${stamp ? `<span class="num">${esc(stamp)}</span>` : ""}</div>`;
+          // Fork and Reply, as the four buttons under a reply on the desktop (`foot` in rust-ui/src/timeline.rs).
+          const forkBtn =
+            !this.isSide && !interrupted && run?.completedAt
+              ? `<button type="button" class="reply-read tap" data-fork-run="${esc(item.runId)}" aria-label="Fork from this response">${icon("git-fork", 14)}<span>Fork</span></button>`
+              : "";
+          const replyBtn =
+            !this.isSide && !item.streaming && item.messageId && (item.text ?? "").trim()
+              ? `<button type="button" class="reply-read tap" data-reply-msg="${esc(row.key)}" data-reply-id="${esc(item.messageId)}" aria-label="Reply to this response">${icon("reply", 14)}<span>Reply</span></button>`
+              : "";
+          footer = `<div class="reply-actions">${intPill}<button type="button" class="reply-copy tap" data-copy-msg="${esc(row.key)}" aria-label="Copy reply">${icon("copy", 14)}<span>Copy</span></button>${readBtn}${forkBtn}${replyBtn}${stamp ? `<span class="num">${esc(stamp)}</span>` : ""}</div>`;
         }
         // While a reply comes, half-written Markdown waits for its other end, as on the desktop.
         const shown = item.streaming ? settled(item.text ?? "") : item.text;
@@ -2450,7 +2522,7 @@ function refresh(place) {
   fill(
     element.querySelector(".chips"),
     chip
-      ? `<span class="tag">${icon("corner-down-left", 13)}<span class="cut">${esc(chip.label)}</span><button type="button" class="tag-x tap" data-do="unchip" aria-label="Remove Btw context">${icon("x", 13)}</button></span>`
+      ? `<span class="tag">${icon(chip.reply ? "reply" : "corner-down-left", 13)}<span class="cut">${chip.reply ? "Replying to " : ""}${esc(chip.label)}</span><button type="button" class="tag-x tap" data-do="unchip" aria-label="${chip.reply ? "Cancel reply" : "Remove Btw context"}">${icon("x", 13)}</button></span>`
       : "",
   );
 
@@ -2464,7 +2536,7 @@ function refresh(place) {
   );
   if (place === "mainbox") keepLimits(choice?.instanceId);
 
-  const full = !!text.value.trim() || !!chip || photos.length > 0;
+  const full = !!text.value.trim() || !!(chip && !chip.reply) || photos.length > 0;
   const does = full || !talk || request ? "send" : isBusy(talk) ? "stop" : talk.open.canGoOn() && !talk.open.limit() ? "play" : "send";
   const button = element.querySelector(".send");
   const changedAction = button.dataset.does && button.dataset.does !== does;
@@ -2517,11 +2589,76 @@ function redraw(place) {
   refresh(place);
 }
 
+/** The text of a reply as a person reads it: without the signs of Markdown, with single spaces. */
+function plainWords(text) {
+  return String(text ?? "")
+    .slice(0, 900)
+    .replace(/```[^\n]*\n?/g, " ")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, "")
+    .replace(/[*_`~]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** The part of a text within `most` UTF-16 units, without cutting a letter in two. */
+function within(text, most) {
+  let part = text.slice(0, most);
+  if (/[\ud800-\udbff]$/.test(part)) part = part.slice(0, -1);
+  return part;
+}
+
+/** The short id of the response, as `context_id` in rust-ui/src/replies.rs, so both make the same reference. */
+function replyContextId(message) {
+  const id = `response_${message}`;
+  if (/^[A-Za-z0-9_-]+$/.test(id) && id.length <= 128) return id;
+  let forward = 0x811c9dc5;
+  let back = 0x9dc5811c;
+  for (let i = 0; i < id.length; i++) {
+    forward = Math.imul(forward ^ id.charCodeAt(i), 0x01000193) >>> 0;
+    back = Math.imul(back ^ id.charCodeAt(id.length - 1 - i), 0x01000193) >>> 0;
+  }
+  const slug = id.split(/[^A-Za-z0-9_-]+/).filter(Boolean).join("-").replace(/^-+|-+$/g, "").slice(0, 48);
+  const hex = (n) => n.toString(16).padStart(8, "0");
+  return `${slug}-${hex(forward)}${hex(back)}`;
+}
+
+/** What the server needs to know about the response that a message answers, as `record` in rust-ui/src/replies.rs. */
+function replyRecord(environment, thread, message, text) {
+  const words = plainWords(text);
+  const opening = within(words, 300).trimEnd();
+  const rest = words.slice(opening.length);
+  const label = within(opening, 64).replace(/[[\]\\]/g, " ").split(/\s+/).filter(Boolean).join(" ");
+  return {
+    version: 1,
+    kind: "response",
+    contextId: replyContextId(message),
+    label,
+    citation: {
+      version: 1,
+      environmentId: environment,
+      threadId: thread,
+      messageId: message,
+      text: opening,
+      start: 0,
+      end: opening.length,
+      prefix: "",
+      suffix: within(rest, 32),
+    },
+  };
+}
+
 async function dispatch(talk, thread, words, choice, taken) {
   const id = uuid();
+  const reply = taken?.chip?.reply;
   const label = taken?.chip?.label.replace(/[[\]\\]/g, " ").split(/\s+/).join(" ").trim();
-  const context = taken?.chip && `thread_${taken.chip.id}`;
-  const text = context ? `${words ? `${words} ` : ""}[${label}](t3-context://v1/thread/${context})` : words;
+  const context = taken?.chip && !reply && `thread_${taken.chip.id}`;
+  // A reply to one response puts its link in front, as `with_reference` in rust-ui/src/replies.rs.
+  const text = reply
+    ? `[${reply.label}](t3-context://v1/response/${reply.contextId}) ${words}`
+    : context
+      ? `${words ? `${words} ` : ""}[${label}](t3-context://v1/thread/${context})`
+      : words;
   const queued = config.settings.followUpBehavior === "queue" && isBusy(talk);
   const payload = {
     type: "message.dispatch",
@@ -2538,6 +2675,7 @@ async function dispatch(talk, thread, words, choice, taken) {
       : { dispatchMode: { type: "start_immediately" }, deliveryIntent: "auto" }),
   };
   if (model.titleFrom(words)) payload.titleSeed = model.titleFrom(words);
+  if (reply) payload.context = { version: 1, records: [reply] };
   if (context) {
     payload.context = {
       version: 1,
@@ -2590,7 +2728,7 @@ async function send(place) {
   }
   const btwCmd = !request && place === "mainbox" && /^\/(btw|side)(\s|$)/.test(words);
   const photos = request || btwCmd ? [] : (draftPhotos.get(key) ?? []);
-  if (!words && !chip && !photos.length) return;
+  if (!words && (!chip || chip.reply) && !photos.length) return;
   if (!net.connected) return toast("Not connected. Your text is still here.");
   if (talk?.id && !talk.open.loaded) return toast("Chat is still loading. Your text is still here.");
   if (!request && place === "mainbox" && words === "/fork") return forkFromPhone(talk, key);
@@ -2637,9 +2775,9 @@ async function send(place) {
 }
 
 const forking = new Set();
-async function forkFromPhone(talk, key) {
+async function forkFromPhone(talk, key, runId) {
   if (!talk || forking.has(key)) return;
-  const run = talk.open.newest((r) => !!r.completedAt);
+  const run = runId ? talk.open.runs.get(runId) : talk.open.newest((r) => !!r.completedAt);
   if (!run) return toast("No finished response to fork from yet.");
   const target = uuid();
   forking.add(key);
@@ -2789,11 +2927,16 @@ function thead() {
       <b class="cut">${esc(title(S.open))}</b>
       <small>${badge(project, 14)}<span class="cut">${esc(nameOf(project))}${prov ? ` · ${esc(prov)}` : ""}</span>${connDot()}${subStatus}</small>
     </button>
-    ${account ? usageButton(account, topUsageOf(account)?.used) : ""}`,
+    ${account ? usageButton(account) : ""}`,
   );
 }
 
 function show(id) {
+  const left = S.open;
+  if (left && !id && !keepingChat) {
+    for (const group of Object.keys(keptChats)) if (keptChats[group] === left) delete keptChats[group];
+  }
+  keepingChat = false;
   main?.close();
   teardownSide();
   if (!id) limitsSeen = undefined;
@@ -3352,21 +3495,63 @@ const sheetHead = (name, right = "") =>
 
 let desktop;
 let askingDesktop = false;
+/** The version of the laptop app when this phone asked it to update, kept over a reload until the update ends. */
+const UPDATING = "slop-factory-desktop-update";
+let updateFrom = localStorage.getItem(UPDATING) ?? undefined;
+let updateWatch = 0;
+
+function updateEnded(message, done) {
+  updateFrom = undefined;
+  localStorage.removeItem(UPDATING);
+  desktop = { ...desktop, busy: false, message };
+  toast(message);
+  if (done) void notifyUpdated(message);
+}
+
+async function notifyUpdated(message) {
+  try {
+    await navigator.vibrate?.(30);
+  } catch {
+    // Not every phone can.
+  }
+  return message;
+}
+
 async function readDesktop(start = false) {
   if (askingDesktop) return;
   askingDesktop = true;
   if (start) {
+    updateFrom = desktop?.version ?? "";
+    localStorage.setItem(UPDATING, updateFrom);
     desktop = { ...desktop, busy: true, message: "Requesting update…" };
     if (kind === "desktopUpdate") sheet(kind, true);
   }
   try {
     desktop = await net.ask("slop.update", { start });
+    if (updateFrom !== undefined && !desktop.busy) {
+      // The laptop app restarted on a newer version, or it ended without one: say which.
+      if (desktop.version && updateFrom && desktop.version !== updateFrom) {
+        updateEnded(`Updated to v${desktop.version}.`, true);
+      } else if (!start) {
+        updateEnded(desktop.message || (desktop.available === false ? "Updates aren't available on this laptop." : "No update was installed."));
+      }
+    }
   } catch (error) {
-    desktop = { message: net.connected ? error.message : "Waiting for your laptop…" };
+    // While the laptop app restarts it doesn't answer; the update goes on.
+    const message = updateFrom !== undefined ? "Restarting the laptop app…" : net.connected ? error.message : "Waiting for your laptop…";
+    desktop = { ...desktop, busy: updateFrom !== undefined, message };
   } finally {
     askingDesktop = false;
     if (kind === "desktopUpdate" || kind === "projects") sheet(kind, true);
+    watchDesktop();
   }
+}
+
+/** Asks again every few seconds while an update that this phone started is under way. */
+function watchDesktop() {
+  clearTimeout(updateWatch);
+  if (updateFrom === undefined) return;
+  updateWatch = setTimeout(() => void readDesktop(), 2500);
 }
 
 const SHEETS = {
@@ -3422,7 +3607,12 @@ const SHEETS = {
     const cur = desktop?.version ? `v${desktop.version}` : "";
     const arrow = desktop?.target ? ` → v${desktop.target}` : "";
     const heading = cur ? `${cur}${arrow}` : "Desktop app";
-    const status = desktop?.message || (desktop?.available === false ? "Up to date." : "Checking for updates…");
+    // A message from before can say the app is up to date while a newer version waits; the offer wins then.
+    const status = desktop?.busy
+      ? desktop.message || "Installing…"
+      : desktop?.target
+        ? `Version ${desktop.target} is ready to install.`
+        : desktop?.message || (desktop?.available === false ? "Up to date." : "Checking for updates…");
     const busy = !!desktop?.busy;
     const btnLabel = busy ? "Installing…" : desktop?.target ? `Update to ${desktop.target}` : "Check and install";
     const disabled = busy || desktop?.available === false;
@@ -3550,8 +3740,7 @@ const SHEETS = {
       ? `<div class="cap">${esc(option.label ?? "Effort")}</div><div class="seg-wrap">${opts.map((one) => `<button type="button" data-effort="${esc(one.id)}" aria-pressed="${one.id === value}">${esc(one.label)}</button>`).join("")}</div>`
       : "";
 
-    const doneBtn = `<button type="button" class="done-btn tap" data-do="close">Done</button>`;
-    return `${sheetHead("Model", doneBtn)}<div class="body">
+    return `${sheetHead("Model")}<div class="body">
       <div class="search-wrap">${icon("search", 15)}<input id="model-search" type="search" value="${esc(modelQuery)}" placeholder="Search models and accounts" autocomplete="off"></div>
       <div class="model-tabs">${tab("fav", "Favorites")}${tab("all", "All models")}${edit}</div>
       <p class="sheet-note model-note">${note}</p>
@@ -3590,7 +3779,7 @@ const SHEETS = {
 
     const g3 = row("menu-shelve", archived ? "archive-restore" : "archive", archived ? "Take out of Archive" : "Move to Archive");
 
-    return `${GRIP}<div class="menu-head"><b>${esc(thread.title || "New thread")}</b><small>${badge(thread.projectId, 14)}<span class="cut">${esc(nameOf(thread.projectId))}${prov ? ` · ${esc(prov)}` : ""}</span></small></div>
+    return `${GRIP}<div class="menu-head"><button type="button" class="icon-btn plain tap" data-do="close" aria-label="Close">${icon("x", 20)}</button><b>${esc(thread.title || "New thread")}</b><small>${badge(thread.projectId, 14)}<span class="cut">${esc(nameOf(thread.projectId))}${prov ? ` · ${esc(prov)}` : ""}</span></small></div>
     <div class="body">
       <div class="list">${g1}</div>
       <div class="list">${g2}</div>
@@ -3962,7 +4151,9 @@ const DO = {
     sheet("model", true);
   },
   new() {
-    fresh = { project: S.project === "all" ? (fresh.project ?? laptop) : S.project };
+    // From a chat, a new chat starts in that chat's project.
+    const inChat = S.open ? (shell.threads.get(S.open) ?? main?.open.thread)?.projectId : undefined;
+    fresh = { project: inChat ?? (S.project === "all" ? (fresh.project ?? laptop) : S.project) };
     if (!fresh.project) return toast("Still loading. Try again in a moment.");
     sheet("new");
   },
@@ -4208,6 +4399,18 @@ const TAPS = {
       else toast("Could not copy text");
     });
   },
+  forkRun(runId) {
+    void forkFromPhone(main, S.open, runId);
+  },
+  replyMsg(key, button) {
+    const text = main?.rawText.get(key);
+    const message = button.dataset.replyId;
+    if (!S.open || !text || !message) return;
+    const reply = replyRecord(config.environment, S.open, message, text);
+    S.chips[S.open] = { label: reply.label, reply };
+    redraw("mainbox");
+    $("mainbox")?.querySelector("textarea")?.focus({ preventScroll: true });
+  },
   readMsg(key, button) {
     const talk = button.closest("#sidetalk") ? side : main;
     const text = talk?.rawText.get(key);
@@ -4263,11 +4466,30 @@ const TAPS = {
     photosChanged(key);
   },
   tab(name) {
+    const from = $("ideas-page").hidden ? S.tab : "ideas";
+    // The group of the open chat is the lit tab; another tab keeps the chat for when its group is chosen again.
+    const here = S.open ? $("app").dataset.group : undefined;
+    if (S.open && name !== here) keepChat(here, S.open);
     if (name === "ideas") {
-      if ($("ideas-page").hidden) return DO.ideas();
+      if ($("ideas-page").hidden) {
+        const wasOpen = !!S.open;
+        DO.ideas();
+        if (!wasOpen) slideIn($("ideas-page"), from, name);
+        return;
+      }
       return $("ideas").scrollTo({ top: 0, behavior: reducedMotion.matches ? "auto" : "smooth" });
     }
+    const again = name === here ? undefined : keptChat(name);
+    if (again) {
+      hideIdeas();
+      S.tab = name;
+      more = 0;
+      $("list").scrollTop = 0;
+      return S.open ? replaceThread(again) : openThread(again);
+    }
     if (S.open) {
+      // The lit tab again leaves the chat for its group's list, and forgets it there.
+      if (name === here) delete keptChats[name];
       S.tab = name;
       more = 0;
       $("list").scrollTop = 0;
@@ -4279,6 +4501,7 @@ const TAPS = {
     more = 0;
     home();
     $("list").scrollTop = 0;
+    slideIn($("group"), from, name);
   },
   open(id, button) {
     const swipeRow = button.closest(".swipe-row");
@@ -4597,6 +4820,19 @@ setupEdgeBack({
   home: $("home"),
   thread: $("thread"),
   shade: $("edge-shade"),
+  under: $("swipe-under"),
+  canArchive() {
+    const thread = shell.threads.get(S.open);
+    if (!thread || model.group(thread) === "working") return false;
+    const archived = model.isArchived(thread);
+    fill($("swipe-under"), `${icon(archived ? "archive-restore" : "archive", 20)}<span>${archived ? "Restore" : "Archive"}</span>`);
+    return true;
+  },
+  onArchive(settle) {
+    const id = S.open;
+    swipeBack(settle);
+    toggleArchiveThread(id, false);
+  },
   canStart: () => !!S.open && !kind && !isBtwOpen() && !isDialogOpen() && !isLightboxOpen() && !document.documentElement.classList.contains("typing"),
   onComplete: swipeBack,
   reducedMotion,

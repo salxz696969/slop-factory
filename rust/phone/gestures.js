@@ -16,10 +16,12 @@ function scrollsSideways(target, stop) {
  * `onComplete(settle)` changes the screen; it calls `settle` once the list is shown, which drops the finger's
  * inline transforms without a second slide.
  */
-export function setupEdgeBack({ app, home, thread, shade, canStart, onComplete, reducedMotion }) {
+export function setupEdgeBack({ app, home, thread, shade, under, canStart, onComplete, canArchive, onArchive, reducedMotion }) {
   const inBrowser = matchMedia("(display-mode: browser)");
   let armed = false;
   let fromEdge = false;
+  /** A swipe to the left archives the chat, with what it does shown on the ground under it. */
+  let left = false;
   let locked = false;
   let startX = 0;
   let startY = 0;
@@ -38,6 +40,10 @@ export function setupEdgeBack({ app, home, thread, shade, canStart, onComplete, 
     thread.style.willChange = "";
     shade.style.transition = "";
     shade.style.opacity = "";
+    if (under) {
+      under.style.transition = "";
+      under.style.opacity = "";
+    }
   };
 
   // The list is in place: drop the finger's transforms with transitions off, so nothing slides a second time.
@@ -49,6 +55,11 @@ export function setupEdgeBack({ app, home, thread, shade, canStart, onComplete, 
 
   const paint = () => {
     raf = 0;
+    if (left) {
+      thread.style.transform = `translateX(${dx}px)`;
+      if (under) under.style.opacity = String(clamp(-dx / 90, 0, 1));
+      return;
+    }
     const w = Math.max(1, innerWidth);
     const p = clamp(dx / w, 0, 1);
     thread.style.transform = `translateX(${dx}px)`;
@@ -89,8 +100,16 @@ export function setupEdgeBack({ app, home, thread, shade, canStart, onComplete, 
         return;
       }
       // Away from the edge the swipe has to be clearly sideways, so that scrolling the chat never goes back.
-      if (moveX > (fromEdge ? 10 : 16) && moveX > (fromEdge ? 1.2 : 1.8) * Math.abs(moveY)) {
+      const sideways = Math.abs(moveX) > 1.8 * Math.abs(moveY);
+      if (!fromEdge && moveX < -16 && sideways && canArchive?.()) {
         locked = true;
+        left = true;
+        thread.style.transition = "none";
+        thread.style.willChange = "transform";
+        if (under) under.style.transition = "none";
+      } else if (moveX > (fromEdge ? 10 : 16) && moveX > (fromEdge ? 1.2 : 1.8) * Math.abs(moveY)) {
+        locked = true;
+        left = false;
         home.style.transition = "none";
         thread.style.transition = "none";
         shade.style.transition = "none";
@@ -104,7 +123,7 @@ export function setupEdgeBack({ app, home, thread, shade, canStart, onComplete, 
     vx = vx * 0.4 + inst * 0.6;
     lastX = t.clientX;
     lastT = event.timeStamp;
-    dx = Math.max(0, moveX);
+    dx = left ? Math.min(0, moveX) : Math.max(0, moveX);
     if (!raf) raf = requestAnimationFrame(paint);
   };
 
@@ -118,6 +137,21 @@ export function setupEdgeBack({ app, home, thread, shade, canStart, onComplete, 
     if (!locked) return;
     locked = false;
     const w = Math.max(1, innerWidth);
+    if (left) {
+      left = false;
+      const p = clamp(-dx / w, 0, 1);
+      const archive = (p > 0.3 || vx < -0.35) && vx <= 0.05;
+      if (archive && reducedMotion.matches) return onArchive(settle);
+      const ease = archive ? "220ms cubic-bezier(0.22, 1, 0.36, 1)" : "260ms cubic-bezier(0.32, 0.72, 0, 1)";
+      thread.style.transition = `transform ${ease}`;
+      thread.style.transform = archive ? "translateX(-100%)" : "translateX(0px)";
+      if (under) {
+        under.style.transition = `opacity ${ease}`;
+        under.style.opacity = archive ? "1" : "0";
+      }
+      setTimeout(() => (archive ? onArchive(settle) : clearInline()), archive ? 236 : 280);
+      return;
+    }
     const p = clamp(dx / w, 0, 1);
     const complete = (p > 0.4 || vx > 0.35) && vx >= -0.05;
     if (reducedMotion.matches) {

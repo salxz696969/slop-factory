@@ -97,7 +97,7 @@
 
   /* Geometry */
   --bar-h: 52px;
-  --tab-h: 60px;
+  --tab-h: 64px;
   --fab: 56px;
   --safe-t: env(safe-area-inset-top, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
@@ -405,6 +405,9 @@ img.brand {
   z-index: 1;
 }
 
+/* Buttons that do something share one shape: corners of --r-sm, 600 weight at 15, 44 high (48 for a sheet's main
+   button); pills stay round, icon buttons stay square. */
+
 /* ---------- App Shell, Group Glow & Push Transitions ---------- */
 
 #app {
@@ -457,6 +460,22 @@ img.brand {
 }
 #app.pushed #edge-shade {
   opacity: 0.35;
+}
+/* Under a chat swiped to the left: what letting go does, in the Archive group's gray. */
+#swipe-under {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-shade);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-right: 28px;
+  background: color-mix(in srgb, var(--arch) 55%, #000);
+  color: #fff;
+  font: 600 15px/20px var(--font);
+  opacity: 0;
+  pointer-events: none;
 }
 #thread {
   z-index: var(--z-thread);
@@ -582,6 +601,30 @@ img.brand {
 .usage-trigger > * {
   position: relative;
 }
+/* One circle, 5-hour limit on top and weekly below, the number of the one that matters in the middle. */
+.split-ring {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.split-ring svg {
+  position: absolute;
+  inset: 0;
+  fill: none;
+  stroke-width: 3.4;
+  stroke-linecap: round;
+}
+.split-ring .ring-track {
+  stroke: rgba(255, 255, 255, 0.14);
+}
+.split-ring .num {
+  position: relative;
+  font: 700 11px/1 var(--font);
+  letter-spacing: -0.2px;
+}
 .usage-trigger .pct {
   font: 600 13px/18px var(--font);
   padding-right: 4px;
@@ -625,7 +668,7 @@ img.brand {
 }
 .search-wrap {
   flex: 1;
-  height: 38px;
+  height: 44px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -661,7 +704,7 @@ img.brand {
 .search-cancel {
   font: 500 16px/22px var(--font);
   color: var(--t1);
-  height: 38px;
+  height: 44px;
   padding: 0 4px;
   flex: none;
   animation: fadeSlideIn 180ms var(--ease-out);
@@ -764,7 +807,7 @@ img.brand {
   gap: 8px;
   width: calc(100% - 2 * var(--list-margin));
   margin: 0 var(--list-margin);
-  height: 42px;
+  height: 44px;
   padding: 0 12px 0 10px;
   border-radius: var(--list-radius) var(--list-radius) 0 0;
   background: color-mix(in srgb, var(--g) 9%, var(--bg));
@@ -815,14 +858,14 @@ img.brand {
   padding: 4px 0;
 }
 .row {
-  /* A row of 56: the title at 10 and 8 in 14, what it is doing below in 12 (row in sidebar.rs). */
+  /* A row of 62 for the thumb (56 on the desktop): the title at 10 and 8 in 14, what it is doing below in 12 (row in sidebar.rs). */
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto 14px;
   align-items: center;
   column-gap: 8px;
   width: calc(100% - 8px);
   margin: 0 4px;
-  min-height: 56px;
+  min-height: 62px;
   padding: 7px 6px 7px 10px;
   position: relative;
   border-radius: calc(var(--list-radius) - 4px);
@@ -976,21 +1019,20 @@ img.brand {
   width: calc(100% - 32px);
   margin: 14px 16px;
   height: 44px;
-  border-radius: 12px;
+  border-radius: var(--r-sm);
   background: var(--s2);
   box-shadow: inset 0 0 0 var(--hair) var(--line-2);
   color: var(--t2);
-  font: 500 16px/22px var(--font);
+  font: 600 15px/20px var(--font);
   text-align: center;
 }
 
-/* Floating group bar and New chat button. The owner holds the phone in the left hand, so New chat sits at the
-   bottom left, under the thumb, and the tabs fill the rest of the row. */
+/* Floating group bar and New chat button */
 #tabs {
   position: absolute;
   z-index: var(--z-float);
-  left: calc(12px + var(--fab) + 8px);
-  right: 12px;
+  left: 12px;
+  right: calc(12px + var(--fab) + 8px);
   bottom: var(--dock-b);
   height: var(--tab-h);
   display: grid;
@@ -1007,9 +1049,6 @@ img.brand {
   transition:
     transform var(--d-med) var(--ease-ios),
     opacity var(--d-fast);
-}
-#app.pushed #tabs {
-  left: 12px;
 }
 .tab-pill {
   position: absolute;
@@ -1088,8 +1127,8 @@ img.brand {
   z-index: var(--z-float);
   left: 12px;
   bottom: calc(var(--dock-b) + var(--tab-h) + 10px);
-  max-width: calc(100% - 24px);
-  height: 42px;
+  max-width: calc(100% - 24px - var(--fab) - 8px);
+  height: 46px;
   padding: 0 12px 0 8px;
   display: flex;
   align-items: center;
@@ -1131,7 +1170,7 @@ img.brand {
 #new-thread {
   position: absolute;
   z-index: var(--z-float);
-  left: 12px;
+  right: 12px;
   bottom: calc(var(--dock-b) + 2px);
   width: var(--fab);
   height: var(--fab);
@@ -1445,7 +1484,7 @@ img.brand {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 28px;
+  height: 34px;
   padding: 0 8px;
   border-radius: 8px;
   color: var(--t2);
@@ -1657,7 +1696,7 @@ img.brand {
   color: var(--t2);
 }
 .code .copy {
-  height: 30px;
+  height: 36px;
   padding: 0 10px;
   border-radius: 8px;
   display: flex;
@@ -1744,10 +1783,11 @@ img.brand {
 /* Reply footer actions (copy + timestamp) */
 .reply-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 0 4px;
   margin-top: 8px;
-  height: 30px;
+  min-height: 36px;
   color: var(--t3);
   font: 500 13px/18px var(--font);
 }
@@ -1756,7 +1796,7 @@ img.brand {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 30px;
+  height: 36px;
   padding: 0 8px 0 4px;
   border-radius: 8px;
   color: var(--t3);
@@ -1795,7 +1835,7 @@ img.brand {
   display: flex;
   align-items: center;
   width: 100%;
-  min-height: 38px;
+  min-height: 42px;
   padding: 5px 0 9px;
   font: 400 15px/23px var(--font);
   color: var(--t2);
@@ -1906,7 +1946,7 @@ img.brand {
 .detail-copy {
   display: flex;
   margin: -4px -6px 4px auto;
-  height: 30px;
+  height: 36px;
   padding: 0 8px;
   border-radius: 6px;
   align-items: center;
@@ -2220,7 +2260,7 @@ img.brand {
   left: 12px;
   right: 12px;
   bottom: calc(100% + 8px);
-  min-height: 40px;
+  min-height: 44px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2237,13 +2277,9 @@ img.brand {
 
 /* Collapsed Btw Mini-Pill (ChatGPT-style persistent companion bar) */
 #btw-pill {
-  order: 1;
-  grid-column: 3;
-  grid-row: 1;
-  justify-self: end;
-  margin-left: auto;
+  justify-self: start;
   max-width: 100%;
-  height: 40px;
+  height: 44px;
   min-width: 0;
   border-radius: 20px;
   display: flex;
@@ -2290,7 +2326,7 @@ img.brand {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 40px;
+  height: 44px;
   padding-right: 8px;
   min-width: 0;
 }
@@ -2405,8 +2441,8 @@ img.brand {
 #to-bottom,
 #chat-options {
   flex: none;
-  height: 40px;
-  min-width: 40px;
+  height: 44px;
+  min-width: 44px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2437,14 +2473,10 @@ img.brand {
   transform: translateY(0);
   pointer-events: auto;
 }
-/* Chat options at the left, near the thumb of the left hand; the Btw pill is at the right. */
 #chat-options {
-  order: -1;
-  grid-column: 1;
-  grid-row: 1;
-  justify-self: start;
-  width: 40px;
+  width: 44px;
   padding: 0;
+  margin-left: auto;
   border-radius: var(--r-sm);
   background: var(--blue);
 }
@@ -2534,13 +2566,13 @@ img.brand {
 }
 .dock-btn {
   /* The buttons of composer.rs: corners of 8, 14 in 500, gray or blue. Taller than its 28 to fit a finger. */
-  height: 40px;
-  border-radius: 8px;
+  height: 44px;
+  border-radius: var(--r-sm);
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  font: 500 15px/20px var(--font);
+  font: 600 15px/20px var(--font);
   padding: 0 12px;
   background: var(--control);
   color: var(--t1);
@@ -2555,7 +2587,7 @@ img.brand {
 .dock-link {
   display: block;
   width: 100%;
-  height: 38px;
+  height: 44px;
   margin-top: 6px;
   margin-bottom: -4px;
   text-align: center;
@@ -2722,7 +2754,7 @@ img.brand {
   width: 100%;
   min-height: 46px;
   padding: 5px 8px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: transparent;
   transition: background-color 150ms;
 }
@@ -2864,8 +2896,8 @@ img.brand {
 
 .attach-btn {
   /* The paperclip of the desktop box: MUTED on the box itself, without a circle. */
-  width: 36px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
   background: transparent;
   color: var(--t2);
@@ -2881,7 +2913,7 @@ img.brand {
 .model-pill {
   /* model_button in rust-ui/src/composer.rs: no ground until it is pressed, the name in 14 and 500, how much it thinks
      in the quiet color beside it, no arrow. */
-  height: 34px;
+  height: 38px;
   margin-left: auto;
   padding: 0 9px;
   border-radius: 8px;
@@ -2910,8 +2942,8 @@ img.brand {
 }
 
 .send {
-  width: 36px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
   background: var(--blue);
   color: var(--t1);
@@ -2953,8 +2985,8 @@ img.brand {
   font: 500 14px/18px var(--font);
 }
 .tag .tag-x {
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   display: grid;
   place-items: center;
@@ -3101,7 +3133,7 @@ img.brand {
   grid-template-columns: minmax(4.5rem, auto) minmax(0, 1fr);
   align-items: center;
   gap: 10px;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 10px;
   border-radius: 8px;
 }
@@ -3335,7 +3367,14 @@ img.brand {
 
 /* Thread menu header block */
 .menu-head {
-  padding: 2px 20px 12px;
+  position: relative;
+  padding: 2px 56px 12px 20px;
+}
+/* The same close button as on every other sheet. */
+.menu-head .icon-btn {
+  position: absolute;
+  top: -8px;
+  right: 8px;
 }
 .menu-head b {
   display: -webkit-box;
@@ -3366,9 +3405,9 @@ img.brand {
   min-width: 20%;
   max-width: 100%;
   overflow-wrap: anywhere;
-  min-height: 40px;
+  min-height: 44px;
   padding: 6px 12px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   text-align: center;
   font: 500 15px/20px var(--font);
   background: var(--s3);
@@ -3516,11 +3555,11 @@ img.brand {
 .full-primary {
   width: calc(100% - 32px);
   margin: 14px 16px 4px;
-  height: 52px;
-  border-radius: 14px;
+  height: 48px;
+  border-radius: var(--r-sm);
   background: var(--blue);
   color: var(--t1);
-  font: 600 16px/20px var(--font);
+  font: 600 15px/20px var(--font);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3625,7 +3664,7 @@ img.brand {
   display: none;
 }
 .idea-chip {
-  height: 32px;
+  height: 36px;
   padding: 0 10px 0 6px;
   border-radius: 16px;
   background: var(--s3);
@@ -3642,9 +3681,9 @@ img.brand {
   color: var(--t1);
 }
 .idea-add {
-  height: 34px;
+  height: 38px;
   padding: 0 14px;
-  border-radius: 17px;
+  border-radius: var(--r-sm);
   background: var(--blue);
   color: var(--t1);
   font: 600 15px/20px var(--font);
@@ -3714,8 +3753,8 @@ img.brand {
   margin-top: 2px;
 }
 .idea-del-btn {
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   border-radius: 8px;
   display: grid;
   place-items: center;
@@ -3902,10 +3941,11 @@ img.brand {
   position: absolute;
   left: 50%;
   bottom: calc(max(var(--safe-b), 8px) + 16px);
-  width: min(360px, calc(100% - 32px));
+  /* As wide as the sheets, with their corners, so that a dialog reads as one of them. */
+  width: min(420px, calc(100% - 16px));
   background: var(--sheet);
-  border-radius: 12px;
-  padding: 14px 14px 12px;
+  border-radius: var(--r-sheet);
+  padding: 18px 16px 14px;
   box-shadow:
     0 24px 60px rgba(0, 0, 0, 0.6),
     inset 0 0 0 1px var(--line-2);
@@ -3986,11 +4026,13 @@ img.brand {
   justify-content: flex-end;
 }
 #dialog .act button {
+  /* Buttons share the row, as in the sheets' full-width buttons, so each is easy to reach. */
+  flex: 1 1 0;
   min-width: 80px;
-  height: 40px;
+  height: 48px;
   padding: 0 14px;
-  border-radius: 8px;
-  font: 500 15px/20px var(--font);
+  border-radius: var(--r-sm);
+  font: 600 15px/20px var(--font);
   text-align: center;
 }
 #dialog .act button:disabled {
@@ -4127,7 +4169,7 @@ img.brand {
   padding: 10px 0;
 }
 #toast button {
-  height: 36px;
+  height: 40px;
   padding: 0 10px 0 12px;
   border-left: var(--hair) solid var(--line-2);
   color: var(--t1);
@@ -4325,8 +4367,8 @@ img.brand {
 }
 #lightbox .lb-btn {
   flex: none;
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.14);
   color: #fff;
