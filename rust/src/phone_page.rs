@@ -40,7 +40,7 @@ pub fn register(registry: &mut Registry) {
         };
         Ok(Ok(update(call.payload["start"] == true).to_string()))
     });
-    for path in ["/", "/pair", "/phone/{file}"] {
+    for path in ["/", "/pair", "/sw.js", "/phone/{file}"] {
         registry.route(MethodFilter::GET, path, None, serve);
     }
 }
@@ -48,6 +48,7 @@ pub fn register(registry: &mut Registry) {
 async fn serve(http: Http) -> Response {
     let (kind, bytes): (&str, &[u8]) = match http.request.uri().path() {
         "/" | "/pair" => ("text/html; charset=utf-8", PAGE),
+        "/sw.js" => ("text/javascript", include_bytes!("../phone/sw.js")),
         "/phone/gemini.svg" => ("image/svg+xml", GEMINI.as_bytes()),
         "/phone/app.js" => ("text/javascript", include_bytes!("../phone/app.js")),
         "/phone/dialog.js" => ("text/javascript", include_bytes!("../phone/dialog.js")),

@@ -25,6 +25,21 @@ slop rpc --first orchestration.subscribeShell
 
 The method registrations and handlers in the Rust server define the JSON fields. Server responses are JSON and failed commands return a nonzero exit status. A timeout after a mutation can leave its outcome unknown. Use `state` or the method's read counterpart before retrying.
 
+## Phone step details and alerts
+
+Tap a work step to expand it. To read the same details from the CLI, get the thread's turn items with `orchestration.subscribeThread` above, then use the step's `id`.
+
+```powershell
+'{"threadId":"<thread-id>","itemId":"<step-id>"}' | slop rpc orchestration.getTurnItem -
+slop rpc slop.phoneAlerts
+```
+
+A missing step returns `null`. The alerts command reports the number of active subscriptions in `devices`. The `enabled` field refers to the calling session.
+
+On iPhone, use Safari's **Add to Home Screen**, launch the icon, and tap **Projects → Notifications**. Allow notifications when prompted. The desktop app must be running. Tap an alert to open its thread.
+
+Only the phone can grant browser permission. After permission, `slop rpc slop.setPhoneAlerts -` accepts a JSON object with the browser's `subscription` from standard input. Passing `{"subscription":null}` disables alerts for that session. Check the returned `enabled` value. Keep subscription data private.
+
 ## Desktop updates
 
 Run `slop update status` to see the running version. Use `slop update` to check for and install a newer release. The desktop waits for active threads to finish before restarting. Restarting closes terminals and their commands. After the app reconnects, run `slop update status` again to verify the version and restart result. On a paired phone, open Projects and tap **Update desktop** for the same controls.

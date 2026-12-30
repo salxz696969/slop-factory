@@ -422,6 +422,125 @@ function cycleSpeechRate() {
 }
 addEventListener("pagehide", stopSpeech);
 
+/* ---------- Phone notifications ---------- */
+
+const hasPush = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+let registration;
+let pushKey;
+let subscribed = false;
+let changingAlerts = false;
+let lastBadge;
+
+if (hasPush) {
+  navigator.serviceWorker.addEventListener("message", ({ data }) => {
+    if (data?.type !== "openThread" || !data.threadId) return;
+    hideIdeas();
+    closeSheet();
+    closeLightbox();
+    if (isBtwOpen()) collapseBtw();
+    if (S.open !== data.threadId) openThread(data.threadId);
+  });
+}
+
+function notifyStatusText() {
+  if (isIos && !homeScreen) return "Add to Home Screen";
+  if (!hasPush) return "Not supported";
+  if (Notification.permission === "denied") return "Blocked";
+  if (changingAlerts) return "Updating…";
+  if (!pushKey) return "Connect";
+  return subscribed && Notification.permission === "granted" ? "On" : "Off";
+}
+
+async function prepareAlerts() {
+  if (!hasPush || changingAlerts || (isIos && !homeScreen)) return;
+  changingAlerts = true;
+  try {
+    await navigator.serviceWorker.register("/sw.js");
+    registration = await navigator.serviceWorker.ready;
+    const status = await net.ask("slop.phoneAlerts", {});
+    const base64 = status.publicKey.replaceAll("-", "+").replaceAll("_", "/");
+    pushKey = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    const sub = await registration.pushManager.getSubscription();
+    const matches = sub && (!sub.options?.applicationServerKey ||
+      String(new Uint8Array(sub.options.applicationServerKey)) === String(pushKey));
+    if (sub && !matches) await sub.unsubscribe();
+    subscribed = !!matches && Notification.permission === "granted";
+    // A fresh pairing can keep the browser's subscription but has a new server session.
+    if (subscribed || status.enabled) {
+      await net.ask("slop.setPhoneAlerts", { subscription: subscribed ? sub.toJSON() : null });
+    }
+  } catch {
+    pushKey = undefined;
+  } finally {
+    changingAlerts = false;
+    updateBadge();
+    if (kind === "projects") sheet(kind, true);
+  }
+}
+
+async function toggleNotifications() {
+  if (isIos && !homeScreen) return toast("In Safari, tap Share → Add to Home Screen. Open the new icon to enable alerts.");
+  if (!hasPush) return toast("This browser does not support phone alerts.");
+  if (Notification.permission === "denied") return toast("Allow notifications in your phone settings first.");
+  if (changingAlerts) return toast("Connecting to your laptop…");
+  if (!net.connected) return toast("Reconnect to your laptop first.");
+  if (!pushKey) {
+    await prepareAlerts();
+    return toast(pushKey ? "Ready. Tap Notifications again." : "Could not connect to the notification service.");
+  }
+  changingAlerts = true;
+  try {
+    const manager = registration.pushManager;
+    if (subscribed) {
+      await net.ask("slop.setPhoneAlerts", { subscription: null });
+      subscribed = false;
+      const sub = await manager.getSubscription();
+      await sub?.unsubscribe();
+      for (const n of await registration.getNotifications?.() ?? []) n.close();
+    } else {
+      // Safari needs the subscription request directly inside the tap.
+      const sub = await manager.subscribe({ userVisibleOnly: true, applicationServerKey: pushKey });
+      try {
+        await net.ask("slop.setPhoneAlerts", { subscription: sub.toJSON() });
+      } catch (error) {
+        await sub.unsubscribe();
+        throw error;
+      }
+      subscribed = true;
+    }
+    toast(subscribed ? "Notifications turned on" : "Notifications turned off");
+  } catch (error) {
+    toast(Notification.permission === "denied" ? "Notifications are blocked in Settings." :
+      error?.message || "Could not change notifications. Try again.");
+  } finally {
+    changingAlerts = false;
+    updateBadge();
+    if (kind === "projects") sheet(kind, true);
+  }
+}
+
+async function clearThreadNotice(threadId) {
+  if (!registration?.getNotifications || !threadId) return;
+  const list = await registration.getNotifications({ tag: threadId }).catch(() => []);
+  for (const n of list) n.close();
+}
+
+function updateBadge() {
+  if (!shell.loaded || !navigator.setAppBadge) return;
+  let total = 0;
+  if (subscribed && Notification.permission === "granted") {
+    for (const thread of shell.threads.values()) {
+      if (!model.isListed(thread)) continue;
+      const group = model.group(thread);
+      if (group === "input" || (group === "done" && model.isUnread(thread))) total++;
+    }
+  }
+  if (total === lastBadge) return;
+  lastBadge = total;
+  void (total ? navigator.setAppBadge(total) : navigator.clearAppBadge()).catch(() => { lastBadge = undefined; });
+}
+
 /* ---------- Toasts ---------- */
 
 let toastTimer;
@@ -1141,6 +1260,7 @@ class Talk {
       this.ready = true;
     }
     this.opened = new Set();
+    this.outputs = new Map();
     this.pending = [];
     this.words = new Map();
     this.rawText = new Map();
@@ -1266,6 +1386,178 @@ class Talk {
     } finally {
       this.asking = false;
     }
+  }
+
+  async askDetail(item, stamp) {
+    const itemId = item.id;
+    const request = { state: "loading", stamp };
+    this.outputs.set(itemId, request);
+    try {
+      if (!net.connected) throw new Error("Waiting for your laptop.");
+      const data = await net.ask("orchestration.getTurnItem", { threadId: this.id, itemId });
+      if (!data) throw new Error("This step is unavailable.");
+      // The image will load through its signed URL. Do not keep its base64 copy in the chat.
+      if (item.type === "dynamic_tool") {
+        const blocks = data.output?.content ?? data.output;
+        for (const block of Array.isArray(blocks) ? blocks : [blocks]) {
+          if (block?.type !== "image") continue;
+          delete block.data;
+          if (block.source?.type === "base64") delete block.source.data;
+        }
+      }
+      Object.assign(request, { state: "ready", data });
+    } catch (error) {
+      Object.assign(request, { state: "error", error: error?.message || "Could not load details." });
+    }
+    if (!this.closed && this.outputs.get(itemId) === request) this.changed();
+  }
+
+  detailHtml(item, inset) {
+    const cls = `detail${inset ? " inset" : ""}`;
+    if (item.type === "reasoning") {
+      const paras = (item.text ?? "")
+        .split(/\n{2,}/)
+        .map((p) => p.trim())
+        .filter(Boolean)
+        .map((para) => {
+          const isHead = para.startsWith("#");
+          const clean = para.replace(/^[# ]+/, "");
+          const parts = clean.split("**").map((seg, i) => (isHead || i % 2 === 1 ? `<b>${esc(seg)}</b>` : esc(seg)));
+          return `<p>${parts.join("")}</p>`;
+        })
+        .join("");
+      const done = model.itemRuns(item) || item.streaming
+        ? ""
+        : `<div class="thought-done">${icon("circle-check", 15)}<span>Done</span></div>`;
+      return `<div class="${cls} thought"><div class="thought-body">${paras || "<p>Thinking…</p>"}</div>${done}</div>`;
+    }
+
+    if (item.type === "todo_list") {
+      const steps = item.steps ?? [];
+      const lines = steps
+        .map((step) => {
+          const st = step.status;
+          const mark = st === "completed" ? "✓" : st === "in_progress" ? "→" : "·";
+          const txt = step.text ?? step.step ?? "";
+          return `<div class="todo-line ${esc(st || "pending")}"><span>${mark}</span><span class="grow">${esc(txt)}</span></div>`;
+        })
+        .join("");
+      return `<div class="${cls}"><div class="detail-box">${lines || '<span class="subtle">No tasks</span>'}</div></div>`;
+    }
+
+    if (item.type === "user_input_request") {
+      const answersMap = item.questionAnswer?.answers ?? {};
+      const blocks = (item.questions ?? [])
+        .map((q) => {
+          const ans = answersMap[q.id];
+          const ansText = Array.isArray(ans) ? ans.join(", ") : ans;
+          return `<div class="detail-qa"><div class="detail-q">${esc(q.question || q.header || "Question")}</div>${ansText ? `<div class="detail-a">${esc(ansText)}</div>` : ""}</div>`;
+        })
+        .join("");
+      return `<div class="${cls}"><div class="detail-box">${blocks || '<span class="subtle">Input requested</span>'}</div></div>`;
+    }
+
+    if (["system_notice", "run_interrupt_result", "notification"].includes(item.type)) {
+      const msg = item.message || item.summary || item.text || "";
+      return `<div class="${cls}"><div class="detail-box"><pre class="detail-pre">${esc(msg || "No details.")}</pre></div></div>`;
+    }
+
+    const stamp = model.itemRuns(item) ? "live" : `${item.status}:${item.updatedAt ?? item.completedAt ?? ""}`;
+    if (this.outputs.get(item.id)?.stamp !== stamp) void this.askDetail(item, stamp);
+    const fetched = this.outputs.get(item.id);
+    const full = fetched.data ?? item;
+    const parts = [];
+    const cmdInput = item.type === "command_execution" ? (full.input || item.input || "") : "";
+    if (cmdInput) parts.push(`$ ${cmdInput}`);
+
+    let rawOutput = "";
+    let isDiff = false;
+    const toolImages = [];
+
+    if (fetched.state === "ready") {
+      const outVal = full?.output;
+      const blocks = Array.isArray(outVal) ? outVal : Array.isArray(outVal?.content) ? outVal.content : outVal?.type === "image" ? [outVal] : null;
+      if (blocks && item.type === "dynamic_tool") {
+        let imgIndex = 0;
+        const textBits = [];
+        for (const block of blocks) {
+          if (block?.type === "image") {
+            if (block.source && block.source.type !== "base64") continue;
+            const mediaType = String(block.source?.media_type ?? block.mimeType ?? "").toLowerCase();
+            if (["image/gif", "image/jpeg", "image/png", "image/webp"].includes(mediaType) && imgIndex < 8) {
+              const key = `tool-img ${this.id} ${item.id} ${imgIndex}`;
+              const entry = pictureEntry(key, { _tag: "tool-output-image", threadId: this.id ?? "", itemId: item.id, index: imgIndex });
+              toolImages.push({ key, entry, index: imgIndex });
+              imgIndex++;
+            }
+          } else if (typeof block === "string") {
+            textBits.push(block);
+          } else if (typeof block?.text === "string" && block.text.trim()) {
+            textBits.push(block.text);
+          } else if (block && typeof block === "object") {
+            textBits.push(JSON.stringify(block, null, 2));
+          }
+        }
+        rawOutput = textBits.join("\n\n");
+      } else {
+        const fields = ["diffStr", "diff", "patch", "output", "aggregatedOutput", "result", "results", "message", "summary", "query", "patterns", "prompt", "input"];
+        for (const field of fields) {
+          const val = full[field];
+          if (val == null || (field === "input" && val === cmdInput)) continue;
+          rawOutput = typeof val === "string" ? val : JSON.stringify(val, null, 2);
+          if (!rawOutput.trim()) continue;
+          isDiff = ["diffStr", "diff", "patch"].includes(field);
+          break;
+        }
+        if (!rawOutput.trim() && item.type === "file_change" && (full.oldStr || full.newStr)) {
+          isDiff = true;
+          rawOutput = [
+            ...(full.oldStr ? full.oldStr.split("\n").map((line) => "-" + line) : []),
+            ...(full.newStr ? full.newStr.split("\n").map((line) => "+" + line) : []),
+          ].join("\n");
+        }
+      }
+      if (full.outputExpired) rawOutput = "This output has expired.";
+      if (!rawOutput.trim() && !toolImages.length) rawOutput = model.itemRuns(item) ? "Running…" : "No output";
+    }
+
+    if (item.type === "dynamic_tool" && full.input && fetched.state === "ready") {
+      const input = typeof full.input === "string" ? full.input : JSON.stringify(full.input, null, 2);
+      if (input !== rawOutput && input !== "{}") parts.push(input);
+    }
+    if (rawOutput) parts.push(rawOutput);
+    const combined = parts.join("\n\n").trimEnd();
+    const truncated = combined.length > 20_000;
+    const shownText = truncated ? `${combined.slice(0, 20_000)}\n… (truncated)` : combined;
+    const copyKey = `detail:${item.id}`;
+    if (shownText) this.rawText.set(copyKey, combined);
+
+    const imgHtml = toolImages.length
+      ? `<div class="detail-imgs">${toolImages
+          .map(({ key, entry, index }) => {
+            if (entry.state === "ready") {
+              return `<button type="button" class="img-tap ai-img-btn" data-preview-img="${esc(entry.url)}" data-preview-name="Image ${index + 1}"><img src="${esc(entry.url)}" alt="Image ${index + 1}" loading="lazy"></button>`;
+            }
+            if (entry.state === "loading") {
+              return `<span class="ai-img-box loading">${icon("image", 18)}<span>Loading image…</span></span>`;
+            }
+            return `<button type="button" class="ai-img-box error tap" data-retry-pic="${esc(key)}">${icon("refresh-cw", 15)}<span>Tap to retry image</span></button>`;
+          })
+          .join("")}</div>`
+      : "";
+
+    const preInner = isDiff ? formatDiffLines(shownText) : esc(shownText);
+    let bodyHtml = shownText ? `<pre class="detail-pre">${preInner}</pre>` : "";
+    if (fetched.state === "loading") {
+      bodyHtml += '<div class="detail-state"><span class="shimmer" data-text="Loading…">Loading…</span></div>';
+    } else if (fetched.state === "error") {
+      bodyHtml += `<button type="button" class="detail-retry tap" data-retry-detail="${esc(item.id)}">${icon("refresh-cw", 14)}<span>${esc(fetched.error)} · Tap to retry</span></button>`;
+    } else bodyHtml += imgHtml;
+
+    const copyBtn = shownText
+      ? `<button type="button" class="detail-copy tap" data-copy-msg="${esc(copyKey)}" aria-label="Copy output">${icon("copy", 13)}<span>Copy</span></button>`
+      : "";
+    return `<div class="${cls}"><div class="detail-box">${copyBtn}${bodyHtml}</div></div>`;
   }
 
   markdown(item, text) {
@@ -1518,8 +1810,7 @@ class Talk {
         return `<button type="button" class="fold" data-fold="${esc(row.key)}" aria-expanded="${row.open}" style="--accent:${accentOf(open.thread?.modelSelection?.instanceId)}"><span class="fold-ic">${STAR}</span><span class="cut">${esc(row.label)}</span><span class="fold-chev">${icon("chevron-right", 14)}</span></button>`;
       case "group": {
         const [name, words] = model.summary(row.places.map((place) => items[place]));
-        // A line for several calls has no arrow on the desktop, and tells how many there were.
-        return `<button type="button" class="step call" data-fold="${esc(row.key)}" aria-expanded="${row.open}" style="--hue:${HUES[name] ?? HUE_OTHER}"><span class="step-node">${icon(name, 16)}</span><span class="grow cut">${pieces(words, true)}</span></button>`;
+        return `<button type="button" class="step call" data-fold="${esc(row.key)}" aria-expanded="${row.open}" style="--hue:${HUES[name] ?? HUE_OTHER}"><span class="step-node">${icon(name, 16)}</span><span class="grow cut">${pieces(words, true)}</span><span class="step-chev">${icon("chevron-right", 13)}</span></button>`;
       }
       case "live":
       {
@@ -1533,18 +1824,23 @@ class Talk {
         const wordText = `${model.word(row.run, elapsedSec)}…`;
         return `<div class="live" style="--accent:${accent}"><span class="live-star" data-star>${STAR}</span><span class="live-word shimmer" data-word="${esc(row.run)}" data-since="${since}" data-text="${esc(wordText)}">${esc(wordText)}</span><span class="live-about">(<span data-took="${since}">${esc(tookText)}</span>${row.thinks ? " · thinking" : ""})</span></div>`;
       }
+      case "detail":
+        return this.detailHtml(item, row.inset);
       default: {
         if (item.type === "proposed_plan" && item.markdown) {
           return `<div class="ai plan">${this.markdown(item, item.markdown)}</div>`;
         }
-        const [name, words] = model.describe(item, root);
+        const [name, rawWords] = model.describe(item, root);
+        const isOpen = this.opened.has(item.id);
+        const runs = model.itemRuns(item) || item.streaming;
+        const words = item.type === "reasoning" && isOpen ? (runs ? "Thinking" : "Thought") : rawWords;
         const [begin, ...rest] = words.split(" ");
         let shown = item.type === "file_change" ? `<b>${esc(begin)}</b> ${esc(rest.join(" "))}` : esc(words);
         if (item.type === "user_input_request" && model.answerOf(item)) shown += `<br><b>${esc(model.answerOf(item))}</b>`;
         if (item.type === "run_interrupt_result" && item.message) shown += `<br>${esc(item.message)}`;
+        const chev = `<span class="step-chev">${icon("chevron-right", 13)}</span>`;
         // A call has one color from its sign to its last word; other lines are quiet (work_line in timeline.rs).
         const isCall = model.isTool(item) || item.type === "subagent";
-        const runs = model.itemRuns(item) || item.streaming;
         if (isCall) {
           const end = endOf(item);
           const hue = END_COLORS[end] ?? HUES[name] ?? HUE_OTHER;
@@ -1552,7 +1848,7 @@ class Talk {
           const textEl = runs
             ? `<span class="grow cut"><span class="shimmer" data-text="${esc(lineText)}">${pieces(lineText, false)}</span></span>`
             : `<span class="grow cut">${pieces(lineText, false)}</span>`;
-          return `<div class="step call${row.inset ? " inset" : ""}${runs ? " running" : ""}" style="--hue:${hue}"><span class="step-node">${icon(name, 16)}</span>${textEl}</div>`;
+          return `<button type="button" class="step call${row.inset ? " inset" : ""}${runs ? " running" : ""}" data-fold="${esc(item.id)}" aria-expanded="${isOpen}" style="--hue:${hue}"><span class="step-node">${icon(name, 16)}</span>${textEl}${chev}</button>`;
         }
         const alert = name === "circle-alert";
         const hue = alert ? "#ffb900" : runs ? HUES[name] ?? HUE_OTHER : "";
@@ -1560,10 +1856,24 @@ class Talk {
         const bodyEl = runs
           ? `<span class="grow few"><span class="shimmer" data-text="${esc(plainFirst)}">${shown}</span></span>`
           : `<span class="grow few">${shown}</span>`;
-        return `<div class="step${row.inset ? " inset" : ""}${alert ? " alert" : ""}${runs ? " running" : ""}"${hue ? ` style="--hue:${hue}"` : ""}><span class="step-node${hue ? " lit" : ""}">${icon(name, 16)}</span>${bodyEl}</div>`;
+        const expandable = ["reasoning", "todo_list", "user_input_request", "system_notice", "run_interrupt_result", "notification"].includes(item.type);
+        if (!expandable) return `<div class="step"><span class="step-node">${icon(name, 16)}</span>${bodyEl}</div>`;
+        return `<button type="button" class="step${row.inset ? " inset" : ""}${alert ? " alert" : ""}${runs ? " running" : ""}" data-fold="${esc(item.id)}" aria-expanded="${isOpen}"${hue ? ` style="--hue:${hue}"` : ""}><span class="step-node${hue ? " lit" : ""}">${icon(name, 16)}</span>${bodyEl}${chev}</button>`;
       }
     }
   }
+}
+
+function formatDiffLines(text) {
+  return String(text ?? "")
+    .split("\n")
+    .map((line) => {
+      if (line.startsWith("+") && !line.startsWith("+++")) return `<span class="diff-add">${esc(line)}</span>`;
+      if (line.startsWith("-") && !line.startsWith("---")) return `<span class="diff-del">${esc(line)}</span>`;
+      if (line.startsWith("@@")) return `<span class="diff-hunk">${esc(line)}</span>`;
+      return esc(line);
+    })
+    .join("\n");
 }
 
 function errorWords(text) {
@@ -2389,6 +2699,7 @@ function show(id) {
   approveAlways = false;
   if (id) {
     S.last = id;
+    void clearThreadNotice(id);
     main = new Talk(id, $("talk"), dock, false);
     fill($("dock"), "");
     box("mainbox", "Ask anything…");
@@ -2957,8 +3268,13 @@ const SHEETS = {
     return `${sheetHead("Projects")}<div class="body">
       <div class="list">${g1}</div>
       ${g2 ? `<div class="cap">Projects</div><div class="list">${g2}</div>` : ""}
-      <div class="cap">Laptop</div>
+      <div class="cap">Laptop &amp; alerts</div>
       <div class="list">
+        <button type="button" class="list-row" data-do="toggleNotify">
+          <span class="row-ic">${icon(subscribed && Notification.permission === "granted" ? "bell" : "bell-off", 16)}</span>
+          <span class="grow cut">Notifications</span>
+          <span class="subtle" style="font-size:14px">${esc(notifyStatusText())}</span>
+        </button>
         <button type="button" class="list-row" data-do="desktopUpdate">
           <span class="row-ic">${icon("factory", 16)}</span>
           <span class="grow cut">Desktop app</span>
@@ -3441,6 +3757,7 @@ const DO = {
     sheet("desktopUpdate");
     void readDesktop(false);
   },
+  toggleNotify: () => void toggleNotifications(),
   installDesktop: () => void readDesktop(true),
   usage() {
     sheet("usage");
@@ -3628,6 +3945,11 @@ const DO = {
 const TAPS = {
   retryPic(key) {
     retryPicture(key);
+  },
+  retryDetail(itemId, button) {
+    const talk = button.closest("#sidetalk") ? side : main;
+    talk?.outputs.delete(itemId);
+    talk?.paint();
   },
   openThread(id) {
     if (!id) return;
@@ -4196,6 +4518,7 @@ const net = new Net({
   up() {
     const wasLost = lostAt !== undefined;
     lostAt = undefined;
+    void prepareAlerts();
     // Retry any photos that failed while disconnected or with expired URLs.
     let cleared = false;
     for (const [key, entry] of pictures) {
@@ -4220,6 +4543,7 @@ const net = new Net({
     }
     net.follow("orchestration.subscribeShell", {}, (item) => {
       shell.apply(item);
+      updateBadge();
       changed();
     });
     net.follow("subscribeServerConfig", {}, (item) => {
@@ -4284,6 +4608,9 @@ const wake = () => {
     return;
   }
   if (!$("door").hidden) return;
+  lastBadge = undefined;
+  updateBadge();
+  void clearThreadNotice(S.open);
   net.wake();
   if (net.connected) void readBarColors();
   if (S.open) keepLimits(chosen(S.open)?.instanceId);
@@ -4352,7 +4679,8 @@ $("door").onsubmit = async (event) => {
 /* ---------- Boot ---------- */
 
 async function begin() {
-  const place = history.state?.thread;
+  const fromQuery = new URLSearchParams(location.search).get("thread");
+  const place = fromQuery || history.state?.thread;
   const code = location.pathname === "/pair" ? codeIn(location.hash) : "";
   history.replaceState(null, "", "/");
   fill($("chat-options"), icon("ellipsis", 20));

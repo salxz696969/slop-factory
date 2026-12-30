@@ -587,7 +587,11 @@ function turn(open, run, newest, entries, opened, made) {
 
 function work(open, entries, opened, made) {
   const item = (place) => open.items[place];
-  const entry = (place, inset) => made.push({ kind: "entry", key: item(place).id, place, inset });
+  const entry = (place, inset) => {
+    const id = item(place).id;
+    made.push({ kind: "entry", key: id, place, inset });
+    if (opened.has(id)) made.push({ kind: "detail", key: `detail:${id}`, place, inset });
+  };
   for (let from = 0; from < entries.length; ) {
     let to = from;
     while (to < entries.length && (isTool(item(entries[to])) || item(entries[to]).type === "reasoning")) to++;
