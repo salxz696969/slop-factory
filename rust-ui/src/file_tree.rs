@@ -2,9 +2,9 @@
 
 use crate::app::{App, Topic};
 use crate::bar::{icon_control, square};
-use crate::peek::Keyed;
 use crate::file_icons;
 use crate::keyboard::field_id;
+use crate::peek::Keyed;
 use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
 use crate::viewers::View;
 use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
@@ -126,13 +126,14 @@ impl App {
             if on {
                 theme::fill(ui.painter(), place, 6.0, theme::CONTROL);
             }
-            icon_control(ui, place, name, icon, 14.0, if on { TEXT } else { MUTED })
-                .keys(app, name, command)
-                .clicked()
+            icon_control(ui, place, name, icon, 14.0, if on { TEXT } else { MUTED }).keys(app, name, command).clicked()
         };
         let shown = !self.stored.tree_hidden;
         let name = if shown { "Hide file explorer" } else { "Show file explorer" };
-        if !external && has_tree_room(area) && button(self, ui, name, icons::FOLDER_TREE, shown, "file.toggleTree", &mut right) {
+        if !external
+            && has_tree_room(area)
+            && button(self, ui, name, icons::FOLDER_TREE, shown, "file.toggleTree", &mut right)
+        {
             self.stored.tree_hidden = shown;
         }
         if !external

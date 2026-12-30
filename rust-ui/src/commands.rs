@@ -287,22 +287,8 @@ pub const ACTIONS: &[Action] = &[
         "queue cancel delete",
         &[("ctrl+shift+backspace", HERE)],
     ),
-    action(
-        "thread.approve",
-        Message,
-        "Approve the request",
-        CHECK,
-        "permission allow accept",
-        &[("alt+y", HERE)],
-    ),
-    action(
-        "thread.decline",
-        Message,
-        "Decline the request",
-        X,
-        "permission deny reject",
-        &[("alt+d", HERE)],
-    ),
+    action("thread.approve", Message, "Approve the request", CHECK, "permission allow accept", &[("alt+y", HERE)]),
+    action("thread.decline", Message, "Decline the request", X, "permission deny reject", &[("alt+d", HERE)]),
     action("layout.chat", Views, "Show the chat", MESSAGE_SQUARE, "main back views", &[("alt+shift+1", "")]),
     action(
         "preview.toggle",
@@ -494,8 +480,22 @@ pub const ACTIONS: &[Action] = &[
         &[("ctrl+shift+l", "fileEditorFocus && !terminalFocus")],
     ),
     action("file.save", Files, "Save the open file", SAVE, "write edit", &[("ctrl+s", HERE)]),
-    action("file.toggleWrap", Files, "Toggle word wrap", TEXT_WRAP, "line wrap long lines file diff", &[("alt+z", HERE)]),
-    action("file.toggleTree", Files, "Show or hide the file tree", FOLDER_TREE, "explorer sidebar file diff", &[("ctrl+alt+f", HERE)]),
+    action(
+        "file.toggleWrap",
+        Files,
+        "Toggle word wrap",
+        TEXT_WRAP,
+        "line wrap long lines file diff",
+        &[("alt+z", HERE)],
+    ),
+    action(
+        "file.toggleTree",
+        Files,
+        "Show or hide the file tree",
+        FOLDER_TREE,
+        "explorer sidebar file diff",
+        &[("ctrl+alt+f", HERE)],
+    ),
     action(
         "file.togglePreview",
         Files,
@@ -513,9 +513,30 @@ pub const ACTIONS: &[Action] = &[
         &[("ctrl+alt+v", HERE)],
     ),
     action("file.copyContents", Files, "Copy file contents", COPY, "clipboard text file", &[("alt+shift+y", HERE)]),
-    action("file.refresh", Files, "Refresh files or changes", REFRESH_CW, "reload diff tree look again", &[("alt+r", HERE)]),
-    action("diff.toggleSplit", Files, "Side by side or unified changes", COLUMNS_2, "diff split layout", &[("alt+s", HERE)]),
-    action("diff.toggleWhitespace", Files, "Show or hide whitespace changes", PILCROW, "diff spaces", &[("alt+w", HERE)]),
+    action(
+        "file.refresh",
+        Files,
+        "Refresh files or changes",
+        REFRESH_CW,
+        "reload diff tree look again",
+        &[("alt+r", HERE)],
+    ),
+    action(
+        "diff.toggleSplit",
+        Files,
+        "Side by side or unified changes",
+        COLUMNS_2,
+        "diff split layout",
+        &[("alt+s", HERE)],
+    ),
+    action(
+        "diff.toggleWhitespace",
+        Files,
+        "Show or hide whitespace changes",
+        PILCROW,
+        "diff spaces",
+        &[("alt+w", HERE)],
+    ),
     action(
         "diff.toggleFoldAll",
         Files,
@@ -583,7 +604,14 @@ pub const ACTIONS: &[Action] = &[
         &[("?", "!editableFocus && !terminalFocus && !previewFocus")],
     ),
     action("upstream.open", Whole, "T3 Code updates", DOWNLOAD, "upstream release review rewrite rust queue news", &[]),
-    action("update.open", Whole, "Update Slop Factory", DOWNLOAD, "new version release check upgrade restart", &[("ctrl+alt+r", HERE)]),
+    action(
+        "update.open",
+        Whole,
+        "Update Slop Factory",
+        DOWNLOAD,
+        "new version release check upgrade restart",
+        &[("ctrl+alt+r", HERE)],
+    ),
     action(
         "tips.toggle",
         Whole,
@@ -801,8 +829,8 @@ impl App {
                 no(!active, "No file or changes view is open")
             }
             "file.copyContents" => {
-                let active = self.viewers.shown()
-                    && matches!(self.viewers.tabs.get(self.viewers.active), Some(View::File(_)));
+                let active =
+                    self.viewers.shown() && matches!(self.viewers.tabs.get(self.viewers.active), Some(View::File(_)));
                 no(!active, "No file is open")
             }
             "file.togglePreview" | "file.toggleSplitPreview" => {
@@ -814,8 +842,8 @@ impl App {
                 no(!active, "No markdown file is open")
             }
             "diff.toggleSplit" | "diff.toggleWhitespace" => {
-                let active = self.viewers.shown()
-                    && matches!(self.viewers.tabs.get(self.viewers.active), Some(View::Changes));
+                let active =
+                    self.viewers.shown() && matches!(self.viewers.tabs.get(self.viewers.active), Some(View::Changes));
                 no(!active, "Changes view is not open")
             }
             "diff.toggleFoldAll" => {

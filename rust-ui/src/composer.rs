@@ -2269,14 +2269,8 @@ impl App {
                 let line = top + 45.0;
                 let thread = self.open.clone();
                 let is_last = place + 1 == queued.len();
-                let remove = icon_control(
-                    ui,
-                    square(right - 28.0, line, 24.0),
-                    &format!("Remove {run}"),
-                    icons::X,
-                    14.0,
-                    MUTED,
-                );
+                let remove =
+                    icon_control(ui, square(right - 28.0, line, 24.0), &format!("Remove {run}"), icons::X, 14.0, MUTED);
                 let remove = if is_last {
                     remove.keys(self, "Remove waiting message", "thread.cancelQueuedMessage")
                 } else {

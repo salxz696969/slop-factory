@@ -1,7 +1,7 @@
 //! What opens beside a conversation: the files of the project and its changes.
 
 use crate::app::{App, HEADER, Topic};
-use crate::bar::{icon_button, icon_control, square, tab_cross};
+use crate::bar::{icon_control, square, tab_cross};
 use crate::branches::Compare;
 use crate::diff::{self, Change, Kind, Line};
 use crate::file_icons;
@@ -895,8 +895,11 @@ impl App {
         if !self.viewers.shown() {
             return;
         }
-        let plus = icon_control(ui, square(left, top, 24.0), "Open a view", icons::PLUS, 14.0, MUTED)
-            .keys(self, "Open a view", "rightPanel.toggle");
+        let plus = icon_control(ui, square(left, top, 24.0), "Open a view", icons::PLUS, 14.0, MUTED).keys(
+            self,
+            "Open a view",
+            "rightPanel.toggle",
+        );
         egui::Popup::menu(&plus).show(|ui| {
             ui.set_width(200.0);
             for (view, icon, name, command) in [

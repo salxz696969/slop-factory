@@ -169,8 +169,11 @@ impl App {
         if !self.browser_shown() {
             return;
         }
-        let plus = icon_control(ui, square(left, top, 24.0), "New browser tab", icons::PLUS, 14.0, MUTED)
-            .keys(self, "New browser tab", "preview.newTab");
+        let plus = icon_control(ui, square(left, top, 24.0), "New browser tab", icons::PLUS, 14.0, MUTED).keys(
+            self,
+            "New browser tab",
+            "preview.newTab",
+        );
         if plus.clicked() {
             self.open_page_tab("", DEFAULT);
         }
