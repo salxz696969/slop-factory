@@ -578,6 +578,7 @@ fn asked_permission(kind: COREWEBVIEW2_PERMISSION_KIND) -> Option<&'static str> 
         COREWEBVIEW2_PERMISSION_KIND_MICROPHONE => Some("microphone"),
         COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION => Some("location"),
         COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ => Some("clipboard"),
+        COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS => Some("notifications"),
         _ => None,
     }
 }
@@ -1328,8 +1329,7 @@ unsafe fn follow(id: PageId, live: &Live) -> Result<()> {
             let Some(arguments) = arguments else { return Ok(()) };
             arguments.SetHandled(true)?;
             let url = text(|out| arguments.Uri(out));
-            let wanted = flag(|out| arguments.IsUserInitiated(out));
-            if !wanted || !(url.is_empty() || may_open(&url)) {
+            if !(url.is_empty() || may_open(&url)) {
                 return Ok(());
             }
             let Some((window, profile)) = with(id, |page| (page.window, page.profile.clone())) else { return Ok(()) };

@@ -366,8 +366,14 @@ impl App {
             theme::outline(ui.painter(), field, 8.0, theme::FOCUS);
         }
         let mut text = self.browser.typed.clone().filter(|_| had_focus).unwrap_or_else(|| url.to_owned());
+        let bookmarked = !url.is_empty() && self.is_bookmarked(url);
         let shows_link = over && !had_focus && !url.is_empty();
-        let end = if shows_link { 34.0 } else { 10.0 };
+        let shows_star = !had_focus && !url.is_empty() && (bookmarked || over);
+        let end = match (shows_link, shows_star) {
+            (true, true) => 60.0,
+            (true, false) | (false, true) => 34.0,
+            (false, false) => 10.0,
+        };
         let inside = Rect::from_min_max(field.min + vec2(10.0, 4.0), field.max - vec2(end, 4.0));
         let edit = egui::TextEdit::singleline(&mut text)
             .id(name)
@@ -406,6 +412,16 @@ impl App {
             self.browser.typed = None;
             if enter && !escape && !text.trim().is_empty() {
                 self.open_typed(id, &text);
+            }
+        }
+        if shows_star {
+            let x = if shows_link { field.right() - 54.0 } else { field.right() - 28.0 };
+            let place = square(x, field.top() + 2.0, 24.0);
+            let name = if bookmarked { "Remove bookmark" } else { "Bookmark this tab" };
+            let color = if bookmarked { PRIMARY } else { MUTED };
+            if icon_button(ui, place, name, icons::STAR, 14.0, color).on_hover_text(name).clicked() {
+                let title = self.browser.tabs.get(id).map(|tab| tab.title.clone()).unwrap_or_default();
+                self.toggle_bookmark(url, &title);
             }
         }
         if shows_link {
@@ -626,10 +642,11 @@ impl App {
         }
     }
 
-    /// What was visited in this project, or a few words when that is nothing.
+    /// Bookmarks and recently visited pages, or a few words when both are empty.
     fn start_page(&mut self, ui: &mut Ui, area: Rect, id: &str) {
+        let bookmarks = self.bookmarks();
         let visits = self.visits();
-        if visits.is_empty() {
+        if bookmarks.is_empty() && visits.is_empty() {
             let painter = ui.painter().with_clip_rect(area);
             let middle = area.center();
             let tile = Rect::from_center_size(middle - vec2(0.0, 58.0), vec2(36.0, 36.0));
@@ -645,53 +662,96 @@ impl App {
         let width = (area.width() - 40.0).clamp(120.0, 576.0);
         let left = area.center().x - width / 2.0;
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area));
-        let (mut opens, mut forgets) = (None, None);
+        let (mut opens, mut forgets, mut forgets_bookmark) = (None, None, None);
         egui::ScrollArea::vertical().id_salt("start page").auto_shrink(false).show(&mut inside, |ui| {
-            let high = 32.0 + 32.0 + visits.len() as f32 * 61.0 + 32.0;
+            let section = |count: usize| if count == 0 { 0.0 } else { 32.0 + count as f32 * 61.0 + 24.0 };
+            let high = 32.0 + section(bookmarks.len()) + section(visits.len()) + 8.0;
             let (space, _) = ui.allocate_exact_size(vec2(area.width(), high), Sense::hover());
             let painter = ui.painter().clone();
-            let top = space.top() + 32.0;
-            icons::HISTORY.at(&painter, pos2(left, top + 2.0), 16.0, MUTED);
-            sm(MUTED).weight(500.0).at(&painter, pos2(left + 24.0, top), "Recently used");
-            let list = Rect::from_min_size(pos2(left, top + 32.0), vec2(width, visits.len() as f32 * 61.0));
-            theme::fill(&painter, list, 12.0, theme::PANEL);
-            for (place, visit) in visits.iter().enumerate() {
-                let row = Rect::from_min_size(list.min + vec2(0.0, place as f32 * 61.0), vec2(width, 60.0));
-                let response = ui.interact(row, ui.scope_id().with(("visit", place)), Sense::click());
-                if response.hovered() || ui.rect_contains_pointer(row) {
-                    theme::fill(
-                        &painter,
-                        row.shrink(1.0),
-                        if place == 0 { 11.0 } else { 0.0 },
-                        tint(theme::HOVER, 0.6),
-                    );
-                    let cross = square(row.right() - 34.0, row.center().y - 11.0, 22.0);
-                    if icon_button(ui, cross, &format!("Remove {} from history", visit.url), icons::X, 14.0, MUTED)
-                        .clicked()
-                    {
-                        forgets = Some(visit.url.clone());
+            let mut top = space.top() + 32.0;
+            if !bookmarks.is_empty() {
+                icons::STAR.at(&painter, pos2(left, top + 2.0), 16.0, MUTED);
+                sm(MUTED).weight(500.0).at(&painter, pos2(left + 24.0, top), "Bookmarks");
+                let list = Rect::from_min_size(pos2(left, top + 32.0), vec2(width, bookmarks.len() as f32 * 61.0));
+                theme::fill(&painter, list, 12.0, theme::PANEL);
+                for (place, bookmark) in bookmarks.iter().enumerate() {
+                    let row = Rect::from_min_size(list.min + vec2(0.0, place as f32 * 61.0), vec2(width, 60.0));
+                    let response = ui.interact(row, ui.scope_id().with(("bookmark", place)), Sense::click());
+                    if response.hovered() || ui.rect_contains_pointer(row) {
+                        theme::fill(
+                            &painter,
+                            row.shrink(1.0),
+                            if place == 0 { 11.0 } else { 0.0 },
+                            tint(theme::HOVER, 0.6),
+                        );
+                        let cross = square(row.right() - 34.0, row.center().y - 11.0, 22.0);
+                        let label = format!("Remove {} from bookmarks", bookmark.url);
+                        if icon_button(ui, cross, &label, icons::X, 14.0, MUTED).clicked() {
+                            forgets_bookmark = Some(bookmark.url.clone());
+                        }
+                    }
+                    if place > 0 {
+                        theme::rule(&painter, row.left(), row.right(), row.top() - 1.0, tint(BORDER, 0.8));
+                    }
+                    let known = self.browser.tabs.values().find(|tab| same_site(&tab.url, &bookmark.url));
+                    let icon = known.and_then(|tab| tab.icon.as_ref());
+                    draw_icon(&painter, square(row.left() + 12.0, row.center().y - 8.0, 16.0), icon, MUTED);
+                    let short = addresses::short(&bookmark.url);
+                    let title = if bookmark.title.is_empty() { &short } else { &bookmark.title };
+                    let text = pos2(row.left() + 40.0, row.top() + 12.0);
+                    let room = width - 80.0;
+                    sm(TEXT).weight(500.0).within(&painter, text, title, room);
+                    xs(MUTED).within(&painter, text + vec2(0.0, 20.0), &short, room);
+                    if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        opens = Some(bookmark.url.clone());
                     }
                 }
-                if place > 0 {
-                    theme::rule(&painter, row.left(), row.right(), row.top() - 1.0, tint(BORDER, 0.8));
-                }
-                let known = self.browser.tabs.values().find(|tab| same_site(&tab.url, &visit.url));
-                let icon = known.and_then(|tab| tab.icon.as_ref());
-                draw_icon(&painter, square(row.left() + 12.0, row.center().y - 8.0, 16.0), icon, MUTED);
-                let short = addresses::short(&visit.url);
-                let title = if visit.title.is_empty() { &short } else { &visit.title };
-                let text = pos2(row.left() + 40.0, row.top() + 12.0);
-                let room = width - 80.0;
-                sm(TEXT).weight(500.0).within(&painter, text, title, room);
-                let ago = crate::clock::ago(self.now, visit.at);
-                let below = if visit.title.is_empty() { ago } else { format!("{short} · {ago}") };
-                xs(MUTED).within(&painter, text + vec2(0.0, 20.0), &below, room);
-                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    opens = Some(visit.url.clone());
+                top = list.bottom() + 24.0;
+            }
+            if !visits.is_empty() {
+                icons::HISTORY.at(&painter, pos2(left, top + 2.0), 16.0, MUTED);
+                sm(MUTED).weight(500.0).at(&painter, pos2(left + 24.0, top), "Recently used");
+                let list = Rect::from_min_size(pos2(left, top + 32.0), vec2(width, visits.len() as f32 * 61.0));
+                theme::fill(&painter, list, 12.0, theme::PANEL);
+                for (place, visit) in visits.iter().enumerate() {
+                    let row = Rect::from_min_size(list.min + vec2(0.0, place as f32 * 61.0), vec2(width, 60.0));
+                    let response = ui.interact(row, ui.scope_id().with(("visit", place)), Sense::click());
+                    if response.hovered() || ui.rect_contains_pointer(row) {
+                        theme::fill(
+                            &painter,
+                            row.shrink(1.0),
+                            if place == 0 { 11.0 } else { 0.0 },
+                            tint(theme::HOVER, 0.6),
+                        );
+                        let cross = square(row.right() - 34.0, row.center().y - 11.0, 22.0);
+                        let label = format!("Remove {} from history", visit.url);
+                        if icon_button(ui, cross, &label, icons::X, 14.0, MUTED).clicked() {
+                            forgets = Some(visit.url.clone());
+                        }
+                    }
+                    if place > 0 {
+                        theme::rule(&painter, row.left(), row.right(), row.top() - 1.0, tint(BORDER, 0.8));
+                    }
+                    let known = self.browser.tabs.values().find(|tab| same_site(&tab.url, &visit.url));
+                    let icon = known.and_then(|tab| tab.icon.as_ref());
+                    draw_icon(&painter, square(row.left() + 12.0, row.center().y - 8.0, 16.0), icon, MUTED);
+                    let short = addresses::short(&visit.url);
+                    let title = if visit.title.is_empty() { &short } else { &visit.title };
+                    let text = pos2(row.left() + 40.0, row.top() + 12.0);
+                    let room = width - 80.0;
+                    sm(TEXT).weight(500.0).within(&painter, text, title, room);
+                    let ago = crate::clock::ago(self.now, visit.at);
+                    let below = if visit.title.is_empty() { ago } else { format!("{short} · {ago}") };
+                    xs(MUTED).within(&painter, text + vec2(0.0, 20.0), &below, room);
+                    if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        opens = Some(visit.url.clone());
+                    }
                 }
             }
         });
-        if let Some(url) = forgets {
+        if let Some(url) = forgets_bookmark {
+            self.forget_bookmark(&url);
+        } else if let Some(url) = forgets {
             self.forget_visit(&url);
         } else if let Some(url) = opens {
             self.go_to_page(id, url);
@@ -709,6 +769,7 @@ impl App {
         let words = match wanted.permission.as_deref() {
             Some("clipboard") => format!("{host} wants to see what you copied"),
             Some("location") => format!("{host} wants to know your location"),
+            Some("notifications") => format!("{host} wants to show notifications"),
             Some(kind) => format!("{host} wants to use your {kind}"),
             None => format!("{host} wants to save \u{201c}{}\u{201d}", wanted.name),
         };

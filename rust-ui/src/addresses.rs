@@ -3,7 +3,7 @@
 
 use url::{Host, Url};
 
-const SEARCH: &str = "https://duckduckgo.com/?q=";
+const SEARCH: &str = "https://www.google.com/search?q=";
 /// What follows the scheme of an address that is no web page. Other words before a colon are only words.
 const OTHER_SCHEMES: [&str; 14] = [
     "about",

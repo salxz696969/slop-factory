@@ -33,6 +33,14 @@ pub struct Visit {
     pub at: i64,
 }
 
+/// A saved bookmark, shown on the start page and toggled with the star in the address bar.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Bookmark {
+    pub url: String,
+    pub title: String,
+}
+
 /// What is known of a tab at the next start.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -54,6 +62,8 @@ pub struct Kept {
     pub open: bool,
     /// The visited pages of each project, the last one first.
     pub visits: BTreeMap<String, Vec<Visit>>,
+    /// Saved bookmarks, newest first.
+    pub bookmarks: Vec<Bookmark>,
     /// The person's own profiles: id and name.
     pub profiles: Vec<(String, String)>,
 }
@@ -77,6 +87,11 @@ impl Kept {
             }
             own.sort_by_key(|visit| std::cmp::Reverse(visit.at));
             own.truncate(MOST_VISITS);
+        }
+        for bookmark in std::mem::take(&mut other.bookmarks) {
+            if !self.bookmarks.iter().any(|known| known.url == bookmark.url) {
+                self.bookmarks.push(bookmark);
+            }
         }
         for profile in std::mem::take(&mut other.profiles) {
             if !self.profiles.iter().any(|(id, _)| *id == profile.0) {
@@ -952,13 +967,27 @@ impl App {
             }
             Event::Opened { page, url } => {
                 let (profile, thread, new) = (tab.profile.clone(), tab.thread.clone(), format!("page-{}", new_id()));
+                let (by_agent, agent_at, agent_name) = (tab.by_agent, tab.agent_at, tab.agent_name.clone());
                 // It is empty when the page that asked writes into the new one itself.
                 let url = if url.is_empty() { "about:blank" } else { &url };
-                let opened = Tab { page: Some(page), opener: Some(id.into()), thread, ..Tab::new(url, &profile) };
+                let opened = Tab {
+                    page: Some(page),
+                    opener: Some(id.into()),
+                    thread,
+                    by_agent,
+                    agent_at,
+                    agent_name,
+                    ..Tab::new(url, &profile)
+                };
                 self.browser.tabs.insert(new.clone(), opened);
                 if self.browser.order.iter().any(|known| known == id) {
                     self.show_page_tab(&new, Some(id));
-                    self.browser.to_page = Some(new);
+                    if !by_agent {
+                        self.browser.to_page = Some(new);
+                    }
+                }
+                if by_agent {
+                    self.offer_tabs();
                 }
             }
             Event::Icon(icon) => {
@@ -1198,21 +1227,6 @@ impl App {
         built_in.into_iter().chain(self.stored.browser.profiles.iter().cloned()).collect()
     }
 
-    /// The profile of the tabs of an agent's account, made the first time, so that the sign-ins of its sites stay
-    /// apart from those of other accounts and of the person. None when the agent named no account.
-    pub fn account_profile(&mut self, account: &serde_json::Value) -> Option<String> {
-        let id = account["id"].as_str().filter(|id| !id.is_empty())?;
-        let profile = format!("account-{id}");
-        let name = account["name"].as_str().filter(|name| !name.is_empty()).unwrap_or(id);
-        let known = &mut self.stored.browser.profiles;
-        match known.iter_mut().find(|(known, _)| *known == profile) {
-            Some((_, old)) if old != name => *old = name.to_owned(),
-            Some(_) => {}
-            None => known.push((profile.clone(), name.to_owned())),
-        }
-        Some(profile)
-    }
-
     /// Opens a tab with a profile of its own that is new.
     pub fn open_in_new_profile(&mut self) {
         if self.stored.browser.profiles.len() >= MOST_PROFILES {
@@ -1264,6 +1278,30 @@ impl App {
         if let Some(visits) = self.project_id().and_then(|project| self.stored.browser.visits.get_mut(&project)) {
             visits.retain(|visit| visit.url != url);
         }
+    }
+
+    pub fn is_bookmarked(&self, url: &str) -> bool {
+        let Some(url) = addresses::for_history(url) else { return false };
+        self.stored.browser.bookmarks.iter().any(|bookmark| bookmark.url == url)
+    }
+
+    pub fn toggle_bookmark(&mut self, url: &str, title: &str) {
+        let Some(url) = addresses::for_history(url) else { return };
+        let bookmarks = &mut self.stored.browser.bookmarks;
+        if let Some(place) = bookmarks.iter().position(|bookmark| bookmark.url == url) {
+            bookmarks.remove(place);
+        } else {
+            let title = title.chars().take(512).collect();
+            bookmarks.insert(0, Bookmark { url, title });
+        }
+    }
+
+    pub fn bookmarks(&self) -> Vec<Bookmark> {
+        self.stored.browser.bookmarks.clone()
+    }
+
+    pub fn forget_bookmark(&mut self, url: &str) {
+        self.stored.browser.bookmarks.retain(|bookmark| bookmark.url != url);
     }
 
     /// Puts each page where its tab is, at the end of a picture, when all that lies over it is drawn.
