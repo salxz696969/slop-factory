@@ -235,6 +235,8 @@ pub enum Topic {
     RepoCiJobs,
     RepoCiLog,
     RepoIssueDetail,
+    /// The README of a folder of the Repo workplace, by its path.
+    RepoReadme(String),
     RepoSettings,
     RepoAction(&'static str),
 }
@@ -294,6 +296,7 @@ impl Topic {
             | Topic::RepoCiJobs
             | Topic::RepoCiLog
             | Topic::RepoIssueDetail
+            | Topic::RepoReadme(_)
             | Topic::RepoSettings => asked == now,
             _ => true,
         }
@@ -1175,6 +1178,7 @@ impl App {
             (Some(Topic::RepoCiJobs), outcome) => self.hear_repo_ci_jobs(outcome),
             (Some(Topic::RepoCiLog), outcome) => self.hear_repo_ci_log(outcome),
             (Some(Topic::RepoIssueDetail), outcome) => self.hear_repo_issue_detail(outcome),
+            (Some(Topic::RepoReadme(path)), outcome) => self.hear_repo_readme(path, outcome),
             (Some(Topic::RepoSettings), outcome) => self.hear_repo_settings(outcome),
             (Some(Topic::RepoAction(refresh)), outcome) => self.hear_repo_action(refresh, outcome),
             (Some(Topic::Thread(_)), Err(problem)) if self.connected => {

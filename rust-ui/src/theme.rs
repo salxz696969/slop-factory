@@ -578,6 +578,10 @@ pub mod icons {
         GIT_MERGE '\u{e0e4}'
         CIRCLE_DOT '\u{e345}'
         SQUARE_KANBAN '\u{e170}'
+        BOOK_MARKED '\u{e3f1}'
+        BOOK_OPEN '\u{e05f}'
+        GIT_COMMIT '\u{e0e3}'
+        CIRCLE_PLAY '\u{e080}'
     }
 }
 

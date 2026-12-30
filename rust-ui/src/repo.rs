@@ -5,20 +5,56 @@ use crate::app::{App, Topic};
 use crate::clock;
 use crate::keyboard::field_id;
 use crate::motion;
-use crate::theme::{
-    self, BORDER, CANVAS, CODE, EDGE, ERROR_TEXT, FOCUS, HOVER, INFO_TEXT, Icon, MUTED, POPUP, POPUP_CARD, SUCCESS,
-    TEXT, WARNING_TEXT, icons, rgb, sm, tint, xs,
-};
+use crate::theme::{self, Icon, icons, rgb, sm, tint, xs};
 use crate::viewers::View;
 use eframe::egui::{self, Color32, CornerRadius, Margin, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use serde_json::{Value, json};
 
-/// The ground of a log, a little darker than the window.
-const LOG_BG: Color32 = theme::SURFACE;
+// The colors of GitHub's dark theme, so that the Repo workplace feels like being on GitHub. They stand under the
+// names of the window's colors, so every part of this file takes them.
+/// The page.
+const CANVAS: Color32 = rgb(0x0d1117);
+/// The band of the repository's name and tabs at the top, darker than the page.
+const INSET: Color32 = rgb(0x010409);
+/// The header of a box, and a row under the mouse.
+const SUBTLE: Color32 = rgb(0x151b23);
+const TEXT: Color32 = rgb(0xf0f6fc);
+const MUTED: Color32 = rgb(0x9198a1);
+/// The line around boxes and buttons.
+const BORDER: Color32 = rgb(0x3d444d);
+/// The line between rows.
+const EDGE: Color32 = rgb(0x2a313c);
+const HOVER: Color32 = rgb(0x262c36);
+const FOCUS: Color32 = rgb(0x1f6feb);
+const CODE: Color32 = rgb(0x151b23);
+const POPUP: Color32 = rgb(0x151b23);
+const POPUP_CARD: Color32 = rgb(0x151b23);
+/// Links and names that open something.
+const LINK: Color32 = rgb(0x4493f8);
+const INFO_TEXT: Color32 = rgb(0x4493f8);
+/// Open, passed.
+const SUCCESS: Color32 = rgb(0x3fb950);
+/// Closed, failed.
+const ERROR_TEXT: Color32 = rgb(0xf85149);
+const WARNING_TEXT: Color32 = rgb(0xd29922);
+/// Merged, done.
+const DONE: Color32 = rgb(0xab7df8);
+/// The green of GitHub's main buttons.
+const GREEN: Color32 = rgb(0x238636);
+const GREEN_HOVER: Color32 = rgb(0x29903b);
+/// The gray of its other buttons.
+const BUTTON: Color32 = rgb(0x212830);
+const BUTTON_HOVER: Color32 = rgb(0x262c36);
+/// The line under the open tab.
+const UNDERLINE: Color32 = rgb(0xf78166);
+/// The ground of a log.
+const LOG_BG: Color32 = rgb(0x010409);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RepoTab {
+    /// The files of the repository and its README, where GitHub opens a repository.
     #[default]
+    Code,
     Board,
     Pulls,
     Ci,
@@ -27,11 +63,13 @@ pub enum RepoTab {
 }
 
 impl RepoTab {
-    const ALL: [(RepoTab, Icon, &str); 5] = [
-        (RepoTab::Board, icons::SQUARE_KANBAN, "Board"),
-        (RepoTab::Pulls, icons::GIT_PULL_REQUEST, "Pull requests"),
-        (RepoTab::Ci, icons::WORKFLOW, "Actions"),
+    /// In GitHub's order.
+    const ALL: [(RepoTab, Icon, &str); 6] = [
+        (RepoTab::Code, icons::CODE_XML, "Code"),
         (RepoTab::Issues, icons::CIRCLE_DOT, "Issues"),
+        (RepoTab::Pulls, icons::GIT_PULL_REQUEST, "Pull requests"),
+        (RepoTab::Ci, icons::CIRCLE_PLAY, "Actions"),
+        (RepoTab::Board, icons::SQUARE_KANBAN, "Projects"),
         (RepoTab::Settings, icons::SETTINGS, "Settings"),
     ];
 }
@@ -120,6 +158,8 @@ pub struct RepoState {
     pub remote_host: String,
     pub remote_path: String,
     pub remote_web_url: String,
+    /// The address to clone, which the green Code button copies.
+    pub remote_url: String,
     pub remote_kind: String,
     pub branch: String,
     pub default_branch: String,
@@ -131,6 +171,14 @@ pub struct RepoState {
 
     pub tab: RepoTab,
     pub loading: bool,
+
+    // Code: the folder that is open, from the top of the repository, and the README shown under it.
+    pub code_path: String,
+    /// The README that was asked for, and what it says, or why it could not be read.
+    pub readme_path: Option<String>,
+    pub readme: Option<Result<String, String>>,
+    /// Where the open tab is in the band, for the orange line under it.
+    pub active_tab_rect: Option<Rect>,
     pub busy: Option<String>,
     pub error: Option<String>,
     pub ci_error: Option<String>,
@@ -228,6 +276,7 @@ impl RepoState {
             self.remote_host = remote["host"].as_str().unwrap_or_default().to_owned();
             self.remote_path = remote["path"].as_str().unwrap_or_default().to_owned();
             self.remote_web_url = remote["webUrl"].as_str().unwrap_or_default().to_owned();
+            self.remote_url = remote["url"].as_str().unwrap_or_default().to_owned();
             self.remote_kind = remote["kind"].as_str().unwrap_or("plain").to_owned();
             self.has_token = v["hasToken"] == true;
             self.insecure_tls = v["insecureTls"] == true;
@@ -317,19 +366,18 @@ struct Paint {
 }
 
 impl Paint {
-    fn of(shades: crate::bar::Shades) -> Self {
-        Paint {
-            panel: theme::mix(shades.band, 0.55, CANVAS),
-            head: theme::mix(shades.band, 0.9, CANVAS),
-            line: theme::mix(shades.band_line, 0.55, CANVAS),
-            main: shades.front,
-            main_hover: theme::mix(TEXT, 0.12, shades.front),
-            control: theme::mix(shades.band_line, 0.75, CANVAS),
-            control_hover: shades.band_line,
-            field: theme::mix(shades.band, 0.25, CANVAS),
-            accent: theme::mix(TEXT, 0.35, shades.front),
-        }
-    }
+    /// GitHub's dark theme: boxes with a thin gray line, their header a little lighter, green main buttons.
+    const GITHUB: Paint = Paint {
+        panel: CANVAS,
+        head: SUBTLE,
+        line: EDGE,
+        main: GREEN,
+        main_hover: GREEN_HOVER,
+        control: BUTTON,
+        control_hover: BUTTON_HOVER,
+        field: CANVAS,
+        accent: UNDERLINE,
+    };
 }
 
 fn paint_id() -> egui::Id {
@@ -338,7 +386,7 @@ fn paint_id() -> egui::Id {
 
 /// The colors that `repo_view` set for this picture.
 fn paint(ui: &Ui) -> Paint {
-    ui.ctx().data(|data| data.get_temp(paint_id())).unwrap_or_else(|| Paint::of(crate::bar::Shades::GRAY))
+    ui.ctx().data(|data| data.get_temp(paint_id())).unwrap_or(Paint::GITHUB)
 }
 
 /// What the forge calls a pull request, many and one, and its runs.
@@ -719,22 +767,38 @@ impl App {
             self.inspect_repo();
             self.load_repo_view();
         }
-        let colors = Paint::of(self.shades());
+        let colors = Paint::GITHUB;
         ui.ctx().data_mut(|data| data.insert_temp(paint_id(), colors));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
         child.set_clip_rect(area);
         child.spacing_mut().item_spacing = vec2(8.0, 8.0);
-        egui::Frame::NONE.inner_margin(Margin::symmetric(16, 12)).show(&mut child, |ui| {
-            self.repo_header(ui);
-            if !self.repo.has_remote && self.repo.inspected {
+        // GitHub's page: the name of the repository and its tabs on a darker band with a line under it.
+        child.painter().rect_filled(area, 0.0, CANVAS);
+        let band = child.painter().add(egui::Shape::Noop);
+        let has_remote = self.repo.has_remote || !self.repo.inspected;
+        let top =
+            egui::Frame::NONE.inner_margin(Margin { left: 16, right: 16, top: 14, bottom: 0 }).show(&mut child, |ui| {
+                self.repo_header(ui);
+                if has_remote {
+                    self.repo_tab_bar(ui);
+                } else {
+                    ui.add_space(6.0);
+                }
+            });
+        let bottom = top.response.rect.bottom();
+        let band_rect = Rect::from_min_max(area.min, pos2(area.right(), bottom));
+        child.painter().set(band, egui::Shape::rect_filled(band_rect, 0.0, INSET));
+        theme::rule(child.painter(), area.left(), area.right(), bottom, BORDER);
+        self.repo_tab_underline(&child, bottom);
+        child.add_space(8.0);
+        egui::Frame::NONE.inner_margin(Margin { left: 16, right: 16, top: 8, bottom: 12 }).show(&mut child, |ui| {
+            if !has_remote {
                 self.repo_empty_notice(ui);
                 return;
             }
-            self.repo_pulse_strip(ui);
             if self.repo.show_host_form || self.repo.auth_required {
                 self.repo_host_form(ui);
             }
-            self.repo_tab_bar(ui);
             if let Some(err) = self.repo.error.clone() {
                 self.repo_banner(ui, icons::CIRCLE_ALERT, &err, ERROR_TEXT, false);
             }
@@ -742,6 +806,7 @@ impl App {
                 self.repo_banner(ui, icons::LOADER, &busy, INFO_TEXT, true);
             }
             match self.repo.tab {
+                RepoTab::Code => self.repo_code_tab(ui),
                 RepoTab::Board => self.repo_board_tab(ui),
                 RepoTab::Pulls => self.repo_pulls_tab(ui),
                 RepoTab::Ci => self.repo_ci_tab(ui),
@@ -765,8 +830,8 @@ impl App {
         egui::Frame::NONE
             .fill(tint(color, 0.09))
             .stroke(Stroke::new(1.0, tint(color, 0.28)))
-            .corner_radius(CornerRadius::same(10))
-            .inner_margin(Margin::symmetric(12, 8))
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(Margin::symmetric(16, 12))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
@@ -788,21 +853,20 @@ impl App {
         let compact = ui.available_width() < 640.0;
 
         let draw_identity = |ui: &mut Ui, repo: &RepoState| {
-            draw_icon_inline(ui, icons::FOLDER_GIT_2, 16.0, INFO_TEXT);
+            // As GitHub: a book, "owner / name" with the name bold, and a round tag beside it.
+            draw_icon_inline(ui, icons::BOOK_MARKED, 16.0, MUTED);
             if let Some((owner, name)) = repo.remote_path.rsplit_once('/') {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
-                    ui.label(egui::RichText::new(format!("{owner} / ")).color(MUTED).size(13.5));
-                    ui.label(egui::RichText::new(name).color(TEXT).strong().size(14.5));
+                    ui.label(egui::RichText::new(owner).color(TEXT).size(16.0));
+                    ui.label(egui::RichText::new(" / ").color(MUTED).size(16.0));
+                    ui.label(egui::RichText::new(name).color(TEXT).strong().size(16.0));
                 });
             } else {
                 let title = if repo.remote_path.is_empty() { "Repository" } else { &repo.remote_path };
-                ui.label(egui::RichText::new(title).color(TEXT).strong().size(14.5));
+                ui.label(egui::RichText::new(title).color(TEXT).strong().size(16.0));
             }
             pill_tag(ui, kind_label(&repo.remote_kind), MUTED);
-            if !repo.branch.is_empty() {
-                branch_chip(ui, &repo.branch);
-            }
         };
 
         let draw_controls = |ui: &mut Ui,
@@ -812,24 +876,20 @@ impl App {
                              open_web: &mut bool,
                              toggle_auth: &mut bool| {
             // Segmented Git sync pill: Fetch | Pull | Push
-            egui::Frame::NONE
-                .fill(paint(ui).panel)
-                .corner_radius(CornerRadius::same(8))
-                .inner_margin(Margin::same(2))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        if seg_btn(ui, Some(icons::ROTATE_CW), "Fetch", false).clicked() {
-                            *sync_op = Some("fetch");
-                        }
-                        if seg_btn(ui, Some(icons::DOWNLOAD), "Pull", false).clicked() {
-                            *sync_op = Some("pull");
-                        }
-                        if seg_btn(ui, Some(icons::ARROW_UP), "Push", false).clicked() {
-                            *sync_op = Some("push");
-                        }
-                    });
+            egui::Frame::NONE.show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    if seg_btn(ui, Some(icons::ROTATE_CW), "Fetch", false).clicked() {
+                        *sync_op = Some("fetch");
+                    }
+                    if seg_btn(ui, Some(icons::DOWNLOAD), "Pull", false).clicked() {
+                        *sync_op = Some("pull");
+                    }
+                    if seg_btn(ui, Some(icons::ARROW_UP), "Push", false).clicked() {
+                        *sync_op = Some("push");
+                    }
                 });
+            });
             ui.add_space(4.0);
             if repo.loading {
                 let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
@@ -882,24 +942,20 @@ impl App {
                         refresh = true;
                     }
                     ui.add_space(4.0);
-                    egui::Frame::NONE
-                        .fill(paint(ui).panel)
-                        .corner_radius(CornerRadius::same(8))
-                        .inner_margin(Margin::same(2))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 2.0;
-                                if seg_btn(ui, Some(icons::ARROW_UP), "Push", false).clicked() {
-                                    sync_op = Some("push");
-                                }
-                                if seg_btn(ui, Some(icons::DOWNLOAD), "Pull", false).clicked() {
-                                    sync_op = Some("pull");
-                                }
-                                if seg_btn(ui, Some(icons::ROTATE_CW), "Fetch", false).clicked() {
-                                    sync_op = Some("fetch");
-                                }
-                            });
+                    egui::Frame::NONE.show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            if seg_btn(ui, Some(icons::ARROW_UP), "Push", false).clicked() {
+                                sync_op = Some("push");
+                            }
+                            if seg_btn(ui, Some(icons::DOWNLOAD), "Pull", false).clicked() {
+                                sync_op = Some("pull");
+                            }
+                            if seg_btn(ui, Some(icons::ROTATE_CW), "Fetch", false).clicked() {
+                                sync_op = Some("fetch");
+                            }
                         });
+                    });
                 });
             });
         }
@@ -923,70 +979,6 @@ impl App {
         if open_web {
             let url = self.repo.remote_web_url.clone();
             self.open_repo_url(&url);
-        }
-    }
-
-    /// Live mission-control pulse strip: latest CI run, git sync state, and quick-jump metrics.
-    fn repo_pulse_strip(&mut self, ui: &mut Ui) {
-        let mut jump_tab: Option<RepoTab> = None;
-        let mut quick_pull = false;
-        let now = self.now;
-
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-
-            // 1. Live CI pulse pill
-            if let Some(latest) = self.repo.runs.first() {
-                let (icon, color, label, live) = status_visual(&latest.status, &latest.conclusion);
-                let ago = relative_time(&latest.created_at, now).map(|t| format!(" · {t}")).unwrap_or_default();
-                let text = format!("CI {label} · {}{ago}", latest.branch);
-                if pulse_chip(ui, icon, color, &text, live).clicked() {
-                    jump_tab = Some(RepoTab::Ci);
-                }
-            }
-
-            // 2. Git sync status pill
-            if self.repo.behind > 0 || self.repo.ahead > 0 {
-                let mut parts = Vec::new();
-                if self.repo.ahead > 0 {
-                    parts.push(format!("↑{} ahead", self.repo.ahead));
-                }
-                if self.repo.behind > 0 {
-                    parts.push(format!("↓{} behind", self.repo.behind));
-                }
-                let color = if self.repo.behind > 0 { WARNING_TEXT } else { SUCCESS };
-                let resp = pulse_chip(ui, icons::GIT_BRANCH, color, &parts.join(" · "), false);
-                if resp.on_hover_text("Click to pull latest changes").clicked() && self.repo.behind > 0 {
-                    quick_pull = true;
-                }
-            } else if self.repo.inspected {
-                pulse_chip(ui, icons::CHECK, SUCCESS, "Branch synced", false);
-            }
-
-            // 3. Open PRs & Issues quick pills (when non-zero)
-            if !self.repo.pulls.is_empty() {
-                let n = self.repo.pulls.len();
-                let label = format!("{n} open PR{}", if n == 1 { "" } else { "s" });
-                if pulse_chip(ui, icons::GIT_FORK, INFO_TEXT, &label, false).clicked() {
-                    jump_tab = Some(RepoTab::Pulls);
-                }
-            }
-            if !self.repo.issues.is_empty() {
-                let n = self.repo.issues.len();
-                let label = format!("{n} open issue{}", if n == 1 { "" } else { "s" });
-                if pulse_chip(ui, icons::CIRCLE_ALERT, theme::rgb(0xa684ff), &label, false).clicked() {
-                    jump_tab = Some(RepoTab::Issues);
-                }
-            }
-        });
-
-        if let Some(tab) = jump_tab {
-            self.repo.tab = tab;
-        }
-        if quick_pull {
-            let cwd = self.view_folder();
-            self.repo.busy = Some("Running git pull…".into());
-            self.ask("forge.fetch", json!({ "cwd": cwd, "op": "pull" }), Topic::RepoAction("sync"));
         }
     }
 
@@ -1104,8 +1096,8 @@ impl App {
             for (tab, icon, label) in RepoTab::ALL {
                 let count = match tab {
                     RepoTab::Pulls if !self.repo.pulls.is_empty() => Some(self.repo.pulls.len()),
-                    RepoTab::Ci if !self.repo.runs.is_empty() => Some(self.repo.runs.len()),
                     RepoTab::Issues if !self.repo.issues.is_empty() => Some(self.repo.issues.len()),
+                    RepoTab::Ci => None,
                     _ => None,
                 };
                 let active = self.repo.tab == tab;
@@ -1123,25 +1115,262 @@ impl App {
                 }
             }
         });
-        let bottom = row.response.rect.bottom();
-        theme::rule(ui.painter(), full_left, full_right, bottom, BORDER);
-        // Smoothly gliding active indicator bar (matching Slop Factory's motion language).
+        let _ = (full_left, full_right, row);
+        // The orange line goes under the open tab once the band is drawn, in `repo_tab_underline`.
         if let Some(rect) = active_rect {
-            let id = ui.scope_id().with("repo-tab-bar");
-            let left = motion::toward(ui.ctx(), id.with("l"), rect.left() + 6.0, motion::FOLD);
-            let right = motion::toward(ui.ctx(), id.with("r"), rect.right() - 6.0, motion::FOLD);
-            let bar = Rect::from_min_max(pos2(left, bottom - 2.0), pos2(right, bottom));
-            theme::fill(ui.painter(), bar, 1.0, paint(ui).accent);
+            self.repo.active_tab_rect = Some(rect);
         }
-        ui.add_space(2.0);
         if let Some(tab) = next_tab {
             self.repo.tab = tab;
+            if tab == RepoTab::Code {
+                self.repo.code_path.clear();
+            }
             if tab == RepoTab::Board && self.repo.active_board.is_none() {
                 self.load_repo_board(None);
             } else if tab == RepoTab::Settings && !self.repo.settings_loaded {
                 self.load_repo_settings();
             }
         }
+    }
+
+    /// GitHub's orange line under the open tab, on the line under the band, gliding to the next tab.
+    fn repo_tab_underline(&self, ui: &Ui, bottom: f32) {
+        let Some(rect) = self.repo.active_tab_rect else { return };
+        let id = ui.scope_id().with("repo-tab-bar");
+        let left = motion::toward(ui.ctx(), id.with("l"), rect.left(), motion::FOLD);
+        let right = motion::toward(ui.ctx(), id.with("r"), rect.right(), motion::FOLD);
+        let bar = Rect::from_min_max(pos2(left, bottom - 2.0), pos2(right, bottom));
+        theme::fill(ui.painter(), bar, 1.0, paint(ui).accent);
+    }
+
+    // -----------------------------------------------------------------------
+    // Code: the files of the open folder and its README, as GitHub opens a repository
+    // -----------------------------------------------------------------------
+
+    fn repo_code_tab(&mut self, ui: &mut Ui) {
+        let path = self.repo.code_path.clone();
+        if !self.viewers.folders.contains_key(&path) {
+            self.list_folder(&path);
+        }
+        let mut go_to: Option<String> = None;
+        let mut glance: Option<String> = None;
+        let mut jump: Option<RepoTab> = None;
+        let mut copy = false;
+        let mut sync: Option<&'static str> = None;
+        let name = self.repo.remote_path.rsplit('/').next().unwrap_or("repository").to_owned();
+
+        // The line above the files: the branch, where the open folder is, and the green Code button.
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if !self.repo.branch.is_empty() {
+                let words = format!("{}  ", self.repo.branch);
+                branch_button(ui, &words).on_hover_text("The branch that is checked out");
+            }
+            if !path.is_empty() {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if link_words(ui, &name, 15.0, true).clicked() {
+                    go_to = Some(String::new());
+                }
+                let mut so_far = String::new();
+                let parts: Vec<&str> = path.split('/').collect();
+                for (place, part) in parts.iter().enumerate() {
+                    ui.label(egui::RichText::new("/").color(MUTED).size(15.0));
+                    if !so_far.is_empty() {
+                        so_far.push('/');
+                    }
+                    so_far.push_str(part);
+                    if place + 1 == parts.len() {
+                        ui.label(egui::RichText::new(*part).color(TEXT).strong().size(15.0));
+                    } else if link_words(ui, part, 15.0, false).clicked() {
+                        go_to = Some(so_far.clone());
+                    }
+                }
+            } else {
+                if self.repo.behind > 0
+                    && action_btn(ui, Some(icons::DOWNLOAD), &format!("Pull {}", self.repo.behind), false)
+                        .on_hover_text("Bring in the commits that are on the remote")
+                        .clicked()
+                {
+                    sync = Some("pull");
+                }
+                if self.repo.ahead > 0
+                    && action_btn(ui, Some(icons::ARROW_UP), &format!("Push {}", self.repo.ahead), false)
+                        .on_hover_text("Send your commits to the remote")
+                        .clicked()
+                {
+                    sync = Some("push");
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if !self.repo.remote_url.is_empty()
+                    && action_btn(ui, Some(icons::CODE_XML), "Code", true)
+                        .on_hover_text(format!("Copy {}", self.repo.remote_url))
+                        .clicked()
+                {
+                    copy = true;
+                }
+            });
+        });
+
+        let entries: Option<Vec<(String, bool)>> =
+            self.viewers.folders.get(&path).and_then(|it| it.as_ref()).map(|it| {
+                it.iter()
+                    .filter(|entry| !entry.ignored)
+                    .map(|entry| (entry.path.clone(), entry.folder))
+                    .filter(|(path, _)| path.rsplit('/').next() != Some(".git"))
+                    .collect()
+            });
+        let now = self.now;
+        egui::ScrollArea::vertical().id_salt("repo-code").show(ui, |ui| {
+            // Room for the scroll bar, which stands over what is beside it.
+            ui.set_max_width(ui.available_width() - 18.0);
+            gh_box(
+                ui,
+                |ui| {
+                    // Where the latest commit stands on GitHub: here the state of the branch and of its last run.
+                    if let Some(run) = self.repo.runs.first() {
+                        let (icon, color, words, live) = status_visual(&run.status, &run.conclusion);
+                        if live {
+                            spin_ring(ui, 14.0, color);
+                        } else {
+                            draw_icon_inline(ui, icon, 14.0, color);
+                        }
+                        let response = link_words(ui, &run.name, 13.0, true).on_hover_text(words);
+                        if response.clicked() {
+                            jump = Some(RepoTab::Ci);
+                        }
+                        ui.label(
+                            egui::RichText::new(format!("{} on {}", words.to_lowercase(), run.branch))
+                                .color(MUTED)
+                                .size(12.5),
+                        );
+                    } else {
+                        draw_icon_inline(ui, icons::GIT_COMMIT, 14.0, MUTED);
+                        ui.label(egui::RichText::new(&self.repo.branch).color(TEXT).strong().size(13.0));
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if let Some(when) = self.repo.runs.first().and_then(|run| relative_time(&run.created_at, now)) {
+                            ui.label(egui::RichText::new(when).color(MUTED).size(12.0));
+                        }
+                        let sync_words = match (self.repo.ahead, self.repo.behind) {
+                            (0, 0) => "Up to date".to_owned(),
+                            (ahead, 0) => format!("{ahead} ahead"),
+                            (0, behind) => format!("{behind} behind"),
+                            (ahead, behind) => format!("{ahead} ahead, {behind} behind"),
+                        };
+                        ui.label(egui::RichText::new(sync_words).color(MUTED).size(12.0));
+                        draw_icon_inline(ui, icons::GIT_BRANCH, 13.0, MUTED);
+                    });
+                },
+                |ui| match &entries {
+                    None => loading_here(ui, "Loading the files…"),
+                    Some(entries) if entries.is_empty() && path.is_empty() => {
+                        egui::Frame::NONE.inner_margin(Margin::symmetric(16, 14)).show(ui, |ui| {
+                            ui.label(egui::RichText::new("This repository is empty.").color(MUTED).size(13.0));
+                        });
+                    }
+                    Some(entries) => {
+                        let mut first = true;
+                        if !path.is_empty() {
+                            let row = file_row(ui, true, icons::FOLDER, "..");
+                            if row.clicked() {
+                                go_to = Some(path.rsplit_once('/').map(|(up, _)| up.to_owned()).unwrap_or_default());
+                            }
+                            first = false;
+                        }
+                        for (entry, folder) in entries {
+                            let file_name = entry.rsplit('/').next().unwrap_or(entry);
+                            let icon = if *folder { icons::FOLDER } else { icons::FILE };
+                            if file_row(ui, first, icon, file_name).clicked() {
+                                if *folder {
+                                    go_to = Some(entry.clone());
+                                } else {
+                                    glance = Some(entry.clone());
+                                }
+                            }
+                            first = false;
+                        }
+                    }
+                },
+            );
+
+            // The README of the open folder under its files.
+            let readme = entries.as_ref().and_then(|entries| {
+                entries
+                    .iter()
+                    .filter(|(_, folder)| !folder)
+                    .map(|(path, _)| path)
+                    .find(|path| {
+                        let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
+                        name == "readme.md" || name == "readme" || name == "readme.txt"
+                    })
+                    .cloned()
+            });
+            if let Some(readme) = readme {
+                if self.repo.readme_path.as_deref() != Some(readme.as_str()) {
+                    self.repo.readme_path = Some(readme.clone());
+                    self.repo.readme = None;
+                    let payload = json!({ "cwd": self.view_folder(), "relativePath": readme });
+                    self.ask("projects.readFile", payload, Topic::RepoReadme(readme.clone()));
+                }
+                let file_name = readme.rsplit('/').next().unwrap_or(&readme).to_owned();
+                gh_box(
+                    ui,
+                    |ui| {
+                        draw_icon_inline(ui, icons::BOOK_OPEN, 15.0, MUTED);
+                        ui.label(egui::RichText::new(&file_name).color(TEXT).strong().size(13.0));
+                    },
+                    |ui| {
+                        egui::Frame::NONE.inner_margin(Margin::symmetric(24, 18)).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            match &self.repo.readme {
+                                None => loading_here(ui, "Loading the README…"),
+                                Some(Err(problem)) => {
+                                    ui.label(egui::RichText::new(problem).color(MUTED).size(12.5));
+                                }
+                                Some(Ok(text)) => {
+                                    let text = text.clone();
+                                    markdown_body(&mut self.repo.markdown, ui, &format!("readme-{readme}"), &text);
+                                }
+                            }
+                        });
+                    },
+                );
+            }
+        });
+
+        if let Some(path) = go_to {
+            self.repo.code_path = path;
+        }
+        if let Some(path) = glance {
+            self.glance_at(path);
+        }
+        if let Some(tab) = jump {
+            self.repo.tab = tab;
+        }
+        if copy {
+            ui.ctx().copy_text(self.repo.remote_url.clone());
+            self.say("Copied the clone address");
+        }
+        if let Some(op) = sync {
+            let cwd = self.view_folder();
+            self.repo.busy = Some(format!("Running git {op}…"));
+            self.ask("forge.fetch", json!({ "cwd": cwd, "op": op }), Topic::RepoAction("sync"));
+        }
+    }
+
+    pub fn hear_repo_readme(&mut self, path: String, outcome: Result<Value, String>) {
+        if self.repo.readme_path.as_deref() != Some(path.as_str()) {
+            return;
+        }
+        self.repo.markdown.remove(&format!("readme-{path}"));
+        self.repo.readme = Some(match outcome {
+            Ok(answer) => match answer["contents"].as_str() {
+                Some(text) if !text.contains('\0') => Ok(text.to_owned()),
+                _ => Err("This README can't be shown.".into()),
+            },
+            Err(problem) => Err(problem),
+        });
     }
 
     // -----------------------------------------------------------------------
@@ -1306,13 +1535,12 @@ impl App {
                 for (idx, col) in board.columns.iter().enumerate() {
                     let has_cards = !col.cards.is_empty();
                     let adding = self.repo.adding_in_column.as_deref() == Some(&col.id);
-                    // Slop Factory's signature tinted translucent panel aesthetic (matching sidebar.rs).
-                    let panel_fill = tint(col.color, if has_cards || adding { 0.08 } else { 0.05 });
-                    let panel_stroke = tint(col.color, if has_cards || adding { 0.28 } else { 0.16 });
+                    // A column of GitHub's project boards: the darker ground with a gray line, its color only in the dot.
+                    let _ = has_cards;
                     egui::Frame::NONE
-                        .fill(panel_fill)
-                        .stroke(Stroke::new(1.0, panel_stroke))
-                        .corner_radius(CornerRadius::same(12))
+                        .fill(INSET)
+                        .stroke(Stroke::new(1.0, BORDER))
+                        .corner_radius(CornerRadius::same(6))
                         .inner_margin(Margin::same(10))
                         .show(ui, |ui| {
                             ui.vertical(|ui| {
@@ -1404,8 +1632,8 @@ impl App {
                                                     .selected_card
                                                     .as_ref()
                                                     .is_some_and(|(_, c)| c.id == card.id);
-                                                let stroke = if selected { col.color } else { tint(col.color, 0.22) };
-                                                card_frame(ui, CODE, stroke, 10, |ui| {
+                                                let stroke = if selected { LINK } else { BORDER };
+                                                card_frame(ui, SUBTLE, stroke, 10, |ui| {
                                                     ui.set_width(ui.available_width());
                                                     ui.spacing_mut().item_spacing.y = 5.0;
                                                     if card.number.is_some() || !card.author.is_empty() {
@@ -1558,6 +1786,7 @@ impl App {
         let mut pr_action: Option<Value> = None;
         let mut open_url: Option<String> = None;
         let mut open_diff = false;
+        let mut jump_checks = false;
         let (many, one) = pull_words(&self.repo.remote_kind);
 
         ui.horizontal(|ui| {
@@ -1657,12 +1886,12 @@ impl App {
             let now = self.now;
             egui::ScrollArea::vertical().id_salt("repo-pr-detail").show(ui, |ui| {
                 // Room for the scroll bar, which stands over what is beside it.
-                ui.set_max_width(ui.available_width() - 12.0);
+                ui.set_max_width(ui.available_width() - 18.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
-                        egui::RichText::new(detail["title"].as_str().unwrap_or_default()).color(TEXT).size(20.0),
+                        egui::RichText::new(detail["title"].as_str().unwrap_or_default()).color(TEXT).size(24.0),
                     );
-                    ui.label(egui::RichText::new(format!("#{number}")).color(MUTED).size(20.0));
+                    ui.label(egui::RichText::new(format!("#{number}")).color(MUTED).size(24.0));
                 });
                 ui.horizontal_wrapped(|ui| {
                     state_badge(ui, icon, state, color);
@@ -1673,9 +1902,26 @@ impl App {
                     ui.label(egui::RichText::new("from").color(MUTED).size(12.5));
                     branch_chip(ui, &branch);
                 });
-                let line = ui.cursor().top() + 4.0;
-                theme::rule(ui.painter(), ui.min_rect().left(), ui.max_rect().right(), line, paint(ui).line);
-                ui.add_space(14.0);
+                // GitHub's tabs of a pull request. Its conversation is here; the checks and the changed files open
+                // where the window shows them.
+                ui.add_space(6.0);
+                let tabs = ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let comments = detail["comments"].as_array().map_or(0, Vec::len);
+                    let here = nav_tab_btn(ui, icons::MESSAGE_SQUARE, "Conversation", Some(comments), true);
+                    if nav_tab_btn(ui, icons::CIRCLE_PLAY, "Checks", None, false).clicked() {
+                        jump_checks = true;
+                    }
+                    if nav_tab_btn(ui, icons::FILE_DIFF, "Files changed", None, false).clicked() {
+                        open_diff = true;
+                    }
+                    here.rect
+                });
+                let line = tabs.response.rect.bottom();
+                theme::rule(ui.painter(), ui.min_rect().left(), ui.max_rect().right(), line, BORDER);
+                let under = Rect::from_min_max(pos2(tabs.inner.left(), line - 2.0), pos2(tabs.inner.right(), line));
+                theme::fill(ui.painter(), under, 1.0, UNDERLINE);
+                ui.add_space(16.0);
                 let body = detail["body"].as_str().unwrap_or_default();
                 comment_box(&mut self.repo.markdown, ui, &format!("pr-{number}"), &author, None, body);
                 for (place, c) in detail["comments"].as_array().into_iter().flatten().enumerate() {
@@ -1785,7 +2031,7 @@ impl App {
         } else {
             egui::ScrollArea::vertical().id_salt("repo-pr-list").show(ui, |ui| {
                 // Room for the scroll bar, which stands over what is beside it.
-                ui.set_max_width(ui.available_width() - 12.0);
+                ui.set_max_width(ui.available_width() - 18.0);
                 if self.repo.pulls.is_empty() {
                     if empty_state(
                         ui,
@@ -1860,6 +2106,9 @@ impl App {
         if open_diff {
             self.open_view(View::Changes);
         }
+        if jump_checks {
+            self.repo.tab = RepoTab::Ci;
+        }
         if let Some(url) = open_url {
             self.open_repo_url(&url);
         }
@@ -1891,7 +2140,7 @@ impl App {
         }
         egui::ScrollArea::vertical().id_salt("repo-ci-scroll").show(ui, |ui| {
             // Room for the scroll bar, which stands over what is beside it.
-            ui.set_max_width(ui.available_width() - 12.0);
+            ui.set_max_width(ui.available_width() - 18.0);
             if self.repo.runs.is_empty() {
                 empty_state(
                     ui,
@@ -2143,10 +2392,10 @@ impl App {
             let now = self.now;
             egui::ScrollArea::vertical().id_salt("repo-issue-detail").show(ui, |ui| {
                 // Room for the scroll bar, which stands over what is beside it.
-                ui.set_max_width(ui.available_width() - 12.0);
+                ui.set_max_width(ui.available_width() - 18.0);
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new(&title).color(TEXT).size(20.0));
-                    ui.label(egui::RichText::new(format!("#{number}")).color(MUTED).size(20.0));
+                    ui.label(egui::RichText::new(&title).color(TEXT).size(24.0));
+                    ui.label(egui::RichText::new(format!("#{number}")).color(MUTED).size(24.0));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         if !web.is_empty()
@@ -2237,7 +2486,7 @@ impl App {
             let needle = self.repo.issue_filter.trim().to_ascii_lowercase();
             egui::ScrollArea::vertical().id_salt("repo-issue-list").show(ui, |ui| {
                 // Room for the scroll bar, which stands over what is beside it.
-                ui.set_max_width(ui.available_width() - 12.0);
+                ui.set_max_width(ui.available_width() - 18.0);
                 let shown: Vec<IssueItem> = self
                     .repo
                     .issues
@@ -2549,7 +2798,7 @@ fn card_frame(ui: &mut Ui, fill: Color32, stroke: Color32, margin: i8, body: imp
     egui::Frame::NONE
         .fill(fill)
         .stroke(Stroke::new(1.0, stroke))
-        .corner_radius(CornerRadius::same(10))
+        .corner_radius(CornerRadius::same(6))
         .inner_margin(Margin::same(margin))
         .show(ui, body);
 }
@@ -2597,29 +2846,62 @@ fn spin_ring_at(ui: &Ui, center: Pos2, radius: f32, color: Color32) {
     }
 }
 
-fn pulse_chip(ui: &mut Ui, icon: Icon, color: Color32, text: &str, live: bool) -> egui::Response {
-    // One quiet look for every chip: the panel of the workplace, with only its icon in color.
-    let colors = paint(ui);
-    let galley = xs(TEXT).weight(500.0).lay(ui.painter(), text, 520.0);
-    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 32.0, 26.0), Sense::click());
-    let lit = motion::lit(ui, &response, response.hovered());
-    theme::fill(ui.painter(), rect, 13.0, motion::blend(colors.panel, colors.head, lit));
-    let icon_pos = pos2(rect.left() + 14.0, rect.center().y);
-    if live {
-        spin_ring_at(ui, icon_pos, 5.0, color);
-    } else {
-        icon.draw(ui.painter(), icon_pos, 12.5, color);
+/// GitHub's button that names the branch: gray with a line, the branch icon, its name and an arrow.
+fn branch_button(ui: &mut Ui, branch: &str) -> egui::Response {
+    let galley = sm(TEXT).weight(600.0).lay(ui.painter(), branch.trim(), 240.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 54.0, 32.0), Sense::hover());
+    let hover = motion::lit(ui, &response, response.hovered());
+    theme::fill(ui.painter(), rect, 6.0, motion::blend(BUTTON, BUTTON_HOVER, hover));
+    theme::outline(ui.painter(), rect, 6.0, BORDER);
+    icons::GIT_BRANCH.draw(ui.painter(), pos2(rect.left() + 17.0, rect.center().y), 14.0, MUTED);
+    ui.painter().galley(pos2(rect.left() + 30.0, rect.center().y - galley.size().y / 2.0), galley, TEXT);
+    icons::CHEVRON_DOWN.draw(ui.painter(), pos2(rect.right() - 13.0, rect.center().y), 12.0, MUTED);
+    response
+}
+
+/// Words that open something, as GitHub's links: blue, or white when `strong`, and underlined under the mouse.
+fn link_words(ui: &mut Ui, words: &str, size: f32, strong: bool) -> egui::Response {
+    let color = if strong { TEXT } else { LINK };
+    let mut text = egui::RichText::new(words).color(color).size(size);
+    if strong {
+        text = text.strong();
     }
-    let fg = motion::blend(MUTED, TEXT, lit);
-    ui.painter().galley(pos2(rect.left() + 25.0, rect.center().y - galley.size().y / 2.0), galley, fg);
+    let response = ui.add(egui::Label::new(text.clone()).sense(Sense::click()).selectable(false));
+    if response.hovered() {
+        let line = response.rect.bottom() - 1.0;
+        ui.painter().hline(response.rect.x_range(), line, Stroke::new(1.0, LINK));
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A row of GitHub's file list: a folder or file icon and its name, blue and underlined under the mouse.
+fn file_row(ui: &mut Ui, first: bool, icon: Icon, name: &str) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
+    let lit = motion::lit(ui, &response, response.hovered());
+    if lit > 0.0 {
+        ui.painter().rect_filled(rect.shrink(1.0), 0.0, tint(SUBTLE, lit));
+    }
+    if !first {
+        theme::rule(ui.painter(), rect.left(), rect.right(), rect.top(), BORDER);
+    }
+    let folder = icon == icons::FOLDER;
+    icon.draw(ui.painter(), pos2(rect.left() + 24.0, rect.center().y), 15.0, if folder { LINK } else { MUTED });
+    let color = if response.hovered() { LINK } else { TEXT };
+    let galley = sm(color).lay(ui.painter(), name, (rect.width() - 60.0).max(40.0));
+    let at = pos2(rect.left() + 42.0, rect.center().y - galley.size().y / 2.0);
+    if response.hovered() {
+        let underline = egui::Rangef::new(at.x, at.x + galley.size().x);
+        ui.painter().hline(underline, at.y + galley.size().y, Stroke::new(1.0, LINK));
+    }
+    ui.painter().galley(at, galley, color);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn pill_tag(ui: &mut Ui, text: &str, color: Color32) {
+    // As GitHub's "Public" beside the name of a repository: words in a thin round line.
     let galley = xs(color).weight(500.0).lay(ui.painter(), text, 180.0);
-    let (rect, _) = ui.allocate_exact_size(vec2(galley.size().x + 12.0, 20.0), Sense::hover());
-    theme::fill(ui.painter(), rect, 10.0, tint(color, 0.14));
-    theme::outline(ui.painter(), rect, 10.0, tint(color, 0.24));
+    let (rect, _) = ui.allocate_exact_size(vec2(galley.size().x + 14.0, 20.0), Sense::hover());
+    theme::outline(ui.painter(), rect, 10.0, BORDER);
     ui.painter().galley(rect.center() - galley.size() / 2.0, galley, color);
 }
 
@@ -2627,80 +2909,88 @@ fn tinted_count_chip(ui: &mut Ui, count: usize, color: Color32) {
     let text = count.to_string();
     let galley = xs(tint(TEXT, 0.85)).weight(600.0).lay(ui.painter(), &text, 48.0);
     let (rect, _) = ui.allocate_exact_size(vec2((galley.size().x + 10.0).max(20.0), 18.0), Sense::hover());
-    theme::fill(ui.painter(), rect, 9.0, tint(color, 0.20));
+    let _ = color;
+    theme::fill(ui.painter(), rect, 9.0, rgb(0x2f3742));
     ui.painter().galley(rect.center() - galley.size() / 2.0, galley, tint(TEXT, 0.85));
 }
 
+/// The name of a branch as GitHub writes it: blue, in code letters, on a little of its blue.
 fn branch_chip(ui: &mut Ui, branch: &str) {
-    let galley = xs(MUTED).mono().lay(ui.painter(), branch, 220.0);
-    let (rect, _) = ui.allocate_exact_size(vec2(galley.size().x + 26.0, 20.0), Sense::hover());
-    theme::fill(ui.painter(), rect, 6.0, CODE);
-    theme::outline(ui.painter(), rect, 6.0, BORDER);
-    icons::GIT_BRANCH.draw(ui.painter(), pos2(rect.left() + 11.0, rect.center().y), 11.5, MUTED);
-    ui.painter().galley(pos2(rect.left() + 20.0, rect.center().y - galley.size().y / 2.0), galley, MUTED);
+    let galley = xs(LINK).mono().lay(ui.painter(), branch, 240.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(galley.size().x + 12.0, 20.0), Sense::hover());
+    theme::fill(ui.painter(), rect, 6.0, tint(FOCUS, 0.16));
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, LINK);
 }
 
+/// A tab of GitHub's line of tabs under the name of a repository: an icon, its word and a gray counter, a gray round
+/// ground under the mouse, and the open one in white with an orange line under it (drawn by the bar).
 fn nav_tab_btn(ui: &mut Ui, icon: Icon, label: &str, count: Option<usize>, active: bool) -> egui::Response {
-    let label_g = sm(TEXT).weight(if active { 600.0 } else { 500.0 }).lay(ui.painter(), label, 120.0);
-    let count_g = count.map(|n| xs(MUTED).weight(500.0).lay(ui.painter(), &n.to_string(), 40.0));
-    let count_w = count_g.as_ref().map_or(0.0, |g| g.size().x + 14.0);
-    let width = 10.0 + 14.0 + 6.0 + label_g.size().x + count_w + 10.0;
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
-    let hover = motion::lit(ui, &response, response.hovered() && !active);
+    let label_g = sm(TEXT).weight(if active { 600.0 } else { 400.0 }).lay(ui.painter(), label, 140.0);
+    let count_g = count.map(|n| xs(TEXT).weight(500.0).lay(ui.painter(), &n.to_string(), 40.0));
+    let count_w = count_g.as_ref().map_or(0.0, |g| (g.size().x + 12.0).max(20.0) + 8.0);
+    let width = 8.0 + 16.0 + 8.0 + label_g.size().x + count_w + 8.0;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 40.0), Sense::click());
+    let inner = Rect::from_center_size(rect.center(), vec2(rect.width(), 32.0));
+    let hover = motion::lit(ui, &response, response.hovered());
     if hover > 0.0 {
-        theme::fill(ui.painter(), rect.shrink2(vec2(0.0, 3.0)), 6.0, tint(HOVER, hover));
+        theme::fill(ui.painter(), inner, 6.0, tint(HOVER, hover));
     }
-    let fg = if active { TEXT } else { motion::blend(MUTED, TEXT, hover) };
-    icon.draw(ui.painter(), pos2(rect.left() + 17.0, rect.center().y - 1.0), 14.0, fg);
-    let text_x = rect.left() + 30.0;
-    ui.painter().galley(pos2(text_x, rect.center().y - label_g.size().y / 2.0 - 1.0), label_g.clone(), fg);
+    let icon_color = if active { TEXT } else { MUTED };
+    icon.draw(ui.painter(), pos2(rect.left() + 16.0, rect.center().y), 15.0, icon_color);
+    let text_x = rect.left() + 32.0;
+    ui.painter().galley(pos2(text_x, rect.center().y - label_g.size().y / 2.0), label_g.clone(), TEXT);
     if let Some(cg) = count_g {
+        let pill_w = (cg.size().x + 12.0).max(20.0);
         let pill = Rect::from_center_size(
-            pos2(text_x + label_g.size().x + 6.0 + (cg.size().x + 10.0) / 2.0, rect.center().y - 1.0),
-            vec2(cg.size().x + 10.0, 17.0),
+            pos2(text_x + label_g.size().x + 8.0 + pill_w / 2.0, rect.center().y),
+            vec2(pill_w, 18.0),
         );
-        theme::fill(ui.painter(), pill, 8.5, tint(TEXT, if active { 0.14 } else { 0.07 }));
-        ui.painter().galley(pill.center() - cg.size() / 2.0, cg, fg);
+        theme::fill(ui.painter(), pill, 9.0, rgb(0x2f3742));
+        ui.painter().galley(pill.center() - cg.size() / 2.0, cg, TEXT);
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// A button of a group of joined buttons, as GitHub's Fetch / Pull / Push would be. `active` is the chosen one.
 fn seg_btn(ui: &mut Ui, icon: Option<Icon>, text: &str, active: bool) -> egui::Response {
     let galley = xs(TEXT).weight(500.0).lay(ui.painter(), text, 140.0);
-    let icon_w = if icon.is_some() { 16.0 } else { 0.0 };
-    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + icon_w + 16.0, 24.0), Sense::click());
-    let hover = motion::lit(ui, &response, response.hovered());
-    if active {
-        theme::fill(ui.painter(), rect, 6.0, paint(ui).control);
-    } else if hover > 0.0 {
-        theme::fill(ui.painter(), rect, 6.0, tint(HOVER, hover));
-    }
-    let fg = if active { TEXT } else { motion::blend(MUTED, TEXT, hover) };
-    let mut x = rect.left() + 8.0;
-    if let Some(icon) = icon {
-        icon.draw(ui.painter(), pos2(x + 6.0, rect.center().y), 12.5, fg);
-        x += 16.0;
-    }
-    ui.painter().galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, fg);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-fn action_btn(ui: &mut Ui, icon: Option<Icon>, text: &str, primary: bool) -> egui::Response {
-    // The buttons of the window (`composer::button`): round 8, gray or blue, no line, pressed a little smaller.
-    let since = motion::mark(ui);
-    let galley = sm(TEXT).weight(500.0).lay(ui.painter(), text, 220.0);
     let icon_w = if icon.is_some() { 18.0 } else { 0.0 };
-    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + icon_w + 22.0, 28.0), Sense::click());
-    let colors = paint(ui);
-    let (fill, over) = if primary { (colors.main, colors.main_hover) } else { (colors.control, colors.control_hover) };
-    theme::fill(ui.painter(), rect, 8.0, motion::near(ui, &response, fill, over));
-    let mut x = rect.left() + 11.0;
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + icon_w + 20.0, 28.0), Sense::click());
+    let hover = motion::lit(ui, &response, response.hovered());
+    let fill = if active { rgb(0x2f3742) } else { motion::blend(BUTTON, BUTTON_HOVER, hover) };
+    theme::fill(ui.painter(), rect, 6.0, fill);
+    theme::outline(ui.painter(), rect, 6.0, BORDER);
+    let mut x = rect.left() + 10.0;
     if let Some(icon) = icon {
-        icon.draw(ui.painter(), pos2(x + 6.5, rect.center().y), 13.5, TEXT);
+        icon.draw(ui.painter(), pos2(x + 6.0, rect.center().y), 13.0, MUTED);
         x += icon_w;
     }
     ui.painter().galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, TEXT);
-    crate::keyboard::ring(ui.painter(), &response, 8.0);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A button of GitHub: green for the main one, else gray, both with a thin line and round 6.
+fn action_btn(ui: &mut Ui, icon: Option<Icon>, text: &str, primary: bool) -> egui::Response {
+    let since = motion::mark(ui);
+    let galley = sm(TEXT).weight(500.0).lay(ui.painter(), text, 240.0);
+    let icon_w = if icon.is_some() { 20.0 } else { 0.0 };
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + icon_w + 24.0, 32.0), Sense::click());
+    let colors = paint(ui);
+    let (fill, over, line) = if primary {
+        (colors.main, colors.main_hover, tint(TEXT, 0.10))
+    } else {
+        (colors.control, colors.control_hover, BORDER)
+    };
+    theme::fill(ui.painter(), rect, 6.0, motion::near(ui, &response, fill, over));
+    theme::outline(ui.painter(), rect, 6.0, line);
+    let mut x = rect.left() + 12.0;
+    if let Some(icon) = icon {
+        let color = if primary { TEXT } else { MUTED };
+        icon.draw(ui.painter(), pos2(x + 7.0, rect.center().y), 14.0, color);
+        x += icon_w;
+    }
+    ui.painter().galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, TEXT);
+    crate::keyboard::ring(ui.painter(), &response, 6.0);
     motion::press(ui, &response, since);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -2719,7 +3009,7 @@ fn dot_btn(ui: &mut Ui, dot: Color32, text: &str) -> egui::Response {
 fn ghost_icon_btn(ui: &mut Ui, icon: Icon, tip: &str, active: bool) -> egui::Response {
     let (rect, place) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
     if active {
-        theme::fill(ui.painter(), rect, 8.0, theme::ACTIVE);
+        theme::fill(ui.painter(), rect, 6.0, BUTTON);
     }
     // Under the id of its own place, so that two buttons with the same words in one list do not share an id.
     let color = if active { TEXT } else { MUTED };
@@ -2747,12 +3037,10 @@ fn empty_state(ui: &mut Ui, icon: Icon, title: &str, subtitle: &str, cta: Option
     ui.add_space(36.0);
     ui.vertical_centered(|ui| {
         let (badge, _) = ui.allocate_exact_size(vec2(46.0, 46.0), Sense::hover());
-        theme::fill(ui.painter(), badge, 12.0, tint(INFO_TEXT, 0.10));
-        theme::outline(ui.painter(), badge, 12.0, tint(INFO_TEXT, 0.24));
-        icon.draw(ui.painter(), badge.center(), 20.0, INFO_TEXT);
+        icon.draw(ui.painter(), badge.center(), 24.0, MUTED);
         ui.add_space(4.0);
-        ui.label(egui::RichText::new(title).color(TEXT).strong().size(14.0));
-        ui.label(egui::RichText::new(subtitle).color(MUTED).size(12.0));
+        ui.label(egui::RichText::new(title).color(TEXT).strong().size(20.0));
+        ui.label(egui::RichText::new(subtitle).color(MUTED).size(13.0));
         if let Some(label) = cta {
             ui.add_space(6.0);
             if action_btn(ui, Some(icons::PLUS), label, true).clicked() {
@@ -2766,12 +3054,12 @@ fn empty_state(ui: &mut Ui, icon: Icon, title: &str, subtitle: &str, cta: Option
 fn search_input(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, width: f32) {
     let id = field_id(ui, id_name);
     let focused = ui.memory(|m| m.has_focus(id));
-    let stroke = if focused { Stroke::new(1.0, FOCUS) } else { Stroke::NONE };
+    let stroke = if focused { Stroke::new(1.0, FOCUS) } else { Stroke::new(1.0, BORDER) };
     egui::Frame::NONE
         .fill(paint(ui).field)
         .stroke(stroke)
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(Margin::symmetric(8, 5))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::symmetric(10, 6))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
@@ -2796,13 +3084,13 @@ fn text_input(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, width:
 fn text_input_enter(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, width: f32, password: bool) -> bool {
     let id = field_id(ui, id_name);
     let focused = ui.memory(|m| m.has_focus(id));
-    let stroke = if focused { Stroke::new(1.0, FOCUS) } else { Stroke::NONE };
+    let stroke = if focused { Stroke::new(1.0, FOCUS) } else { Stroke::new(1.0, BORDER) };
     let mut submitted = false;
     egui::Frame::NONE
         .fill(paint(ui).field)
         .stroke(stroke)
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(Margin::symmetric(8, 5))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::symmetric(10, 6))
         .show(ui, |ui| {
             let resp = ui.add(
                 egui::TextEdit::singleline(value)
@@ -2824,12 +3112,12 @@ fn text_input_enter(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, 
 fn multiline_input(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, width: f32, rows: usize) {
     let id = field_id(ui, id_name);
     let focused = ui.memory(|m| m.has_focus(id));
-    let stroke = if focused { Stroke::new(1.0, FOCUS) } else { Stroke::NONE };
+    let stroke = if focused { Stroke::new(1.0, FOCUS) } else { Stroke::new(1.0, BORDER) };
     egui::Frame::NONE
         .fill(paint(ui).field)
         .stroke(stroke)
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(Margin::symmetric(8, 6))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::symmetric(10, 8))
         .show(ui, |ui| {
             ui.add(
                 egui::TextEdit::multiline(value)
@@ -2874,21 +3162,26 @@ fn check_box(ui: &mut Ui, checked: &mut bool, label: &str, color: Color32) {
 /// gray above the rows.
 fn gh_box(ui: &mut Ui, header: impl FnOnce(&mut Ui), body: impl FnOnce(&mut Ui)) {
     let colors = paint(ui);
-    egui::Frame::NONE.fill(colors.panel).corner_radius(CornerRadius::same(12)).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.spacing_mut().item_spacing.y = 0.0;
-        egui::Frame::NONE
-            .fill(colors.head)
-            .corner_radius(CornerRadius { nw: 12, ne: 12, sw: 0, se: 0 })
-            .inner_margin(Margin::symmetric(16, 10))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-                ui.horizontal(header);
-            });
-        body(ui);
-    });
-    ui.add_space(4.0);
+    egui::Frame::NONE.fill(colors.panel).stroke(Stroke::new(1.0, BORDER)).corner_radius(CornerRadius::same(6)).show(
+        ui,
+        |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let head = egui::Frame::NONE
+                .fill(colors.head)
+                .corner_radius(CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 })
+                .inner_margin(Margin::symmetric(16, 12))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+                    ui.horizontal(header);
+                });
+            let rect = head.response.rect;
+            theme::rule(ui.painter(), rect.left(), rect.right(), rect.bottom(), BORDER);
+            body(ui);
+        },
+    );
+    ui.add_space(8.0);
 }
 
 fn gh_row(ui: &mut Ui, first: bool, selected: bool, body: impl FnOnce(&mut Ui)) -> egui::Response {
@@ -2903,10 +3196,10 @@ fn gh_row(ui: &mut Ui, first: bool, selected: bool, body: impl FnOnce(&mut Ui)) 
     let response = inner.response;
     let rect = response.rect;
     let lit = motion::lit(ui, &response, response.contains_pointer());
-    let fill = if selected { paint(ui).head } else { tint(HOVER, lit) };
-    ui.painter().set(backdrop, egui::Shape::rect_filled(rect, 0.0, fill));
+    let fill = if selected { paint(ui).head } else { tint(SUBTLE, lit) };
+    ui.painter().set(backdrop, egui::Shape::rect_filled(rect.shrink(1.0), 0.0, fill));
     if !first {
-        theme::rule(ui.painter(), rect.left() + 14.0, rect.right() - 14.0, rect.top(), paint(ui).line);
+        theme::rule(ui.painter(), rect.left(), rect.right(), rect.top(), BORDER);
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -2930,17 +3223,18 @@ fn gh_label(ui: &mut Ui, name: &str) {
 
 /// The state of a pull request or issue on its page, as GitHub's "Open" badge.
 fn state_badge(ui: &mut Ui, icon: Icon, text: &str, color: Color32) {
-    let words = theme::readable(color, CANVAS.blend(tint(color, 0.16)), theme::FOR_WORDS);
-    let galley = sm(words).weight(600.0).lay(ui.painter(), text, 160.0);
-    let (rect, _) = ui.allocate_exact_size(vec2(galley.size().x + 38.0, 28.0), Sense::hover());
-    theme::fill(ui.painter(), rect, 14.0, tint(color, 0.16));
-    icon.draw(ui.painter(), pos2(rect.left() + 16.0, rect.center().y), 14.0, words);
-    ui.painter().galley(pos2(rect.left() + 28.0, rect.center().y - galley.size().y / 2.0), galley, words);
+    // Solid, as GitHub's: the dark green, purple, red or gray of the state with white words.
+    let fill = theme::mix(color, 0.62, rgb(0x000000));
+    let galley = sm(TEXT).weight(600.0).lay(ui.painter(), text, 160.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(galley.size().x + 40.0, 32.0), Sense::hover());
+    theme::fill(ui.painter(), rect, 16.0, fill);
+    icon.draw(ui.painter(), pos2(rect.left() + 17.0, rect.center().y), 15.0, TEXT);
+    ui.painter().galley(pos2(rect.left() + 29.0, rect.center().y - galley.size().y / 2.0), galley, TEXT);
 }
 
 fn pull_state(draft: bool, state: &str) -> (Icon, Color32, &'static str) {
     match state {
-        "merged" => (icons::GIT_MERGE, rgb(0xa684ff), "Merged"),
+        "merged" => (icons::GIT_MERGE, DONE, "Merged"),
         "closed" => (icons::GIT_PULL_REQUEST_CLOSED, ERROR_TEXT, "Closed"),
         _ if draft => (icons::GIT_PULL_REQUEST_DRAFT, MUTED, "Draft"),
         _ => (icons::GIT_PULL_REQUEST, SUCCESS, "Open"),
@@ -2949,7 +3243,7 @@ fn pull_state(draft: bool, state: &str) -> (Icon, Color32, &'static str) {
 
 /// The icon, color and word of an issue.
 fn issue_state(state: &str) -> (Icon, Color32, &'static str) {
-    if state == "open" { (icons::CIRCLE_DOT, SUCCESS, "Open") } else { (icons::CIRCLE_CHECK, rgb(0xa684ff), "Closed") }
+    if state == "open" { (icons::CIRCLE_DOT, SUCCESS, "Open") } else { (icons::CIRCLE_CHECK, DONE, "Closed") }
 }
 
 /// A round mark with the first letter of a name, in a color picked from it, where GitHub shows a picture.
@@ -3075,7 +3369,7 @@ fn log_panel(ui: &mut Ui, id: &str, log: &str) -> Option<LogAsk> {
                 |ui| {
                     ui.set_width(ui.available_width() - 8.0);
                     ui.add(
-                        egui::Label::new(egui::RichText::new(log).monospace().color(theme::MUTED).size(11.5))
+                        egui::Label::new(egui::RichText::new(log).monospace().color(MUTED).size(11.5))
                             .wrap()
                             .selectable(true),
                     );
@@ -3170,7 +3464,7 @@ mod tests {
         assert!(app.has_repo_remote());
         let ctx = app.ctx.clone();
         let area = Rect::from_min_size(egui::pos2(0.0, 0.0), vec2(960.0, 700.0));
-        for tab in [RepoTab::Board, RepoTab::Pulls, RepoTab::Ci, RepoTab::Issues, RepoTab::Settings] {
+        for tab in [RepoTab::Code, RepoTab::Board, RepoTab::Pulls, RepoTab::Ci, RepoTab::Issues, RepoTab::Settings] {
             app.repo.tab = tab;
             let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(area), ..Default::default() }, |ui| {
                 app.repo_view(ui, area);
@@ -3188,9 +3482,31 @@ mod tests {
     #[test]
     #[ignore = "makes pictures to look at"]
     fn repo_shots() {
-        let (mut app, _wire) = filled();
+        let (mut app, mut wire) = filled();
         let ctx = app.ctx.clone();
         let mut camera = crate::shots::Camera::default();
+        app.repo.tab = RepoTab::Code;
+        let _ = camera.take(&ctx, vec2(1400.0, 900.0), 1.0, 2, |ui| app.window(ui));
+        let (id, _) = wire.asked("projects.listEntries");
+        app.finish(
+            id,
+            Ok(json!({ "entries": [
+                { "path": "src", "kind": "directory" },
+                { "path": "docs", "kind": "directory" },
+                { "path": "target", "kind": "directory", "ignored": true },
+                { "path": "Cargo.toml", "kind": "file" },
+                { "path": "README.md", "kind": "file" },
+                { "path": "LICENSE", "kind": "file" },
+            ] })),
+        );
+        let _ = camera.take(&ctx, vec2(1400.0, 900.0), 1.0, 2, |ui| app.window(ui));
+        let (id, _) = wire.asked("projects.readFile");
+        app.finish(
+            id,
+            Ok(json!({ "contents": "# app\n\nA team board for **issues** and merge requests.\n\n## Build\n\n```\ncargo run\n```\n\n- Board with columns\n- Pipelines with logs\n" })),
+        );
+        let picture = camera.take(&ctx, vec2(1400.0, 900.0), 1.0, 12, |ui| app.window(ui));
+        crate::shots::save(&picture, "repo-code");
         for (tab, name) in [
             (RepoTab::Board, "board"),
             (RepoTab::Pulls, "pulls"),
