@@ -2836,24 +2836,50 @@ function replaceThread(id) {
   show(id);
 }
 
+/** Set while a swipe back waits for its history step: the swipe has already slid the chat away. */
+let swipeSettle;
+
 addEventListener("popstate", ({ state: place, hasUAVisualTransition }) => {
   document.activeElement?.blur();
-  if (hasUAVisualTransition) {
+  const settle = swipeSettle;
+  swipeSettle = undefined;
+  if (hasUAVisualTransition || settle) {
     $("app").classList.add("still");
-    setTimeout(() => $("app").classList.remove("still"), 120);
+    if (!settle) setTimeout(() => $("app").classList.remove("still"), 120);
   }
   if (isLightboxOpen()) closeLightbox();
   if (isDialogOpen()) closeDialog(null);
   closeSheet();
   if (isBtwOpen()) collapseBtw(true);
-  if (place?.ideas) return DO.ideas();
-  hideIdeas();
-  show(place?.thread);
+  if (place?.ideas) DO.ideas();
+  else {
+    hideIdeas();
+    show(place?.thread);
+  }
+  settle?.();
 });
 
 const back = () => {
   if (history.state?.thread || history.state?.ideas) history.back();
   else show(undefined);
+};
+
+/** The end of a swipe back: the screen changes at once, with no second slide. */
+const swipeBack = (settle) => {
+  if (history.state?.thread || history.state?.ideas) {
+    swipeSettle = settle;
+    history.back();
+    // Should the history step never come, the chat is still put back where its classes say.
+    setTimeout(() => {
+      if (swipeSettle !== settle) return;
+      swipeSettle = undefined;
+      settle();
+    }, 700);
+  } else {
+    $("app").classList.add("still");
+    show(undefined);
+    settle();
+  }
 };
 
 /* ---------- ChatGPT-Style Collapsible Btw Side Chat ---------- */
@@ -4564,14 +4590,14 @@ const homeRowGestures = setupRowGestures({
   },
 });
 
-// Standalone edge swipe-back
+// Swipe back from anywhere on the chat
 setupEdgeBack({
   app: $("app"),
   home: $("home"),
   thread: $("thread"),
   shade: $("edge-shade"),
   canStart: () => !!S.open && !kind && !isBtwOpen() && !isDialogOpen() && !isLightboxOpen() && !document.documentElement.classList.contains("typing"),
-  onComplete: back,
+  onComplete: swipeBack,
   reducedMotion,
 });
 

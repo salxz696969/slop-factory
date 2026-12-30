@@ -2,13 +2,24 @@
 
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
 
+/** True when the finger starts on something that would scroll left under a swipe to the right. */
+function scrollsSideways(target, stop) {
+  for (let el = target; el && el !== stop; el = el.parentElement) {
+    if (el.scrollLeft > 0 && el.scrollWidth > el.clientWidth + 1) return true;
+  }
+  return false;
+}
+
 /**
- * Interactive left-edge swipe back for standalone PWA mode.
- * In Safari browser mode, Safari owns the edge swipe via history/popstate.
+ * Interactive swipe back from the chat to the list, started anywhere on the chat so that one thumb reaches it.
+ * In Safari itself the first 24 points of the left edge stay Safari's own swipe through history.
+ * `onComplete(settle)` changes the screen; it calls `settle` once the list is shown, which drops the finger's
+ * inline transforms without a second slide.
  */
 export function setupEdgeBack({ app, home, thread, shade, canStart, onComplete, reducedMotion }) {
-  if (matchMedia("(display-mode: browser)").matches) return () => {};
+  const inBrowser = matchMedia("(display-mode: browser)");
   let armed = false;
+  let fromEdge = false;
   let locked = false;
   let startX = 0;
   let startY = 0;
@@ -29,6 +40,13 @@ export function setupEdgeBack({ app, home, thread, shade, canStart, onComplete, 
     shade.style.opacity = "";
   };
 
+  // The list is in place: drop the finger's transforms with transitions off, so nothing slides a second time.
+  const settle = () => {
+    app.classList.add("still");
+    clearInline();
+    requestAnimationFrame(() => requestAnimationFrame(() => app.classList.remove("still")));
+  };
+
   const paint = () => {
     raf = 0;
     const w = Math.max(1, innerWidth);
@@ -44,9 +62,13 @@ export function setupEdgeBack({ app, home, thread, shade, canStart, onComplete, 
     if (event.touches.length !== 1) return;
     if (!canStart()) return;
     const t = event.touches[0];
-    if (t.clientX > 24) return;
-    const scrollEl = event.target.closest("pre, .table-wrap, .draft-photos, .idea-chips, input, textarea");
-    if (scrollEl && scrollEl.scrollLeft > 0) return;
+    fromEdge = t.clientX <= 24;
+    if (fromEdge && inBrowser.matches) return;
+    if (event.target.closest("input, textarea, [contenteditable], .grip")) return;
+    if (scrollsSideways(event.target, thread)) return;
+    // Dragging the handles of selected text is not a swipe.
+    const selection = document.getSelection();
+    if (selection && !selection.isCollapsed && thread.contains(selection.anchorNode)) return;
     armed = true;
     locked = false;
     startX = lastX = t.clientX;
@@ -66,7 +88,8 @@ export function setupEdgeBack({ app, home, thread, shade, canStart, onComplete, 
         armed = false;
         return;
       }
-      if (moveX > 10 && moveX > 1.2 * Math.abs(moveY)) {
+      // Away from the edge the swipe has to be clearly sideways, so that scrolling the chat never goes back.
+      if (moveX > (fromEdge ? 10 : 16) && moveX > (fromEdge ? 1.2 : 1.8) * Math.abs(moveY)) {
         locked = true;
         home.style.transition = "none";
         thread.style.transition = "none";
@@ -98,8 +121,8 @@ export function setupEdgeBack({ app, home, thread, shade, canStart, onComplete, 
     const p = clamp(dx / w, 0, 1);
     const complete = (p > 0.4 || vx > 0.35) && vx >= -0.05;
     if (reducedMotion.matches) {
-      clearInline();
-      if (complete) onComplete();
+      if (complete) onComplete(settle);
+      else clearInline();
       return;
     }
     if (complete) {
@@ -111,12 +134,7 @@ export function setupEdgeBack({ app, home, thread, shade, canStart, onComplete, 
       thread.style.transform = "translateX(100%)";
       home.style.transform = "translateX(0%)";
       shade.style.opacity = "0";
-      setTimeout(() => {
-        clearInline();
-        app.classList.add("still");
-        onComplete();
-        requestAnimationFrame(() => app.classList.remove("still"));
-      }, ms + 16);
+      setTimeout(() => onComplete(settle), ms + 16);
     } else {
       const ease = "260ms cubic-bezier(0.32, 0.72, 0, 1)";
       thread.style.transition = `transform ${ease}`;
