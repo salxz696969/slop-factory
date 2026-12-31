@@ -8,7 +8,7 @@ Slop Factory is the owner's personal fork of T3 Code. The rules in this section 
 - **Keep internal names.** Package names (`@t3tools/*`), `~/.t3`, `T3CODE_*` variables and component names stay as they are, so upstream updates merge cleanly. Only visible text and artwork say Slop Factory.
 - **The repo is public.** Never commit secrets, personal details or T3 logos. Commit with the GitHub no-reply email that this checkout is set to use. See [TRADEMARK.md](TRADEMARK.md).
 - **After an upstream update, check for new T3 names and logos** in visible text and artwork. Keep names of real T3 services (T3 Connect, T3 Chat, the T3 Code phone app, T3 Code for GitHub). `apps/web`, `apps/server`, `apps/desktop`, `apps/marketing`, `apps/docs`, `apps/mobile`, `apps/mobile-nitro`, `packages`, `native`, `infra`, `evals`, `patches` and `oxlint-plugin-t3code` stay deleted.
-- **GitHub Actions runs one workflow only,** `.github/workflows/build.yml`: it tests the Rust app, builds the Windows program and, on `main`, publishes it as a release. Never bring back the workflows of T3 Code; after an upstream update, delete those that came with it.
+- **GitHub Actions runs one workflow only,** `.github/workflows/build.yml`: it tests the Rust app, builds the program for Windows and for a Mac and, on `main`, publishes them as a release. Never bring back the workflows of T3 Code; after an upstream update, delete those that came with it.
 - **No full frontend builds** on the owner's laptop. Use targeted tests.
 - **Skip upstream-only process:** PR descriptions, all-client parity and translations are not required for personal changes.
 

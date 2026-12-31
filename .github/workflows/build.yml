@@ -172,19 +172,12 @@ jobs:
             program-v3-
       - name: Restore file timestamps
         run: python3 rust-ui/tools/ci-mtimes.py restore rust-ui/target
-      # The tag of a release that was taken back stays, so that its number never comes again.
       - name: Number
         id: number
         run: |
-          own=$(sed -n 's/.*const RELEASE: &str = "\(.*\)";.*/\1/p' rust-ui/build.rs)
-          last=$(git ls-remote --tags "https://github.com/$GITHUB_REPOSITORY" \
-            | sed -nE 's|.*refs/tags/rust-v([0-9]+(\.[0-9]+)?)$|\1|p' | sort -V | tail -n 1)
-          test -n "$own" && test -n "$last"
-          part=0
-          if [[ "$last" == *.* ]]; then part=${last#*.}; fi
-          number=$(printf '%s\n' "$own" "${last%%.*}.$((part + 1))" | sort -V | tail -n 1)
-          echo "After $last comes $number."
-          echo "number=$number" >> "$GITHUB_OUTPUT"
+          number=$(rust-ui/tools/next-number.sh)
+          test -n "$number"
+          echo "number=$number" | tee -a "$GITHUB_OUTPUT"
       - name: Build
         working-directory: rust-ui
         env:
@@ -253,10 +246,78 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           exit 0
 
+  mac:
+    name: Program for a Mac
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          rustup toolchain install "$RUST" --profile minimal
+          rustup default "$RUST"
+          rustc --version
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust-ui/target
+          key: mac-v1-${{ hashFiles('rust/Cargo.lock', 'rust-ui/Cargo.lock') }}-${{ hashFiles('rust/src/**', 'rust/Cargo.toml', 'rust-ui/patched/**') }}
+          restore-keys: |
+            mac-v1-${{ hashFiles('rust/Cargo.lock', 'rust-ui/Cargo.lock') }}-
+            mac-v1-
+      - name: Restore file timestamps
+        run: python3 rust-ui/tools/ci-mtimes.py restore rust-ui/target
+      - name: Build
+        run: |
+          SLOP_FACTORY_NUMBER=$(rust-ui/tools/next-number.sh)
+          export SLOP_FACTORY_NUMBER
+          rust-ui/mac/package.sh --pack
+      - name: Stamp cache timestamps
+        run: python3 rust-ui/tools/ci-mtimes.py stamp rust-ui/target
+      - name: Update
+        working-directory: rust-ui
+        run: |
+          cargo test --release --locked --bin slop-factory -- update::
+      - name: Start
+        run: |
+          mkdir "$RUNNER_TEMP/slop"
+          ditto -x -k rust-ui/target/mac/slop-factory-mac-arm64.zip "$RUNNER_TEMP/slop"
+          app="$RUNNER_TEMP/slop/Slop Factory.app"
+          codesign --verify --deep --strict "$app"
+          "$app/Contents/MacOS/slop" --version
+          "$app/Contents/MacOS/slop-factory" --data-dir "$RUNNER_TEMP/slop/userdata" --state-dir "$RUNNER_TEMP/slop/window" \
+            --port 14093 &
+          program=$!
+          sleep 15
+          if kill -0 "$program" 2>/dev/null; then
+            echo "It runs."
+            kill "$program"
+          else
+            wait "$program" && ended=0 || ended=$?
+            echo "It ended with $ended."
+            test "$ended" -le 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: slop-factory-mac
+          path: |
+            rust-ui/target/mac/slop-factory-mac-arm64.zip
+            rust-ui/target/mac/VERSION-mac.txt
+          if-no-files-found: error
+          retention-days: 30
+
+  # What goes wrong for a Mac does not hold back the program for Windows. Its app then waits for the next release.
   release:
     name: Release
-    if: ${{ github.ref == 'refs/heads/main' }}
-    needs: [check, windows, program, start]
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.check.result == 'success'
+      && needs.windows.result == 'success' && needs.program.result == 'success' && needs.start.result == 'success' }}
+    needs: [check, windows, program, start, mac]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -270,16 +331,25 @@ jobs:
         with:
           name: slop-factory
           path: pack
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        if: ${{ needs.mac.result == 'success' }}
+        with:
+          name: slop-factory-mac
+          path: mac
       - name: Publish
         run: |
+          files=(pack/slop-factory.exe pack/VERSION.txt)
+          if grep -q ", version $NUMBER$" mac/VERSION-mac.txt 2>/dev/null; then
+            files+=(mac/slop-factory-mac-arm64.zip mac/VERSION-mac.txt)
+          fi
           last=$(gh release view --json tagName --jq .tagName)
           {
             gh api "repos/$GH_REPO/compare/$last...$GITHUB_SHA" \
               --jq '.commits | reverse | .[] | select(.parents | length == 1) | "- " + (.commit.message | split("\n")[0])' \
               || echo "Commit $GITHUB_SHA"
-            printf '\n```\n%s\n```\n' "$(cat pack/VERSION.txt)"
+            printf '\n```\n%s\n```\n' "$(cat pack/VERSION.txt mac/VERSION-mac.txt 2>/dev/null)"
           } > notes.md
-          gh release create "rust-v$NUMBER" pack/slop-factory.exe pack/VERSION.txt \
+          gh release create "rust-v$NUMBER" "${files[@]}" \
             --target "$GITHUB_SHA" --title "Slop Factory $NUMBER" --notes-file notes.md --latest
           # The app takes only a program of which GitHub names the hash.
           digest=$(gh release view "rust-v$NUMBER" --json assets \
