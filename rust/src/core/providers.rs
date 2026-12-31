@@ -532,7 +532,7 @@ async fn wait_for(output: &mut Output, is_it: impl Fn(&Value) -> bool) -> Result
             return Ok(message);
         }
     }
-    Err("The program ended before it answered.".into())
+    Err("It closed before it was ready. Check that it opens in a terminal, then try again.".into())
 }
 
 /// Nothing is sent to the model. Without `skip_behaviors` Claude reads all transcripts first.

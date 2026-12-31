@@ -38,6 +38,9 @@ fn main() {
     println!("cargo:rerun-if-env-changed=SLOP_FACTORY_CLI_BINARY");
     let release = std::env::var("SLOP_FACTORY_NUMBER").unwrap_or_else(|_| RELEASE.to_owned());
     println!("cargo:rustc-env=SLOP_FACTORY_RELEASE={release}");
+    // One that a person built has no number of GitHub, and the newest release is another program than theirs.
+    let published = std::env::var_os("SLOP_FACTORY_NUMBER").is_some();
+    println!("cargo:rustc-env=SLOP_FACTORY_PUBLISHED={published}");
     println!("cargo:rerun-if-changed={}", icon.display());
     let target = std::env::var("TARGET").unwrap_or_default();
     let folder = std::env::var("OUT_DIR").expect("cargo names a folder");

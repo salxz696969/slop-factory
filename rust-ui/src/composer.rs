@@ -1404,7 +1404,7 @@ impl App {
                             panel.right() - 19.0,
                             top + 10.0,
                             60.0,
-                            &format!("Alt+{}", place + 1),
+                            &crate::keys::here(&format!("Alt+{}", place + 1)),
                             near > 0.5 || chosen,
                         );
                     }
@@ -1422,8 +1422,11 @@ impl App {
                     let by_key = number.get(place).is_some_and(|key| {
                         ui.input_mut(|input| !input.modifiers.shift && take_shortcut(input, Modifiers::ALT, *key))
                     });
-                    let hint =
-                        if has_keys && place < 9 { format!("{label} (Alt+{})", place + 1) } else { label.clone() };
+                    let hint = if has_keys && place < 9 {
+                        format!("{label} ({})", crate::keys::here(&format!("Alt+{}", place + 1)))
+                    } else {
+                        label.clone()
+                    };
                     if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() || by_key
                     {
                         let answers = self.stored.answers.entry(key.clone()).or_default();
@@ -1958,7 +1961,7 @@ impl App {
                 return self.around_box(ui, frame, &project);
             }
             let line = frame.top() - 85.0;
-            crate::mascot::greet(ui, pos2(center, line), area.top());
+            crate::mascot::greet(ui, pos2(center, line), area.top() + self.note_height);
             painter.galley(pos2(center - words.size().x / 2.0, line), words, theme::text());
             let below = sm(theme::text()).weight(500.0).lay(&painter, crate::bar::HOME, 200.0);
             painter.galley(pos2(center - below.size().x / 2.0, line + 46.0), below, theme::text());
@@ -1978,7 +1981,7 @@ impl App {
                 return self.around_box(ui, frame, &project);
             }
             let line = frame.top() - 49.0 - words.size().y;
-            crate::mascot::greet(ui, pos2(center, line), area.top());
+            crate::mascot::greet(ui, pos2(center, line), area.top() + self.note_height);
             let height = words.size().y;
             painter.galley(pos2(center, line), words, theme::text());
             let below = sm(theme::muted()).weight(500.0).lay(&painter, "or use Home", 200.0);
@@ -2104,7 +2107,7 @@ impl App {
                 let hint = if place == 0 {
                     let keys = self.shortcuts.label("thread.steerQueuedMessage");
                     let hint = crate::shortcuts::key_hint("Send waiting message now", &keys);
-                    format!("{hint}\nCtrl+Enter also works in an empty message box")
+                    format!("{hint}\n{} also works in an empty message box", crate::keys::here("Ctrl+Enter"))
                 } else {
                     "Send waiting message now".to_owned()
                 };

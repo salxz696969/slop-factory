@@ -94,6 +94,19 @@ const IN_FILES: &str = "filesFocus";
 const USAGE: &str = "usagePageOpen";
 /// Outside a terminal and a page, which both have these keys for themselves.
 const OUTSIDE_PAGE: &str = "!terminalFocus && !previewFocus";
+/// On a Mac Option with an arrow goes from word to word in text.
+const VISITS: &str = if crate::keys::MAC { "!terminalFocus && !previewFocus && !editableFocus" } else { OUTSIDE_PAGE };
+/// So these are the keys that also work while one writes, as in Safari and Finder.
+const BACK: &[(&str, &str)] = if crate::keys::MAC {
+    &[("alt+arrowleft", VISITS), ("ctrl+[", OUTSIDE_PAGE)]
+} else {
+    &[("alt+arrowleft", VISITS)]
+};
+const FORWARD: &[(&str, &str)] = if crate::keys::MAC {
+    &[("alt+arrowright", VISITS), ("ctrl+]", OUTSIDE_PAGE)]
+} else {
+    &[("alt+arrowright", VISITS)]
+};
 
 use Part::{App as Whole, Files, Message, Page, Projects, Terminal, Thread as Open, Threads, Usage, Views};
 use icons::*;
@@ -115,22 +128,8 @@ pub const ACTIONS: &[Action] = &[
     action(FIRST[1].0, Threads, "First thread of Needs my input", BOT, "group top open", &[("alt+2", "")]),
     action(FIRST[2].0, Threads, "First thread of Working", LOADER, "group top open", &[("alt+3", "")]),
     action(FIRST[3].0, Threads, "First thread of Archive", ARCHIVE, "group top open", &[("alt+4", "")]),
-    action(
-        "navigation.back",
-        Threads,
-        "Back to the thread before",
-        ARROW_LEFT,
-        "history visited",
-        &[("alt+arrowleft", OUTSIDE_PAGE)],
-    ),
-    action(
-        "navigation.forward",
-        Threads,
-        "Forward to the next visited thread",
-        ARROW_RIGHT,
-        "history",
-        &[("alt+arrowright", OUTSIDE_PAGE)],
-    ),
+    action("navigation.back", Threads, "Back to the thread before", ARROW_LEFT, "history visited", BACK),
+    action("navigation.forward", Threads, "Forward to the next visited thread", ARROW_RIGHT, "history", FORWARD),
     action(
         "thread.undo",
         Threads,
@@ -899,7 +898,7 @@ impl App {
             "project.next" | "project.previous" => no(self.stored.tabs.is_empty(), "Only Home is open"),
             "project.close" => no(self.stored.active.is_none(), "Home always stays open"),
             "project.new" => no(self.config.new_projects.is_empty(), "This server has no folder for new projects"),
-            "update.open" => no(!self.update.is_able(), "Only in a released program for Windows"),
+            "update.open" => no(!self.update.is_able(), "Only in a released program"),
             _ => None,
         }
     }

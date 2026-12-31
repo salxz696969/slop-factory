@@ -187,7 +187,15 @@ pub fn letter(ctx: &egui::Context) {
         add("mono-bold", FontData::from_owned(data));
         mono_bold.push("mono-bold".to_owned());
     }
-    let sans = ["inter", "inter-ext", "inter-vietnamese", "inter-greek", "inter-cyrillic"].map(str::to_owned);
+    let mut sans =
+        ["inter", "inter-ext", "inter-vietnamese", "inter-greek", "inter-cyrillic"].map(str::to_owned).to_vec();
+    // Only the letters of the Mac have its signs for Command, Option and Shift.
+    if crate::keys::MAC
+        && let Ok(data) = std::fs::read("/System/Library/Fonts/SFNS.ttf")
+    {
+        add("signs", FontData::from_owned(data));
+        sans.push("signs".to_owned());
+    }
     mono.extend(sans.iter().cloned());
     mono_bold.extend(mono.iter().cloned());
     for part in [CODE_IN_CHAT, CODE_IN_DRAFT] {

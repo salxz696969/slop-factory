@@ -98,8 +98,36 @@ pub fn command_as_ctrl(raw: &mut eframe::egui::RawInput) {
     }
 }
 
-/// How the key that goes with most shortcuts is called here. The tests are written with the name of Windows.
-const CTRL: &str = if cfg!(all(target_os = "macos", not(test))) { "Cmd" } else { "Ctrl" };
+/// Whether the keys are those of a Mac. The tests are written for a keyboard of Windows.
+pub const MAC: bool = cfg!(all(target_os = "macos", not(test)));
+
+/// The signs of a Mac for the keys that are held, and what they do here.
+const SIGNS: [(&str, &str); 3] = [("\u{2318}", "Ctrl+"), ("\u{2325}", "Alt+"), ("\u{21e7}", "Shift+")];
+
+/// Keys that stand in words, as the person reads them on this computer: "Ctrl+D" is "\u{2318}D" on a Mac.
+pub fn here(words: &str) -> String {
+    if MAC { with_signs(words) } else { words.to_owned() }
+}
+
+fn with_signs(words: &str) -> String {
+    SIGNS.iter().fold(words.to_owned(), |words, (sign, name)| words.replace(name, sign))
+}
+
+/// Text fields know Command and Ctrl apart: with Command an arrow goes to the end of the line. So the arrows and the keys
+/// that delete lose the Ctrl of `command_as_ctrl` again, once no shortcut wanted them.
+pub fn give_back_command(events: &mut [eframe::egui::Event]) {
+    for event in events {
+        if let eframe::egui::Event::Key { key, modifiers, .. } = event
+            && modifiers.mac_cmd
+            && matches!(
+                key,
+                Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Backspace | Key::Delete
+            )
+        {
+            modifiers.ctrl = false;
+        }
+    }
+}
 
 impl Chord {
     /// `ctrl`, `shift` and `alt`.
@@ -154,7 +182,7 @@ impl Chord {
         };
         let mut letters = key.chars();
         let first: String = letters.next().map(|first| first.to_uppercase().collect()).unwrap_or_default();
-        self.with_key(&format!("{first}{}", letters.as_str()), [CTRL, "Alt", "Shift"])
+        here(&self.with_key(&format!("{first}{}", letters.as_str()), ["Ctrl", "Alt", "Shift"]))
     }
 
     /// As it stands in the file: "ctrl+shift+s".
@@ -167,13 +195,15 @@ impl Chord {
         let Modifiers { ctrl, alt, shift, .. } = self.modifiers;
         let (key, label) = (&*self.key, self.label());
         let windows = match key {
+            "q" | "h" | "m" if MAC => ctrl && !alt && !shift,
+            _ if MAC => matches!(key, " " | "tab") && ctrl && !alt,
             "f4" | " " | "tab" => alt,
             "escape" => alt || ctrl,
             "delete" => ctrl && alt,
             _ => false,
         };
         if windows {
-            return Some(format!("{label} belongs to Windows."));
+            return Some(format!("{label} belongs to {}.", if MAC { "the Mac" } else { "Windows" }));
         }
         if ctrl && !alt && !shift && matches!(key, "c" | "v" | "x" | "a") {
             return Some(format!("{label} is for text: copy, paste, cut and select all."));
@@ -184,7 +214,8 @@ impl Chord {
         let moves = ["enter", "tab", "backspace", "delete", "home", "end", "pageup", "pagedown"];
         let writes = key.chars().count() == 1;
         if !ctrl && !alt && ((writes && !alone) || key.starts_with("arrow") || moves.contains(&key)) {
-            return Some(format!("{label} needs Ctrl or Alt with it, because it is for writing."));
+            let held = if MAC { "Command or Option" } else { "Ctrl or Alt" };
+            return Some(format!("{label} needs {held} with it, because it is for writing."));
         }
         None
     }
@@ -193,6 +224,9 @@ impl Chord {
     pub fn laptop_note(&self) -> Option<String> {
         let Modifiers { ctrl, alt, shift, .. } = self.modifiers;
         let (key, label) = (&*self.key, self.label());
+        if MAC {
+            return None;
+        }
         if ctrl && !alt && !shift && key == " " {
             return Some(format!("{label} switches the input language on some laptops."));
         }
@@ -205,18 +239,27 @@ impl Chord {
 
 /// The caps for a label: "Ctrl++" has two.
 pub fn caps(label: &str) -> Vec<&str> {
+    let mut held = Vec::new();
+    let mut label = label;
+    while let Some((sign, rest)) =
+        SIGNS.iter().find_map(|(sign, _)| Some((*sign, label.strip_prefix(sign)?))).filter(|(_, rest)| !rest.is_empty())
+    {
+        held.push(sign);
+        label = rest;
+    }
     let (rest, last) = match label.strip_suffix("++") {
         Some(rest) => (rest, Some("+")),
         None if label == "+" => ("", Some("+")),
         None => (label, None),
     };
-    rest.split('+').filter(|key| !key.is_empty()).chain(last).collect()
+    held.extend(rest.split('+').filter(|key| !key.is_empty()).chain(last));
+    held
 }
 
 /// Several shortcuts as they stand in a text box. Between commas the comma key is a word.
 pub fn as_typed(chords: &[Chord]) -> String {
     let one = |chord: &Chord| match &*chord.key {
-        "," if chords.len() > 1 => chord.with_key("Comma", ["Ctrl", "Alt", "Shift"]),
+        "," if chords.len() > 1 => here(&chord.with_key("Comma", ["Ctrl", "Alt", "Shift"])),
         _ => chord.label(),
     };
     chords.iter().map(one).collect::<Vec<_>>().join(", ")
@@ -246,7 +289,8 @@ impl Part {
         let place = match word {
             "ctrl" | "control" | "strg" | "mod" => Some(0),
             "shift" => Some(1),
-            "alt" | "option" => Some(2),
+            "alt" | "option" | "opt" => Some(2),
+            "cmd" | "command" if MAC => Some(0),
             "win" | "windows" | "cmd" | "meta" | "super" => {
                 return Err("The Windows key belongs to Windows.".into());
             }
@@ -276,6 +320,7 @@ impl Part {
 
 /// Reads what somebody typed: "ctrl+shift+s", "Ctrl Shift S", several with commas between them. Nothing is no keys.
 pub fn read(text: &str) -> Result<Vec<Chord>, String> {
+    let text = SIGNS.iter().fold(text.to_owned(), |text, (sign, name)| text.replace(sign, name));
     let text = text.trim().to_lowercase();
     if text == "," {
         return Ok(vec![Chord::new(",", [false; 3])]);
@@ -431,5 +476,28 @@ mod tests {
         assert!(!comma.is_pressed(&names(Key::Comma, Some(Key::Comma)), both));
         assert!(read("ctrl+?").unwrap()[0].is_pressed(&names(Key::Questionmark, Some(Key::Slash)), both));
         assert_eq!(read("ctrl+shift+=").unwrap()[0].usual(), plus.usual());
+    }
+
+    #[test]
+    fn a_mac_has_signs_for_the_keys_that_are_held() {
+        assert_eq!(with_signs("Add to Favorites (Ctrl+D)"), "Add to Favorites (\u{2318}D)");
+        let signs = with_signs("Ctrl+Alt+Shift+K");
+        assert_eq!(caps(&signs), ["\u{2318}", "\u{2325}", "\u{21e7}", "K"]);
+        assert_eq!(read(&signs), read("ctrl+alt+shift+k"));
+        assert_eq!(caps(&with_signs("Ctrl++")), ["\u{2318}", "+"]);
+    }
+
+    #[test]
+    fn a_text_field_gets_command_and_no_ctrl_with_an_arrow() {
+        use eframe::egui::{Event, RawInput};
+        let key = |key| {
+            let modifiers = Modifiers { mac_cmd: true, command: true, ..Modifiers::NONE };
+            Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
+        };
+        let mut raw = RawInput { events: vec![key(Key::ArrowLeft), key(Key::B)], ..RawInput::default() };
+        command_as_ctrl(&mut raw);
+        give_back_command(&mut raw.events);
+        let ctrl = |event: &Event| matches!(event, Event::Key { modifiers, .. } if modifiers.ctrl);
+        assert_eq!((ctrl(&raw.events[0]), ctrl(&raw.events[1])), (false, true));
     }
 }

@@ -292,9 +292,12 @@ impl App {
             }
             left = spot.right() + 18.0;
         }
-        let aside =
-            if all { "Ctrl+D adds to Favorites" } else { "Drag or Alt+↑↓ to rank · slot 1 starts new chats" };
-        let aside = xs(theme::muted()).lay(&painter, aside, 340.0);
+        let aside = crate::keys::here(if all {
+            "Ctrl+D adds to Favorites"
+        } else {
+            "Drag or Alt+↑↓ to rank · slot 1 starts new chats"
+        });
+        let aside = xs(theme::muted()).lay(&painter, &aside, 340.0);
         painter.galley(pos2(field.right() - aside.size().x, tabs_top + 4.0), aside, theme::muted());
         painter.hline(area.x_range(), tabs_top + 27.0, stroke);
 
@@ -434,7 +437,9 @@ impl App {
             if items.is_empty() {
                 let (of, title, line) = match all {
                     true => (Scene::Search, "No model found", ""),
-                    false => (Scene::Sleep, "No favorites yet", "Press Tab and add some with Ctrl+D."),
+                    false => {
+                        (Scene::Sleep, "No favorites yet", &*crate::keys::here("Press Tab and add some with Ctrl+D."))
+                    }
                 };
                 crate::mascot::state(ui, place.with_min_y(whole.top()), of, title, line);
                 return;
@@ -575,8 +580,11 @@ impl App {
         let mut right = row.right() - 8.0;
         let spot = Rect::from_center_size(pos2(right - 12.0, middle), vec2(24.0, 24.0));
         if look.all || response.hovered() || look.lit {
-            let named =
-                if line.slot.is_some() { "Remove from Favorites (Ctrl+D)" } else { "Add to Favorites (Ctrl+D)" };
+            let named = crate::keys::here(if line.slot.is_some() {
+                "Remove from Favorites (Ctrl+D)"
+            } else {
+                "Add to Favorites (Ctrl+D)"
+            });
             let star = ui.interact(spot, ui.scope_id().with(("star", &line.instance, &line.slug)), Sense::click());
             let hover = if star.hovered() { 1.0 } else { 0.55 };
             if look.all {

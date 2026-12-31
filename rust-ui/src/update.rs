@@ -188,8 +188,15 @@ impl Updates {
     }
 }
 
+/// Whether this program came from a release. One that somebody built themselves must not be replaced by a release.
+fn is_published() -> bool {
+    env!("SLOP_FACTORY_PUBLISHED") == "true"
+}
+
 fn can_update() -> bool {
-    let released = cfg!(any(windows, all(target_os = "macos", target_arch = "aarch64"))) && cfg!(not(debug_assertions));
+    let released = is_published()
+        && cfg!(any(windows, all(target_os = "macos", target_arch = "aarch64")))
+        && cfg!(not(debug_assertions));
     released && place().is_ok() || std::env::var_os(TRIAL).is_some()
 }
 
@@ -714,6 +721,7 @@ impl App {
             _ if state.looking => "Looking for a new version…".to_owned(),
             (_, Some(said)) => said,
             (Some(offer), None) => format!("Version {} is out.", offer.number),
+            (None, None) if !state.able => "Your own build. It does not update by itself.".to_owned(),
             (None, None) => "This is the version you have.".to_owned(),
         };
         let words = xs(theme::muted()).size(12.0, 18.0).wrap(painter, &words, width - 130.0);
@@ -721,6 +729,9 @@ impl App {
         theme::label(ui, pos2(left + 17.0, top + 35.0), words, theme::muted());
         painter.set(frame, egui::epaint::RectShape::filled(place.with_max_y(bottom), 12.0, theme::popup_card()));
         let rect = Rect::from_min_size(pos2(left + width - 90.0, (top + bottom) / 2.0 - 14.0), vec2(74.0, 28.0));
+        if !state.able {
+            return bottom;
+        }
         if state.offer.is_some() {
             if button(ui, rect, "Update", "update the app", true).clicked() {
                 self.update.open = true;

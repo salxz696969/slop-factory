@@ -270,7 +270,7 @@ impl App {
             (entry.text, entry.strong) = ("New thread".into(), String::new());
         }
         let fixed = |(name, keys, about): &(&str, &str, &str)| Command {
-            keys: vec![(*keys).to_owned()],
+            keys: vec![crate::keys::here(keys)],
             why: Some((*about).to_owned()),
             ..Command::new(Sign::Icon(icons::KEYBOARD), name, Run::Nothing)
         };

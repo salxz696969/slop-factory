@@ -172,7 +172,11 @@ pub fn choice_field(ui: &mut Ui, place: Rect, name: &str, shown: &str, all: &[(S
 impl App {
     /// The name of the computer that the server runs on.
     pub fn machine_name(&self) -> &str {
-        if self.config.machine.is_empty() { "this computer" } else { &self.config.machine }
+        match () {
+            () if self.is_own_machine() && cfg!(all(target_os = "macos", not(test))) => "this Mac",
+            () if self.config.machine.is_empty() || (self.is_own_machine() && !cfg!(test)) => "this computer",
+            () => &self.config.machine,
+        }
     }
 
     /// Follows the sign-in of the account that the settings show, and of no other one.
@@ -275,6 +279,19 @@ impl App {
         self.question = Some(Question::SignOut { id, title });
     }
 
+    /// Starts to sign in. The page opens by itself.
+    pub fn begin_sign_in(&mut self, id: &str, payload: Value) {
+        self.sign_ins.all.entry(id.to_owned()).or_default().opens = true;
+        self.ask_sign_in(id, "provider.auth.start", payload);
+    }
+
+    /// Whether an agent works now that a change of this account would stop. Those of one maker can share a sign-in.
+    fn has_work_of(&self, provider: &Value) -> bool {
+        let same = |id: &str| self.config.provider(id).is_some_and(|other| other["driver"] == provider["driver"]);
+        let threads = self.shell.threads.values().filter(|thread| thread.deleted_at.is_none() && thread.is_running());
+        threads.into_iter().any(|thread| same(&thread.model_selection.instance_id))
+    }
+
     pub fn sign_out(&mut self, id: &str) {
         self.ask_sign_in(id, "provider.auth.logout", json!({}));
     }
@@ -371,13 +388,16 @@ impl App {
             let settled = known && (can || signed_in);
             let wanted = settled && self.sign_ins.wanted.take_if(|wanted| wanted == id).is_some();
             if clicked || (wanted && can && !signed_in) {
-                self.sign_ins.all.entry(id.to_owned()).or_default().opens = true;
                 let here = if self.is_own_machine() { "server" } else { "client" };
                 let mut payload = json!({ "callbackMode": here });
                 if methods.iter().any(|one| one["id"] == method.as_str()) {
                     payload["methodId"] = method.as_str().into();
                 }
-                act = Some(("provider.auth.start", payload));
+                if signed_in && self.has_work_of(provider) {
+                    self.question = Some(Question::ChangeAccount { id: id.to_owned(), title: name.clone(), payload });
+                } else {
+                    self.begin_sign_in(id, payload);
+                }
             }
             if methods.len() > 1 {
                 let mut all = vec![(String::new(), "Provider default".to_owned())];
@@ -657,5 +677,34 @@ mod tests {
         assert_eq!(of(browser, false), "Finish signing in in your browser.");
         assert_eq!(of(json!({ "phase": "verifying", "message": "Checking." }), false), "Checking.");
         assert_eq!(of(json!({ "phase": "succeeded" }), true), "Signed in.");
+    }
+
+    #[test]
+    fn changing_the_account_asks_only_while_its_agents_work() {
+        let (mut app, mut wire) = window();
+        let provider = app.config.providers[0].clone();
+        assert!(!app.has_work_of(&provider));
+        let mut thread = crate::model::Thread { id: "t".into(), ..Default::default() };
+        thread.model_selection.instance_id = "codex".into();
+        app.shell.threads.insert("t".into(), thread.clone());
+        assert!(!app.has_work_of(&provider));
+        thread.status = "running".into();
+        thread.activity_run_status = Some("running".into());
+        app.shell.threads.insert("t".into(), thread);
+        assert!(app.has_work_of(&provider));
+        app.question = Some(Question::ChangeAccount {
+            id: "codex".into(),
+            title: "Codex".into(),
+            payload: json!({ "callbackMode": "server" }),
+        });
+        app.answer_question_of_app(false);
+        assert!(!wire.has_asked("provider.auth.start", "server"));
+        app.question = Some(Question::ChangeAccount {
+            id: "codex".into(),
+            title: "Codex".into(),
+            payload: json!({ "callbackMode": "server" }),
+        });
+        app.answer_question_of_app(true);
+        assert_eq!(wire.asked("provider.auth.start").1["callbackMode"], "server");
     }
 }

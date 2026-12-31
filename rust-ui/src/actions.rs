@@ -41,6 +41,12 @@ pub enum Question {
         project: String,
         title: String,
     },
+    /// Another account for this one, with what the sign-in begins with.
+    ChangeAccount {
+        id: String,
+        title: String,
+        payload: serde_json::Value,
+    },
     /// The account and its name on its computer.
     SignOut {
         id: String,
@@ -318,6 +324,11 @@ impl App {
                 "This stops running threads that share this sign-in. Thread history is kept.",
                 "Confirm",
             ),
+            Question::ChangeAccount { title, .. } => (
+                format!("Change the account of {title}?"),
+                "Its agents are working now, and this stops them. The chats are kept.",
+                "Change",
+            ),
             Question::RemoveAccount { title, removes, .. } => (
                 if *removes {
                     format!("Remove the {title} provider instance?")
@@ -334,8 +345,13 @@ impl App {
             }
         };
         // Nothing is deleted by these.
-        let harmless =
-            matches!(question, Question::SignOut { .. } | Question::MoveThread { .. } | Question::UseReset { .. });
+        let harmless = matches!(
+            question,
+            Question::SignOut { .. }
+                | Question::ChangeAccount { .. }
+                | Question::MoveThread { .. }
+                | Question::UseReset { .. }
+        );
         let (color, on) =
             if harmless { (theme::primary(), theme::on_primary()) } else { (theme::error(), Color32::WHITE) };
         let mut answer = None;
@@ -389,6 +405,7 @@ impl App {
             Some(Question::PutShortcutsBack) => self.put_all_back(),
             Some(Question::MoveThread { id, project, title }) => self.move_thread(id, &project, title),
             Some(Question::SignOut { id, .. }) => self.sign_out(&id),
+            Some(Question::ChangeAccount { id, payload, .. }) => self.begin_sign_in(&id, payload),
             Some(Question::RemoveAccount { id, removes, .. }) => self.remove_account(&id, removes),
             None => {}
         }

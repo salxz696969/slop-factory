@@ -145,7 +145,7 @@ fn holds(when: &Value, is: &impl Fn(&str) -> bool) -> bool {
 fn constant(name: &str) -> Option<bool> {
     match name {
         "true" | "isDesktop" => Some(true),
-        "isMac" => Some(cfg!(target_os = "macos")),
+        "isMac" => Some(crate::keys::MAC),
         NEVER => Some(false),
         _ => None,
     }
@@ -511,6 +511,10 @@ impl App {
                 ui.input_mut(|input| take_events(input, key));
                 self.log_command(&command, Some(&label));
             }
+        }
+        let in_terminal = self.terminals.shown && self.area == Area::Terminal;
+        if cfg!(target_os = "macos") && !in_terminal {
+            ui.input_mut(|input| crate::keys::give_back_command(&mut input.events));
         }
     }
 

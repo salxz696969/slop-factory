@@ -276,7 +276,7 @@ impl Shared {
         match tokio::time::timeout(limit, answer).await {
             Ok(Ok(Ok(result))) => Ok(result),
             Ok(Ok(Err(message))) => Err(message.into()),
-            Ok(Err(_)) => Err("Codex ended before it answered.".into()),
+            Ok(Err(_)) => Err("Codex closed before it was ready. Check that it opens in a terminal, then try again.".into()),
             Err(_) => Err(format!("Codex did not answer {method} in time.").into()),
         }
     }

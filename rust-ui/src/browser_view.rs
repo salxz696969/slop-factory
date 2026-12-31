@@ -521,7 +521,7 @@ impl App {
             ("Open in your own browser", "preview.openOutside", ""),
         ] {
             let on = live || command == "preview.newTab";
-            let keys = if page_keys.is_empty() { self.shortcuts.label(command) } else { page_keys.to_owned() };
+            let keys = if page_keys.is_empty() { self.shortcuts.label(command) } else { crate::keys::here(page_keys) };
             if line(ui, text, &keys, on) {
                 self.log_command(command, None);
                 done = self.page_command(command);

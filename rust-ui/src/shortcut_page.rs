@@ -438,7 +438,7 @@ impl App {
 fn fixed_row(ui: &Ui, row: &Row, y: f32, (name, keys, about): &(&str, &str, &str)) -> f32 {
     let painter = ui.painter();
     let (left, right) = (row.left + 17.0, row.left + row.width - 16.0);
-    let words = sm(theme::muted()).lay(painter, keys, 160.0);
+    let words = sm(theme::muted()).lay(painter, &crate::keys::here(keys), 160.0);
     let end = right - words.size().x;
     let id = ui.scope_id().with(("fixed shortcut", name));
     theme::selectable(ui, pos2(end, y + 10.0), words, theme::muted(), id.with("keys"));

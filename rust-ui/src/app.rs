@@ -614,6 +614,8 @@ pub struct App {
     pub rows: crate::rows::Rows,
     /// Notes about agents that the person closed.
     pub seen_notes: HashSet<String>,
+    /// How much of the chat the note about its agent covers from above.
+    pub note_height: f32,
     /// Errors of threads whose bar the person closed.
     pub seen_errors: HashSet<String>,
     pub question: Option<Question>,
@@ -789,6 +791,7 @@ impl App {
             sign_ins: Default::default(),
             new_account: None,
             seen_notes: HashSet::new(),
+            note_height: 0.0,
             clones: Vec::new(),
             clones_seen: HashSet::new(),
             log: Log::default(),

@@ -122,8 +122,12 @@ impl App {
             || self.slots().into_iter().find(|choice| self.is_usable(choice) && self.model_entry(choice).is_some());
         first().or_else(|| self.set_model()).or_else(latest).unwrap_or_else(|| {
             let enabled = || self.config.providers.iter().filter(|provider| provider["enabled"] == true);
-            // One that is not on this computer has no models.
-            let first = enabled().find(|provider| provider["installed"] != false).or_else(|| enabled().next());
+            // One that is not on this computer has no models, and one that nobody signed in to answers nothing.
+            let ready = |provider: &&serde_json::Value| {
+                provider["auth"]["status"] != "unauthenticated" && !matches!(provider["status"].as_str(), Some("error"))
+            };
+            let there = || enabled().filter(|provider| provider["installed"] != false);
+            let first = there().find(ready).or_else(|| there().next()).or_else(|| enabled().next());
             let models = first.and_then(|provider| provider["models"].as_array());
             let model =
                 models.and_then(|models| models.iter().find(|model| model["isDefault"] == true).or(models.first()));

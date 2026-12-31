@@ -176,14 +176,14 @@ fn note(provider: &Value, name: &str, machine: &str) -> Option<Note> {
         let what = if broken { "known to be broken" } else { "unsupported" };
         (format!("{name} {version} is {what}"), advice(provider).map(|(_, words)| words))
     } else if is_known_out {
-        (format!("{name} is unauthenticated"), own())
+        (format!("{name} is not signed in"), own())
     } else {
-        (format!("{name} provider status"), own())
+        (format!("{name} has a problem"), own())
     };
     let words = words.unwrap_or_else(|| match status {
-        _ if signed_out => "Sign in via the CLI to authenticate again.".into(),
-        "error" => format!("{name} provider is unavailable."),
-        _ => format!("{name} provider has limited availability."),
+        _ if signed_out => "Sign in again to use it.".into(),
+        "error" => format!("{name} did not start. Check that it is installed, then try again."),
+        _ => format!("{name} may not work as usual right now."),
     });
     let look = if !broken && (too_old || status == "warning") { Look::Warning } else { Look::Error };
     Some(Note { title, words, look, sets_up: None })
@@ -303,6 +303,7 @@ impl App {
 
     /// Says above the conversation that its agent is signed out, too old or not there.
     pub fn agent_note(&mut self, ui: &mut Ui, area: Rect) {
+        self.note_height = 0.0;
         let id = self.chosen_model().instance_id;
         let Some(provider) = self.config.provider(&id) else { return };
         let Some(note) = note(provider, &self.config.account_name(&id), self.machine_name()) else { return };
@@ -348,6 +349,7 @@ impl App {
         let height = words.size().y + if action.is_some() { 54.0 } else { 82.0 };
         let size = vec2(wide + 86.0, height);
         let card = Rect::from_min_size(pos2((area.center().x - size.x / 2.0).round(), area.top() + 12.0), size);
+        self.note_height = card.bottom() - area.top();
         // Clicks on the note must not reach what is below it.
         let note_id = ui.scope_id().with("agent note");
         ui.interact(card, note_id, Sense::click());
