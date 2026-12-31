@@ -166,6 +166,12 @@ impl Windows {
             seen.extend(app.thread_in_front(extra.id));
         }
         let news = self.notices.follow(&self.main.shell, in_app, &seen, ctx);
+        if let Some((thread, _)) = news.first() {
+            let asks = |id: &String| {
+                self.main.shell.threads.get(id).is_some_and(|it| it.group() == crate::model::Group::Input)
+            };
+            crate::sounds::tell(asks(thread) || news.iter().any(|(id, _)| asks(id)));
+        }
         self.talk(&news, ctx);
         while let Some(thread) = self.notices.clicked() {
             self.show_clicked(ctx, &thread);
@@ -345,7 +351,7 @@ fn paint_drag_tab(p: &egui::Painter, area: Rect, drag: &ActiveCrossDrag) {
     let shades = crate::bar::Shades::of(drag.color);
     // Fill flush past the viewport bounds so Windows 11 DWM's rounded frame and border
     // form a single crisp edge without dark corner gaps or a competing inner outline.
-    theme::fill(p, area.expand(2.0), 0.0, shades.strip_front);
+    theme::fill(p, area.expand(2.0), 0.0, shades.front);
     #[cfg(not(windows))]
     theme::outline(p, area, 0.0, theme::tint(theme::text(), 0.22));
     p.circle_filled(pos2(area.left() + 18.0, area.center().y), 6.0, drag.color);

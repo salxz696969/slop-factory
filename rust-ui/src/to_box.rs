@@ -457,7 +457,7 @@ mod tests {
         app.open_view(View::File("a.rs".into()));
         app.refresh_edit("a.rs", Some("let a = 1;\n"));
         rest(&mut app);
-        let at = pos2(600.0, 300.0);
+        let at = pos2(1200.0, 300.0);
         let press = |pressed| Event::PointerButton {
             pos: at,
             button: eframe::egui::PointerButton::Primary,

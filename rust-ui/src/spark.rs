@@ -15,7 +15,8 @@ pub fn other() -> Color32 {
 }
 /// Code among the words of a reply.
 pub fn code() -> Color32 {
-    theme::seen(rgb(0xb1b9f9))
+    let color = rgb(0xb1b9f9);
+    if crate::look::is_dark() { color } else { theme::readable(color, theme::hardest(), theme::FOR_WORDS) }
 }
 fn failed() -> Color32 {
     theme::error_text()

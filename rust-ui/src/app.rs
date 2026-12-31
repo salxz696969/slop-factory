@@ -20,6 +20,7 @@ use crate::pages::{Pages, Sheet};
 use crate::palette::{IdeaBox, Palette};
 use crate::pictures::Pictures;
 use crate::project_icons::Picker;
+use crate::rail::RAIL;
 use crate::replies::Rewind;
 use crate::safe;
 use crate::search::Search;
@@ -47,12 +48,9 @@ pub const HARMLESS: i64 = 2_000;
 
 /// This one goes sooner and has a check.
 pub const SAVED: &str = "Idea saved";
-pub const BAR: f32 = 46.0;
-pub const SIDEBAR: f32 = 256.0;
+pub const SIDEBAR: f32 = 326.0;
 pub const HEADER: f32 = 52.0;
 pub const FOOTER: f32 = 38.0;
-/// What shows of the frame beside the sheet with the work.
-pub const GUTTER: f32 = 8.0;
 
 pub fn notice_rect(area: Rect, bottom: f32, size: egui::Vec2) -> Rect {
     Rect::from_min_size(pos2(area.left() + 10.0, (bottom - size.y).max(area.top() + 8.0)), size)
@@ -433,7 +431,12 @@ pub struct App {
     pub keyboard: Keyboard,
     pub to_box: crate::to_box::ToBox,
     pub float: crate::floating::Float,
-    pub all_done: HashSet<String>,
+    /// Which agents the list shows.
+    pub filter: crate::sidebar::Filter,
+    /// The list shows what is in Archive. It is closed again at each start.
+    pub archive_open: bool,
+    /// Requests that were answered from the list and wait for the server.
+    pub answered: HashSet<String>,
     /// What the message box took of the height in the last picture.
     pub room: f32,
     pub terminals: Terminals,
@@ -556,11 +559,12 @@ pub struct App {
     pub log: Log,
     pub area: Area,
     pub renaming: Option<Renaming>,
+    /// How wide the chat is beside something else, for a person who did not choose it.
+    pub usual_chat: f32,
     pub preview_copy: Option<bool>,
     pub tab_drag: Option<String>,
-    pub project_drag: Option<crate::sidebar::ProjectDrag>,
-    /// Scrolls the sidebar to this project group once.
-    pub scroll_to_project: Option<String>,
+    /// The project that the strip at the left scrolled to.
+    pub seen_project: Option<String>,
     pub undo: Undo,
     /// How the rows of the thread list move.
     pub rows: crate::rows::Rows,
@@ -652,7 +656,9 @@ impl App {
             keyboard: Keyboard::default(),
             to_box: Default::default(),
             float: Default::default(),
-            all_done: HashSet::new(),
+            filter: Default::default(),
+            archive_open: false,
+            answered: HashSet::new(),
             room: 136.0,
             terminals: Terminals::default(),
             writes: HashMap::new(),
@@ -731,10 +737,10 @@ impl App {
             log: Log::default(),
             area: Area::default(),
             renaming: None,
+            usual_chat: 420.0,
             preview_copy: None,
             tab_drag: None,
-            project_drag: None,
-            scroll_to_project: None,
+            seen_project: None,
             undo: Undo::default(),
             rows: Default::default(),
             seen_errors: HashSet::new(),
@@ -1220,9 +1226,6 @@ impl App {
         let laptop = self.laptop.clone();
         let known = |id: &String| self.shell.project(id).is_some() && Some(id) != laptop.as_ref();
         self.stored.tabs.retain(|tab| known(&tab.project));
-        let exists = |id: &String| self.shell.project(id).is_some() || Some(id) == laptop.as_ref();
-        self.stored.sidebar_order.retain(exists);
-        self.stored.collapsed_projects.retain(exists);
         if self.stored.active.as_ref().is_some_and(|active| self.stored.tab(active).is_none()) {
             self.stored.active = None;
         }
@@ -1262,7 +1265,6 @@ impl App {
         }
         self.stored.active = tab_id;
         self.choosing = false;
-        self.scroll_to_project = self.project_id();
         let tab_thread = self.stored.active_tab().and_then(|tab| tab.thread.clone());
         let fallback = self
             .stored
@@ -1646,20 +1648,20 @@ impl App {
 
     /// The edge between a view and the chat can be moved.
     fn chat_edge(&mut self, ui: &mut Ui, chat: Rect) {
-        let edge = Rect::from_min_max(chat.min - egui::vec2(3.0, 0.0), pos2(chat.left() + 3.0, chat.bottom()));
+        let edge = Rect::from_min_max(chat.right_top() - egui::vec2(3.0, 0.0), chat.max + egui::vec2(3.0, 0.0));
         let edge = ui.interact(edge, ui.scope_id().with("chat edge"), egui::Sense::drag());
         if edge.dragged() {
-            self.stored.chat_width = Some((chat.width() - edge.drag_delta().x).clamp(280.0, 1200.0));
+            self.stored.chat_width = Some((chat.width() + edge.drag_delta().x).clamp(280.0, 1200.0));
         }
         edge.on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
     }
 
-    /// The edge between the browser and the panel right of it can be moved.
-    fn browser_edge(&mut self, ui: &mut Ui, right: Rect, current: f32, least: f32, most: f32) {
-        let edge = Rect::from_min_max(right.min - egui::vec2(3.0, 0.0), pos2(right.left() + 3.0, right.bottom()));
+    /// The edge between the browser and the panel left of it can be moved.
+    fn browser_edge(&mut self, ui: &mut Ui, browser: Rect, least: f32, most: f32) {
+        let edge = Rect::from_min_max(browser.min - egui::vec2(3.0, 0.0), pos2(browser.left() + 3.0, browser.bottom()));
         let edge = ui.interact(edge, ui.scope_id().with("browser edge"), egui::Sense::drag());
         if edge.dragged() {
-            self.stored.browser_width = Some((current + edge.drag_delta().x).clamp(least, most));
+            self.stored.browser_width = Some((browser.width() - edge.drag_delta().x).clamp(least, most));
         }
         edge.on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
     }
@@ -1845,6 +1847,7 @@ impl App {
         if self.dressed != Some(now) {
             self.dressed = Some(now);
             self.new_letters = true;
+            theme::letter(ctx);
             theme::dress(ctx);
             ctx.request_repaint();
         }
@@ -1853,6 +1856,9 @@ impl App {
     /// Draws the window. If that fails the program goes on, with the server and the agents in it.
     pub fn window(&mut self, ui: &mut Ui) {
         self.keep_look(ui.ctx());
+        if ui.ctx().text_edit_focused() {
+            ui.input(crate::sounds::hear_keys);
+        }
         if let Err(file) = self.speech.poll(ui.ctx())
             && !file.is_some_and(|path| self.open_document(&path))
         {
@@ -1912,7 +1918,8 @@ impl App {
         self.keep_tips(ui);
         self.keep_title(ui.ctx());
         let area = ui.max_rect();
-        theme::fill(ui.painter(), area, 0.0, theme::canvas());
+        crate::scene::keep(ui.ctx());
+        crate::scene::page(ui.painter(), area);
         if let Page::Starting(problem) = &self.page {
             use crate::mascot::Scene;
             match problem.clone() {
@@ -1942,15 +1949,10 @@ impl App {
         self.drawn_side = None;
         self.settle_sides();
         self.settle_panes();
-        self.measure_room(area.width());
+        self.measure_room(area.width() - RAIL);
         let side = if self.has_list() { SIDEBAR } else { 0.0 };
-        let (top, rest) = area.split_top_bottom_at_y(area.top() + BAR);
-        let (left, main) = rest.split_left_right_at_x(area.left() + side);
-        let (main, bottom) = main.split_top_bottom_at_y(main.bottom() - FOOTER);
-        let beside = if side > 0.0 { 0.0 } else { GUTTER };
-        let sheet =
-            Rect::from_min_max(pos2(main.left() + beside, main.top()), pos2(main.right() - GUTTER, main.bottom()));
-        let middle = sheet;
+        let (rail, rest) = area.split_left_right_at_x(area.left() + RAIL);
+        let (left, middle) = rest.split_left_right_at_x(rest.left() + side);
         // A new tab covers the thread with all that belongs to it.
         let browser_shown = self.browser_shown();
         let views_shown = self.viewers.shown() && !self.choosing;
@@ -1965,27 +1967,29 @@ impl App {
             browser_shown && (self.browser.full || (narrow && (!views_shown || self.area == Area::Browser)));
         let views_full = views_shown && !browser_full && (self.viewers.full || narrow);
         let has_column = !views_shown && self.column().is_some();
+        let usual_chat = (middle.width() * 0.48).min(640.0);
+        self.usual_chat = usual_chat;
         let mut browser_bounds = None;
         let (browser_rect, views_rect, chat, column) = if browser_full {
-            (Some(middle), None, middle.with_min_x(middle.right()), None)
+            (Some(middle), None, middle.with_max_x(middle.left()), None)
         } else if views_full {
-            (None, Some(middle), middle.with_min_x(middle.right()), None)
+            (None, Some(middle), middle.with_max_x(middle.left()), None)
         } else if browser_shown && (views_shown || has_column) {
-            // Left to right: Browser | Views (or Side chat) | Main chat.
+            // Left to right: Main chat | Views (or Side chat) | Browser.
             let least = if middle.width() >= crate::room::VIEWS * 2.0 + crate::room::CHAT {
                 crate::room::VIEWS
             } else {
                 ((middle.width() - crate::room::CHAT) / 2.0).max(120.0)
             };
             let most_chat = (middle.width() - least * 2.0).max(crate::room::CHAT);
-            let chat_w = self.stored.chat_width.unwrap_or(420.0).min(most_chat).max(crate::room::CHAT);
-            let (left_of_chat, chat) = middle.split_left_right_at_x((middle.right() - chat_w).round());
-            let avail = left_of_chat.width();
+            let chat_w = self.stored.chat_width.unwrap_or(usual_chat).min(most_chat).max(crate::room::CHAT);
+            let (chat, beside) = middle.split_left_right_at_x((middle.left() + chat_w).round());
+            let avail = beside.width();
             let most_browser = (avail - least).max(least);
             let default_browser =
                 if has_column { self.stored.side_width.map_or(avail * 0.5, |side| avail - side) } else { avail * 0.5 };
             let browser_w = self.stored.browser_width.unwrap_or(default_browser).clamp(least, most_browser);
-            let (browser, right) = left_of_chat.split_left_right_at_x((left_of_chat.left() + browser_w).round());
+            let (right, browser) = beside.split_left_right_at_x((beside.right() - browser_w).round());
             browser_bounds = Some((least, most_browser));
             if views_shown {
                 (Some(browser), Some(right), chat, None)
@@ -1994,13 +1998,13 @@ impl App {
             }
         } else if browser_shown {
             let most = (middle.width() - crate::room::VIEWS).max(crate::room::CHAT);
-            let chat_w = self.stored.chat_width.unwrap_or(420.0).min(most).max(crate::room::CHAT);
-            let (browser, chat) = middle.split_left_right_at_x((middle.right() - chat_w).round());
+            let chat_w = self.stored.chat_width.unwrap_or(usual_chat).min(most).max(crate::room::CHAT);
+            let (chat, browser) = middle.split_left_right_at_x((middle.left() + chat_w).round());
             (Some(browser), None, chat, None)
         } else if views_shown {
             let most = (middle.width() - crate::room::VIEWS).max(crate::room::CHAT);
-            let chat_w = self.stored.chat_width.unwrap_or(420.0).min(most).max(crate::room::CHAT);
-            let (views, chat) = middle.split_left_right_at_x((middle.right() - chat_w).round());
+            let chat_w = self.stored.chat_width.unwrap_or(usual_chat).min(most).max(crate::room::CHAT);
+            let (chat, views) = middle.split_left_right_at_x((middle.left() + chat_w).round());
             (None, Some(views), chat, None)
         } else {
             let (chat, column) = self.split_for_column(middle);
@@ -2019,7 +2023,7 @@ impl App {
                 _ => None,
             })
         });
-        let over = Rect::from_min_max(rest.min, pos2(rest.left() + SIDEBAR, rest.bottom()));
+        let over = rest.with_max_x(rest.left() + SIDEBAR);
         if let Some(at) = pressed {
             let overlay = self.is_over_float(at) || self.is_over_list(at, over);
             self.area = if overlay || column.is_some_and(|it| it.contains(at)) {
@@ -2040,12 +2044,8 @@ impl App {
                 self.take_keyboard_back();
             }
         }
-        self.project_bar(ui, top);
-        // It reaches over the whole window, also over the thread list.
         let shades = self.shades();
-        theme::fill(ui.painter(), rest, 0.0, shades.strip);
-        theme::fill(ui.painter(), sheet, 0.0, theme::canvas());
-        shades.paint_band(ui.painter(), sheet);
+        self.rail(ui, rail);
         if side > 0.0 {
             self.sidebar(ui, left);
         }
@@ -2061,22 +2061,19 @@ impl App {
             self.view_panel(ui, views);
             ui.set_opacity(opacity);
             if let (Some(browser), Some((least, most))) = (browser_rect, browser_bounds) {
-                viewers::border(ui, views, shades.band_line);
-                self.browser_edge(ui, views, browser.width(), least, most);
+                viewers::border(ui, browser, shades.band_line);
+                self.browser_edge(ui, browser, least, most);
             }
         }
-        self.finish_thread_drag(ui, chat);
-        let live_split = self.has_live_split(ui, chat);
+        self.finish_thread_drag(ui, content);
+        let live_split = self.has_live_split(ui, content);
         let grid = self.is_multi_chat() || live_split || self.panes_settling(ui);
         if self.choosing {
             self.choose_project(ui, chat);
         } else if chat.width() > 0.0 {
             if grid {
-                self.draw_multi_chat(ui, chat);
-                if browser_rect.is_some() || views_rect.is_some() {
-                    viewers::border(ui, chat, shades.band_line);
-                    self.chat_edge(ui, chat);
-                }
+                self.header(ui, header);
+                self.draw_multi_chat(ui, content);
             } else {
                 self.note_single_view(ui);
                 self.header(ui, header);
@@ -2098,22 +2095,23 @@ impl App {
                 self.speech.bar(ui, content.with_min_y(content.top() + find));
                 let within = content.with_max_x(middle.right());
                 crate::motion::slide(ui.ctx(), ui.layer_id(), since, egui::vec2(away, 0.0), within);
-                if browser_rect.is_some() || views_rect.is_some() {
-                    viewers::border(ui, chat, shades.band_line);
-                    self.chat_edge(ui, chat);
-                }
+            }
+            let beside = views_rect.or(browser_rect.filter(|_| column.is_none()));
+            if let Some(beside) = beside {
+                viewers::border(ui, beside, shades.band_line);
+                self.chat_edge(ui, chat);
             }
         }
         let between = browser_rect.is_some() && column.is_some();
         self.side_column(ui, column, middle, between);
         if let (Some(browser), Some(col), Some((least, most))) = (browser_rect, column, browser_bounds) {
-            self.browser_edge(ui, col, browser.width(), least, most);
+            viewers::border(ui, browser, shades.band_line);
+            self.browser_edge(ui, browser, least, most);
+            self.chat_edge(ui, chat.with_max_x(col.left()));
         }
-        self.footer(ui, bottom);
         if terminals {
             self.terminal_strip(ui, strip);
         }
-        theme::sheet(ui.painter(), sheet, shades.strip);
         if chat.width() > 0.0 && !self.choosing && !grid {
             self.agent_note(ui, content);
             self.floating_chat(ui, content, content);

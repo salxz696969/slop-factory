@@ -342,7 +342,7 @@ impl App {
         let is_moving = part > 0.0 && (part < 1.0 || shown.is_none()) && !at_once;
         if is_moving {
             // The main chat is still below it.
-            theme::fill(ui.painter(), area, 0.0, theme::canvas());
+            crate::scene::page(ui.painter(), area);
             self.shades().paint_band(ui.painter(), area);
         }
         if let Some((area, side)) = &shown {
@@ -543,7 +543,7 @@ mod tests {
     }
 
     fn list(app: &App) -> f32 {
-        if app.has_list() { crate::app::SIDEBAR } else { 0.0 }
+        app.left_room()
     }
 
     #[test]
@@ -556,8 +556,8 @@ mod tests {
             assert!(app.shows_side() && has_keyboard(&app, &id), "{size}");
             let place = app.float.place.unwrap();
             let chat_left = list(&app);
-            let chat_top = crate::app::BAR + crate::app::HEADER;
-            let chat_bottom = size.y - crate::app::FOOTER;
+            let chat_top = crate::app::HEADER;
+            let chat_bottom = size.y;
             assert!(place.left() >= chat_left, "{size}: {place:?} left of {chat_left}");
             assert!(place.right() <= size.x, "{size}: {place:?}");
             assert!(place.top() >= chat_top, "{size}: {place:?} above {chat_top}");

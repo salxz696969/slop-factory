@@ -621,10 +621,10 @@ mod tests {
         assert!(app.reveals_keys());
         let tag = app.peek.shown.iter().find(|tag| tag.command == "sidebar.toggle").copied().expect("sidebar tag");
         let count_at_250ms = app.peek.shown.len();
-        // Top-right launcher controls share one horizontal strip.
-        let ideas = app.peek.shown.iter().find(|tag| tag.command == "idea.write").copied().expect("ideas tag");
+        // The buttons of the heading share one horizontal strip.
+        let files = app.peek.shown.iter().find(|tag| tag.command == "layout.files").copied().expect("files tag");
         let term = app.peek.shown.iter().find(|tag| tag.command == "terminal.toggle").copied().expect("terminal tag");
-        assert!((ideas.rect.top() - term.rect.top()).abs() < 0.5);
+        assert!((files.rect.top() - term.rect.top()).abs() < 0.5);
         let hint = |command| app.peek.shown.iter().find(|tag| tag.command == command).unwrap().rect;
         let browser = hint("preview.toggle");
         let switch = hint(FOCUS_PAGE);

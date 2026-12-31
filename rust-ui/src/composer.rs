@@ -473,6 +473,20 @@ impl App {
             crate::motion::passing(ui, page, (false, false), (crate::motion::PAGE, -10.0), |_, _| {});
         }
         let painter = ui.painter().clone();
+        // The pet stands on the box when nothing else does.
+        let has_pet = self.stored.look.pets && !self.is_side && !draft_page && up < 0.01 && width >= 380.0;
+        if has_pet && strips < 1.0 {
+            let mood = self.open_thread().map_or(crate::pets::Mood::Awake, |thread| self.mood_of(thread));
+            let (pet, hat) = (self.pet_here(), self.stored.look.hat.clone());
+            crate::pets::on_edge(
+                ui,
+                frame.with_min_y(self.tip_top(frame)),
+                &pet,
+                &hat,
+                mood,
+                self.conversation.items.len(),
+            );
+        }
         theme::fill(&painter, frame, 16.0, theme::composer());
         if let Some(ring) = self.composer_ring {
             theme::outline_of(&painter, frame, 16.0, 2.0, ring);
@@ -488,6 +502,7 @@ impl App {
             Some(_) if !self.stored.editing.contains_key(&key) => "Send feedback to decline this request",
             // In the narrowest side chat the whole one would run into the buttons below.
             _ if width < 230.0 => "Ask anything",
+            _ if self.stored.look.pets && self.open.is_some() => &format!("Reply to {}", self.pet_here().name),
             _ => PLACEHOLDER,
         };
         self.attached_files(ui, frame.min + vec2(17.0, 17.0), width - 34.0, settles);
@@ -1170,7 +1185,12 @@ impl App {
 
     pub fn decide(&mut self, request: &str, decision: &str) {
         let Some(thread) = self.open.clone() else { return };
-        let mut command = respond(&thread, request);
+        self.decide_for(&thread, request, decision);
+    }
+
+    /// The same for a thread that does not have to be open.
+    pub fn decide_for(&mut self, thread: &str, request: &str, decision: &str) {
+        let mut command = respond(thread, request);
         command["decision"] = decision.into();
         self.command("The answer did not reach the agent", command);
     }
@@ -2235,7 +2255,11 @@ fn round_button(ui: &Ui, rect: Rect, what: Round, on: bool, settles: bool, stop_
     let shown = motion::ahead(ui.ctx(), id.with("on"), if on { 1.0 } else { 0.0 }, motion::COLORS, settles);
     let fill = motion::blend(theme::control_rest(), theme::primary(), shown);
     let since = motion::mark(ui);
-    crate::key::key(ui, &response, rect, 12.0, fill);
+    if on {
+        crate::key::cap(ui, &response, rect, 12.0, fill);
+    } else {
+        crate::key::key(ui, &response, rect, 12.0, fill);
+    }
     let (painter, at) = (ui.painter(), rect.center());
     for (sign, name) in [(Round::Send, "arrow"), (Round::Stop, "square"), (Round::GoOn, "triangle")] {
         let goal = f32::from(u8::from(what == sign));

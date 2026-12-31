@@ -322,7 +322,9 @@ mod tests {
             let screen_rect = Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 600.0)));
             let input = egui::RawInput { screen_rect, events, ..Default::default() };
             let footer = Rect::from_min_max(pos2(0.0, 562.0), pos2(900.0, 600.0));
-            ctx.run_ui(input, |ui| app.footer(ui, footer)).textures_delta.clear();
+            ctx.run_ui(input, |ui| _ = app.meters(ui, footer.left() + 6.0, footer.top() + 11.5, 400.0))
+                .textures_delta
+                .clear();
         };
         let pos = pos2(60.0, 583.0);
         draw(&mut app, vec![egui::Event::PointerMoved(pos)]);

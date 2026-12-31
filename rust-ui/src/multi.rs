@@ -169,7 +169,7 @@ fn slot_words(layout: &GridLayout, index: usize) -> &'static str {
 fn cover_below_box(ui: &Ui, body: Rect, frame: Option<Rect>) {
     let Some(frame) = frame.filter(|it| body.contains(it.center()) && it.bottom() < body.bottom()) else { return };
     let strip = Rect::from_min_max(pos2(body.left(), frame.bottom()), body.max);
-    theme::fill(ui.painter(), strip, 0.0, theme::canvas());
+    crate::scene::page(ui.painter(), strip);
 }
 
 /// Where a pane that is just coming in starts: folded flat against the outer edge of its slot.
@@ -802,7 +802,7 @@ impl App {
 
     fn draw_drop_slot(&mut self, ui: &Ui, rect: Rect, drag: &ThreadDrag, label: &str) {
         let painter = ui.painter().clone();
-        theme::fill(&painter, rect, 0.0, theme::canvas());
+        crate::scene::page(&painter, rect);
         let inset = rect.shrink(6.0);
         theme::outline(&painter, rect, 0.0, theme::border());
         let accent = self.project_accent_color(&drag.project_id);
@@ -849,7 +849,7 @@ impl App {
         let is_running = thread.as_ref().is_some_and(|t| t.group() == Group::Working);
         let accent = self.project_accent_color(&project_id);
 
-        theme::fill(&painter, rect, 0.0, theme::canvas());
+        crate::scene::page(&painter, rect);
 
         let (head, body) = rect.split_top_bottom_at_y(rect.top() + PANE_HEADER);
         let shades = if self.is_laptop(&project_id) { Shades::gray() } else { Shades::of(accent) };
@@ -1265,7 +1265,7 @@ mod tests {
 
         // Clicking outside chat surrenders box focus (no ring) while keeping focused_thread as t2
         // so selecting t3 from the sidebar replaces t2 instead of t1.
-        let sidebar_pos = pos2(40.0, 700.0);
+        let sidebar_pos = pos2(200.0, 700.0);
         draw(&mut app, 0.3, vec![egui::Event::PointerMoved(sidebar_pos), press(sidebar_pos, true)]);
         draw(&mut app, 0.4, vec![press(sidebar_pos, false)]);
         assert!(!app.ctx.memory(|m| m.has_focus(t2_box)));
@@ -1281,7 +1281,7 @@ mod tests {
         assert!(app.ctx.memory(|m| m.has_focus(t3_box)));
 
         // Clicking inside pane t1 moves keyboard focus back to t1's composer box.
-        let t1_pos = pos2(400.0, 200.0);
+        let t1_pos = pos2(480.0, 200.0);
         draw(&mut app, 0.7, vec![egui::Event::PointerMoved(t1_pos), press(t1_pos, true)]);
         draw(&mut app, 0.8, vec![press(t1_pos, false)]);
         assert!(app.ctx.memory(|m| m.has_focus(app.message_box())));

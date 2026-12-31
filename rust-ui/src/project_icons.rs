@@ -215,6 +215,18 @@ impl App {
         self.project_icon_in(ui, rect, project, theme::muted());
     }
 
+    /// Asks for the picture that the project may have among its files.
+    fn want_favicon(&self, ctx: &egui::Context, project: &Project) {
+        let key = key_of(project);
+        if self.connected && self.favicons.get(&key).is_none() {
+            self.favicons.missed.borrow_mut().insert(key);
+            // When several are on their way, the next one that arrives draws the window again.
+            if self.favicons.loading() < AT_ONCE {
+                ctx.request_repaint();
+            }
+        }
+    }
+
     /// The same in a popup, where a project has no color of its own and its icon is as light as the others there.
     pub fn project_icon_in(&self, ui: &Ui, rect: Rect, project: &str, light: Color32) {
         if self.is_laptop(project) {
@@ -235,14 +247,38 @@ impl App {
             let shape = egui::epaint::RectShape::filled(place, place.width() / 4.0, Color32::WHITE);
             ui.painter().add(shape.with_texture(texture.id(), whole));
         } else {
-            if self.connected && self.favicons.get(&key).is_none() {
-                self.favicons.missed.borrow_mut().insert(key);
-                // When several are on their way, the next one that arrives draws the window again.
-                if self.favicons.loading() < AT_ONCE {
-                    ui.ctx().request_repaint();
-                }
-            }
+            self.want_favicon(ui.ctx(), project);
             letters_tile(ui, rect, &monogram(&project.title), color);
+        }
+    }
+
+    /// The same as a filled tile, for a place where the projects stand by themselves.
+    pub fn project_tile(&self, ui: &Ui, rect: Rect, project: &str) {
+        let Some(known) = self.shell.project(project) else { return };
+        let chosen = chosen(known);
+        let has_picture = matches!(self.favicons.get(&key_of(known)), Some(Picture::Ready(_)));
+        if chosen.is_none() && has_picture {
+            return self.project_icon(ui, rect, project);
+        }
+        let color = self.project_color(known);
+        let radius = rect.width() * 0.27;
+        if let Some(("emoji", sign)) = &chosen {
+            theme::fill(ui.painter(), rect, radius, tint(color, 0.25));
+            return draw(ui, rect.shrink(3.0), "emoji", sign, color);
+        }
+        theme::fill(ui.painter(), rect, radius, color);
+        let ink = if theme::luminance(color) > 0.4 { theme::rgb(0x14161a) } else { Color32::WHITE };
+        match &chosen {
+            Some(("lucide", name)) => draw(ui, rect.shrink(rect.width() * 0.2), "lucide", name, ink),
+            _ => {
+                let letters = chosen.map_or_else(|| monogram(&known.title), |(_, letters)| letters);
+                let size = rect.width() * 0.46;
+                let words = sm(ink).size(size, size + 2.0).weight(700.0).lay(ui.painter(), &letters, rect.width());
+                ui.painter().galley(rect.center() - words.size() / 2.0, words, ink);
+            }
+        }
+        if !has_picture {
+            self.want_favicon(ui.ctx(), known);
         }
     }
 

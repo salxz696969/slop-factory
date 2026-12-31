@@ -731,13 +731,21 @@ fn space(before: Option<&Row>, row: &Row) -> f32 {
 fn fade_below_heading(painter: &egui::Painter, area: Rect, ground: Color32) {
     const HIGH: f32 = 24.0;
     let steps = [(0.0, 1.0), (0.1, 0.9), (0.24, 0.7), (0.42, 0.42), (0.62, 0.18), (0.82, 0.04), (1.0, 0.0)];
-    let mut mesh = egui::Mesh::default();
     // The scroll bar stays as it is.
-    let right = area.right() - 6.0;
+    let strip = Rect::from_min_max(area.min, pos2(area.right() - 6.0, area.top() + HIGH));
+    fade(painter, strip, ground, &steps);
+}
+
+/// The ground that comes in over the words, by steps of how far down and how much.
+fn fade(painter: &egui::Painter, strip: Rect, ground: Color32, steps: &[(f32, f32)]) {
+    if ground == theme::canvas() {
+        return crate::scene::page_fade(painter, strip, steps);
+    }
+    let mut mesh = egui::Mesh::default();
     for (number, (down, dark)) in (0u32..).zip(steps) {
-        let color = tint(ground, dark);
-        mesh.colored_vertex(pos2(area.left(), area.top() + HIGH * down), color);
-        mesh.colored_vertex(pos2(right, area.top() + HIGH * down), color);
+        let y = strip.top() + strip.height() * down;
+        mesh.colored_vertex(pos2(strip.left(), y), tint(ground, *dark));
+        mesh.colored_vertex(pos2(strip.right(), y), tint(ground, *dark));
         if number > 0 {
             let last = number * 2;
             mesh.add_triangle(last - 2, last - 1, last);
@@ -752,20 +760,9 @@ fn fade_above_end(painter: &egui::Painter, area: Rect, ground: Color32) {
     const HIGH: f32 = 56.0;
     let bottom = area.bottom() + 4.0;
     let steps = [(0.0, 0.0), (0.3, 0.35), (0.55, 0.75), (0.75, 0.95), (1.0, 1.0)];
-    let mut mesh = egui::Mesh::default();
     // The scroll bar stays as it is.
-    let right = area.right() - 6.0;
-    for (number, (down, dark)) in (0u32..).zip(steps) {
-        let color = tint(ground, dark);
-        mesh.colored_vertex(pos2(area.left(), bottom - HIGH + HIGH * down), color);
-        mesh.colored_vertex(pos2(right, bottom - HIGH + HIGH * down), color);
-        if number > 0 {
-            let last = number * 2;
-            mesh.add_triangle(last - 2, last - 1, last);
-            mesh.add_triangle(last - 1, last, last + 1);
-        }
-    }
-    painter.add(mesh);
+    let strip = Rect::from_min_max(pos2(area.left(), bottom - HIGH), pos2(area.right() - 6.0, bottom));
+    fade(painter, strip, ground, &steps);
 }
 
 impl App {

@@ -198,6 +198,11 @@ impl App {
         if choice_with_keys(ui, "Copy link", &copy).clicked() {
             ui.copy_text(self.thread_link(id));
         }
+        if self.stored.look.pets {
+            let pet = choice_of(ui, "Pet", theme::text(), 22.0);
+            icons::CHEVRON_RIGHT.at(ui.painter(), pet.rect.right_top() + vec2(-22.0, 7.0), 14.0, theme::muted());
+            self.pet_menu(ui, &pet, id);
+        }
         let more = choice_of(ui, "Copy other", theme::text(), 22.0);
         icons::CHEVRON_RIGHT.at(ui.painter(), more.rect.right_top() + vec2(-22.0, 7.0), 14.0, theme::muted());
         self.copy_menu(ui, &more, &thread);
@@ -208,6 +213,55 @@ impl App {
     }
 
     /// What else of a thread can be copied, beside the line of a menu.
+    /// The name and the kind of the pet of one agent.
+    pub fn pet_menu(&mut self, ui: &Ui, line: &Response, thread: &str) {
+        const TILE: f32 = 40.0;
+        egui::containers::menu::SubMenu::new().show(ui, line, |ui| {
+            ui.set_width(TILE * 6.0);
+            let now = self.pet_of(thread);
+            let mut own = self.stored.pets.get(thread).cloned().unwrap_or_default();
+            let (field, _) = ui.allocate_exact_size(vec2(TILE * 6.0, 36.0), Sense::hover());
+            let field = field.shrink2(vec2(2.0, 3.0));
+            theme::fill(ui.painter(), field, 8.0, theme::popup_field());
+            let edit = egui::TextEdit::singleline(&mut own.name)
+                .id(field_id(ui, "pet"))
+                .hint_text(egui::RichText::new(crate::pets::of(thread).name).color(theme::muted()))
+                .char_limit(24)
+                .frame(egui::Frame::NONE)
+                .margin(egui::Margin::ZERO)
+                .font(sm(theme::text()).format().font_id);
+            let inner = field.shrink2(vec2(9.0, 5.0));
+            let response = ui.put(inner, edit);
+            theme::focus(ui.painter(), field, 8.0, response.has_focus());
+            for (place, kind) in crate::pets::KINDS.iter().enumerate() {
+                if place % 6 == 0 {
+                    ui.allocate_exact_size(vec2(TILE * 6.0, TILE), Sense::hover());
+                }
+                let corner = field.left_bottom() + vec2(-2.0, 3.0);
+                let at = corner + vec2((place % 6) as f32 * TILE, (place / 6) as f32 * TILE);
+                let tile = Rect::from_min_size(at, vec2(TILE, TILE));
+                let response = ui.interact(tile, ui.scope_id().with(("pet", kind.id)), Sense::click());
+                let on = now.kind == kind.id;
+                theme::row(ui.painter(), tile.shrink(1.0), 8.0, on || response.hovered());
+                crate::pets::paint(ui.painter(), tile.center(), 34.0, kind.id, "", true, 1.0);
+                crate::keyboard::named(ui, &response, kind.name);
+                if response.on_hover_text(kind.name).clicked() {
+                    own.kind = kind.id.to_owned();
+                }
+            }
+            self.set_pet(thread, own);
+        });
+    }
+
+    /// Nothing is kept for an agent that has the pet it would have anyway.
+    pub fn set_pet(&mut self, thread: &str, own: crate::pets::Pet) {
+        if own == crate::pets::Pet::default() {
+            self.stored.pets.remove(thread);
+        } else if self.stored.pets.get(thread) != Some(&own) {
+            self.stored.pets.insert(thread.to_owned(), own);
+        }
+    }
+
     pub fn copy_menu(&self, ui: &Ui, line: &Response, thread: &Thread) {
         egui::containers::menu::SubMenu::new().show(ui, line, |ui| {
             ui.set_width(112.0);
@@ -558,14 +612,15 @@ impl App {
         tabs.extend(self.stored.tabs.iter().map(|tab| Some(tab.id.clone())));
         let place = tabs.iter().position(|tab| *tab == self.stored.active).unwrap_or(0) as isize;
         let next = (place + step).rem_euclid(tabs.len() as isize) as usize;
+        self.stored.one_project = true;
         self.show_tab(tabs.swap_remove(next));
     }
 
     /// The keys that work everywhere in the window.
     pub fn keys(&mut self, ui: &Ui) {
-        if (self.tab_drag.is_some() || self.project_drag.is_some())
+        if (self.tab_drag.is_some() || self.thread_drag.is_some())
             && ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape))
-            && (self.cancel_tab_drag() || self.cancel_project_drag() || self.cancel_thread_drag())
+            && (self.cancel_tab_drag() || self.cancel_thread_drag())
         {
             return;
         }
@@ -630,7 +685,7 @@ impl App {
         if self.column().is_some() && !self.browser_shown() {
             self.widen_column(self.column_width, step);
         } else {
-            let width = self.stored.chat_width.unwrap_or(420.0) + step;
+            let width = self.stored.chat_width.unwrap_or(self.usual_chat) + step;
             self.stored.chat_width = Some(width.clamp(280.0, 1200.0));
         }
     }

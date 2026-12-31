@@ -2,7 +2,7 @@
 //! asked for. When the chat and the views beside it have too little room even so, the views take all of it, and the chat
 //! comes back when they are put away.
 
-use crate::app::{App, FOOTER, SIDEBAR};
+use crate::app::{App, SIDEBAR};
 use eframe::egui::{self, Context, Id, Order, Rect, Sense, Ui, Vec2, pos2, vec2};
 
 pub const LIST: &str = "thread list over";
@@ -130,8 +130,7 @@ impl App {
     }
 
     fn presses_beside(&self, ctx: &Context, place: Rect) -> bool {
-        let below = pos2(ctx.content_rect().right(), ctx.content_rect().bottom() - FOOTER);
-        let beside = Rect::from_min_max(pos2(place.right(), place.top()), below);
+        let beside = Rect::from_min_max(place.right_top(), ctx.content_rect().max);
         let menu = egui::Popup::is_any_open(ctx) || self.is_covered(ctx);
         !menu
             && ctx.input(|input| {
@@ -207,11 +206,11 @@ mod tests {
     #[test]
     fn the_list_gives_way_first_and_then_the_chat() {
         for (width, list, chat) in
-            [(1000.0, true, true), (800.0, false, true), (640.0, false, true), (480.0, false, false)]
+            [(1010.0, true, true), (900.0, false, true), (680.0, false, true), (480.0, false, false)]
         {
             let size = vec2(width, 480.0);
             let mut app = window(size);
-            assert_eq!(app.has_list(), width > 600.0, "alone at {width}");
+            assert_eq!(app.has_list(), width > 706.0, "alone at {width}");
             app.open_view(View::Files);
             draw(&mut app, size, vec![]);
             assert_eq!((app.has_list(), !app.views_cover_chat()), (list, chat), "with views at {width}");
@@ -235,9 +234,9 @@ mod tests {
             assert!(app.sees_list() && !app.has_list() && !app.stored.sidebar_hidden);
         };
         open(&mut app);
-        click(&mut app, size, pos2(100.0, 60.0));
+        click(&mut app, size, pos2(200.0, 60.0));
         assert!(app.sees_list(), "a click in it");
-        click(&mut app, size, pos2(400.0, 100.0));
+        click(&mut app, size, pos2(460.0, 100.0));
         assert!(!app.sees_list(), "a click beside it");
         open(&mut app);
         app.show_thread("b");
@@ -254,7 +253,7 @@ mod tests {
         draw(&mut app, size, vec![escape(true)]);
         assert!(!app.sees_list(), "Escape");
         open(&mut app);
-        draw(&mut app, vec2(1000.0, 700.0), vec![]);
+        draw(&mut app, vec2(1100.0, 700.0), vec![]);
         draw(&mut app, size, vec![]);
         assert!(!app.sees_list(), "a larger window");
     }

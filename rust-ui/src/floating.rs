@@ -630,7 +630,7 @@ mod tests {
         }
         // The button at the right edge brings it back.
         let button = pos2(WINDOW.right() - 12.0, 0.0);
-        let room = Rect::from_min_max(pos2(0.0, crate::app::BAR), pos2(1400.0, 900.0 - crate::app::FOOTER));
+        let room = Rect::from_min_max(pos2(0.0, 0.0), pos2(1400.0, 900.0));
         click(&mut app, pos2(button.x, room.center().y));
         assert!(!app.stored.floating.aside && focused(&app) == "float");
     }
@@ -673,8 +673,8 @@ mod tests {
         let head = place.min + vec2(40.0, 16.0);
         drag(&mut app, head, pos2(10.0, 10.0));
         let confined = app.float.place.unwrap();
-        assert!(confined.left() >= crate::app::SIDEBAR, "confined to main chat: {confined:?}");
-        assert!(confined.top() >= crate::app::BAR + crate::app::HEADER, "confined below header: {confined:?}");
+        assert!(confined.left() >= app.left_room(), "confined to main chat: {confined:?}");
+        assert!(confined.top() >= crate::app::HEADER, "confined below header: {confined:?}");
         assert_eq!(draft(&app, &id), "words");
         // The cross closes it and deletes nothing that was written.
         click(&mut app, pos2(confined.right() - 20.0, confined.top() + 18.0));
@@ -734,12 +734,12 @@ mod tests {
         app.stored.chat_width = Some(420.0);
         rest(&mut app);
         let page = app.browser.page(&tab).unwrap();
-        let browser_right = webview::page(page).unwrap().place.area.right() as f32;
+        let browser_left = webview::page(page).unwrap().place.area.x as f32;
         let place = app.float.place.unwrap();
-        // Even dragging left toward the browser cannot leave the main chat pane.
-        drag(&mut app, place.min + vec2(40.0, 16.0), pos2(300.0, 250.0));
+        // Even dragging right toward the browser cannot leave the main chat pane.
+        drag(&mut app, place.min + vec2(40.0, 16.0), pos2(1300.0, 250.0));
         let place = app.float.place.unwrap();
-        assert!(place.left() >= browser_right, "popup stays inside main chat: {place:?} vs browser {browser_right}");
+        assert!(place.right() <= browser_left, "popup stays inside main chat: {place:?} vs browser {browser_left}");
     }
 
     #[test]

@@ -783,13 +783,12 @@ impl App {
         let views = || no(!(self.viewers.shown() || self.browser_shown()), "Nothing is open beside the chat");
         let new_only = || no(self.open.is_some(), "Only for a new thread");
         if let Some((_, group)) = FIRST.iter().find(|(id, _)| *id == command) {
-            let threads = self.project_id().map(|project| self.shell.in_group(&project, *group).len());
-            return no(threads.unwrap_or(0) == 0, &format!("No threads in {}", group.name()));
+            return no(self.listed(*group).is_empty(), &format!("No threads in {}", group.name()));
         }
         match command {
             "thread.next" | "thread.previous" => {
-                let threads = self.project_id().map(|project| self.threads_to_switch(&project).len());
-                no(threads.unwrap_or(0) == 0, "No other thread in the list")
+                let threads = self.threads_to_switch().len();
+                no(threads == 0, "No other thread in the list")
             }
             "navigation.back" | "navigation.forward" => {
                 let there = |id: &str| self.shell.threads.contains_key(id);

@@ -25,27 +25,27 @@
   color-scheme: dark;
 
   /* The look of the window (rust-ui/src/look.rs). look.js puts another chosen one over these. */
-  --ground: #0a1020;
-  --paper: #111a2e;
-  --t1: #f4f8ff;
-  --t2: #c0c4cd;
-  --accent: #b6f03c;
-  --on: #060e22;
-  --focus: #b6f03c;
-  --second: #ffc14a;
-  --slime: #b6f03c;
-  --bubble: #3c5232;
-  --sheet: #1c2538;
-  --composer: #222b3e;
+  --ground: #101012;
+  --paper: #1c1c1e;
+  --t1: #ffffff;
+  --t2: #c5c5c6;
+  --accent: #0866dc;
+  --on: #ffffff;
+  --focus: #146ede;
+  --second: #0a84ff;
+  --slime: #9be33c;
+  --bubble: #0f4e9d;
+  --sheet: #272729;
+  --composer: #2d2d2f;
   --done: #2fd68c;
   --input: #ffc233;
   --info: #97c8ff;
   --danger: #ffb1b1;
-  --link: #bfdeff;
-  --link-here: #9bedb9;
-  --link-file: #ffd298;
-  --link-mail: #e2d2ff;
-  --link-thread: #86e9e3;
+  --link: #c4e1ff;
+  --link-here: #a5efc0;
+  --link-file: #ffd8a6;
+  --link-mail: #e5d5ff;
+  --link-thread: #97ece7;
   --u-warn: #ffc233;
   --u-crit: #ff6b6b;
 

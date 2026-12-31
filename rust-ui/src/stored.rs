@@ -6,7 +6,7 @@ use crate::edit::Unsaved;
 use crate::viewers::{View, Viewers};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -150,10 +150,10 @@ pub struct Stored {
     /// The project tabs in order. The laptop's Home tab is always first and not listed here.
     #[serde(deserialize_with = "deserialize_tabs")]
     pub tabs: Vec<ProjectTab>,
-    /// Order of open project groups in the sidebar (top to bottom, including Home).
-    pub sidebar_order: Vec<String>,
-    /// Project groups that are collapsed in the sidebar.
-    pub collapsed_projects: BTreeSet<String>,
+    /// The list shows the agents of the project in front only, and not those of all.
+    pub one_project: bool,
+    /// The pets that the person gave their agents, by thread.
+    pub pets: BTreeMap<String, crate::pets::Pet>,
     pub active: Option<String>,
     /// When each project was opened last, for the list of them.
     pub used: BTreeMap<String, i64>,
@@ -164,10 +164,6 @@ pub struct Stored {
     /// Extra threads shown alongside the primary thread in the main chat grid, keyed by tab id (or "home").
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extra_threads: BTreeMap<String, Vec<String>>,
-    pub collapsed: BTreeSet<String>,
-    /// Archive is closed again at each start, per project.
-    #[serde(skip)]
-    pub open_archives: BTreeSet<String>,
     /// How large everything is drawn, on top of the text size of Windows: 1.25 is 125%.
     pub zoom: Option<f32>,
     pub sidebar_hidden: bool,
@@ -287,10 +283,10 @@ impl Stored {
         Stored {
             sessions: self.sessions.clone(),
             tabs: project.iter().cloned().map(ProjectTab::of).collect(),
-            collapsed_projects: self.collapsed_projects.clone(),
+            one_project: project.is_some(),
+            pets: self.pets.clone(),
             active: project,
             started: true,
-            collapsed: self.collapsed.clone(),
             used: self.used.clone(),
             look: self.look.clone(),
             chat_width: self.chat_width,
@@ -438,17 +434,13 @@ mod tests {
         assert!(stored.save().unwrap() && !stored.save().unwrap());
         // What could not be written is tried again, and not taken for written.
         std::fs::create_dir(folder.join("window.new")).unwrap();
-        stored.collapsed.insert("c".into());
-        stored.collapsed_projects.insert("a".into());
-        stored.sidebar_order = vec!["a".into()];
-        stored.open_archives.insert("a".into());
+        stored.one_project = true;
+        stored.pets.insert("c".into(), crate::pets::Pet { kind: "fox".into(), name: "Ada".into() });
         assert!(stored.save().is_err());
         std::fs::remove_dir(folder.join("window.new")).unwrap();
         assert!(stored.save().unwrap());
         let again = Stored::read(&folder);
-        assert!(again.collapsed.contains("c") && again.collapsed_projects.contains("a"));
-        assert!(again.open_archives.is_empty());
-        assert_eq!(again.sidebar_order, ["a"]);
+        assert!(again.one_project && again.pets["c"].name == "Ada");
         assert_eq!(again.tab_projects(), ["a"]);
         assert_eq!(again.sessions.get("http://a").unwrap(), "t3_session=secret");
         #[cfg(windows)]

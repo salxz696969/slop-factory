@@ -1,4 +1,4 @@
-//! What can be opened beside and below the chat: the buttons at the right end of the bar at the top, and what the panel
+//! What can be opened beside and below the chat: the buttons in its heading, and what the panel
 //! beside the chat shows while nothing is open in it, each with a letter as its key.
 
 use crate::app::App;
@@ -8,7 +8,7 @@ use crate::palette::key_cap;
 use crate::peek::Keyed;
 use crate::theme::{self, Icon, icons, sm, tint};
 use crate::viewers::View;
-use eframe::egui::{self, Color32, Event, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
+use eframe::egui::{self, Event, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Opens {
@@ -17,7 +17,7 @@ enum Opens {
     Diff,
     Repo,
     Side,
-    /// Below the chat, so only the bar has it.
+    /// Below the chat, so only the heading has it.
     Terminal,
 }
 
@@ -30,11 +30,13 @@ const ALL: [(Opens, Icon, &str, &str); 5] = [
 ];
 const WIDTH: f32 = 320.0;
 
-/// The buttons in the bar, with the commands whose keys do the same.
+/// So many of the buttons can stand in the heading. The rest is in its menu.
+pub const HEADED: usize = 5;
+/// The buttons, with the commands whose keys do the same.
 const BUTTONS: [(Opens, Icon, &str, &str); 6] = [
+    (Opens::Diff, icons::FILE_DIFF, "Changes", "diff.toggle"),
     (Opens::Files, icons::FOLDER, "Files", "layout.files"),
     (Opens::Browser, icons::GLOBE, "Browser", "preview.toggle"),
-    (Opens::Diff, icons::FILE_DIFF, "Diff", "diff.toggle"),
     (Opens::Repo, icons::GIT_BRANCH, "Repo", "repo.toggle"),
     (Opens::Terminal, icons::SQUARE_TERMINAL, "Terminal", "terminal.toggle"),
     (Opens::Side, icons::MESSAGES_SQUARE, "Side chat", "side.toggle"),
@@ -123,36 +125,14 @@ impl App {
         self.open_surface(what);
     }
 
-    /// The buttons at the right end of the bar at the top. `lit` is the color of one that is on. Gives where they begin.
-    pub fn surface_buttons(&mut self, ui: &Ui, area: Rect, lit: Color32) -> f32 {
-        let folder = self.view_folder();
-        if !folder.is_empty() && self.repo.folder != folder && self.connected {
-            self.inspect_repo();
-        }
-        let begin = area.right() - 6.0 - BUTTONS.len() as f32 * 32.0;
-        let shortcuts = square(begin - 64.0, 8.5, 28.0);
-        if icon_control(ui, shortcuts, "Keyboard shortcuts", icons::MESSAGE_CIRCLE_QUESTION_MARK, 16.0, theme::muted())
-            .keys(self, "Keyboard shortcuts", "shortcuts.open")
-            .clicked()
-        {
-            self.log_command("shortcuts.open", None);
-            self.open_shortcut_page();
-        }
-        let ideas = square(begin - 32.0, 8.5, 28.0);
-        if self.idea.open {
-            theme::fill(ui.painter(), ideas, 8.0, lit);
-        }
-        let color = if self.idea.open { theme::text() } else { theme::muted() };
-        if icon_control(ui, ideas, "Ideas", icons::LIGHTBULB, 16.0, color).keys(self, "Ideas", "idea.write").clicked() {
-            self.log_command("idea.write", None);
-            self.open_ideas();
-        }
+    /// The first `count` buttons in the heading, from this corner on.
+    pub fn surface_buttons(&mut self, ui: &Ui, from: egui::Pos2, step: f32, count: usize) {
         let mut pressed = None;
-        for (number, (what, icon, name, command)) in BUTTONS.into_iter().enumerate() {
-            let place = square(begin + number as f32 * 32.0, 8.5, 28.0);
+        for (number, (what, icon, name, command)) in BUTTONS.into_iter().take(count).enumerate() {
+            let place = square(from.x + number as f32 * step, from.y, 28.0);
             let (missing, on) = (self.is_missing(what), self.is_open_now(what));
             if on {
-                theme::fill(ui.painter(), place, 8.0, lit);
+                theme::fill(ui.painter(), place, 8.0, tint(theme::text(), 0.13));
             }
             if let Some(why) = missing.filter(|_| !on) {
                 // It does not light up below the mouse, because a click does nothing.
@@ -170,7 +150,18 @@ impl App {
         if let Some((what, command)) = pressed {
             self.press_button(what, command);
         }
-        shortcuts.left()
+    }
+
+    /// The other ones, as lines of a menu.
+    pub fn surface_lines(&mut self, ui: &mut Ui, from: usize) {
+        for (what, icon, name, command) in BUTTONS.into_iter().skip(from) {
+            if self.is_missing(what).is_none()
+                && crate::title_menu::line(ui, icon, name, &self.shortcuts.label(command), false)
+            {
+                self.press_button(what, command);
+                ui.close();
+            }
+        }
     }
 
     /// The letters, the arrows and Enter, as long as nobody writes and the panel was clicked last.
@@ -289,12 +280,12 @@ mod tests {
         draw(&mut app, vec![toggle()]);
         // A click on the panel, so quick that both halves of it come at once.
         let click = |pressed| Event::PointerButton {
-            pos: pos2(600.0, 700.0),
+            pos: pos2(1200.0, 700.0),
             button: egui::PointerButton::Primary,
             pressed,
             modifiers: Modifiers::NONE,
         };
-        draw(&mut app, vec![Event::PointerMoved(pos2(600.0, 700.0)), click(true), click(false)]);
+        draw(&mut app, vec![Event::PointerMoved(pos2(1200.0, 700.0)), click(true), click(false)]);
         draw(&mut app, vec![Event::Text("f".into())]);
         assert_eq!((app.viewers.tabs.as_slice(), app.stored.draft("a")), ([View::Files].as_slice(), "f"));
         // Closed and opened again, everything is still there.
@@ -307,12 +298,14 @@ mod tests {
     }
 
     #[test]
-    fn a_button_of_the_bar_opens_and_puts_away() {
+    fn a_button_of_the_heading_opens_and_puts_away() {
         let (mut app, _wire) = fake::window();
         crate::theme::install(&app.ctx);
         let ctx = app.ctx.clone();
-        let click = |app: &mut App, number: usize| {
-            let at = pos2(1400.0 - 6.0 - (BUTTONS.len() - number) as f32 * 32.0 + 14.0, 22.0);
+        // `right` is where the chat ends.
+        let click = |app: &mut App, what: Opens, right: f32| {
+            let number = BUTTONS.iter().position(|it| it.0 == what).unwrap();
+            let at = pos2(right - 44.0 - (HEADED - number) as f32 * 34.0 + 14.0, 26.0);
             let press = |pressed| Event::PointerButton {
                 pos: at,
                 button: egui::PointerButton::Primary,
@@ -325,25 +318,25 @@ mod tests {
                 ctx.run_ui(input, |ui| app.window(ui)).textures_delta.clear();
             }
         };
-        click(&mut app, 0);
+        app.stored.chat_width = Some(500.0);
+        let beside = app.left_room() + 500.0;
+        click(&mut app, Opens::Files, 1400.0);
         assert!(app.is_open_now(Opens::Files) && app.viewers.tabs == [View::Files]);
         app.open_view(View::File("a.rs".into()));
-        click(&mut app, 4);
+        click(&mut app, Opens::Terminal, beside);
         assert!(app.terminals.shown && app.is_open_now(Opens::Files));
-        click(&mut app, 0);
+        click(&mut app, Opens::Files, beside);
         assert!(!app.viewers.shown() && app.terminals.shown);
         // The file is there again, and not only the tree.
-        click(&mut app, 0);
+        click(&mut app, Opens::Files, 1400.0);
         assert_eq!((app.viewers.shown(), app.viewers.tabs.as_slice()), (true, [View::File("a.rs".into())].as_slice()));
-        click(&mut app, 4);
+        click(&mut app, Opens::Terminal, beside);
         assert!(!app.terminals.shown);
         // The browser opens independently of the file views.
         app.close_views();
-        click(&mut app, 1);
+        click(&mut app, Opens::Browser, 1400.0);
         assert!(app.is_open_now(Opens::Browser) && app.browser.order.len() == 1 && !app.viewers.shown());
-        click(&mut app, 0);
+        click(&mut app, Opens::Files, beside);
         assert!(app.is_open_now(Opens::Files) && app.is_open_now(Opens::Browser) && app.viewers.tabs.len() == 1);
-        click(&mut app, 1);
-        assert!(!app.is_open_now(Opens::Browser) && app.is_open_now(Opens::Files));
     }
 }

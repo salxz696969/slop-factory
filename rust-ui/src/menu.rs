@@ -374,8 +374,8 @@ impl App {
     pub fn menu_list(&mut self, ui: &mut Ui, frame: Rect, text: &mut String) -> Option<usize> {
         self.run_bar(ui, frame);
         let word = self.menu.word.clone()?;
-        // Below the project tabs, and at least two of them.
-        let rows = ((frame.top() - crate::app::BAR - 40.0) / ROW).clamp(2.0, MOST_ROWS as f32) as usize;
+        // Below the heading, and at least two of them.
+        let rows = ((frame.top() - 86.0) / ROW).clamp(2.0, MOST_ROWS as f32) as usize;
         let shown = self.menu.choices.len().min(rows);
         let more = self.menu.choices.len() > rows;
         // The next row looks out below when there are more.

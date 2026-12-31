@@ -1,6 +1,6 @@
 //! Colors, fonts and icons, the same as in `apps/web/src/slopDarkTheme.ts` and `index.css`.
 
-use crate::look::Corners;
+use crate::look::{Corners, Face, Letters};
 use eframe::egui::emath::GuiRounding as _;
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Galley, Painter, Pos2, Rect,
@@ -128,6 +128,23 @@ fn code_family(part: f32, bold: bool) -> FontFamily {
 }
 
 pub fn install(ctx: &egui::Context) {
+    letter(ctx);
+    crate::copied::install(ctx);
+    crate::select::install(ctx);
+
+    // `zoom.rs` has these keys, with the steps of Chrome.
+    ctx.options_mut(|options| options.zoom_with_keyboard = false);
+    dress(ctx);
+}
+
+/// Gives egui the letters of the theme.
+pub fn letter(ctx: &egui::Context) {
+    let letters = crate::look::current().letters;
+    let known = egui::Id::unique("letters of the theme");
+    if ctx.data(|data| data.get_temp::<Letters>(known)) == Some(letters) {
+        return;
+    }
+    ctx.data_mut(|data| data.insert_temp(known, letters));
     let mut fonts = FontDefinitions::empty();
     let mut add = |name: &str, data: FontData| {
         fonts.font_data.insert(name.into(), Arc::new(data));
@@ -150,12 +167,22 @@ pub fn install(ctx: &egui::Context) {
         let scale = 1.000_001 / part;
         add(&format!("line {part}"), line.tweak(FontTweak { scale, ..FontTweak::default() }));
     }
-    let mut mono = Vec::new();
+    // Letters of the theme. They have other measures than Inter, so its line comes first here too.
+    add("line", FontData::from_static(include_bytes!("../assets/inter-line.ttf")));
+    let mut face = |face: Face| -> Option<String> {
+        let (name, data, scale) = face_data(face)?;
+        add(name, data.tweak(FontTweak { scale, ..FontTweak::default() }));
+        Some(name.to_owned())
+    };
+    let (title, words) = (face(letters.title), face(letters.words));
+    add("plex", FontData::from_static(include_bytes!("../assets/fonts/ibm-plex-mono.ttf")));
+    add("plex-bold", FontData::from_static(include_bytes!("../assets/fonts/ibm-plex-mono-bold.ttf")));
+    let mut mono = vec!["plex".to_owned()];
     if let Some(data) = system_mono(false) {
         add("mono", FontData::from_owned(data));
         mono.push("mono".to_owned());
     }
-    let mut mono_bold = Vec::new();
+    let mut mono_bold = vec!["plex-bold".to_owned()];
     if let Some(data) = system_mono(true) {
         add("mono-bold", FontData::from_owned(data));
         mono_bold.push("mono-bold".to_owned());
@@ -170,7 +197,12 @@ pub fn install(ctx: &egui::Context) {
         }
     }
     fonts.families.insert(FontFamily::Name("mono-bold".into()), mono_bold);
-    fonts.families.insert(FontFamily::Proportional, sans.to_vec());
+    let with = |face: Option<String>| -> Vec<String> {
+        let line = face.is_some().then(|| "line".to_owned());
+        line.into_iter().chain(face).chain(sans.iter().cloned()).collect()
+    };
+    fonts.families.insert(FontFamily::Proportional, with(words));
+    fonts.families.insert(FontFamily::Name("title".into()), with(title));
     fonts.families.insert(FontFamily::Monospace, mono);
     fonts.families.insert(FontFamily::Name("icons".into()), vec!["lucide".into()]);
     fonts.families.insert(FontFamily::Name("brands".into()), vec!["brands".into()]);
@@ -178,12 +210,40 @@ pub fn install(ctx: &egui::Context) {
     fonts.families.insert(FontFamily::Name("italic".into()), italic.collect());
     ctx.set_fonts(fonts);
     crate::emoji::install(ctx);
-    crate::copied::install(ctx);
-    crate::select::install(ctx);
+}
 
-    // `zoom.rs` has these keys, with the steps of Chrome.
-    ctx.options_mut(|options| options.zoom_with_keyboard = false);
-    dress(ctx);
+/// The file of some letters, and how much larger they are drawn to be as large as Inter for the eye.
+fn face_data(face: Face) -> Option<(&'static str, FontData, f32)> {
+    macro_rules! file {
+        ($name:literal, $scale:literal) => {
+            Some(($name, FontData::from_static(include_bytes!(concat!("../assets/fonts/", $name, ".ttf"))), $scale))
+        };
+    }
+    match face {
+        Face::Inter => None,
+        // Each computer has other ones, and a test must find the same everywhere.
+        Face::System if cfg!(test) && std::env::var_os("SHOTS").is_none() => None,
+        Face::System => {
+            let windows = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+            let files = [
+                "/System/Library/Fonts/SFNS.ttf".into(),
+                format!("{windows}\\Fonts\\SegUIVar.ttf"),
+                format!("{windows}\\Fonts\\segoeui.ttf"),
+            ];
+            let data = files.iter().find_map(|path| std::fs::read(path).ok())?;
+            Some(("system", FontData::from_owned(data), 1.02))
+        }
+        Face::Cormorant => file!("cormorant-garamond", 1.22),
+        Face::SpaceGrotesk => file!("space-grotesk", 1.0),
+        Face::Geist => file!("geist", 1.0),
+        Face::Sofia => file!("sofia-sans", 1.06),
+        Face::Figtree => file!("figtree", 1.02),
+        Face::Anton => file!("anton", 0.92),
+        Face::JetBrains => file!("jetbrains-mono", 0.92),
+        Face::Plex => file!("ibm-plex-mono", 0.94),
+        Face::Fell => file!("im-fell-english", 1.12),
+        Face::Archivo => file!("archivo", 1.0),
+    }
 }
 
 /// Gives the look to what egui draws by itself. Again after each change of it.
@@ -267,30 +327,32 @@ pub struct Type {
     pub weight: f32,
     pub color: Color32,
     pub mono: bool,
+    /// In the letters that the theme has for titles.
+    pub title: bool,
 }
 
 /// The sizes the web app uses: `sm` for most text and `xs` for details.
 pub const fn sm(color: Color32) -> Type {
-    Type { size: 14.0, line: 20.0, weight: 400.0, color, mono: false }
+    Type { size: 14.0, line: 20.0, weight: 400.0, color, mono: false, title: false }
 }
 
 pub const fn xs(color: Color32) -> Type {
-    Type { size: 12.0, line: 16.0, weight: 400.0, color, mono: false }
+    Type { size: 12.0, line: 16.0, weight: 400.0, color, mono: false, title: false }
 }
 
 /// The name of a page, a dialog or a card.
 pub const fn title(color: Color32) -> Type {
-    Type { size: 17.0, line: 24.0, weight: 800.0, color, mono: false }
+    Type { size: 17.0, line: 24.0, weight: 800.0, color, mono: false, title: true }
 }
 
 /// The large words of a page that has nothing else to show.
 pub const fn hero(color: Color32) -> Type {
-    Type { size: 28.0, line: 34.0, weight: 880.0, color, mono: false }
+    Type { size: 28.0, line: 34.0, weight: 880.0, color, mono: false, title: true }
 }
 
 /// The text of a conversation.
 pub const fn body(color: Color32) -> Type {
-    Type { size: 14.0, line: 22.75, weight: 400.0, color, mono: false }
+    Type { size: 14.0, line: 22.75, weight: 400.0, color, mono: false, title: false }
 }
 
 impl Type {
@@ -319,6 +381,7 @@ impl Type {
 
     pub fn format(self) -> TextFormat {
         let family = match (self.mono, self.weight > 600.0) {
+            (false, _) if self.title => FontFamily::Name("title".into()),
             (false, _) => FontFamily::Proportional,
             (true, false) => FontFamily::Monospace,
             (true, true) => FontFamily::Name("mono-bold".into()),
@@ -327,9 +390,15 @@ impl Type {
             font_id: FontId::new(self.size, family),
             line_height: Some(self.line),
             color: self.color,
-            coords: VariationCoords::new([(b"wght", self.weight)]),
+            // The letters of a Mac are cut for the size they are read at.
+            coords: VariationCoords::new([(b"wght", self.weight), (b"opsz", self.size.clamp(17.0, 28.0))]),
             ..TextFormat::default()
         }
+    }
+
+    /// The words as they are written: titles are in capitals in some themes.
+    fn written(self, text: &str) -> String {
+        if self.title && crate::look::current().letters.capitals { text.to_uppercase() } else { text.to_owned() }
     }
 
     /// Code among words of this look, on the same line as they are.
@@ -340,8 +409,8 @@ impl Type {
 
     /// One line, cut off with dots where it gets wider than `width`.
     pub fn lay(self, painter: &Painter, text: &str, width: f32) -> Arc<Galley> {
-        let line = text.lines().next().unwrap_or_default();
-        let mut job = LayoutJob::single_section(line.to_owned(), self.format());
+        let line = self.written(text.lines().next().unwrap_or_default());
+        let mut job = LayoutJob::single_section(line, self.format());
         job.wrap =
             TextWrapping { max_width: width, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
         painter.layout_job(job)
@@ -349,7 +418,7 @@ impl Type {
 
     /// Several lines that wrap at `width`.
     pub fn wrap(self, painter: &Painter, text: &str, width: f32) -> Arc<Galley> {
-        let mut job = LayoutJob::single_section(text.to_owned(), self.format());
+        let mut job = LayoutJob::single_section(self.written(text), self.format());
         job.wrap.max_width = width;
         painter.layout_job(job)
     }
@@ -443,7 +512,6 @@ pub mod icons {
         MESSAGE_CIRCLE_QUESTION_MARK '\u{e568}'
         CIRCLE_ALERT '\u{e077}'
         SHIELD '\u{e158}'
-        SHIELD_ALERT '\u{e1fe}'
         LOCK '\u{e10b}'
         TERMINAL '\u{e181}'
         SQUARE '\u{e167}'
@@ -542,6 +610,7 @@ pub mod icons {
         SQUARE_KANBAN '\u{e170}'
         BOOK_MARKED '\u{e3f1}'
         BOOK_OPEN '\u{e05f}'
+        PAW_PRINT '\u{e4f5}'
         GIT_COMMIT '\u{e0e3}'
         CIRCLE_PLAY '\u{e080}'
     }
@@ -609,8 +678,9 @@ pub fn bend(rect: Rect, radius: f32) -> f32 {
         return radius.max(0.0);
     }
     match crate::look::current().corners {
+        Corners::Square => 0.0,
         Corners::Sharp => (radius * 0.35).min(4.0),
-        Corners::Round => radius,
+        Corners::Round | Corners::Theme => radius,
         Corners::Soft => (radius * 1.7).min(half),
     }
 }
@@ -623,37 +693,6 @@ pub fn fill(painter: &Painter, rect: Rect, radius: f32, color: Color32) {
 pub fn shadow() -> egui::Shadow {
     let color = if crate::look::is_dark() { tint(Color32::BLACK, 0.5) } else { tint(ink(), 0.2) };
     egui::Shadow { offset: [0, 8], blur: 28, spread: 0, color }
-}
-
-/// A panel that floats over other things, with a thin light line.
-/// Rounds the corners of the sheet with the work, over all that was drawn on it, and draws its edge.
-pub fn sheet(painter: &Painter, rect: Rect, frame: Color32) {
-    let radius = match crate::look::current().corners {
-        Corners::Sharp => 5.0,
-        Corners::Round => 14.0,
-        Corners::Soft => 22.0,
-    };
-    let mut mesh = egui::Mesh::default();
-    for (corner, inward) in [
-        (rect.left_top(), egui::vec2(1.0, 1.0)),
-        (rect.right_top(), egui::vec2(-1.0, 1.0)),
-        (rect.right_bottom(), egui::vec2(-1.0, -1.0)),
-        (rect.left_bottom(), egui::vec2(1.0, -1.0)),
-    ] {
-        let first = mesh.vertices.len() as u32;
-        mesh.colored_vertex(corner, frame);
-        for step in 0..=8u32 {
-            let turn = step as f32 / 8.0 * std::f32::consts::FRAC_PI_2;
-            let away = egui::vec2(1.0 - turn.cos(), 1.0 - turn.sin()) * radius;
-            mesh.colored_vertex(corner + away * inward, frame);
-            if step > 0 {
-                mesh.add_triangle(first, first + step, first + step + 1);
-            }
-        }
-    }
-    painter.add(mesh);
-    let line = if crate::look::is_dark() { tint(text(), 0.09) } else { tint(ink(), 0.2) };
-    painter.rect_stroke(rect, CornerRadius::same(radius as u8), Stroke::new(1.0, line), egui::StrokeKind::Middle);
 }
 
 pub fn float(painter: &Painter, rect: Rect, radius: f32) {
@@ -730,16 +769,13 @@ mod tests {
         assert_eq!(tint(text(), 0.5).a(), 128);
     }
 
-    /// Each theme and each color of its own that a person can give it, dark and light.
+    /// Each theme, dark and light.
     fn every_look(mut look_at: impl FnMut(&str)) {
-        use crate::look::{ACCENTS, Choice, Look, Mode, THEMES};
+        use crate::look::{Choice, Look, Mode, THEMES};
         for theme in &THEMES {
-            for accent in std::iter::once(None).chain(ACCENTS.iter().map(|(name, ..)| Some((*name).to_owned()))) {
-                for mode in [Mode::Dark, Mode::Light] {
-                    let choice = Choice { theme: theme.id.into(), mode, accent: accent.clone(), ..Choice::default() };
-                    crate::look::wear(Look::of(&choice, true));
-                    look_at(&format!("{} {mode:?} {accent:?}", theme.name));
-                }
+            for mode in [Mode::Dark, Mode::Light] {
+                crate::look::wear(Look::of(&Choice { theme: theme.id.into(), mode, ..Choice::default() }, true));
+                look_at(&format!("{} {mode:?}", theme.name));
             }
         }
     }

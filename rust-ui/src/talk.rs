@@ -307,17 +307,15 @@ impl App {
         self.say(if on { "Live talk is off" } else { "Live talk is on" });
     }
 
-    /// The speaker in the heading of the chat.
-    pub fn talk_button(&mut self, ui: &mut Ui, place: Rect) {
-        use crate::peek::Keyed;
+    /// The same as a line of a menu.
+    pub fn talk_line(&mut self, ui: &mut Ui) {
         let on = Mode::of(&self.config.settings) == Mode::Live;
-        let (words, icon, color) = match on {
-            true => ("Turn live talk off", icons::VOLUME_2, theme::text()),
-            false => ("Turn live talk on", icons::VOLUME_X, theme::muted()),
-        };
-        if crate::bar::icon_control(ui, place, words, icon, 16.0, color).keys(self, words, COMMAND).clicked() {
+        let (words, icon) =
+            if on { ("Turn live talk off", icons::VOLUME_2) } else { ("Turn live talk on", icons::VOLUME_X) };
+        if crate::title_menu::line(ui, icon, words, &self.shortcuts.label(COMMAND), false) {
             self.log_command(COMMAND, None);
             self.toggle_talk();
+            ui.close();
         }
     }
 

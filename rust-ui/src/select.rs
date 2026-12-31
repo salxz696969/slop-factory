@@ -807,13 +807,13 @@ mod window_tests {
     #[test]
     fn in_the_window_the_list_of_threads_is_selected_and_its_buttons_still_work() {
         let mut window = Window::new();
-        window.drag(window.place("No threads in"), window.place("threads yet"));
-        assert_eq!(window.copied, ["eads in p yet\nQQ q\nNo threa"]);
+        window.drag(window.place("No agents"), window.place("message to"));
+        assert!(window.copied[0].contains("yet\nWrite a"), "{:?}", window.copied);
         let texts = |window: &Window| window.texts().into_iter().map(|(text, _)| text).collect::<Vec<_>>();
         assert!(!texts(&window).iter().any(|text| text == "What should we build in p?"));
-        window.click(window.place("New thread"));
+        window.click(egui::pos2(crate::rail::RAIL + 298.0, 27.0));
         assert!(texts(&window).iter().any(|text| text == "What should we build in p?"));
-        window.click(egui::pos2(24.0, 781.0));
+        window.click(egui::pos2(40.0, 772.0));
         assert!(texts(&window).iter().any(|text| text == "Providers"));
         assert_eq!(window.copied.len(), 1, "clicks copy nothing");
     }

@@ -14,14 +14,14 @@ use eframe::egui::{Color32, Pos2, Rect, ViewportId, pos2};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 
-/// Physical-pixel geometry of one window's tab bar, updated each frame so cross-window hit testing
+/// Physical-pixel geometry of the projects at the left edge of one window, updated each frame so cross-window hit testing
 /// works accurately across monitors with different display scaling.
 #[derive(Clone, Debug)]
 pub struct WindowMetrics {
     pub inner_phys: Rect,
-    pub bar_phys_bottom: f32,
+    pub rail_phys_right: f32,
     pub ppp: f32,
-    /// Physical X centers of each project tab in this window's strip, in left-to-right order.
+    /// Physical Y centers of each project there, from top to bottom.
     pub tab_centers_phys: Vec<f32>,
     pub minimized: bool,
 }
@@ -57,18 +57,18 @@ pub struct CrossDrag {
 
 impl CrossDrag {
     /// Finds the non-minimized window (other than `source`) whose tab bar drop zone contains `screen_phys`,
-    /// along with the exact tab insertion index and pointer X in the target window's local points.
+    /// along with the exact tab insertion index.
     pub fn find_target(&self, source: ViewportId, screen_phys: Pos2) -> Option<(ViewportId, usize)> {
         for (&id, metrics) in &self.windows {
             if id == source || metrics.minimized {
                 continue;
             }
-            let top = metrics.inner_phys.top() - 36.0 * metrics.ppp;
-            let bottom = metrics.bar_phys_bottom + 40.0 * metrics.ppp;
-            let left = metrics.inner_phys.left() - 12.0 * metrics.ppp;
-            let right = metrics.inner_phys.right() + 12.0 * metrics.ppp;
+            let top = metrics.inner_phys.top() - 12.0 * metrics.ppp;
+            let bottom = metrics.inner_phys.bottom() + 12.0 * metrics.ppp;
+            let left = metrics.inner_phys.left() - 36.0 * metrics.ppp;
+            let right = metrics.rail_phys_right + 40.0 * metrics.ppp;
             if screen_phys.x >= left && screen_phys.x <= right && screen_phys.y >= top && screen_phys.y <= bottom {
-                let index = insertion_index(&metrics.tab_centers_phys, screen_phys.x);
+                let index = insertion_index(&metrics.tab_centers_phys, screen_phys.y);
                 return Some((id, index));
             }
         }
@@ -89,9 +89,9 @@ impl CrossDrag {
     }
 }
 
-/// Computes where a dragged tab should be inserted given the physical X centers of existing tabs.
-pub fn insertion_index(centers_phys: &[f32], x_phys: f32) -> usize {
-    centers_phys.iter().take_while(|&&center| x_phys > center).count()
+/// Computes where a dragged tab should be inserted given the centers of the existing ones.
+pub fn insertion_index(centers: &[f32], at: f32) -> usize {
+    centers.iter().take_while(|&&center| at > center).count()
 }
 
 /// Converts a local viewport point into virtual-desktop physical pixels.
@@ -397,9 +397,9 @@ mod tests {
             first,
             WindowMetrics {
                 inner_phys: Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 800.0)),
-                bar_phys_bottom: 46.0,
+                rail_phys_right: 80.0,
                 ppp: 1.0,
-                tab_centers_phys: vec![150.0, 260.0],
+                tab_centers_phys: vec![150.0, 210.0],
                 minimized: false,
             },
         );
@@ -408,22 +408,22 @@ mod tests {
             second,
             WindowMetrics {
                 inner_phys: Rect::from_min_size(pos2(1920.0, 0.0), vec2(1800.0, 1200.0)),
-                bar_phys_bottom: 69.0,
+                rail_phys_right: 2040.0,
                 ppp: 1.5,
-                tab_centers_phys: vec![2100.0, 2300.0, 2500.0],
+                tab_centers_phys: vec![200.0, 290.0, 380.0],
                 minimized: false,
             },
         );
-        // Dragging from first window to the middle of second window's tab bar
-        assert_eq!(cross.find_target(first, pos2(2200.0, 30.0)), Some((second, 1)));
-        assert_eq!(cross.find_target(first, pos2(2600.0, 30.0)), Some((second, 3)));
-        assert_eq!(cross.find_target(first, pos2(2000.0, 30.0)), Some((second, 0)));
-        // Below the tab bar drop zone -> no merge target (would detach)
-        assert_eq!(cross.find_target(first, pos2(2200.0, 200.0)), None);
+        // Dragging from first window to the projects of the second one
+        assert_eq!(cross.find_target(first, pos2(1980.0, 240.0)), Some((second, 1)));
+        assert_eq!(cross.find_target(first, pos2(1980.0, 900.0)), Some((second, 3)));
+        assert_eq!(cross.find_target(first, pos2(1980.0, 30.0)), Some((second, 0)));
+        // Beside them there is no merge target (would detach)
+        assert_eq!(cross.find_target(first, pos2(2400.0, 200.0)), None);
         // Never targets the source window itself
-        assert_eq!(cross.find_target(first, pos2(200.0, 20.0)), None);
+        assert_eq!(cross.find_target(first, pos2(20.0, 200.0)), None);
         // Minimized window is skipped
         cross.windows.get_mut(&second).unwrap().minimized = true;
-        assert_eq!(cross.find_target(first, pos2(2200.0, 30.0)), None);
+        assert_eq!(cross.find_target(first, pos2(1980.0, 240.0)), None);
     }
 }

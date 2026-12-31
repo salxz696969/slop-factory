@@ -167,8 +167,6 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Group; 4] = [Group::Done, Group::Input, Group::Working, Group::Archive];
-
     pub fn name(self) -> &'static str {
         match self {
             Group::Done => "Recently done",
@@ -393,10 +391,16 @@ impl Shell {
 
     /// The threads of a project in one group, in the order of the list.
     pub fn in_group(&self, project: &str, group: Group) -> Vec<&Thread> {
+        self.listed(&[project], group)
+    }
+
+    /// The same for several projects.
+    pub fn listed(&self, projects: &[impl AsRef<str>], group: Group) -> Vec<&Thread> {
+        let is_there = |thread: &Thread| projects.iter().any(|project| project.as_ref() == thread.project_id);
         let mut threads: Vec<_> = self
             .threads
             .values()
-            .filter(|thread| thread.project_id == project && thread.is_listed() && thread.group() == group)
+            .filter(|thread| is_there(thread) && thread.is_listed() && thread.group() == group)
             .collect();
         threads.sort_by_key(|thread| {
             let time = match group {

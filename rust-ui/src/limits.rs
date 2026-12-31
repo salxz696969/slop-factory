@@ -149,31 +149,50 @@ pub fn ring(painter: &Painter, center: Pos2, used: f32) {
     ring_in(painter, center, used, color(used));
 }
 
+pub fn wide_ring(painter: &Painter, center: Pos2, radius: f32, used: f32) {
+    arc_in(painter, center, radius, used, color(used));
+}
+
 /// A ring of which so many percent have this color.
 pub fn ring_in(painter: &Painter, center: Pos2, used: f32, color: Color32) {
-    painter.circle_stroke(center, 7.0, egui::Stroke::new(2.0, tint(theme::text(), 0.15)));
+    arc_in(painter, center, 7.0, used, color);
+}
+
+fn arc_in(painter: &Painter, center: Pos2, radius: f32, used: f32, color: Color32) {
+    painter.circle_stroke(center, radius, egui::Stroke::new(2.0, tint(theme::text(), 0.15)));
     if used >= 0.5 {
         let steps = 32;
         let arc: Vec<Pos2> = (0..=steps)
             .map(|step| step as f32 / steps as f32 * used / 100.0 * std::f32::consts::TAU)
-            .map(|angle| center + Vec2::angled(angle - std::f32::consts::FRAC_PI_2) * 7.0)
+            .map(|angle| center + Vec2::angled(angle - std::f32::consts::FRAC_PI_2) * radius)
             .collect();
         painter.line(arc, egui::Stroke::new(2.0, color));
     }
 }
 
 impl App {
-    /// The account that is chosen in the message box with its rings, from the right end of the bottom bar to `most_left`. All of it is one
-    /// button for the usage page.
-    pub fn plan_button(&mut self, ui: &Ui, right: f32, line: f32, most_left: f32) {
+    /// How much of its limit the account of the message box used, as a ring in the strip at the left. It opens the usage page.
+    pub fn limits_button(&mut self, ui: &Ui, rect: Rect) {
         let painter = ui.painter();
-        let behind = painter.add(egui::Shape::Noop);
-        let (left, about) = self.plan_with_keys(painter, right, line, most_left);
-        let button = Rect::from_min_max(pos2(left - 8.0, line - 5.0), pos2(right + 8.0, line + 21.0));
-        let response = ui.interact(button, ui.scope_id().with("usage"), Sense::click());
+        let mut unseen = painter.clone();
+        unseen.set_invisible();
+        let (_, about) = self.plan_with_keys(&unseen, 0.0, 0.0, -10_000.0);
+        let response = ui.interact(rect, ui.scope_id().with("usage"), Sense::click());
         let near = crate::motion::lit(ui, &response, response.hovered());
-        painter.set(behind, egui::Shape::rect_filled(button, 8.0, tint(theme::hover(), near)));
+        painter.rect_filled(rect, 8.0, tint(theme::hover(), near));
         crate::keyboard::ring(painter, &response, 8.0);
+        let provider = self.config.provider(&self.chosen_model().instance_id).map(|it| &it["usageLimits"]);
+        let groups = provider.filter(|limits| !limits.is_null()).map(|limits| groups(limits, self.now));
+        let used = groups.iter().flatten().flat_map(|group| &group.readings).map(|reading| reading.used);
+        match used.max_by(|one, other| one.total_cmp(other)) {
+            Some(used) => {
+                wide_ring(painter, rect.center(), 11.5, used);
+                let look = xs(theme::text()).size(9.0, 11.0).weight(700.0);
+                let words = look.lay(painter, &format!("{used:.0}"), 24.0);
+                painter.galley(rect.center() - words.size() / 2.0, words, theme::text());
+            }
+            None => icons::GAUGE.draw(painter, rect.center(), 18.0, theme::icon()),
+        }
         let enabled = ui.is_enabled();
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, "Usage"));
         self.peek.record(response.rect, "usage.open");
@@ -181,13 +200,6 @@ impl App {
         if response.clicked() && self.run_command(ui, "usage.open") {
             self.log_command("usage.open", None);
         }
-    }
-
-    /// Where the button begins when it has all the room it wants.
-    pub fn plan_left(&self, painter: &Painter, right: f32, line: f32) -> f32 {
-        let mut unseen = painter.clone();
-        unseen.set_invisible();
-        self.plan_with_keys(&unseen, right, line, right - 10_000.0).0 - 8.0
     }
 
     /// The owner knows the shortcut, so it shows only in the tooltip and not beside the rings.
@@ -527,9 +539,8 @@ mod tests {
     }
 
     #[test]
-    fn the_whole_account_at_the_right_opens_the_usage_page() {
-        // At its ends and between its parts.
-        for x in [1190.0, 1150.0, 1120.0, 1092.0] {
+    fn the_ring_in_the_strip_at_the_left_opens_the_usage_page() {
+        for x in [26.0, 40.0, 54.0] {
             let mut app = with_accounts();
             let ctx = app.ctx.clone();
             let draw = |app: &mut App, events: Vec<egui::Event>| {
@@ -537,7 +548,7 @@ mod tests {
                 let input = egui::RawInput { screen_rect, events, ..Default::default() };
                 ctx.run_ui(input, |ui| app.window(ui)).textures_delta.clear();
             };
-            let at = pos2(x, 783.0);
+            let at = pos2(x, 695.0);
             let press = |pressed| egui::Event::PointerButton {
                 pos: at,
                 button: egui::PointerButton::Primary,

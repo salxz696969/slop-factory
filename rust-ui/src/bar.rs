@@ -1,19 +1,10 @@
-//! The strip along the top with a tab for each project, the heading above a thread, and the
-//! strip along the bottom.
+//! What the bars of the window share: their buttons, their grounds, and the open projects.
 
 use crate::app::{App, HEADER};
 use crate::model::Project;
 use crate::peek::Keyed;
-use crate::stored::ProjectTab;
-use crate::strip::Strip;
-use crate::tab_drag::{ActiveCrossDrag, PendingDrop, WindowMetrics, to_screen_phys};
 use crate::theme::{self, Icon, icons, mix, sm, tint, xs};
-use eframe::egui::{self, Color32, Rect, Response, Sense, Ui, Vec2, ViewportId, pos2, vec2};
-use std::collections::HashSet;
-use std::sync::PoisonError;
-
-/// The room beside the lights of the bottom bar. Above and below them it is the same, as `FOOTER` is higher than they are.
-const BESIDE: f32 = 5.5;
+use eframe::egui::{self, Color32, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
 
 /// The tab for work that belongs to no project.
 pub const HOME: &str = "Home";
@@ -149,17 +140,15 @@ pub fn front_fill(color: Color32) -> Color32 {
     fills.find(reads).unwrap_or_else(theme::canvas)
 }
 
-/// The grounds of the bars, which all have the color of the project. `App::shades` gives them, so that they always agree.
+/// The grounds of the bars. `App::shades` gives them, so that they always agree.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shades {
-    /// The strip with the project tabs, the line below it, and its open tab.
+    /// The strips at the left.
     pub strip: Color32,
-    pub strip_line: Color32,
-    pub strip_front: Color32,
-    /// The second bar and its line.
+    /// The heading and its line.
     pub band: Color32,
     pub band_line: Color32,
-    /// The open tab of the second bar, and a button there that is on.
+    /// The open tab of the heading of a view, in the color of the project, and a button there that is on.
     pub front: Color32,
     pub on: Color32,
 }
@@ -169,8 +158,6 @@ impl Shades {
     pub fn gray() -> Self {
         Shades {
             strip: theme::ground(),
-            strip_line: theme::ground(),
-            strip_front: theme::control_rest(),
             band: theme::canvas(),
             band_line: theme::border(),
             front: theme::control_rest(),
@@ -179,26 +166,13 @@ impl Shades {
     }
 
     pub fn of(color: Color32) -> Self {
-        if !crate::look::current().project_bars {
-            let front = front_fill(color);
-            return Shades { strip_front: front, front, ..Shades::gray() };
-        }
-        let over = |part: f32, below: Color32| mix(color, part, below);
-        Shades {
-            strip: over(0.07, theme::ground()),
-            strip_line: over(0.07, theme::ground()),
-            strip_front: front_fill(color),
-            band: over(0.07, theme::canvas()),
-            band_line: over(0.16, theme::canvas()),
-            front: front_fill(color),
-            on: over(0.3, theme::canvas()),
-        }
+        Shades { front: front_fill(color), ..Shades::gray() }
     }
 
     /// The second bar, at the top of `area`.
     pub fn paint_band(&self, painter: &egui::Painter, area: Rect) {
         let band = area.with_max_y(area.top() + HEADER);
-        theme::fill(painter, band, 0.0, self.band);
+        crate::scene::page(painter, band);
         theme::rule(painter, band.left(), band.right(), band.bottom() - 1.0, self.band_line);
     }
 }
@@ -249,448 +223,11 @@ impl App {
         if earlier == 0 { base } else { format!("{base} ({})", earlier + 1) }
     }
 
-    /// Hover tooltip for a project tab, including its active thread title when available.
-    fn tab_tooltip(&self, tab: &ProjectTab, label: &str) -> String {
-        let thread_id = if self.stored.active.as_deref() == Some(tab.id.as_str()) {
-            self.open.as_deref()
-        } else {
-            tab.thread.as_deref().or_else(|| {
-                (!tab.is_distinct()).then(|| self.stored.open.get(&tab.project).map(String::as_str)).flatten()
-            })
-        };
-        if let Some(title) =
-            thread_id.and_then(|id| self.shell.threads.get(id)).map(|t| t.title.trim()).filter(|t| !t.is_empty())
-        {
-            format!("{label} — {title}")
-        } else {
-            label.to_owned()
-        }
-    }
-
     /// The grounds of all bars, by the project in front. A new tab covers it until it has a project of its own.
     pub fn shades(&self) -> Shades {
         let shown = self.stored.active_project().filter(|_| !self.choosing);
         let project = shown.and_then(|id| self.shell.project(id));
         project.map_or(Shades::gray(), |project| Shades::of(self.project_color(project)))
-    }
-
-    pub fn project_bar(&mut self, ui: &mut Ui, area: Rect) {
-        let choosing = self.choosing;
-        let Shades { strip: fill, strip_line: line, strip_front: front_color, .. } = self.shades();
-        theme::fill(ui.painter(), area, 0.0, fill);
-        theme::rule(ui.painter(), area.left(), area.right(), area.bottom() - 1.0, line);
-
-        let hidden = !self.sees_list();
-        let (icon, name) = if hidden {
-            (icons::PANEL_LEFT_OPEN, "Show the thread list")
-        } else {
-            (icons::PANEL_LEFT_CLOSE, "Hide the thread list")
-        };
-        if icon_control(ui, square(10.0, 9.0, 28.0), name, icon, 16.0, theme::muted())
-            .keys(self, name, "sidebar.toggle")
-            .clicked()
-        {
-            self.log_command("sidebar.toggle", None);
-            self.toggle_list();
-        }
-        // A new tab covers the thread, and has nothing to open beside it.
-        let end = if choosing { area.right() } else { self.surface_buttons(ui, area, front_color) };
-        let room = Rect::from_min_max(pos2(46.0, area.top()), pos2(end - 36.0, area.bottom() - 1.0));
-        let strip = Strip::begin(ui, "projects", room);
-        let mut left = strip.left();
-        let laptop = self.laptop.clone().unwrap_or_default();
-        let waiting = self.shell.waiting(&laptop);
-        let active = self.stored.active.is_none() && !choosing;
-        let main_projects = self.main_chat_projects();
-        let multi_project = main_projects.len() > 1;
-        let home_thread = if active { self.open.as_deref() } else { self.stored.open.get(&laptop).map(String::as_str) };
-        let home_running = self.tab_has_running_thread(&laptop, home_thread);
-        let home_accent =
-            (multi_project && main_projects.contains(&laptop)).then(|| self.project_accent_color(&laptop));
-        let (response, width) = self.tab(
-            ui,
-            left,
-            false,
-            "home",
-            &laptop,
-            HOME,
-            HOME,
-            waiting,
-            active.then_some(front_color),
-            home_running,
-            home_accent,
-        );
-        if response.clicked() {
-            self.show_tab(None);
-        }
-        let place = |left: f32, width: f32| Rect::from_min_size(pos2(left, 8.5), vec2(width, 28.0));
-        let mut front = active.then(|| (0, place(left, width)));
-        left += width + 4.0;
-        let tabs = self.stored.tabs.clone();
-        let labels: Vec<(String, String, usize)> = tabs
-            .iter()
-            .map(|tab| {
-                let label = self.tab_label(&tab.id);
-                let tooltip = self.tab_tooltip(tab, &label);
-                (label, tooltip, self.shell.waiting(&tab.project))
-            })
-            .collect();
-        let widths: Vec<f32> =
-            labels.iter().map(|(label, _, waiting)| tab_width(ui.painter(), label, *waiting)).collect();
-        let shown: Vec<bool> =
-            tabs.iter().map(|tab| self.stored.active.as_deref() == Some(tab.id.as_str()) && !choosing).collect();
-        let base_starts: Vec<f32> =
-            widths.iter().scan(left, |at, width| Some(std::mem::replace(at, *at + width + 4.0))).collect();
-        // Publish this window's unshifted tab-bar geometry in physical screen pixels for stable hit testing.
-        let my_viewport = ui.ctx().viewport_id();
-        let ppp = ui.ctx().pixels_per_point();
-        let (inner_rect, minimized) = ui.input(|input| {
-            let vp = input.viewport();
-            (vp.inner_rect, vp.minimized.unwrap_or(false))
-        });
-        let end = left + widths.iter().map(|width| width + 4.0).sum::<f32>();
-        let marker = |slot: usize| {
-            let x = base_starts.get(slot).copied().unwrap_or(end) - 2.0;
-            let x = x.clamp(room.left() + 1.0, (room.right() - 1.0).max(room.left() + 1.0));
-            pos2(x - 1.0, 8.5)
-        };
-        if let Some(inner) = inner_rect {
-            let tab_centers_phys = base_starts
-                .iter()
-                .zip(&widths)
-                .map(|(start, width)| (inner.min.x + start + width / 2.0) * ppp)
-                .collect();
-            let metrics = WindowMetrics {
-                inner_phys: Rect::from_min_max(
-                    pos2(inner.min.x * ppp, inner.min.y * ppp),
-                    pos2(inner.max.x * ppp, inner.max.y * ppp),
-                ),
-                bar_phys_bottom: (inner.min.y + area.bottom()) * ppp,
-                ppp,
-                tab_centers_phys,
-                minimized,
-            };
-            self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner).windows.insert(my_viewport, metrics);
-        }
-        self.dragged_tab(ui, &tabs, &labels, &widths, left, room, area);
-        for (number, &at) in base_starts.iter().enumerate() {
-            let (tab, (name, tooltip, waiting), width) = (&tabs[number], &labels[number], widths[number]);
-            if shown[number] {
-                front = Some((number + 1, place(at, width)));
-            }
-            let tab_thread = if shown[number] {
-                self.open.as_deref()
-            } else {
-                tab.thread.as_deref().or_else(|| {
-                    (!tab.is_distinct()).then(|| self.stored.open.get(&tab.project).map(String::as_str)).flatten()
-                })
-            };
-            let tab_running = self.tab_has_running_thread(&tab.project, tab_thread);
-            let tab_accent = (multi_project && main_projects.contains(&tab.project))
-                .then(|| self.project_accent_color(&tab.project));
-            let (response, _) = self.tab(
-                ui,
-                at,
-                true,
-                &tab.id,
-                &tab.project,
-                name,
-                tooltip,
-                *waiting,
-                shown[number].then_some(front_color),
-                tab_running,
-                tab_accent,
-            );
-            let close = format!("Close {name}");
-            let cross = tab_cross(ui, place(at, width), &tab.id, &close, theme::text());
-            let cross =
-                if shown[number] { cross.keys(self, &close, "project.close") } else { cross.on_hover_text(close) };
-            if response.drag_started_by(egui::PointerButton::Primary) {
-                self.tab_drag = Some(tab.id.clone());
-                ui.ctx().request_repaint();
-            }
-            // The cross lies over the tab and would keep these clicks from it.
-            if cross.clicked() || cross.middle_clicked() || response.middle_clicked() {
-                self.close_tab_by_id(&tab.id);
-                self.log_command("project.close", None);
-            } else if response.clicked() {
-                self.show_tab(Some(tab.id.clone()));
-            }
-            let menu = egui::Popup::context_menu(&response.union(cross));
-            menu.frame(crate::title_menu::frame()).show(|ui| self.tab_menu(ui, &tab.id));
-        }
-        left = end;
-        let target = {
-            let cross = self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner);
-            cross.active.as_ref().and_then(|drag| drag.target)
-        };
-        if let Some((id, slot)) = target
-            && id == my_viewport
-        {
-            let line = Rect::from_min_size(marker(slot), vec2(2.0, 28.0));
-            theme::fill(ui.painter(), line, 0.0, theme::info_text());
-        }
-        if choosing {
-            let words = sm(theme::text()).weight(600.0).lay(ui.painter(), "New tab", 100.0);
-            let tab = place(left, words.size().x + 44.0);
-            crate::key::still(ui.painter(), tab.with_max_y(tab.bottom() - 1.0), 9.0, theme::control_rest());
-            ui.painter().galley(tab.min + vec2(10.0, 4.0), words, theme::text());
-            let cross = square(tab.right() - 24.0, 10.5, 24.0);
-            if icon_control(ui, cross, "Close new tab", icons::X, 14.0, tint(theme::text(), 0.6))
-                .on_hover_text("Close new tab (Esc)")
-                .clicked()
-            {
-                self.choosing = false;
-            }
-            front = Some((self.stored.tabs.len() + 1, tab));
-            left = tab.right() + 4.0;
-        }
-        let left = strip.end(ui, left, front);
-        let plus = icon_control(ui, square(left + 4.0, 8.5, 28.0), "New tab", icons::PLUS, 16.0, theme::muted())
-            .keys(self, "New tab", "tab.new");
-        if plus.clicked() {
-            self.log_command("tab.new", None);
-            self.new_tab();
-        }
-        let menu = egui::Popup::context_menu(&plus).frame(crate::title_menu::frame());
-        menu.show(|ui| self.project_menu(ui));
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn dragged_tab(
-        &mut self,
-        ui: &mut Ui,
-        tabs: &[ProjectTab],
-        labels: &[(String, String, usize)],
-        widths: &[f32],
-        first: f32,
-        room: Rect,
-        area: Rect,
-    ) {
-        let Some(id) = self.tab_drag.as_ref() else { return };
-        let number = tabs.iter().position(|tab| &tab.id == id);
-        let (down, mouse, copy, inner_rect) = ui.input(|input| {
-            (
-                input.pointer.primary_down(),
-                input.pointer.latest_pos(),
-                input.modifiers.ctrl || input.modifiers.command,
-                input.viewport().inner_rect,
-            )
-        });
-        let Some(number) = number else {
-            self.clear_cross_drag(ui.ctx());
-            self.tab_drag = None;
-            return;
-        };
-        let my_viewport = ui.ctx().viewport_id();
-        let ppp = ui.ctx().pixels_per_point();
-        if !down {
-            self.drop_tab(ui.ctx(), number);
-            return;
-        }
-        // Pointer events can pause outside the source window while Windows still moves the cursor.
-        #[cfg(all(windows, not(test)))]
-        let mouse = inner_rect
-            .zip(crate::webview::cursor_position())
-            .map(|(inner, (x, y))| pos2(x as f32 / ppp, y as f32 / ppp) - inner.min.to_vec2())
-            .or(mouse);
-        let Some(mouse) = mouse else { return };
-        let detached = mouse.y < area.top() - 18.0
-            || mouse.y > area.bottom() + 26.0
-            || mouse.x < area.left() - 16.0
-            || mouse.x > area.right() + 16.0;
-        ui.ctx().set_cursor_icon(if copy { egui::CursorIcon::Copy } else { egui::CursorIcon::Grabbing });
-        let local = if detached {
-            None
-        } else {
-            let pull = (mouse.x - room.right() + 24.0).max(0.0) - (room.left() + 24.0 - mouse.x).max(0.0);
-            if pull != 0.0 {
-                Strip::pull(ui, "projects", pull.clamp(-12.0, 12.0));
-            }
-            let mut start = first;
-            let slot = widths.iter().position(|width| {
-                let before = mouse.x <= start + width / 2.0;
-                start += width + 4.0;
-                before
-            });
-            Some((my_viewport, slot.unwrap_or(tabs.len())))
-        };
-        let screen_phys =
-            inner_rect.map_or(pos2(mouse.x * ppp, mouse.y * ppp), |inner| to_screen_phys(inner, mouse, ppp));
-        let screen_points = inner_rect.map_or(mouse, |inner| inner.min + mouse.to_vec2());
-        let color =
-            self.shell.project(&tabs[number].project).map_or(theme::primary(), |project| self.project_color(project));
-        let (target, prev_target) = {
-            let mut cross = self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner);
-            let prev = cross.active.as_ref().and_then(|a| a.target);
-            let target = local.or_else(|| cross.find_target(my_viewport, screen_phys));
-            cross.active = Some(ActiveCrossDrag {
-                source: my_viewport,
-                label: labels[number].0.clone(),
-                color,
-                tab_width: widths[number],
-                copy,
-                screen_points,
-                target,
-            });
-            (target, prev)
-        };
-        if let Some((prev, _)) = prev_target
-            && target.map(|(v, _)| v) != Some(prev)
-        {
-            ui.ctx().request_repaint_of(prev);
-        }
-        if let Some((target_vp, _)) = target {
-            ui.ctx().request_repaint_of(target_vp);
-        }
-        if target != prev_target
-            && (target.is_some_and(|(v, _)| v != my_viewport) || prev_target.is_some_and(|(v, _)| v != my_viewport))
-        {
-            crate::webview::redraw_other_windows();
-        }
-        ui.ctx().request_repaint();
-    }
-
-    fn drop_tab(&mut self, ctx: &egui::Context, number: usize) {
-        let Some(tab_id) = self.tab_drag.take() else { return };
-        let source = ctx.viewport_id();
-        let mut cross = self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(active) = cross.active.take() else { return };
-        let copy = active.copy;
-        match active.target {
-            Some((target, slot)) if target == source => {
-                drop(cross);
-                let from = if copy {
-                    if self.duplicate_tab(&tab_id).is_none() {
-                        return;
-                    }
-                    number + 1
-                } else {
-                    number
-                };
-                let tab = self.stored.tabs.remove(from);
-                let at = slot - usize::from(!copy && slot > number);
-                self.stored.tabs.insert(at.min(self.stored.tabs.len()), tab);
-                self.sync_sidebar_from_tabs();
-            }
-            Some((target, insert_at)) => {
-                cross.pending = Some(PendingDrop::Merge { source, target, tab_id, insert_at, copy });
-                ctx.request_repaint_of(target);
-                crate::webview::redraw_other_windows();
-            }
-            None => {
-                let pos_points = active.screen_points;
-                cross.pending = Some(PendingDrop::Detach { source, tab_id, copy, pos_points });
-            }
-        }
-        ctx.request_repaint_of(ViewportId::ROOT);
-    }
-
-    fn clear_cross_drag(&self, ctx: &egui::Context) {
-        let my_viewport = ctx.viewport_id();
-        let prev_target = {
-            let mut cross = self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner);
-            if cross.active.as_ref().is_some_and(|a| a.source == my_viewport) {
-                cross.active.take().and_then(|a| a.target.map(|(v, _)| v))
-            } else {
-                None
-            }
-        };
-        if let Some(prev) = prev_target {
-            ctx.request_repaint_of(prev);
-            if prev != my_viewport {
-                crate::webview::redraw_other_windows();
-            }
-        }
-        ctx.request_repaint_of(ViewportId::ROOT);
-    }
-
-    pub fn cancel_tab_drag(&mut self) -> bool {
-        if self.tab_drag.take().is_none() {
-            return false;
-        }
-        self.clear_cross_drag(&self.ctx);
-        true
-    }
-
-    /// `front` is the color of the tab that is in front.
-    /// `running` highlights a tab with a running thread; `top_accent` draws a project-color top
-    /// highlight bar when multiple projects share the main chat.
-    #[allow(clippy::too_many_arguments)]
-    fn tab(
-        &self,
-        ui: &mut Ui,
-        left: f32,
-        closes: bool,
-        tab_id: &str,
-        project: &str,
-        name: &str,
-        tooltip: &str,
-        waiting: usize,
-        front: Option<Color32>,
-        running: bool,
-        top_accent: Option<Color32>,
-    ) -> (Response, f32) {
-        let active = front.is_some();
-        let painter = &ui.painter().clone();
-        let text = sm(theme::text()).weight(600.0).lay(painter, name, 240.0);
-        let (icon, before, after) = if closes { (20.0, 10.0, 6.0) } else { (16.0, 8.0, 4.0) };
-        let count = sm(theme::warning_text()).size(10.0, 10.0).weight(500.0).lay(painter, &waiting.to_string(), 40.0);
-        let badge = if waiting > 0 { (count.size().x + 8.0).max(16.0) + 6.0 } else { 0.0 };
-        let end = if closes { 26.0 } else { 10.0 };
-        let width = before + icon + after + text.size().x + badge + end;
-        let rect = Rect::from_min_size(pos2(left, 8.5), vec2(width, 28.0));
-        let sense = if closes { Sense::click_and_drag() } else { Sense::click() };
-        let response = ui.interact(rect, ui.scope_id().with(("tab", tab_id)), sense);
-        let near = response.hovered() || ui.rect_contains_pointer(rect);
-        if let Some(color) = front {
-            crate::key::still(painter, rect.with_max_y(rect.bottom() - 1.0), 9.0, color);
-        } else if near {
-            theme::fill(painter, rect, 8.0, theme::hover());
-        } else if let Some(accent) = top_accent {
-            theme::fill(painter, rect, 8.0, tint(accent, 0.16));
-        } else if running {
-            theme::fill(painter, rect, 8.0, tint(theme::info(), 0.14));
-        }
-        if let Some(accent) = top_accent {
-            let bar =
-                Rect::from_min_size(pos2(rect.left() + 5.0, rect.top()), vec2((rect.width() - 10.0).max(0.0), 2.5));
-            painter.rect_filled(bar, 1.5, accent);
-        }
-        let mut faded = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-        if !active && !near && !running && top_accent.is_none() {
-            faded.set_opacity(0.75);
-        }
-        let painter = faded.painter();
-        let icon_rect = square(left + before, 22.5 - icon / 2.0, icon);
-        self.project_icon(&faded, icon_rect, project);
-        if running {
-            painter.circle_filled(icon_rect.right_top() + vec2(0.0, 1.0), 3.0, theme::info());
-        }
-        let mut x = left + before + icon + after;
-        painter.galley(pos2(x, 12.5), text.clone(), theme::text());
-        x += text.size().x + 6.0;
-        if waiting > 0 {
-            let badge = Rect::from_min_size(pos2(x, 14.5), vec2(badge - 6.0, 16.0));
-            theme::fill(painter, badge, 4.0, tint(theme::warning(), 0.16));
-            painter.galley(badge.center() - count.size() / 2.0, count, theme::warning_text());
-        }
-        let enabled = ui.is_enabled();
-        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, enabled, active, name));
-        let mut tip = tooltip.to_owned();
-        if response.hovered() && !self.stored.tabs.is_empty() {
-            let keys = self.tab_keys();
-            if !keys.is_empty() {
-                tip.push_str(&format!("\n{keys} switch tabs"));
-            }
-        }
-        (response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip), width)
-    }
-
-    fn tab_keys(&self) -> String {
-        let back = self.shortcuts.label("project.previous");
-        let next = self.shortcuts.label("project.next");
-        [back, next].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" / ")
     }
 
     /// Closes a specific project tab by its tab id and remembers it for Ctrl+Shift+T.
@@ -776,107 +313,6 @@ impl App {
             self.open_add_project();
         }
     }
-
-    /// How many threads of the tabs in this window need the person (deduplicated across duplicate project tabs).
-    pub fn waiting_threads(&self) -> usize {
-        let mut seen = HashSet::new();
-        let laptop = self.laptop.iter().map(String::as_str);
-        let projects = self.stored.tabs.iter().map(|tab| tab.project.as_str());
-        laptop.chain(projects).filter(|project| seen.insert(*project)).map(|project| self.shell.waiting(project)).sum()
-    }
-
-    /// The two ways to a project.
-    fn project_menu(&mut self, ui: &mut Ui) {
-        ui.set_width(228.0);
-        let ways = [
-            (icons::FOLDER_OPEN, "Existing project\u{2026}", "project.existing"),
-            (icons::FOLDER_PLUS, "Open folder\u{2026}", "project.folder"),
-        ];
-        for (icon, name, command) in ways {
-            if crate::title_menu::line(ui, icon, name, &self.shortcuts.label(command), false)
-                && self.run_command(ui, command)
-            {
-                self.log_command(command, None);
-            }
-        }
-    }
-
-    pub fn header(&mut self, ui: &mut Ui, area: Rect) {
-        let Some(project) = self.project_id() else { return };
-        // Without room beside the chat this brings the views back.
-        let views = !self.viewers.shown() && !self.viewers.tabs.is_empty();
-        let shows_views = self.is_narrow() && (views || self.has_hidden_column()) && !self.is_side;
-        if shows_views {
-            let place = square(area.right() - 41.0, area.top() + 12.0, 28.0);
-            if icon_control(ui, place, "Show the views", icons::PANEL_RIGHT, 16.0, theme::muted())
-                .keys(self, "Show the views", "rightPanel.toggle")
-                .clicked()
-            {
-                self.log_command("rightPanel.toggle", None);
-                self.viewers.chat_first = false;
-                if views {
-                    self.viewers.show_empty_or_again();
-                }
-            }
-        }
-        let left = area.left();
-        self.project_icon(ui, square(left + 20.0, area.top() + 19.0, 14.0), &project);
-        let line = area.top() + 16.0;
-        let mut x = left + 40.0;
-        let name = self.project_name(&project);
-        x += sm(theme::muted()).weight(500.0).within(
-            ui.painter(),
-            pos2(x, line),
-            &name,
-            (area.width() * 0.3).min(240.0),
-        ) + 12.0;
-        x += sm(theme::muted()).at(ui.painter(), pos2(x, line), "/") + 12.0;
-        // A copy names the thread it came from, and a click goes there.
-        let source = self.open_thread().filter(|it| it.lineage.relationship_to_parent.as_deref() == Some("fork"));
-        let source = source.filter(|it| !it.lineage.side_chat).and_then(|it| it.lineage.parent_thread_id.as_ref());
-        if let Some((id, title)) = source.and_then(|id| Some((id.clone(), self.shell.threads.get(id)?.title.clone()))) {
-            let room = area.right() - x - 60.0;
-            // The own title is more important where there is little room.
-            let shown = if room < 340.0 { "..." } else { &title };
-            let words = sm(theme::muted()).weight(500.0).lay(ui.painter(), shown, (room * 0.4).min(240.0));
-            let place = Rect::from_min_size(pos2(x, line), words.size());
-            let response = ui.interact(place, ui.scope_id().with("source"), Sense::click());
-            let color = if response.hovered() { theme::text() } else { theme::muted() };
-            ui.painter().galley_with_override_text_color(place.min, words, color);
-            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-            if response.on_hover_text(format!("Forked from {title}")).clicked() {
-                self.go_to_thread(&id);
-            }
-            x = place.right() + 12.0;
-            x += sm(theme::muted()).at(ui.painter(), pos2(x, line), "/") + 12.0;
-        }
-        let mut end = area.right() - 60.0;
-        if !self.is_side {
-            let beside = if shows_views { 36.0 } else { 0.0 };
-            self.talk_button(ui, square(area.right() - 41.0 - beside, area.top() + 12.0, 28.0));
-            end -= beside;
-        }
-        self.thread_title(ui, pos2(x, line), end - x);
-    }
-
-    /// The bottom bar, right of the thread list. The light of each button has as much room beside it as
-    /// above and below.
-    pub fn footer(&mut self, ui: &mut Ui, area: Rect) {
-        let painter = &ui.painter().clone();
-        let line = area.top() + 11.5;
-        let (left, right) = (area.left() + BESIDE, area.right() - BESIDE - 8.0);
-        let limits = self.plan_left(painter, right, line);
-        let end = self.meters(ui, left, line, limits - 16.0);
-        self.plan_button(ui, right, line, end + 16.0);
-    }
-}
-
-/// How wide the tab of a project is with its cross.
-fn tab_width(painter: &egui::Painter, name: &str, waiting: usize) -> f32 {
-    let text = sm(theme::text()).weight(600.0).lay(painter, name, 240.0).size().x;
-    let count = sm(theme::text()).size(10.0, 10.0).weight(500.0).lay(painter, &waiting.to_string(), 40.0).size().x;
-    let badge = if waiting > 0 { (count + 8.0).max(16.0) + 6.0 } else { 0.0 };
-    36.0 + text + badge + 26.0
 }
 
 pub fn menu_label(ui: &mut Ui, text: &str) {
@@ -957,124 +393,6 @@ mod tests {
         );
     }
 
-    /// Draws the window with these events, and gives the places of the project tabs.
-    fn drawn(app: &mut App, time: &mut f64, events: Vec<egui::Event>) -> Vec<Rect> {
-        *time += 0.3;
-        let screen_rect = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 800.0)));
-        let input = egui::RawInput { screen_rect, events, time: Some(*time), ..Default::default() };
-        let ctx = app.ctx.clone();
-        let mut places = Vec::new();
-        ctx.run_ui(input, |ui| {
-            app.window(ui);
-            let mut left = 46.0 + 38.0 + sm(theme::text()).weight(600.0).lay(ui.painter(), HOME, 240.0).size().x + 4.0;
-            for tab in &app.stored.tabs {
-                let width = tab_width(ui.painter(), &app.tab_label(&tab.id), 0);
-                places.push(Rect::from_min_size(pos2(left, 8.5), vec2(width, 28.0)));
-                left += width + 4.0;
-            }
-        })
-        .textures_delta
-        .clear();
-        places
-    }
-
-    fn press(pos: egui::Pos2, button: egui::PointerButton, pressed: bool) -> Vec<egui::Event> {
-        let modifiers = Modifiers::NONE;
-        vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton { pos, button, pressed, modifiers }]
-    }
-
-    fn tabs_app() -> App {
-        let (mut app, _wire) = crate::app::fake::window();
-        theme::install(&app.ctx);
-        let first = app.shell.projects[0].clone();
-        for id in ["r", "s"] {
-            let title = format!("project {id}");
-            app.shell.projects.push(Project { id: id.into(), title, ..first.clone() });
-        }
-        app.stored.tabs = ["p", "q", "r", "s"].map(ProjectTab::of).to_vec();
-        app.stored.set_draft("a", "not sent".into());
-        app
-    }
-
-    #[test]
-    fn a_tab_closes_with_its_cross_and_with_a_middle_click_anywhere_on_it() {
-        use egui::PointerButton::{Middle, Primary};
-        // From the left end of the tab, or from its right end.
-        for (button, from_right, x) in [
-            (Primary, true, 12.0),
-            (Middle, true, 12.0),
-            (Middle, true, 2.0),
-            (Middle, false, 4.0),
-            (Middle, false, 40.0),
-        ] {
-            let (mut app, mut time) = (tabs_app(), 0.0);
-            let threads = app.shell.threads.len();
-            let first = drawn(&mut app, &mut time, Vec::new())[0];
-            let x = if from_right { first.right() - x } else { first.left() + x };
-            let at = pos2(x, 22.0);
-            drawn(&mut app, &mut time, vec![egui::Event::PointerMoved(at)]);
-            drawn(&mut app, &mut time, press(at, button, true));
-            drawn(&mut app, &mut time, press(at, button, false));
-            assert_eq!((app.stored.tabs.len(), app.stored.active_project()), (3, Some("q")), "{button:?} at {x}");
-            assert!(!app.stored.has_project("p"));
-            assert_eq!((app.shell.threads.len(), app.stored.draft("a")), (threads, "not sent"));
-        }
-    }
-
-    #[test]
-    fn the_last_tab_closes_and_home_stays() {
-        let (mut app, mut time) = (tabs_app(), 0.0);
-        ["p", "q", "r", "s"].iter().for_each(|tab| app.close_tab(tab));
-        app.shell.loaded = true;
-        drawn(&mut app, &mut time, Vec::new());
-        assert_eq!((app.stored.tabs.len(), app.stored.active.as_deref()), (0, None));
-        let at = pos2(70.0, 22.0);
-        drawn(&mut app, &mut time, press(at, egui::PointerButton::Middle, true));
-        drawn(&mut app, &mut time, press(at, egui::PointerButton::Middle, false));
-        assert_eq!(app.stored.active, None);
-    }
-
-    #[test]
-    fn tabs_keep_their_positions_until_drop_and_escape_cancels() {
-        let primary = egui::PointerButton::Primary;
-        for escapes in [false, true] {
-            let (mut app, mut time) = (tabs_app(), 0.0);
-            let places = drawn(&mut app, &mut time, Vec::new());
-            let from = places[0].left_center() + vec2(20.0, 0.0);
-            drawn(&mut app, &mut time, press(from, primary, true));
-            // A small movement is still a click.
-            let mut to = |app: &mut App, x: f32| drawn(app, &mut time, vec![egui::Event::PointerMoved(pos2(x, 26.0))]);
-            to(&mut app, from.x + 12.0);
-            to(&mut app, from.x + 13.0);
-            assert_eq!(app.stored.tab_projects(), ["p", "q", "r", "s"]);
-            to(&mut app, places[1].center().x + 24.0);
-            to(&mut app, places[1].center().x + 25.0);
-            assert_eq!(app.stored.tab_projects(), ["p", "q", "r", "s"]);
-            to(&mut app, 1180.0);
-            to(&mut app, 1180.0);
-            assert_eq!(app.stored.tab_projects(), ["p", "q", "r", "s"]);
-            // It never gets before Home.
-            to(&mut app, 0.0);
-            to(&mut app, 0.0);
-            assert_eq!(app.stored.tab_projects(), ["p", "q", "r", "s"]);
-            to(&mut app, places[2].center().x + 5.0);
-            to(&mut app, places[2].center().x + 5.0);
-            assert_eq!(app.stored.tab_projects(), ["p", "q", "r", "s"]);
-            if escapes {
-                let (key, modifiers) = (Key::Escape, Modifiers::NONE);
-                let key = egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
-                drawn(&mut app, &mut time, vec![key]);
-            }
-            drawn(&mut app, &mut time, press(pos2(places[2].center().x + 5.0, 26.0), primary, false));
-            drawn(&mut app, &mut time, Vec::new());
-            let wanted = if escapes { ["p", "q", "r", "s"] } else { ["q", "r", "p", "s"] };
-            assert_eq!(
-                (app.stored.tab_projects().as_slice(), app.tab_drag.is_none()),
-                (&wanted.map(str::to_owned)[..], true)
-            );
-        }
-    }
-
     #[test]
     fn duplicate_project_tabs_are_numbered_and_keep_independent_drafts() {
         let (mut app, _wire) = crate::app::fake::window();
@@ -1100,15 +418,8 @@ mod tests {
     fn words_and_icons_can_be_read_on_every_bar_and_each_bar_stands_apart() {
         use crate::look::{Choice, Look, Mode, THEMES, wear};
         use theme::{self, FOR_ICONS, FOR_WORDS, contrast, readable};
-        for (theme, mode, project_bars) in THEMES.iter().flat_map(|theme| {
-            [
-                (theme, Mode::Dark, false),
-                (theme, Mode::Dark, true),
-                (theme, Mode::Light, false),
-                (theme, Mode::Light, true),
-            ]
-        }) {
-            wear(Look::of(&Choice { theme: theme.id.into(), mode, project_bars, ..Choice::default() }, true));
+        for (theme, mode) in THEMES.iter().flat_map(|theme| [(theme, Mode::Dark), (theme, Mode::Light)]) {
+            wear(Look::of(&Choice { theme: theme.id.into(), mode, ..Choice::default() }, true));
             let colors = theme::PROJECT_COLORS.map(|(name, color, _)| (name, Shades::of(color)));
             for (name, shades) in colors.into_iter().chain([("no project", Shades::gray())]) {
                 let near = |ground: Color32| ground.blend(theme::hover());
@@ -1166,7 +477,7 @@ mod tests {
     }
 
     #[test]
-    fn the_open_view_has_the_color_of_the_open_project_and_the_band_is_as_wide_as_the_sheet() {
+    fn the_open_view_has_the_color_of_the_open_project() {
         let (mut app, _wire) = crate::app::fake::window();
         theme::install(&app.ctx);
         let size = vec2(1200.0, 800.0);
@@ -1180,14 +491,7 @@ mod tests {
             }
             let shades = app.shades();
             let fills = fills(&mut app, size);
-            let sheet = Rect::from_min_max(
-                pos2(crate::app::SIDEBAR, crate::app::BAR),
-                size.to_pos2() - vec2(crate::app::GUTTER, crate::app::FOOTER),
-            );
-            let band = sheet.with_max_y(sheet.top() + HEADER);
-            assert!(fills.contains(&(band, shades.band)), "{project:?}");
-            let line = Rect::from_min_max(pos2(band.left(), band.bottom() - 1.0), band.max);
-            assert!(fills.contains(&(line, shades.band_line)));
+            let band = Rect::from_min_max(pos2(app.left_room(), 0.0), pos2(size.x, HEADER));
             let Some(project) = project else {
                 assert_eq!(shades, Shades::gray());
                 continue;
@@ -1199,8 +503,6 @@ mod tests {
                     .filter(|(it, fill)| place.contains_rect(*it) && *fill == color && it.height() > 20.0)
                     .count()
             };
-            let strip = band.translate(vec2(0.0, -crate::app::BAR)).with_max_y(crate::app::BAR);
-            assert!(within(strip) >= 1, "the open project");
             assert_eq!(within(band), 1, "the open file");
         }
     }

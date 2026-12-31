@@ -2,7 +2,7 @@
 
 use crate::app::App;
 use crate::key;
-use crate::look::{self, ACCENTS, Choice, Corners, Keys, Mode, Palette, THEMES};
+use crate::look::{self, Choice, Corners, Keys, Mode, Palette, THEMES};
 use crate::mascot::{self, Scene};
 use crate::motion;
 use crate::pages::{Sheet, switch};
@@ -129,7 +129,7 @@ impl App {
             let mut y = corner.y + 24.0;
 
             let (shuffle, end) =
-                action(ui, left + width, y - 4.0, icons::SHUFFLE, "Surprise me", "Another theme and color");
+                action(ui, left + width, y - 4.0, icons::SHUFFLE, "Surprise me", "Another theme and picture");
             if shuffle.clicked() {
                 next = next.shuffled(self.now.unsigned_abs());
             }
@@ -142,22 +142,23 @@ impl App {
             }
             y = head(ui, left, y, "Theme");
             let dark = next.is_dark(ui.ctx().system_theme() != Some(egui::Theme::Light));
-            let count = if small { 2 } else { 3 };
+            let count = if small { 2 } else { 4 };
             let high = 100.0;
             let place = row(left, y, width, count, high + NAME);
-            let bend = match next.corners {
-                Corners::Sharp => 0.3,
-                Corners::Round => 1.0,
-                Corners::Soft => 1.35,
-            };
             for (number, theme) in THEMES.iter().enumerate() {
                 let rect = place(number);
                 let on = next.theme == theme.id;
                 if tile(ui, rect, theme.name, on).clicked() {
                     next.theme = theme.id.into();
                 }
-                let shown = Choice { theme: theme.id.into(), accent: None, ..next.clone() }.palette(dark);
-                window(&painter, rect.with_max_y(rect.top() + high), &shown, bend);
+                let shown = Choice { theme: theme.id.into(), ..next.clone() };
+                let bend = match shown.bend() {
+                    Corners::Square => 0.0,
+                    Corners::Sharp => 0.3,
+                    Corners::Round | Corners::Theme => 1.0,
+                    Corners::Soft => 1.35,
+                };
+                window(&painter, rect.with_max_y(rect.top() + high), &shown.palette(dark), bend);
                 name(&painter, rect, theme.name, on);
             }
             y = place(THEMES.len() - 1).bottom() + 32.0;
@@ -194,47 +195,42 @@ impl App {
             }
             y += 52.0 + 32.0;
 
-            y = head(ui, left, y, "Color");
-            let own = Choice { accent: None, ..next.clone() }.palette(dark).primary;
-            let step = (width / (ACCENTS.len() + 1) as f32).min(48.0);
-            let colors = [(None, "From the theme", own)].into_iter();
-            let named = ACCENTS
-                .iter()
-                .map(|(name, on_dark, on_light)| (Some(*name), *name, if dark { *on_dark } else { *on_light }));
-            for (number, (accent, words, color)) in colors.chain(named).enumerate() {
-                let middle = pos2(left + 17.0 + number as f32 * step, y + 17.0);
-                let hit = Rect::from_center_size(middle, vec2(34.0, 34.0));
-                let response = ui.interact(hit, ui.scope_id().with(("color", words)), Sense::click());
-                let on = next.accent.as_deref() == accent;
-                let near = motion::lit(ui, &response, response.hovered());
-                if accent.is_none() {
-                    // One half of each of the two colors that the theme has.
-                    let theme = next.theme();
-                    painter.circle_filled(
-                        middle,
-                        12.0 + near,
-                        if dark { theme.dark.second } else { theme.light.second },
-                    );
-                    let half = painter.with_clip_rect(hit.with_max_x(middle.x).intersect(painter.clip_rect()));
-                    half.circle_filled(middle, 12.0 + near, color);
-                } else {
-                    painter.circle_filled(middle, 12.0 + near, color);
+            y = head(ui, left, y, "Background");
+            let count = if small { 3 } else { 5 };
+            let place = row(left, y, width, count, 84.0 + NAME);
+            let none = std::iter::once(("", "None"));
+            for (number, (id, words)) in none.chain(crate::scene::SCENES).enumerate() {
+                let rect = place(number);
+                let on = next.scene.as_deref().unwrap_or_default() == id;
+                if tile(ui, rect, words, on).clicked() {
+                    next.scene = (!id.is_empty()).then(|| id.to_owned());
                 }
-                if on {
-                    painter.circle_stroke(middle, 16.0, Stroke::new(2.0, theme::text()));
+                let shown = Rect::from_min_max(rect.min + vec2(4.0, 4.0), pos2(rect.right() - 4.0, rect.top() + 84.0));
+                let round = CornerRadius::same(theme::bend(shown, 9.0) as u8);
+                match (ui.is_rect_visible(rect) && !id.is_empty()).then(|| crate::scene::small(ui.ctx(), id)).flatten()
+                {
+                    Some(picture) => {
+                        let shape = shown.width() / shown.height() / 1.6;
+                        let cut = Rect::from_center_size(pos2(0.5, 0.5), vec2(shape.min(1.0), (1.0 / shape).min(1.0)));
+                        egui::Image::new((picture.id(), shown.size())).uv(cut).corner_radius(round).paint_at(ui, shown);
+                    }
+                    None => _ = painter.rect_filled(shown, round, theme::canvas()),
                 }
-                crate::keyboard::named(ui, &response, words);
-                crate::keyboard::ring(&painter, &response, 17.0);
-                if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(words).clicked() {
-                    next.accent = accent.map(str::to_owned);
-                }
+                name(&painter, rect, words, on);
             }
-            y += 34.0 + 32.0;
+            y = place(crate::scene::SCENES.len()).bottom() + GAP;
+            let strip = Rect::from_min_size(pos2(left, y), vec2(width, 52.0));
+            theme::fill(&painter, strip, 12.0, theme::popup_card());
+            sm(theme::text()).weight(580.0).label(ui, pos2(left + 16.0, y + 16.0), "Glass sidebar");
+            if switch(ui, pos2(strip.right() - 46.0, y + 17.0), "Glass sidebar", next.glass).clicked() {
+                next.glass ^= true;
+            }
+            y += 52.0 + 32.0;
 
-            y = head(ui, left, y, "Buttons");
+            y = head(ui, left, y, "Main button");
             let place = row(left, y, width, 3, 92.0);
             for (number, (keys, words)) in
-                [(Keys::Caps, "Keycaps"), (Keys::Low, "Low keys"), (Keys::Flat, "Flat")].into_iter().enumerate()
+                [(Keys::Caps, "Keycap"), (Keys::Low, "Low keycap"), (Keys::Flat, "Flat")].into_iter().enumerate()
             {
                 let rect = place(number);
                 let on = next.keys == keys;
@@ -249,12 +245,15 @@ impl App {
             y += 92.0 + 32.0;
 
             y = head(ui, left, y, "Corners");
-            let place = row(left, y, width, 3, 92.0);
-            for (number, (corners, words, round)) in
-                [(Corners::Sharp, "Sharp", 3), (Corners::Round, "Round", 12), (Corners::Soft, "Soft", 24)]
-                    .into_iter()
-                    .enumerate()
-            {
+            let all = [
+                (Corners::Theme, "Theme", 8),
+                (Corners::Square, "Square", 0),
+                (Corners::Sharp, "Sharp", 3),
+                (Corners::Round, "Round", 12),
+                (Corners::Soft, "Soft", 24),
+            ];
+            let place = row(left, y, width, if small { 3 } else { 5 }, 92.0);
+            for (number, (corners, words, round)) in all.into_iter().enumerate() {
                 let rect = place(number);
                 let on = next.corners == corners;
                 if tile(ui, rect, words, on).clicked() {
@@ -265,33 +264,98 @@ impl App {
                 painter.rect(part, round.min(18), tint(color, 0.16), Stroke::new(2.5, color), egui::StrokeKind::Inside);
                 name(&painter, rect, words, on);
             }
-            y += 92.0 + 32.0;
+            y = place(4).bottom() + 32.0;
 
-            y = head(ui, left, y, "Extras");
-            let card = Rect::from_min_size(pos2(left, y), vec2(width, 132.0));
+            y = head(ui, left, y, "Pets");
+            let count = if small { 4 } else { 8 };
+            let place = row(left, y, width, count, 62.0 + NAME);
+            let each = std::iter::once((crate::pets::EACH, "One each"));
+            let kinds = crate::pets::KINDS.iter().map(|kind| (kind.id, kind.name));
+            for (number, (id, words)) in each.chain(kinds).enumerate() {
+                let rect = place(number);
+                let on = next.pets && next.pet == id;
+                if tile(ui, rect, words, on).clicked() {
+                    (next.pets, next.pet) = (true, id.to_owned());
+                }
+                let middle = pos2(rect.center().x, rect.top() + 38.0);
+                if !ui.is_rect_visible(rect) {
+                } else if id == crate::pets::EACH {
+                    icons::SHUFFLE.draw(&painter, middle, 20.0, if on { theme::focus_line() } else { theme::muted() });
+                } else {
+                    crate::pets::paint(&painter, middle, 48.0, id, "", true, 1.0);
+                }
+                name(&painter, rect, words, on);
+            }
+            y = place(crate::pets::KINDS.len()).bottom() + 32.0;
+
+            y = head(ui, left, y, "Hat for good work");
+            let worn = if next.pet == crate::pets::EACH { "sat" } else { next.pet.as_str() }.to_owned();
+            let place = row(left, y, width, if small { 4 } else { 7 }, 62.0 + NAME);
+            for (number, (id, words)) in crate::pets::HATS.into_iter().enumerate() {
+                let rect = place(number);
+                let on = next.hat == id;
+                if tile(ui, rect, words, on).clicked() {
+                    next.hat = id.to_owned();
+                }
+                if ui.is_rect_visible(rect) {
+                    crate::pets::paint(&painter, pos2(rect.center().x, rect.top() + 38.0), 48.0, &worn, id, true, 1.0);
+                }
+                name(&painter, rect, words, on);
+            }
+            y = place(crate::pets::HATS.len() - 1).bottom() + 32.0;
+
+            y = head(ui, left, y, "Typing sound");
+            let place = row(left, y, width, if small { 2 } else { 4 }, 52.0);
+            let none = std::iter::once(("", "None", ""));
+            let switches = crate::sounds::SWITCHES.iter().map(|(id, name, feel, _)| (*id, *name, *feel));
+            for (number, (id, words, feel)) in none.chain(switches).enumerate() {
+                let rect = place(number);
+                let on = next.typing.as_deref().unwrap_or_default() == id;
+                if tile(ui, rect, words, on).clicked() {
+                    next.typing = (!id.is_empty()).then(|| id.to_owned());
+                    crate::sounds::sample(id);
+                }
+                let color = if on { theme::text() } else { theme::muted() };
+                let top = rect.top() + if feel.is_empty() { 16.0 } else { 8.0 };
+                let look = sm(color).weight(if on { 730.0 } else { 560.0 });
+                look.within(&painter, pos2(rect.left() + 14.0, top), words, rect.width() - 24.0);
+                xs(theme::muted()).within(&painter, pos2(rect.left() + 14.0, top + 20.0), feel, rect.width() - 24.0);
+            }
+            y = place(crate::sounds::SWITCHES.len()).bottom() + 32.0;
+
+            y = head(ui, left, y, "Other sounds");
+            let card = Rect::from_min_size(pos2(left, y), vec2(width, 96.0));
+            theme::fill(&painter, card, 12.0, theme::popup_card());
+            theme::rule(&painter, card.left() + 16.0, card.right() - 16.0, card.top() + 48.0, theme::border());
+            let sounds = [
+                ("An agent is done", crate::sounds::Sound::Done, &mut next.sound_done),
+                ("An agent needs you", crate::sounds::Sound::Asks, &mut next.sound_asks),
+            ];
+            for (number, (words, sound, on)) in sounds.into_iter().enumerate() {
+                let top = card.top() + number as f32 * 48.0;
+                sm(theme::text()).weight(580.0).label(ui, pos2(left + 16.0, top + 14.0), words);
+                if switch(ui, pos2(card.right() - 46.0, top + 15.0), words, *on).clicked() {
+                    *on ^= true;
+                    if *on {
+                        crate::sounds::play(sound);
+                    }
+                }
+            }
+            y = card.bottom() + 32.0;
+
+            y = head(ui, left, y, "Company");
+            let card = Rect::from_min_size(pos2(left, y), vec2(width, 128.0));
             theme::fill(&painter, card, 12.0, theme::popup_card());
             theme::rule(&painter, card.left() + 16.0, card.right() - 16.0, card.top() + 76.0, theme::border());
-            let words = |y: f32, x: f32, words: &str, about: &str| {
-                sm(theme::text()).weight(580.0).label(ui, pos2(x, y), words);
-                xs(theme::muted()).label(ui, pos2(x, y + 20.0), about);
-            };
-            if next.mascot {
-                mascot::paint(ui, card.min + vec2(46.0, 40.0), 62.0, Scene::Hello);
-            } else {
-                mascot::paint(ui, card.min + vec2(46.0, 40.0), 62.0, Scene::Sleep);
-            }
-            words(card.top() + 19.0, card.left() + 88.0, "Sloppy", "Keeps you company on empty pages.");
+            let face = if next.mascot { Scene::Hello } else { Scene::Sleep };
+            mascot::paint(ui, card.min + vec2(46.0, 40.0), 62.0, face);
+            sm(theme::text()).weight(580.0).label(ui, pos2(left + 88.0, y + 29.0), "Sloppy");
             if switch(ui, pos2(card.right() - 46.0, card.top() + 29.0), "Sloppy", next.mascot).clicked() {
                 next.mascot ^= true;
             }
-            words(
-                card.top() + 86.0,
-                card.left() + 17.0,
-                "Project color",
-                "The frame takes the color of the open project.",
-            );
-            if switch(ui, pos2(card.right() - 46.0, card.top() + 95.0), "Project color", next.project_bars).clicked() {
-                next.project_bars ^= true;
+            sm(theme::text()).weight(580.0).label(ui, pos2(left + 16.0, y + 92.0), "Pets on agents");
+            if switch(ui, pos2(card.right() - 46.0, card.top() + 93.0), "Pets on agents", next.pets).clicked() {
+                next.pets ^= true;
             }
             let end = pos2(area.right() - 16.0, card.bottom() + 28.0);
             ui.allocate_rect(Rect::from_min_max(corner, end), Sense::hover());
@@ -307,12 +371,12 @@ mod tests {
     #[test]
     fn a_choice_is_worn_at_once_and_kept() {
         let (mut app, _wire) = crate::app::fake::window();
-        app.wear(Choice { theme: "grape".into(), ..Choice::default() });
-        assert_eq!(app.stored.look.theme, "grape");
-        assert_eq!(look::chosen().unwrap().theme, "grape");
+        app.wear(Choice { theme: "clay".into(), mode: Mode::Dark, ..Choice::default() });
+        assert_eq!(app.stored.look.theme, "clay");
+        assert_eq!(look::chosen().unwrap().theme, "clay");
         let ctx = app.ctx.clone();
         app.turn_light(&ctx);
-        assert_eq!((app.stored.look.mode, app.stored.look.theme.as_str()), (Mode::Light, "grape"));
+        assert_eq!((app.stored.look.mode, app.stored.look.theme.as_str()), (Mode::Light, "clay"));
         app.turn_light(&ctx);
         assert_eq!(app.stored.look.mode, Mode::Dark);
     }

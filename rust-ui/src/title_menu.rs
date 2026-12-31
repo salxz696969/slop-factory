@@ -57,9 +57,13 @@ pub fn more(ui: &mut Ui, text: &str, inside: impl FnOnce(&mut Ui)) {
     egui::containers::menu::SubMenu::new().show(ui, &line, inside);
 }
 
-fn divider(ui: &mut Ui) {
+pub fn divider(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
     theme::rule(ui.painter(), rect.left() + 8.0, rect.right() - 8.0, rect.top() + 4.0, theme::border());
+}
+
+fn heading() -> theme::Type {
+    sm(theme::text()).size(15.0, 20.0).weight(700.0)
 }
 
 impl App {
@@ -70,11 +74,11 @@ impl App {
                 .then_some(self.conversation.thread.title.as_str())
                 .filter(|title| !title.is_empty())
                 .unwrap_or("New thread");
-            sm(theme::text()).weight(500.0).within(ui.painter(), at, title, width);
+            heading().within(ui.painter(), at, title, width);
             return;
         };
-        let words = sm(theme::text()).weight(500.0).lay(ui.painter(), &thread.title, width);
-        let place = Rect::from_min_size(at - vec2(8.0, 4.0), words.size() + vec2(16.0, 8.0));
+        let words = heading().lay(ui.painter(), &thread.title, width);
+        let place = Rect::from_min_size(at - vec2(8.0, 1.0), words.size() + vec2(16.0, 2.0));
         let response = ui.interact(place, ui.scope_id().with(("title", &thread.id)), Sense::click_and_drag());
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
         let near = response.hovered() || open;
@@ -98,7 +102,7 @@ impl App {
         response.on_hover_text("Click for the thread menu, or drag to select the title");
     }
 
-    fn title_menu(&mut self, ui: &mut Ui) {
+    pub fn title_menu(&mut self, ui: &mut Ui) {
         let Some(thread) = self.open_thread().cloned() else { return };
         ui.set_width(240.7);
         if line(ui, icons::TEXT_SEARCH, "Find in thread", &self.shortcuts.label("chat.find"), false) {
@@ -137,6 +141,11 @@ impl App {
         if line(ui, icons::MESSAGE_SQUARE, "Copy link", &self.shortcuts.label("thread.copyReference"), false) {
             self.log_command("thread.copyReference", None);
             ui.copy_text(self.thread_link(&thread.id));
+        }
+        if self.stored.look.pets {
+            let pet = line_of(ui, icons::PAW_PRINT, "Pet", "", false);
+            icons::CHEVRON_RIGHT.at(ui.painter(), pet.rect.right_top() + vec2(-22.0, 7.0), 14.0, theme::muted());
+            self.pet_menu(ui, &pet, &thread.id);
         }
         let more = line_of(ui, icons::COPY, "Copy other", "", false);
         icons::CHEVRON_RIGHT.at(ui.painter(), more.rect.right_top() + vec2(-22.0, 7.0), 14.0, theme::muted());

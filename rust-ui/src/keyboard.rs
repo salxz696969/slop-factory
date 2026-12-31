@@ -850,7 +850,7 @@ mod tests {
         let (mut app, _wire) = window();
         app.shell.threads.get_mut("a").unwrap().title = "A thread with a long title".into();
         draw(&mut app, Vec::new());
-        let at = pos2(400.0, 71.0);
+        let at = pos2(500.0, 16.0);
         let click = |pressed| Event::PointerButton {
             pos: at,
             button: PointerButton::Primary,
@@ -903,11 +903,11 @@ mod tests {
     fn nothing_that_is_open_lets_words_or_enter_through_to_the_agent() {
         type Open = fn(&mut App);
         let popups: [(&str, Open); 5] = [
-            ("title", |app| click(app, 400.0, 71.0, PointerButton::Primary)),
-            ("tab", |app| click(app, 170.0, 22.0, PointerButton::Secondary)),
+            ("title", |app| click(app, 500.0, 16.0, PointerButton::Primary)),
+            ("tab", |app| click(app, 40.0, crate::rail::TOP + 85.0, PointerButton::Secondary)),
             ("model", |app| draw(app, vec![key(Key::M, CTRL_SHIFT)])),
             ("access", |app| draw(app, vec![key(Key::A, CTRL_SHIFT)])),
-            ("thread", |app| click(app, 100.0, crate::sidebar::first_thread_y(), PointerButton::Secondary)),
+            ("thread", |app| click(app, 200.0, crate::sidebar::first_thread_y(), PointerButton::Secondary)),
         ];
         let others: [(&str, Open); 16] = [
             ("new account", |app| {

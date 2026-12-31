@@ -270,7 +270,7 @@ pub mod tests {
         let ago = |minutes: i64| (now - chrono::Duration::minutes(minutes)).to_rfc3339();
         let project = |id: &str, title: &str, icon: &str, color: &str| {
             json!({ "id": id, "title": title, "workspaceRoot": format!("/code/{id}"),
-                "projectIcon": { "type": "icon", "name": icon, "color": color } })
+                "projectIcon": { "kind": "lucide", "name": icon, "color": color } })
         };
         let model = json!({ "instanceId": "claude-work", "model": "claude-opus-4-5" });
         let thread = |id: &str, project: &str, title: &str, minutes: i64, more: serde_json::Value| {
@@ -359,7 +359,7 @@ pub mod tests {
         use crate::look::{Choice, Mode};
         let var = |name: &str| std::env::var(name).ok();
         let mode = if var("MODE").as_deref() == Some("light") { Mode::Light } else { Mode::Dark };
-        let theme = var("THEME").unwrap_or_else(|| "slime".into());
+        let theme = var("THEME").unwrap_or_else(|| "frosted".into());
         let only = var("ONLY");
         let size = if var("TALL").is_some() {
             Vec2::new(1000.0, 1500.0)
@@ -402,6 +402,9 @@ pub mod tests {
             }
             let (mut app, _wire) = busy();
             app.stored.look = Choice { theme: theme.clone(), mode, ..Choice::default() };
+            if let Some(scene) = var("SCENE") {
+                app.stored.look.scene = Some(scene).filter(|it| it != "none");
+            }
             crate::look::choose(app.stored.look.clone());
             crate::theme::install(&app.ctx);
             let ctx = app.ctx.clone();

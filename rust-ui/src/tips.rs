@@ -258,6 +258,11 @@ impl App {
         });
     }
 
+    /// The upper edge of the tip, or that of the message box when there is none.
+    pub fn tip_top(&self, frame: Rect) -> f32 {
+        if self.tips.drawn.is_some() { frame.top() - GAP - HIGH } else { frame.top() }
+    }
+
     /// The line above the message box, whose top is that of `frame`.
     pub fn tip_line(&mut self, ui: &mut Ui, frame: Rect, covered: bool) {
         let now = self.tips.shared.kept().shown.clone().filter(|_| !covered && !self.gives_way());

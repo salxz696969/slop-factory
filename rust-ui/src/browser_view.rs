@@ -110,7 +110,7 @@ impl App {
     /// The dedicated browser panel in `area`, with its own tabs on top, persistent across threads and projects.
     pub fn browser_panel(&mut self, ui: &mut Ui, area: Rect) {
         let painter = ui.painter().clone();
-        theme::fill(&painter, area.with_min_y(area.top() + HEADER), 0.0, theme::canvas());
+        crate::scene::page(&painter, area.with_min_y(area.top() + HEADER));
         let shades = self.shades();
         let top = area.top() + 14.0;
         let room = Rect::from_min_max(pos2(area.left() + 8.0, top), pos2(area.right() - 141.0, top + 24.0));

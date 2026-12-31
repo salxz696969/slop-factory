@@ -525,10 +525,9 @@ impl App {
             self.uncover_chat();
         }
         if let Some((_, group)) = FIRST.iter().find(|(id, _)| *id == command) {
-            let Some(project) = self.project_id() else { return false };
-            let first = self.shell.in_group(&project, *group).first().map(|thread| thread.id.clone());
+            let first = self.listed(*group).first().map(|thread| thread.id.clone());
             match first {
-                Some(first) => self.show_thread(&first),
+                Some(first) => self.go_to_thread(&first),
                 None => self.say(format!("No threads in {}.", group.name())),
             }
             return true;
