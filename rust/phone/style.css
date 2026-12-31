@@ -2203,22 +2203,12 @@ img.brand {
   color: #ffb900;
 }
 /* The light: 72 wide, once over the words in 2.2 s, in 30 steps, white at its middle (rust-ui/src/light.rs). */
-.command-light,
 .shimmer {
   position: relative;
   display: inline-block;
 }
-.command-light {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: top;
-}
 .shimmer::after {
   content: attr(data-text);
-}
-.command-light > span,
-.shimmer::after {
   position: absolute;
   inset: 0;
   color: #fff;
@@ -2252,11 +2242,6 @@ img.brand {
   mask-size: 72px 100%;
   animation: light 2.2s steps(30) infinite;
 }
-/* Keep the bold prefix aligned and sweep only the visible part of long commands. */
-.command-light > span {
-  user-select: none;
-  animation-timing-function: linear;
-}
 @keyframes light {
   from {
     -webkit-mask-position: -72px 0;
@@ -2268,7 +2253,6 @@ img.brand {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .command-light > span,
   .shimmer::after {
     display: none;
   }

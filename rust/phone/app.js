@@ -75,13 +75,14 @@ function endOf(item) {
   return "done";
 }
 /** A line of work in pieces, the first word strong, and in a line for several calls each number too (spark::pieces). */
-function pieces(line, counts) {
+function pieces(line, counts, running = false) {
   const space = line.indexOf(" · ") >= 0 ? line.indexOf(" · ") : line.indexOf(" ") >= 0 ? line.indexOf(" ") : line.length;
-  const out = [`<b>${esc(line.slice(0, space))}</b>`];
+  const head = esc(line.slice(0, space));
+  const prefix = running ? `<b class="shimmer" data-text="${head}">${head}</b>` : `<b>${head}</b>`;
   let rest = line.slice(space);
   if (counts) rest = esc(rest).replace(/\d+/g, (number) => `<b>${number}</b>`);
   else rest = esc(rest);
-  return out.join("") + rest;
+  return prefix + rest;
 }
 /** The star and word of a run: orange for Claude, blue for the others (spark::accent). */
 const accentOf = (id) => (isClaude(id) ? "#d97757" : "#6bb0ff");
@@ -2018,10 +2019,7 @@ class Talk {
           const end = endOf(item);
           const hue = END_COLORS[end] ?? HUES[name] ?? HUE_OTHER;
           const lineText = words.split("\n")[0];
-          const label = pieces(lineText, false);
-          const textEl = runs
-            ? `<span class="grow cut"><span class="command-light">${label}<span aria-hidden="true">${label}</span></span></span>`
-            : `<span class="grow cut">${label}</span>`;
+          const textEl = `<span class="grow cut">${pieces(lineText, false, runs)}</span>`;
           return `<button type="button" class="step call${row.inset ? " inset" : ""}${runs ? " running" : ""}" data-fold="${esc(item.id)}" aria-expanded="${isOpen}" style="--hue:${hue}"><span class="step-node">${icon(name, 16)}</span>${textEl}${chev}</button>`;
         }
         const alert = name === "circle-alert";
