@@ -14,7 +14,7 @@ use crate::peek::Keyed;
 use crate::strip::Strip;
 #[cfg(not(windows))]
 use crate::theme::rgb;
-use crate::theme::{self, BORDER, CONTROL, ERROR_TEXT, Icon, MUTED, PRIMARY, TEXT, icons, sm, tint, xs};
+use crate::theme::{self, Icon, icons, sm, tint, xs};
 use crate::title_menu;
 use crate::viewers::View;
 use crate::webview::Action;
@@ -66,11 +66,11 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Option<&TextureHandle>, co
 /// A button that does nothing and is dim while there is nothing to do.
 fn small_button(ui: &Ui, rect: Rect, name: &str, icon: Icon, on: bool, hint: &str) -> bool {
     if !on {
-        icon.draw(ui.painter(), rect.center(), 14.0, tint(TEXT, 0.4));
+        icon.draw(ui.painter(), rect.center(), 14.0, tint(theme::text(), 0.4));
         ui.interact(rect, ui.scope_id().with(("disabled browser button", name)), Sense::hover()).on_hover_text(hint);
         return false;
     }
-    icon_control(ui, rect, name, icon, 14.0, TEXT).on_hover_text(hint).clicked()
+    icon_control(ui, rect, name, icon, 14.0, theme::text()).on_hover_text(hint).clicked()
 }
 
 fn line(ui: &mut Ui, text: &str, keys: &str, on: bool) -> bool {
@@ -79,11 +79,11 @@ fn line(ui: &mut Ui, text: &str, keys: &str, on: bool) -> bool {
     crate::keyboard::named(ui, &response, text);
     let lit = on && response.hovered();
     theme::row(ui.painter(), rect, 8.0, lit);
-    let color = if on { TEXT } else { tint(TEXT, 0.64) };
+    let color = if on { theme::text() } else { tint(theme::text(), 0.64) };
     sm(color).within(ui.painter(), rect.min + vec2(8.0, 4.0), text, rect.width() - 16.0);
     let hint = crate::shortcuts::key_hint(text, keys);
     let keys = xs(theme::row_small(lit)).lay(ui.painter(), keys, 100.0);
-    ui.painter().galley(pos2(rect.right() - 8.0 - keys.size().x, rect.top() + 6.0), keys, MUTED);
+    ui.painter().galley(pos2(rect.right() - 8.0 - keys.size().x, rect.top() + 6.0), keys, theme::muted());
     let clicked = response.clicked();
     let response = response.on_hover_text(hint);
     if on {
@@ -94,7 +94,7 @@ fn line(ui: &mut Ui, text: &str, keys: &str, on: bool) -> bool {
 
 fn divider(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
-    theme::rule(ui.painter(), rect.left() + 8.0, rect.right() - 8.0, rect.top() + 4.0, BORDER);
+    theme::rule(ui.painter(), rect.left() + 8.0, rect.right() - 8.0, rect.top() + 4.0, theme::border());
 }
 
 impl App {
@@ -110,7 +110,7 @@ impl App {
     /// The dedicated browser panel in `area`, with its own tabs on top, persistent across threads and projects.
     pub fn browser_panel(&mut self, ui: &mut Ui, area: Rect) {
         let painter = ui.painter().clone();
-        theme::fill(&painter, area.with_min_y(area.top() + HEADER), 0.0, theme::CANVAS);
+        theme::fill(&painter, area.with_min_y(area.top() + HEADER), 0.0, theme::canvas());
         let shades = self.shades();
         let top = area.top() + 14.0;
         let room = Rect::from_min_max(pos2(area.left() + 8.0, top), pos2(area.right() - 141.0, top + 24.0));
@@ -124,18 +124,18 @@ impl App {
             // The icon, perhaps the loudspeaker, the name and the cross share 144 points.
             let start = if sounds { 40.0 } else { 22.0 };
             let most = 144.0 - start - 22.0;
-            let words = xs(TEXT).lay(&painter, &name, most);
+            let words = xs(theme::text()).lay(&painter, &name, most);
             let on = place == self.browser.active_tab;
             let tab = Rect::from_min_size(pos2(left, top), vec2(start + words.size().x + 22.0, 24.0));
             let response = ui.interact(tab, ui.scope_id().with(("browser tab", place)), Sense::click());
             let near = ui.rect_contains_pointer(tab);
             if on || near {
-                theme::fill(&painter, tab, 8.0, if on { shades.front } else { theme::HOVER });
+                theme::fill(&painter, tab, 8.0, if on { shades.front } else { theme::hover() });
             }
             if on {
                 front = Some((place, tab));
             }
-            let color = if on || near { TEXT } else { MUTED };
+            let color = if on || near { theme::text() } else { theme::muted() };
             self.page_tab_icon(&painter, square(tab.left() + 6.0, tab.top() + 6.0, 12.0), &id, color);
             painter.galley_with_override_text_color(tab.min + vec2(start, 4.0), words, color);
             let close = format!("Close {name}");
@@ -169,11 +169,8 @@ impl App {
         if !self.browser_shown() {
             return;
         }
-        let plus = icon_control(ui, square(left, top, 24.0), "New browser tab", icons::PLUS, 14.0, MUTED).keys(
-            self,
-            "New browser tab",
-            "preview.newTab",
-        );
+        let plus = icon_control(ui, square(left, top, 24.0), "New browser tab", icons::PLUS, 14.0, theme::muted())
+            .keys(self, "New browser tab", "preview.newTab");
         if plus.clicked() {
             self.open_page_tab("", DEFAULT);
         }
@@ -201,7 +198,7 @@ impl App {
             if on {
                 theme::fill(&painter, place, 8.0, shades.on);
             }
-            if icon_control(ui, place, name, icon, 16.0, tint(TEXT, 0.8)).keys(self, name, command).clicked() {
+            if icon_control(ui, place, name, icon, 16.0, tint(theme::text(), 0.8)).keys(self, name, command).clicked() {
                 if icon == icons::PANEL_LEFT_CLOSE {
                     self.log_command("preview.toggle", None);
                     self.hide_browser();
@@ -223,7 +220,7 @@ impl App {
         let focused = self.browser_header_lit(ui.ctx());
         let lit = motion::shows(ui.ctx(), ui.scope_id().with("browser glow"), focused, motion::COLORS);
         if lit > 0.0 {
-            let stroke = Stroke::new(2.0, tint(theme::FOCUS, lit));
+            let stroke = Stroke::new(2.0, tint(theme::focus_line(), lit));
             ui.painter().rect_stroke(area, 0.0, stroke, StrokeKind::Inside);
         }
     }
@@ -235,7 +232,7 @@ impl App {
         let row = Rect::from_min_size(toolbar.min + vec2(0.0, 8.0), vec2(toolbar.width(), 28.0));
         let (loading, since, url) = (tab.loading, tab.since, tab.url.clone());
         let (is_empty, failed, gone) = (url.is_empty(), tab.failed.clone(), tab.gone.clone());
-        theme::fill(ui.painter(), toolbar, 0.0, CONTROL);
+        theme::fill(ui.painter(), toolbar, 0.0, theme::control_rest());
         self.address_row(ui, row, id);
         if loading {
             let time = ui.input(|input| input.time) - since;
@@ -243,7 +240,7 @@ impl App {
                 pos2(toolbar.left(), toolbar.bottom() - 2.0),
                 vec2(toolbar.width() * progress(time), 2.0),
             );
-            theme::fill(ui.painter(), bar, 1.0, PRIMARY);
+            theme::fill(ui.painter(), bar, 1.0, theme::primary());
             // It stands still after some seconds, so that a slow page does not keep the window drawing.
             if time < 5.3 {
                 ui.request_repaint_after(std::time::Duration::from_millis(50));
@@ -288,11 +285,11 @@ impl App {
         let left = tab.zoomed + ZOOM_SHOWN - ui.input(|input| input.time);
         if left > 0.0 {
             let painter = ui.ctx().layer_painter(covers::layer()).with_clip_rect(area);
-            let words = xs(TEXT).weight(500.0).lay(&painter, &format!("{:.0}%", tab.zoom * 100.0), 80.0);
+            let words = xs(theme::text()).weight(500.0).lay(&painter, &format!("{:.0}%", tab.zoom * 100.0), 80.0);
             let size = words.size() + vec2(20.0, 8.0);
             let place = Rect::from_min_size(area.right_top() + vec2(-12.0 - size.x, 12.0), size);
             theme::float(&painter, place, 12.0);
-            painter.galley(place.min + vec2(10.0, 4.0), words, TEXT);
+            painter.galley(place.min + vec2(10.0, 4.0), words, theme::text());
             ui.request_repaint_after(std::time::Duration::from_secs_f64(left));
         }
         self.page_find_bar(ui, area, id);
@@ -334,10 +331,10 @@ impl App {
         if profile != DEFAULT {
             let names = self.browser_profiles();
             let name = names.iter().find(|(id, _)| *id == profile).map_or("Removed profile", |(_, name)| name);
-            let words = xs(TEXT).weight(500.0).lay(ui.painter(), name, 96.0);
+            let words = xs(theme::text()).weight(500.0).lay(ui.painter(), name, 96.0);
             let badge = Rect::from_min_size(pos2(left, row.top() + 4.0), vec2(words.size().x + 12.0, 20.0));
-            theme::fill(ui.painter(), badge, 6.0, theme::COMPOSER);
-            ui.painter().galley(badge.min + vec2(6.0, 2.0), words, TEXT);
+            theme::fill(ui.painter(), badge, 6.0, theme::composer());
+            ui.painter().galley(badge.min + vec2(6.0, 2.0), words, theme::text());
             left = badge.right() + 4.0;
         }
         let menu = square(row.right() - 32.0, top, 24.0);
@@ -347,7 +344,7 @@ impl App {
             None => menu.left() - 4.0,
         };
         self.address_field(ui, Rect::from_min_max(pos2(left, row.top()), pos2(end, row.bottom())), id, &url);
-        let more = icon_button(ui, menu, "Preview menu", icons::ELLIPSIS_VERTICAL, 14.0, TEXT);
+        let more = icon_button(ui, menu, "Preview menu", icons::ELLIPSIS_VERTICAL, 14.0, theme::text());
         egui::Popup::menu(&more)
             .align(egui::RectAlign::BOTTOM_END)
             .gap(6.0)
@@ -360,10 +357,10 @@ impl App {
         let name = ui.scope_id().with(("address", id));
         let had_focus = ui.memory(|memory| memory.has_focus(name));
         let over = ui.rect_contains_pointer(field);
-        let fill = if had_focus || over { theme::COMPOSER } else { theme::CODE_IN_BOX };
+        let fill = if had_focus || over { theme::composer() } else { theme::code_in_box() };
         theme::fill(ui.painter(), field, 8.0, fill);
         if had_focus {
-            theme::outline(ui.painter(), field, 8.0, theme::FOCUS);
+            theme::outline(ui.painter(), field, 8.0, theme::focus_line());
         }
         let mut text = self.browser.typed.clone().filter(|_| had_focus).unwrap_or_else(|| url.to_owned());
         let bookmarked = !url.is_empty() && self.is_bookmarked(url);
@@ -379,14 +376,14 @@ impl App {
             .id(name)
             .frame(egui::Frame::NONE)
             .margin(egui::Margin::ZERO)
-            .font(sm(TEXT).format().font_id);
+            .font(sm(theme::text()).format().font_id);
         let edit = ui.put(inside, edit);
         if text.is_empty() {
-            sm(MUTED).within(ui.painter(), inside.min, "Search or enter URL", inside.width());
+            sm(theme::muted()).within(ui.painter(), inside.min, "Search or enter URL", inside.width());
         }
         if !edit.has_focus() && !had_focus && !self.browser.to_address {
             let shown = if text.is_empty() { "Search or enter URL" } else { text.as_str() };
-            let used = sm(TEXT).lay(ui.painter(), shown, inside.width()).size().x;
+            let used = sm(theme::text()).lay(ui.painter(), shown, inside.width()).size().x;
             crate::bar::keys(
                 ui.painter(),
                 inside.right(),
@@ -418,7 +415,7 @@ impl App {
             let x = if shows_link { field.right() - 54.0 } else { field.right() - 28.0 };
             let place = square(x, field.top() + 2.0, 24.0);
             let name = if bookmarked { "Remove bookmark" } else { "Bookmark this tab" };
-            let color = if bookmarked { PRIMARY } else { MUTED };
+            let color = if bookmarked { theme::primary() } else { theme::muted() };
             if icon_button(ui, place, name, icons::STAR, 14.0, color).on_hover_text(name).clicked() {
                 let title = self.browser.tabs.get(id).map(|tab| tab.title.clone()).unwrap_or_default();
                 self.toggle_bookmark(url, &title);
@@ -445,7 +442,7 @@ impl App {
         };
         let most = (room / 3.0).clamp(36.0, 280.0);
         let shows_words = most >= 96.0;
-        let galley = xs(TEXT).weight(500.0).lay(ui.painter(), &words, most - 44.0);
+        let galley = xs(theme::text()).weight(500.0).lay(ui.painter(), &words, most - 44.0);
         let wide = if shows_words { (galley.size().x + 44.0).min(most) } else { 36.0 };
         let pill = Rect::from_min_size(pos2(right_top.x - wide, right_top.y), vec2(wide, 24.0));
         let response = ui.interact(pill, ui.scope_id().with(("agent pill", id)), Sense::click());
@@ -454,7 +451,7 @@ impl App {
             title.map(|it| format!(" for \u{201c}{it}\u{201d}")).unwrap_or_default()
         );
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint);
-        let fill = if response.hovered() { theme::POPUP_ACTIVE } else { theme::COMPOSER };
+        let fill = if response.hovered() { theme::popup_active() } else { theme::composer() };
         theme::fill(ui.painter(), pill, 8.0, fill);
         ui.painter().rect_stroke(pill, 8.0, Stroke::new(1.0, color.gamma_multiply(0.55)), StrokeKind::Inside);
         // A slow pulse says that it is live, without drawing all the time.
@@ -466,9 +463,14 @@ impl App {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
         if shows_words {
             let inside = pill.width() - 44.0;
-            xs(TEXT).weight(500.0).within(ui.painter(), pos2(pill.left() + 22.0, pill.top() + 5.0), &words, inside);
+            xs(theme::text()).weight(500.0).within(
+                ui.painter(),
+                pos2(pill.left() + 22.0, pill.top() + 5.0),
+                &words,
+                inside,
+            );
         }
-        icons::CHEVRON_DOWN.at(ui.painter(), pos2(pill.right() - 18.0, pill.top() + 6.0), 12.0, MUTED);
+        icons::CHEVRON_DOWN.at(ui.painter(), pos2(pill.right() - 18.0, pill.top() + 6.0), 12.0, theme::muted());
         egui::Popup::menu(&response)
             .align(egui::RectAlign::BOTTOM_END)
             .gap(6.0)
@@ -542,7 +544,7 @@ impl App {
         }
         divider(ui);
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
-        let on = if live { TEXT } else { tint(TEXT, 0.64) };
+        let on = if live { theme::text() } else { tint(theme::text(), 0.64) };
         sm(on).at(ui.painter(), rect.min + vec2(8.0, 6.0), "Zoom");
         let top = rect.top() + 4.0;
         for (from_right, name, icon, command) in [
@@ -552,16 +554,16 @@ impl App {
         ] {
             let place = square(rect.right() - from_right, top, 24.0);
             if name != "Reset zoom" {
-                theme::fill(ui.painter(), place, 8.0, CONTROL);
+                theme::fill(ui.painter(), place, 8.0, theme::control_rest());
             }
             if small_button(ui, place, name, icon, live, &self.with_keys(name, command)) {
                 self.log_command(command, None);
                 self.page_command(command);
             }
         }
-        let words = xs(MUTED).lay(ui.painter(), &format!("{:.0}%", zoom * 100.0), 48.0);
+        let words = xs(theme::muted()).lay(ui.painter(), &format!("{:.0}%", zoom * 100.0), 48.0);
         let middle = pos2(rect.right() - 82.0, rect.center().y);
-        ui.painter().galley(middle - words.size() / 2.0, words, MUTED);
+        ui.painter().galley(middle - words.size() / 2.0, words, theme::muted());
         divider(ui);
         let names = self.browser_profiles();
         let own = !matches!(&*profile, DEFAULT | INCOGNITO);
@@ -592,22 +594,27 @@ impl App {
         let painter = ui.painter().with_clip_rect(area);
         let text_id = ui.scope_id().with(("browser error", id));
         let mut top = area.top() + if area.height() > 420.0 { 64.0 } else { 24.0 };
-        broken_page(&painter, pos2(left, top), 48.0, tint(MUTED, 0.7));
-        top += 72.0;
-        let title = sm(TEXT).size(24.0, 30.0).weight(600.0).wrap(&painter, title, width);
+        if crate::look::current().mascot && area.height() > 360.0 {
+            crate::mascot::paint(ui, pos2(left + 62.0, top + 66.0), 140.0, crate::mascot::Scene::Offline);
+            top += 146.0;
+        } else {
+            broken_page(&painter, pos2(left, top), 48.0, tint(theme::muted(), 0.7));
+            top += 72.0;
+        }
+        let title = sm(theme::text()).size(24.0, 30.0).weight(600.0).wrap(&painter, title, width);
         let title_height = title.size().y;
-        theme::selectable(ui, pos2(left, top), title, TEXT, text_id.with("title"));
+        theme::selectable(ui, pos2(left, top), title, theme::text(), text_id.with("title"));
         top += title_height + 12.0;
-        let words = sm(MUTED).size(14.0, 22.75).wrap(&painter, words, width);
+        let words = sm(theme::muted()).size(14.0, 22.75).wrap(&painter, words, width);
         let words_height = words.size().y;
-        theme::selectable(ui, pos2(left, top), words, MUTED, text_id.with("message"));
+        theme::selectable(ui, pos2(left, top), words, theme::muted(), text_id.with("message"));
         top += words_height;
         let details = self.browser.tabs.get(id).is_some_and(|tab| tab.details);
         if let Some(reason) = reason {
             if details {
                 let frame = Rect::from_min_size(pos2(left, top + 24.0), vec2(width, 120.0));
-                theme::fill(&painter, frame, 8.0, theme::PANEL);
-                sm(TEXT).weight(500.0).at(&painter, frame.min + vec2(16.0, 16.0), "Try:");
+                theme::fill(&painter, frame, 8.0, theme::panel());
+                sm(theme::text()).weight(500.0).at(&painter, frame.min + vec2(16.0, 16.0), "Try:");
                 for (place, text) in [
                     "Checking your connection",
                     "Confirming the dev server is running",
@@ -617,11 +624,11 @@ impl App {
                 .enumerate()
                 {
                     let at = frame.min + vec2(16.0, 40.0 + place as f32 * 22.0);
-                    sm(MUTED).at(&painter, at, &format!("•  {text}"));
+                    sm(theme::muted()).at(&painter, at, &format!("•  {text}"));
                 }
                 top = frame.bottom();
             }
-            xs(tint(MUTED, 0.7)).selectable(ui, pos2(left, top + 32.0), reason, width, text_id.with("reason"));
+            xs(tint(theme::muted(), 0.7)).selectable(ui, pos2(left, top + 32.0), reason, width, text_id.with("reason"));
             top += 48.0;
         }
         ui.set_clip_rect(clip);
@@ -647,16 +654,8 @@ impl App {
         let bookmarks = self.bookmarks();
         let visits = self.visits();
         if bookmarks.is_empty() && visits.is_empty() {
-            let painter = ui.painter().with_clip_rect(area);
-            let middle = area.center();
-            let tile = Rect::from_center_size(middle - vec2(0.0, 58.0), vec2(36.0, 36.0));
-            theme::fill(&painter, tile, 8.0, theme::PANEL);
-            icons::GLOBE.draw(&painter, tile.center(), 18.0, MUTED);
-            let title = sm(TEXT).size(20.0, 28.0).weight(600.0).lay(&painter, "No preview yet", area.width());
-            painter.galley(pos2(middle.x - title.size().x / 2.0, middle.y - 16.0), title, TEXT);
-            let words = "Type a URL above, or search for words. Pages that you open show up here.";
-            let words = sm(MUTED).wrap(&painter, words, (area.width() - 48.0).clamp(120.0, 384.0));
-            painter.galley(pos2(middle.x - words.size().x / 2.0, middle.y + 18.0), words, MUTED);
+            let words = "Type an address above, or words to search for.";
+            crate::mascot::state(ui, area, crate::mascot::Scene::Search, "Where to?", words);
             return;
         }
         let width = (area.width() - 40.0).clamp(120.0, 576.0);
@@ -670,10 +669,10 @@ impl App {
             let painter = ui.painter().clone();
             let mut top = space.top() + 32.0;
             if !bookmarks.is_empty() {
-                icons::STAR.at(&painter, pos2(left, top + 2.0), 16.0, MUTED);
-                sm(MUTED).weight(500.0).at(&painter, pos2(left + 24.0, top), "Bookmarks");
+                icons::STAR.at(&painter, pos2(left, top + 2.0), 16.0, theme::muted());
+                sm(theme::muted()).weight(500.0).at(&painter, pos2(left + 24.0, top), "Bookmarks");
                 let list = Rect::from_min_size(pos2(left, top + 32.0), vec2(width, bookmarks.len() as f32 * 61.0));
-                theme::fill(&painter, list, 12.0, theme::PANEL);
+                theme::fill(&painter, list, 12.0, theme::panel());
                 for (place, bookmark) in bookmarks.iter().enumerate() {
                     let row = Rect::from_min_size(list.min + vec2(0.0, place as f32 * 61.0), vec2(width, 60.0));
                     let response = ui.interact(row, ui.scope_id().with(("bookmark", place)), Sense::click());
@@ -682,26 +681,26 @@ impl App {
                             &painter,
                             row.shrink(1.0),
                             if place == 0 { 11.0 } else { 0.0 },
-                            tint(theme::HOVER, 0.6),
+                            tint(theme::hover(), 0.6),
                         );
                         let cross = square(row.right() - 34.0, row.center().y - 11.0, 22.0);
                         let label = format!("Remove {} from bookmarks", bookmark.url);
-                        if icon_button(ui, cross, &label, icons::X, 14.0, MUTED).clicked() {
+                        if icon_button(ui, cross, &label, icons::X, 14.0, theme::muted()).clicked() {
                             forgets_bookmark = Some(bookmark.url.clone());
                         }
                     }
                     if place > 0 {
-                        theme::rule(&painter, row.left(), row.right(), row.top() - 1.0, tint(BORDER, 0.8));
+                        theme::rule(&painter, row.left(), row.right(), row.top() - 1.0, tint(theme::border(), 0.8));
                     }
                     let known = self.browser.tabs.values().find(|tab| same_site(&tab.url, &bookmark.url));
                     let icon = known.and_then(|tab| tab.icon.as_ref());
-                    draw_icon(&painter, square(row.left() + 12.0, row.center().y - 8.0, 16.0), icon, MUTED);
+                    draw_icon(&painter, square(row.left() + 12.0, row.center().y - 8.0, 16.0), icon, theme::muted());
                     let short = addresses::short(&bookmark.url);
                     let title = if bookmark.title.is_empty() { &short } else { &bookmark.title };
                     let text = pos2(row.left() + 40.0, row.top() + 12.0);
                     let room = width - 80.0;
-                    sm(TEXT).weight(500.0).within(&painter, text, title, room);
-                    xs(MUTED).within(&painter, text + vec2(0.0, 20.0), &short, room);
+                    sm(theme::text()).weight(500.0).within(&painter, text, title, room);
+                    xs(theme::muted()).within(&painter, text + vec2(0.0, 20.0), &short, room);
                     if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                         opens = Some(bookmark.url.clone());
                     }
@@ -709,10 +708,10 @@ impl App {
                 top = list.bottom() + 24.0;
             }
             if !visits.is_empty() {
-                icons::HISTORY.at(&painter, pos2(left, top + 2.0), 16.0, MUTED);
-                sm(MUTED).weight(500.0).at(&painter, pos2(left + 24.0, top), "Recently used");
+                icons::HISTORY.at(&painter, pos2(left, top + 2.0), 16.0, theme::muted());
+                sm(theme::muted()).weight(500.0).at(&painter, pos2(left + 24.0, top), "Recently used");
                 let list = Rect::from_min_size(pos2(left, top + 32.0), vec2(width, visits.len() as f32 * 61.0));
-                theme::fill(&painter, list, 12.0, theme::PANEL);
+                theme::fill(&painter, list, 12.0, theme::panel());
                 for (place, visit) in visits.iter().enumerate() {
                     let row = Rect::from_min_size(list.min + vec2(0.0, place as f32 * 61.0), vec2(width, 60.0));
                     let response = ui.interact(row, ui.scope_id().with(("visit", place)), Sense::click());
@@ -721,28 +720,28 @@ impl App {
                             &painter,
                             row.shrink(1.0),
                             if place == 0 { 11.0 } else { 0.0 },
-                            tint(theme::HOVER, 0.6),
+                            tint(theme::hover(), 0.6),
                         );
                         let cross = square(row.right() - 34.0, row.center().y - 11.0, 22.0);
                         let label = format!("Remove {} from history", visit.url);
-                        if icon_button(ui, cross, &label, icons::X, 14.0, MUTED).clicked() {
+                        if icon_button(ui, cross, &label, icons::X, 14.0, theme::muted()).clicked() {
                             forgets = Some(visit.url.clone());
                         }
                     }
                     if place > 0 {
-                        theme::rule(&painter, row.left(), row.right(), row.top() - 1.0, tint(BORDER, 0.8));
+                        theme::rule(&painter, row.left(), row.right(), row.top() - 1.0, tint(theme::border(), 0.8));
                     }
                     let known = self.browser.tabs.values().find(|tab| same_site(&tab.url, &visit.url));
                     let icon = known.and_then(|tab| tab.icon.as_ref());
-                    draw_icon(&painter, square(row.left() + 12.0, row.center().y - 8.0, 16.0), icon, MUTED);
+                    draw_icon(&painter, square(row.left() + 12.0, row.center().y - 8.0, 16.0), icon, theme::muted());
                     let short = addresses::short(&visit.url);
                     let title = if visit.title.is_empty() { &short } else { &visit.title };
                     let text = pos2(row.left() + 40.0, row.top() + 12.0);
                     let room = width - 80.0;
-                    sm(TEXT).weight(500.0).within(&painter, text, title, room);
+                    sm(theme::text()).weight(500.0).within(&painter, text, title, room);
                     let ago = crate::clock::ago(self.now, visit.at);
                     let below = if visit.title.is_empty() { ago } else { format!("{short} · {ago}") };
-                    xs(MUTED).within(&painter, text + vec2(0.0, 20.0), &below, room);
+                    xs(theme::muted()).within(&painter, text + vec2(0.0, 20.0), &below, room);
                     if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                         opens = Some(visit.url.clone());
                     }
@@ -763,8 +762,8 @@ impl App {
         let Some(wanted) = self.browser.tabs.get(id).and_then(|tab| tab.wanted.front().cloned()) else { return };
         let painter = ui.painter().clone();
         let bar = Rect::from_min_max(area.min + vec2(8.0, 0.0), area.max - vec2(8.0, 8.0));
-        theme::fill(&painter, bar, 8.0, theme::PANEL);
-        icons::DOWNLOAD.at(&painter, bar.min + vec2(10.0, 10.0), 16.0, MUTED);
+        theme::fill(&painter, bar, 8.0, theme::panel());
+        icons::DOWNLOAD.at(&painter, bar.min + vec2(10.0, 10.0), 16.0, theme::muted());
         let host = addresses::host(&wanted.from).filter(|host| !host.is_empty()).unwrap_or_else(|| "This page".into());
         let words = match wanted.permission.as_deref() {
             Some("clipboard") => format!("{host} wants to see what you copied"),
@@ -773,7 +772,7 @@ impl App {
             Some(kind) => format!("{host} wants to use your {kind}"),
             None => format!("{host} wants to save \u{201c}{}\u{201d}", wanted.name),
         };
-        sm(TEXT).within(&painter, bar.min + vec2(34.0, 8.0), &words, bar.width() - 210.0);
+        sm(theme::text()).within(&painter, bar.min + vec2(34.0, 8.0), &words, bar.width() - 210.0);
         let at = |from_right: f32, wide: f32| {
             Rect::from_min_size(pos2(bar.right() - from_right, bar.top() + 4.0), vec2(wide, 28.0))
         };
@@ -799,10 +798,12 @@ impl App {
         let Some(find) = &mut self.browser.find else { return };
         let field = Rect::from_min_max(bar.min + vec2(15.0, 8.0), bar.max - vec2(134.0, 8.0));
         let edit = egui::TextEdit::singleline(&mut find.text).frame(egui::Frame::NONE).margin(egui::Margin::ZERO);
-        let edit =
-            ui.put(field, edit.id(field_id(&ui, "find in page")).char_limit(200).font(sm(TEXT).format().font_id));
+        let edit = ui.put(
+            field,
+            edit.id(field_id(&ui, "find in page")).char_limit(200).font(sm(theme::text()).format().font_id),
+        );
         if find.text.is_empty() {
-            sm(MUTED).within(&painter, field.min, "Find in page", field.width());
+            sm(theme::muted()).within(&painter, field.min, "Find in page", field.width());
         }
         let (words, found) = (find.text.clone(), find.found.filter(|_| !find.text.is_empty()));
         let mut action = edit.changed().then(|| Action::Find(words.clone()));
@@ -822,7 +823,7 @@ impl App {
             select_all(&ui, &edit, &find.text);
         }
         if let Some((place, count)) = found {
-            let color = if count == 0 { ERROR_TEXT } else { MUTED };
+            let color = if count == 0 { theme::error_text() } else { theme::muted() };
             let text = xs(color).lay(&painter, &format!("{}/{count}", if count == 0 { 0 } else { place }), 60.0);
             painter.galley(pos2(bar.right() - 106.0 - text.size().x / 2.0, bar.top() + 10.0), text, color);
         }
@@ -920,7 +921,7 @@ impl App {
             false => (icons::VOLUME_2, "Mute tab"),
         };
         let muted = tab.muted;
-        let response = icon_control(ui, rect, &format!("{name} {id}"), icon, 12.0, TEXT).on_hover_text(name);
+        let response = icon_control(ui, rect, &format!("{name} {id}"), icon, 12.0, theme::text()).on_hover_text(name);
         if response.clicked() {
             self.act_on_page(id, Action::Mute(!muted));
         }

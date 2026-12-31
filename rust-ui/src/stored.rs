@@ -171,6 +171,8 @@ pub struct Stored {
     /// How large everything is drawn, on top of the text size of Windows: 1.25 is 125%.
     pub zoom: Option<f32>,
     pub sidebar_hidden: bool,
+    /// What the person chose under "Appearance".
+    pub look: crate::look::Choice,
     /// How wide the chat is beside a view.
     pub chat_width: Option<f32>,
     /// How wide the browser is beside another view or side chat.
@@ -290,6 +292,7 @@ impl Stored {
             started: true,
             collapsed: self.collapsed.clone(),
             used: self.used.clone(),
+            look: self.look.clone(),
             chat_width: self.chat_width,
             browser_width: self.browser_width,
             side_width: self.side_width,

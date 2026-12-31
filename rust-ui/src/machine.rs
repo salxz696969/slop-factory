@@ -8,7 +8,7 @@ use crate::keyboard::field_id;
 use crate::log::Answer;
 use crate::pages::Sheet;
 use crate::palette::sheet_frame;
-use crate::theme::{self, MUTED, TEXT, icons, rgb, sm, tint, xs};
+use crate::theme::{self, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -142,12 +142,16 @@ fn small(ui: &Ui, right: f32, middle: f32, words: &str, name: &str, look: (Color
     let size = vec2(words.size().x + 14.0, 24.0);
     let rect = Rect::from_min_size(pos2(right - size.x, middle - 12.0), size);
     let response = ui.interact(rect, ui.scope_id().with(("small", name)), Sense::click());
-    theme::fill(painter, rect, 6.0, if response.hovered() { theme::mix(fill, 0.85, Color32::WHITE) } else { fill });
+    let since = crate::motion::mark(ui);
+    crate::key::key(ui, &response, rect, 7.0, fill);
     painter.galley(rect.min + vec2(7.0, 4.0), words, color);
+    crate::motion::press(ui, &response, since);
     (response.on_hover_cursor(egui::CursorIcon::PointingHand), rect.left())
 }
 
-const QUIET: Color32 = theme::POPUP_CONTROL;
+fn quiet() -> Color32 {
+    theme::popup_control()
+}
 
 impl App {
     /// Follows who is signed in while the settings are open.
@@ -177,28 +181,28 @@ impl App {
     /// A line of a card with a title, words below it, and room for something at its right.
     fn line(&self, ui: &Ui, card: Rect, top: f32, title: &str, about: &str) -> f32 {
         let painter = ui.painter();
-        sm(TEXT).weight(500.0).label(ui, pos2(card.left() + 17.0, top + 12.0), title);
-        let words = xs(MUTED).size(12.0, 18.0).wrap(painter, about, card.width() - 190.0);
+        sm(theme::text()).weight(500.0).label(ui, pos2(card.left() + 17.0, top + 12.0), title);
+        let words = xs(theme::muted()).size(12.0, 18.0).wrap(painter, about, card.width() - 190.0);
         let height = 48.0 + words.size().y;
-        theme::label(ui, pos2(card.left() + 17.0, top + 35.0), words, MUTED);
+        theme::label(ui, pos2(card.left() + 17.0, top + 35.0), words, theme::muted());
         top + height
     }
 
     /// The machine and its clients. Gives where they end.
     pub fn machine_page(&mut self, ui: &mut Ui, left: f32, width: f32, top: f32) -> f32 {
         let painter = ui.painter().clone();
-        icons::SERVER.at(&painter, pos2(left + 16.0, top + 4.0), 16.0, TEXT);
+        icons::SERVER.at(&painter, pos2(left + 16.0, top + 4.0), 16.0, theme::text());
         let machine = if self.config.machine.is_empty() { "This machine" } else { &self.config.machine };
-        sm(TEXT).size(16.0, 24.0).weight(600.0).label(ui, pos2(left + 40.0, top), machine);
+        sm(theme::text()).size(16.0, 24.0).weight(600.0).label(ui, pos2(left + 40.0, top), machine);
         let card = Rect::from_min_size(pos2(left, top + 36.0), vec2(width, 0.0));
         let frame = painter.add(egui::Shape::Noop);
         let set = |place: egui::layers::ShapeIdx, card: Rect| {
-            painter.set(place, egui::epaint::RectShape::filled(card, 12.0, theme::POPUP_CARD));
+            painter.set(place, egui::epaint::RectShape::filled(card, 12.0, theme::popup_card()));
         };
         let version = [self.config.version.clone(), format!("{}/", self.address)];
         let version = version.into_iter().filter(|part| part.len() > 1).collect::<Vec<_>>().join(" · ");
         let y = self.line(ui, card, card.top(), "Version", &version);
-        theme::rule(&painter, card.left(), card.right(), y, theme::BORDER);
+        theme::rule(&painter, card.left(), card.right(), y, theme::border());
         let words = if self.is_own_machine() {
             "Connect a phone on your Tailscale network."
         } else {
@@ -206,9 +210,16 @@ impl App {
         };
         let bottom = self.line(ui, card, y, "Network access", words);
         if self.is_own_machine()
-            && small(ui, card.right() - 16.0, y + 22.0, "Connect iPhone", "connect iphone", (TEXT, theme::PRIMARY))
-                .0
-                .clicked()
+            && small(
+                ui,
+                card.right() - 16.0,
+                y + 22.0,
+                "Connect iPhone",
+                "connect iphone",
+                (theme::on_primary(), theme::primary()),
+            )
+            .0
+            .clicked()
         {
             self.connect_iphone();
         }
@@ -233,8 +244,9 @@ impl App {
         let middle = card.top() + 22.0;
         let now = self.now;
         self.machine.links.retain(|link| link["expiresAt"].as_str().and_then(clock::parse).is_none_or(|at| at > now));
-        let danger = (theme::ERROR_TEXT, QUIET);
-        let (create, end) = small(ui, right, middle, "+ Create link", "create", (TEXT, theme::PRIMARY));
+        let danger = (theme::error_text(), quiet());
+        let (create, end) =
+            small(ui, right, middle, "+ Create link", "create", (theme::on_primary(), theme::primary()));
         if create.clicked() {
             let rights = standard();
             self.machine.link = Some(NewLink { label: String::new(), rights, sent: false, fresh: true });
@@ -247,15 +259,15 @@ impl App {
         let toggle = ui.interact(head, ui.scope_id().with("authorized clients"), Sense::click());
         let open = f32::from(u8::from(!self.machine.closed));
         let open = crate::motion::toward(ui.ctx(), toggle.id.with("arrow"), open, crate::motion::COLORS);
-        crate::motion::chevron(&painter, pos2(card.left() + 24.0, middle), 14.0, MUTED, open);
+        crate::motion::chevron(&painter, pos2(card.left() + 24.0, middle), 14.0, theme::muted(), open);
         let title = pos2(card.left() + 41.0, middle - 10.0);
-        let heading = sm(TEXT).weight(500.0).label(ui, title, "Authorized clients");
+        let heading = sm(theme::text()).weight(500.0).label(ui, title, "Authorized clients");
         let mut count = vec![count_of(self.machine.clients.len(), "client")];
         if !self.machine.links.is_empty() {
             count.push(count_of(self.machine.links.len(), "pairing link"));
         }
         let count = if self.machine.known { count.join(" · ") } else { String::new() };
-        let count = xs(MUTED).label(ui, title + vec2(heading.rect.width() + 8.0, 2.0), &count);
+        let count = xs(theme::muted()).label(ui, title + vec2(heading.rect.width() + 8.0, 2.0), &count);
         let toggle = toggle | heading | count;
         if toggle.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.machine.closed = !self.machine.closed;
@@ -264,19 +276,20 @@ impl App {
         if self.machine.closed {
             return y;
         }
-        theme::rule(&painter, card.left(), card.right(), y, theme::BORDER);
+        theme::rule(&painter, card.left(), card.right(), y, theme::border());
         if !self.machine.known {
             let at = pos2(card.left() + 17.0, y + 14.0);
             match self.machine.refused {
-                true => drop(xs(MUTED).label(ui, at, "The clients could not be read.")),
-                false => crate::light::loading_at(ui, at, xs(MUTED), "Loading…"),
+                true => drop(xs(theme::muted()).label(ui, at, "The clients could not be read.")),
+                false => crate::light::loading_at(ui, at, xs(theme::muted()), "Loading…"),
             }
             return y + 44.0;
         }
         let row = |y: f32, dot: Color32, name: &str, about: &str| {
             painter.circle_filled(pos2(card.left() + 21.0, y + 22.0), 4.0, dot);
-            let wide = sm(TEXT).weight(500.0).fit(ui, pos2(card.left() + 34.0, y + 12.0), name, 420.0).rect.width();
-            xs(MUTED).fit(ui, pos2(card.left() + 17.0, y + 36.0), about, card.width() - 220.0);
+            let wide =
+                sm(theme::text()).weight(500.0).fit(ui, pos2(card.left() + 34.0, y + 12.0), name, 420.0).rect.width();
+            xs(theme::muted()).fit(ui, pos2(card.left() + 17.0, y + 36.0), about, card.width() - 220.0);
             card.left() + 34.0 + wide
         };
         for link in self.machine.links.clone() {
@@ -284,13 +297,13 @@ impl App {
             let left = link["expiresAt"].as_str().and_then(clock::parse).map_or(0, |at| (at - self.now) / 1000);
             let rights = count_of(rights_of(&link), "scope");
             let about = format!("Expires in {}m {}s · {rights}", left / 60, left % 60);
-            row(y, MUTED, link["label"].as_str().unwrap_or("Pairing link"), &about);
+            row(y, theme::muted(), link["label"].as_str().unwrap_or("Pairing link"), &about);
             let code = self.machine.codes.get(&id).cloned();
             let words = match code {
                 Some(_) => "Copy the token and pair from another client using this backend's reachable host.",
                 None => "Create a new link to share from this client.",
             };
-            xs(MUTED).size(11.0, 16.0).label(ui, pos2(card.left() + 17.0, y + 56.0), words);
+            xs(theme::muted()).size(11.0, 16.0).label(ui, pos2(card.left() + 17.0, y + 56.0), words);
             let (revoke, end) = small(ui, right, y + 42.0, "Revoke", &format!("revoke {id}"), danger);
             if revoke.clicked() {
                 let body = json!({ "id": id });
@@ -299,7 +312,7 @@ impl App {
             if let Some(code) = code {
                 let copied = self.machine.copied.as_ref() == Some(&id);
                 let words = if copied { "Copied" } else { "Copy code" };
-                if small(ui, end - 8.0, y + 42.0, words, &format!("copy {id}"), (TEXT, QUIET)).0.clicked() {
+                if small(ui, end - 8.0, y + 42.0, words, &format!("copy {id}"), (theme::text(), quiet())).0.clicked() {
                     ui.copy_text(code);
                     self.machine.copied = Some(id);
                 }
@@ -310,13 +323,13 @@ impl App {
         }
         for client in self.machine.clients.clone() {
             let (name, about) = about_client(&client);
-            let dot = if client["connected"] == true { theme::INFO_TEXT } else { tint(MUTED, 0.3) };
+            let dot = if client["connected"] == true { theme::info_text() } else { tint(theme::muted(), 0.3) };
             let end = row(y, dot, &name, &about);
             if client["current"] == true {
-                let words = xs(MUTED).size(10.0, 14.0).lay(&painter, "This device", 90.0);
+                let words = xs(theme::muted()).size(10.0, 14.0).lay(&painter, "This device", 90.0);
                 let mark = Rect::from_min_size(pos2(end + 6.0, y + 13.0), words.size() + vec2(8.0, 4.0));
-                theme::fill(&painter, mark, 6.0, theme::POPUP_CONTROL);
-                theme::label(ui, mark.min + vec2(4.0, 2.0), words, MUTED);
+                theme::fill(&painter, mark, 6.0, theme::popup_control());
+                theme::label(ui, mark.min + vec2(4.0, 2.0), words, theme::muted());
             } else {
                 let id = client["sessionId"].as_str().unwrap_or_default().to_owned();
                 if small(ui, right, y + 32.0, "Revoke", &format!("revoke {id}"), danger).0.clicked() {
@@ -358,69 +371,69 @@ impl App {
         let mut create = ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Enter));
         let height = (ui.ctx().content_rect().height() - 40.0).clamp(400.0, 864.0);
         let modal = egui::Modal::new(egui::Id::unique("pairing link")).frame(sheet_frame(16));
-        let shown = modal.backdrop_color(tint(Color32::BLACK, 0.5)).show(ui.ctx(), |ui| {
+        let shown = modal.backdrop_color(crate::palette::scrim()).show(ui.ctx(), |ui| {
             let wide = crate::room::width(ui.ctx(), 446.0);
             crate::room::dialog(ui, vec2(wide, height), |ui, rect| {
             let painter = ui.painter().clone();
             let left = rect.left() + 24.0;
             let wide = rect.width() - 48.0;
-            sm(TEXT).size(20.0, 26.0).weight(600.0).label(ui, pos2(left, rect.top() + 24.0), "Create pairing link");
+            sm(theme::text()).size(20.0, 26.0).weight(600.0).label(ui, pos2(left, rect.top() + 24.0), "Create pairing link");
             let about =
                 "Generate a one-time link that another device can use to pair with this backend as an authorized client.";
-            let about = sm(MUTED).wrap(&painter, about, wide);
-            theme::label(ui, pos2(left, rect.top() + 60.0), about, MUTED);
+            let about = sm(theme::muted()).wrap(&painter, about, wide);
+            theme::label(ui, pos2(left, rect.top() + 60.0), about, theme::muted());
             let cross = Rect::from_min_size(pos2(rect.right() - 40.0, rect.top() + 10.0), vec2(28.0, 28.0));
-            close |= icon_button(ui, cross, "Close", icons::X, 16.0, MUTED).clicked();
-            xs(TEXT).weight(500.0).label(ui, pos2(left, rect.top() + 116.0), "Client label (optional)");
+            close |= icon_button(ui, cross, "Close", icons::X, 16.0, theme::muted()).clicked();
+            xs(theme::text()).weight(500.0).label(ui, pos2(left, rect.top() + 116.0), "Client label (optional)");
             let field = Rect::from_min_size(pos2(left, rect.top() + 138.0), vec2(wide, 32.0));
-            theme::fill(&painter, field, 8.0, theme::POPUP_FIELD);
+            theme::fill(&painter, field, 8.0, theme::popup_field());
             let edit = egui::TextEdit::singleline(&mut link.label).id(field_id(ui, "client label"));
-            let edit = edit.frame(egui::Frame::NONE).margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id);
+            let edit = edit.frame(egui::Frame::NONE).margin(egui::Margin::ZERO).font(sm(theme::text()).format().font_id);
             let edit = ui.put(field.shrink2(vec2(12.0, 6.0)), edit);
             if link.label.is_empty() {
-                sm(MUTED).at(&painter, field.min + vec2(12.0, 6.0), "e.g. Living room iPad");
+                sm(theme::muted()).at(&painter, field.min + vec2(12.0, 6.0), "e.g. Living room iPad");
             }
             theme::focus(&painter, field, 8.0, edit.has_focus());
             if std::mem::take(&mut link.fresh) {
                 edit.request_focus();
             }
             let top = rect.top() + 184.0;
-            xs(TEXT).weight(500.0).label(ui, pos2(left, top), "Permissions");
-            xs(MUTED).label(ui, pos2(left, top + 16.0), "Limit what the paired client can do.");
-            let (all, end) = small(ui, left + wide, top + 16.0, "Standard", "standard", (TEXT, QUIET));
+            xs(theme::text()).weight(500.0).label(ui, pos2(left, top), "Permissions");
+            xs(theme::muted()).label(ui, pos2(left, top + 16.0), "Limit what the paired client can do.");
+            let (all, end) = small(ui, left + wide, top + 16.0, "Standard", "standard", (theme::text(), quiet()));
             if all.clicked() {
                 link.rights = standard();
             }
-            if small(ui, end - 6.0, top + 16.0, "Read only", "read only", (TEXT, QUIET)).0.clicked() {
+            if small(ui, end - 6.0, top + 16.0, "Read only", "read only", (theme::text(), quiet())).0.clicked() {
                 link.rights = READ_ONLY.to_vec();
             }
             let list = Rect::from_min_max(pos2(left, top + 44.0), pos2(left + wide, rect.bottom() - 64.0));
-            theme::fill(&painter, list, 8.0, theme::POPUP_CARD);
+            theme::fill(&painter, list, 8.0, theme::popup_card());
             let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list.shrink(1.0)));
             egui::ScrollArea::vertical().id_salt("rights").auto_shrink(false).show(&mut inside, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for (name, title, about) in RIGHTS {
-                    let about = xs(MUTED).wrap(ui.painter(), about, wide - 60.0);
+                    let about = xs(theme::muted()).wrap(ui.painter(), about, wide - 60.0);
                     let warns = name == "terminal:operate" && link.rights.contains(&name);
                     let warning = "Terminal commands can read or change files within the server account's permissions.";
-                    let warning = warns.then(|| xs(theme::WARNING).wrap(ui.painter(), warning, wide - 60.0));
+                    let warning = warns.then(|| xs(theme::warning()).wrap(ui.painter(), warning, wide - 60.0));
                     let more = warning.as_ref().map_or(0.0, |words| words.size().y);
                     let size = vec2(wide - 10.0, 38.0 + about.size().y + more);
                     let (row, response) = ui.allocate_exact_size(size, Sense::click());
                     let on = link.rights.contains(&name);
                     let mark = Rect::from_min_size(row.min + vec2(12.0, 12.0), vec2(16.0, 16.0));
-                    theme::fill(ui.painter(), mark, 4.0, if on { theme::PRIMARY } else { theme::CROSS });
+                    theme::fill(ui.painter(), mark, 4.0, if on { theme::primary() } else { theme::cross() });
                     if on {
-                        icons::CHECK.draw(ui.painter(), mark.center(), 12.0, TEXT);
+                        icons::CHECK.draw(ui.painter(), mark.center(), 12.0, theme::text());
                     }
-                    let title = xs(TEXT).weight(500.0).label(ui, row.min + vec2(40.0, 11.0), title);
+                    let title = xs(theme::text()).weight(500.0).label(ui, row.min + vec2(40.0, 11.0), title);
                     let below = row.min + vec2(40.0, 27.0);
                     let next = below + vec2(0.0, about.size().y);
-                    let mut response = response | title | theme::label(ui, below, about, MUTED);
+                    let mut response = response | title | theme::label(ui, below, about, theme::muted());
                     if let Some(warning) = warning {
-                        response |= theme::label(ui, next, warning, theme::WARNING);
+                        response |= theme::label(ui, next, warning, theme::warning());
                     }
-                    theme::rule(ui.painter(), row.left(), row.right(), row.bottom() - 1.0, theme::BORDER);
+                    theme::rule(ui.painter(), row.left(), row.right(), row.bottom() - 1.0, theme::border());
                     if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                         toggle_right(&mut link.rights, name);
                     }
@@ -516,13 +529,13 @@ pub fn color_field(ui: &mut Ui, id: egui::Id, now: Color32) -> Option<Color32> {
     let chosen = of(color.h, color.s, color.v);
     let (space, _) = ui.allocate_exact_size(vec2(224.0, 28.0), Sense::hover());
     let field = space.shrink2(vec2(12.0, 0.0));
-    theme::fill(ui.painter(), field, 8.0, theme::POPUP_FIELD);
+    theme::fill(ui.painter(), field, 8.0, theme::popup_field());
     let typed = id.with("typed");
     let mut text = ui.data(|data| data.get_temp::<String>(typed)).unwrap_or_else(|| name_of(chosen));
     if color != before {
         text = name_of(chosen);
     }
-    let look = xs(TEXT).mono().format().font_id;
+    let look = xs(theme::text()).mono().format().font_id;
     let edit = egui::TextEdit::singleline(&mut text).frame(egui::Frame::NONE).margin(egui::Margin::ZERO).font(look);
     if ui.put(field.shrink2(vec2(10.0, 6.0)), edit.id(id.with("number"))).changed()
         && let Some(typed) = color_of(&text)

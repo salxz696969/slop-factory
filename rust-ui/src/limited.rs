@@ -7,7 +7,7 @@ use crate::clock;
 use crate::composer::{Held, Kind};
 use crate::drafts::Unsent;
 use crate::model::{Conversation, Item, ModelSelection, Run};
-use crate::theme::{self, ERROR_TEXT, MUTED, TEXT, icons, rgb, sm, tint, xs};
+use crate::theme::{self, icons, sm, tint, xs};
 use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
@@ -136,8 +136,8 @@ impl App {
         let slim = height > 33.0;
         let bar = Rect::from_min_max(frame.min + vec2(23.0, -height), frame.right_top() + vec2(-23.0, 14.0));
         let painter = ui.painter().clone();
-        theme::fill(&painter, bar, 16.0, rgb(0x36322d));
-        theme::outline(&painter, bar, 16.0, tint(theme::WARNING_TEXT, 0.18));
+        theme::fill(&painter, bar, 16.0, theme::mix(theme::warning(), 0.18, theme::composer()));
+        theme::outline(&painter, bar, 16.0, tint(theme::warning_text(), 0.18));
         let middle = bar.top() + if slim { 17.0 } else { height / 2.0 };
         let left = bar.left() + 32.0;
         let known = self.open_thread().map(|thread| thread.limit_recovery.clone()).unwrap_or_default();
@@ -157,17 +157,17 @@ impl App {
                 (_, true) => "Resume now",
                 _ => "Resume at reset",
             };
-            let label = xs(TEXT).weight(500.0).lay(&painter, words, (bar.width() / 2.0 - 16.0).max(1.0));
+            let label = xs(theme::text()).weight(500.0).lay(&painter, words, (bar.width() / 2.0 - 16.0).max(1.0));
             let size = if slim { label.size() + vec2(16.0, 8.0) } else { label.size() };
             let center = pos2(right - size.x / 2.0, bar.top() + height / 2.0);
             let spot = Rect::from_center_size(center, size);
             right = spot.left() - 8.0;
             let response = ui.interact(spot, ui.scope_id().with("resume"), Sense::click());
             if slim || response.hovered() {
-                let fill = tint(TEXT, if response.hovered() { 0.18 } else { 0.07 });
+                let fill = tint(theme::text(), if response.hovered() { 0.18 } else { 0.07 });
                 theme::fill(&painter, spot, 6.0, fill);
             }
-            painter.galley(spot.center() - label.size() / 2.0, label, TEXT);
+            painter.galley(spot.center() - label.size() / 2.0, label, theme::text());
             crate::keyboard::ring(&painter, &response, 6.0);
             let enabled = ui.is_enabled();
             response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Button, enabled, words));
@@ -178,11 +178,11 @@ impl App {
                 self.command("Could not change auto-resume", command);
             }
         }
-        icons::GAUGE.draw(&painter, pos2(bar.left() + 16.0, middle), 12.0, MUTED);
+        icons::GAUGE.draw(&painter, pos2(bar.left() + 16.0, middle), 12.0, theme::muted());
         let width = (right - left).max(1.0);
-        let title = xs(TEXT).weight(500.0).fit(ui, pos2(left, middle - 8.0), "Usage limit reached", width);
+        let title = xs(theme::text()).weight(500.0).fit(ui, pos2(left, middle - 8.0), "Usage limit reached", width);
         let detail = if slim { pos2(left, bar.top() + 29.0) } else { pos2(title.rect.right() + 4.0, middle - 8.0) };
-        xs(MUTED).fit(ui, detail, &about, (right - detail.x).max(1.0));
+        xs(theme::muted()).fit(ui, detail, &about, (right - detail.x).max(1.0));
     }
 
     /// Why the agent of the open thread broke, over the top of the conversation, until the cross is used.
@@ -195,17 +195,17 @@ impl App {
         }
         let layer = egui::Area::new(egui::Id::unique("broken")).order(egui::Order::Middle);
         let most = (area.width() - 32.0).min(768.0);
-        let words = sm(ERROR_TEXT).wrap(ui.painter(), &words_of(&error), most - 86.0);
+        let words = sm(theme::error_text()).wrap(ui.painter(), &words_of(&error), most - 86.0);
         let size = vec2(words.size().x + 86.0, words.size().y + 30.0);
         let place = pos2(area.center().x - size.x / 2.0, area.top() + 12.0);
         layer.fixed_pos(place).constrain(false).show(ui.ctx(), |ui| {
             let (bar, _) = ui.allocate_exact_size(size, Sense::click());
             let painter = ui.painter().clone();
-            theme::float_in(&painter, bar, 12.0, theme::POPUP, tint(theme::ERROR, 0.32));
-            icons::CIRCLE_ALERT.at(&painter, bar.min + vec2(15.0, 17.0), 16.0, theme::ERROR);
-            theme::label(ui, bar.min + vec2(39.0, 15.0), words, ERROR_TEXT);
+            theme::float_in(&painter, bar, 12.0, theme::popup(), tint(theme::error(), 0.32));
+            icons::CIRCLE_ALERT.at(&painter, bar.min + vec2(15.0, 17.0), 16.0, theme::error());
+            theme::label(ui, bar.min + vec2(39.0, 15.0), words, theme::error_text());
             let cross = square(bar.right() - 39.0, bar.top() + 13.0, 24.0);
-            if icon_button(ui, cross, "Dismiss error", icons::X, 14.0, MUTED).clicked() {
+            if icon_button(ui, cross, "Dismiss error", icons::X, 14.0, theme::muted()).clicked() {
                 self.seen_errors.insert(key);
             }
         });

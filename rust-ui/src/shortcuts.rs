@@ -715,6 +715,8 @@ impl App {
             "idea.write" => self.open_idea_box(),
             "activity.open" => self.open_sheet(Sheet::Activity),
             "settings.open" => self.open_sheet(Sheet::Settings),
+            "look.open" => self.open_look_page(),
+            "look.light" => self.turn_light(ui.ctx()),
             "shortcuts.open" => self.open_shortcut_page(),
             "upstream.open" => self.open_sheet(Sheet::Upstream),
             "update.open" if self.update.is_able() => self.open_update(),

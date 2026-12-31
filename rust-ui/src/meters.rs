@@ -1,13 +1,15 @@
 //! How full and busy the computer is, in the bottom bar: a few parts of one kind, each with a small upright bar.
 
 use crate::app::App;
-use crate::theme::{self, Icon, MUTED, TEXT, icons, rgb, tint, xs};
+use crate::theme::{self, Icon, icons, rgb, tint, xs};
 use eframe::egui::{self, Color32, Painter, Rect, Sense, Ui, pos2, vec2};
 use serde_json::Value;
 
 /// From how many percent on a bar has its color, and one step further the next.
-const STEPS: [(f64, Color32); 4] =
-    [(0.0, theme::SUCCESS), (60.0, rgb(0xfdc700)), (80.0, rgb(0xff8904)), (90.0, theme::ERROR)];
+fn steps() -> [(f64, Color32); 4] {
+    let seen = theme::seen;
+    [(0.0, theme::success()), (60.0, seen(rgb(0xfdc700))), (80.0, seen(rgb(0xff8904))), (90.0, theme::error())]
+}
 /// A color goes back only so many points below its step, so that it does not flicker.
 const BACK: f64 = 3.0;
 
@@ -17,7 +19,7 @@ const INSIDE: f32 = 5.0;
 const WORD: f32 = 3.4;
 const BETWEEN: f32 = 16.0;
 
-/// A share from 0 to 1, and which of the `STEPS` it is on.
+/// A share from 0 to 1, and which of the `steps` it is on.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Load {
     share: f64,
@@ -28,18 +30,18 @@ impl Load {
     fn after(before: Option<Load>, share: f64) -> Self {
         let share = share.clamp(0.0, 1.0);
         let percent = (share * 100.0).round();
-        let reached = |back: f64| STEPS.iter().rposition(|(from, _)| percent > from - back).unwrap_or(0);
+        let reached = |back: f64| steps().iter().rposition(|(from, _)| percent > from - back).unwrap_or(0);
         // The percent is a whole number, so half a point less is the step itself.
         let step = before.map_or(0, |before| before.step).min(reached(BACK)).max(reached(0.5));
         Self { share, step }
     }
 
     fn color(self) -> Color32 {
-        STEPS[self.step].1
+        steps()[self.step].1
     }
 
     fn is_full(self) -> bool {
-        self.step + 1 == STEPS.len()
+        self.step + 1 == steps().len()
     }
 
     fn percent(self) -> String {
@@ -163,7 +165,7 @@ impl Meter {
             name,
             fill: Some(load.share),
             color: load.color(),
-            edge: MUTED,
+            edge: theme::muted(),
             is_full: load.is_full(),
             number: load.percent(),
             number_usual: "88%".into(),
@@ -178,22 +180,22 @@ impl Meter {
 
     /// Draws it from `left` on, and gives how wide it is. An invisible painter only measures.
     fn draw(&self, painter: &Painter, left: f32, line: f32, room: Room) -> f32 {
-        let alarm = |quiet| if self.is_full { theme::ERROR_TEXT } else { quiet };
+        let alarm = |quiet| if self.is_full { theme::error_text() } else { quiet };
         let mut x = left;
         let middle = Icon::settled(painter, pos2(x + ICON / 2.0, line + 8.0), ICON);
-        self.icon.draw(painter, middle, ICON, alarm(MUTED));
+        self.icon.draw(painter, middle, ICON, alarm(theme::muted()));
         x += ICON + INSIDE;
         let Some(fill) = self.fill else {
             let name = |color| xs(color).weight(500.0).at(painter, pos2(x, line), self.name);
-            return if room.names { x + name(MUTED) - left } else { ICON };
+            return if room.names { x + name(theme::muted()) - left } else { ICON };
         };
         if room.names {
-            x += xs(TEXT).weight(500.0).at(painter, pos2(x, line), self.name) + INSIDE;
+            x += xs(theme::text()).weight(500.0).at(painter, pos2(x, line), self.name) + INSIDE;
         }
         upright(painter, pos2(x, line), fill, self.color, self.edge);
         x += BAR.x + INSIDE;
-        let strong = xs(alarm(TEXT)).weight(600.0);
-        let quiet = xs(MUTED).weight(500.0);
+        let strong = xs(alarm(theme::text())).weight(600.0);
+        let quiet = xs(theme::muted()).weight(500.0);
         let width = |style: theme::Type, text: &str| style.lay(painter, text, f32::INFINITY).size().x;
         let begin = x;
         let mut end = begin + width(strong, &self.number_room);
@@ -213,9 +215,9 @@ impl Meter {
 
 /// The color of a bar and of the line around it on the bottom bar, also under the mouse.
 fn on_bar(color: Color32) -> (Color32, Color32) {
-    let lit = theme::SURFACE.blend(theme::HOVER);
+    let lit = theme::surface().blend(theme::hover());
     let shown = |color| theme::readable(color, lit, theme::FOR_ICONS);
-    (shown(color), shown(theme::mix(MUTED, 0.4, theme::SURFACE)))
+    (shown(color), shown(theme::mix(theme::muted(), 0.4, theme::surface())))
 }
 
 /// A bar that fills from below.
@@ -223,7 +225,7 @@ fn upright(painter: &Painter, at: egui::Pos2, share: f64, color: Color32, edge: 
     use egui::emath::GuiRounding as _;
     let track = Rect::from_min_size(at.round_to_pixels(painter.pixels_per_point()), BAR);
     let round = BAR.x / 2.0;
-    painter.rect_filled(track, round, tint(MUTED, 0.25));
+    painter.rect_filled(track, round, tint(theme::muted(), 0.25));
     painter.rect_stroke(track, round, (1.0, edge), egui::StrokeKind::Outside);
     if share > 0.0 {
         let high = (BAR.y * share as f32).max(2.0);
@@ -360,7 +362,7 @@ impl App {
         }
         self.memory_menu(&response);
         if response.hovered() || self.memory.is_open() {
-            painter.set(behind, egui::Shape::rect_filled(button, 8.0, theme::HOVER));
+            painter.set(behind, egui::Shape::rect_filled(button, 8.0, theme::hover()));
         }
         end
     }
@@ -388,9 +390,9 @@ mod tests {
 
     #[test]
     fn every_bar_and_its_track_stand_out() {
-        for (_, color) in STEPS {
+        for (_, color) in steps() {
             let (fill, edge) = on_bar(color);
-            for ground in [theme::SURFACE, theme::SURFACE.blend(theme::HOVER)] {
+            for ground in [theme::surface(), theme::surface().blend(theme::hover())] {
                 for shown in [fill, edge] {
                     let found = theme::contrast(shown, ground);
                     assert!(found >= theme::FOR_ICONS, "{shown:?} on {ground:?}: {found}");

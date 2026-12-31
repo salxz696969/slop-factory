@@ -1,6 +1,6 @@
 //! PDF files, drawn page by page on a thread of their own. Links and scripts in them do nothing.
 
-use crate::theme::{self, MUTED, sm};
+use crate::theme::{self, sm};
 use eframe::egui::{self, Color32, ColorImage, Rect, Sense, TextureHandle, Ui, Vec2, pos2, vec2};
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::vello_cpu::color::palette::css::WHITE;
@@ -161,8 +161,7 @@ impl Pdf {
     fn draw(&mut self, ui: &mut Ui, area: Rect) {
         if self.sizes.is_empty() {
             let Some(problem) = self.problem.as_deref() else { return crate::light::loading(ui, area, "Loading…") };
-            let words = sm(MUTED).wrap(ui.painter(), problem, (area.width() - 40.0).max(80.0));
-            ui.painter().galley(area.center() - words.size() / 2.0, words, MUTED);
+            crate::mascot::state(ui, area, crate::mascot::Scene::Oops, "This did not open", problem);
             return;
         }
         let widest = self.sizes.iter().fold(1.0, |most, size| f32::max(most, size.x));

@@ -6,7 +6,7 @@ use crate::clock;
 use crate::composer::{brand, button};
 use crate::machine::{color_field, color_of, name_of};
 use crate::pages::switch;
-use crate::theme::{self, MUTED, TEXT, icons, rgb, sm, tint, xs};
+use crate::theme::{self, icons, rgb, sm, tint, xs};
 use crate::warnings::{advice_sign, state_color};
 use eframe::egui::{self, Color32, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -63,7 +63,7 @@ pub fn fields_of(driver: &str) -> &'static [Field] {
 }
 
 fn line_color() -> Color32 {
-    theme::BORDER
+    theme::border()
 }
 
 /// The models of an account that the person took out of the list.
@@ -110,22 +110,22 @@ impl App {
         let left = area.center().x - width / 2.0;
         let painter = ui.painter().clone();
         let title = pos2(left + 15.0, area.top() + 22.0);
-        let end = title.x + sm(TEXT).size(16.0, 24.0).weight(600.0).label(ui, title, "Providers").rect.width();
+        let end = title.x + sm(theme::text()).size(16.0, 24.0).weight(600.0).label(ui, title, "Providers").rect.width();
         let plus = square(end + 4.0, title.y, 24.0);
-        let mut adds = icon_button(ui, plus, "Add provider", icons::PLUS, 14.0, MUTED).clicked();
+        let mut adds = icon_button(ui, plus, "Add provider", icons::PLUS, 14.0, theme::muted()).clicked();
         let checked = self.config.providers.iter().filter_map(|it| clock::parse(it["checkedAt"].as_str()?)).max();
         let words = match checked.map(|at| clock::ago(at, self.now)).as_deref() {
             None => "Check again".to_owned(),
             Some("now") => "Checked just now".to_owned(),
             Some(ago) => format!("Checked {ago} ago"),
         };
-        let words = xs(TEXT).weight(500.0).lay(&painter, &words, 160.0);
+        let words = xs(theme::text()).weight(500.0).lay(&painter, &words, 160.0);
         let again = Rect::from_min_size(
             pos2(left + width - 34.0 - words.size().x, area.top() + 24.0),
             vec2(words.size().x + 20.0, 24.0),
         );
         let response = ui.interact(again, ui.scope_id().with("again"), Sense::click());
-        let color = if response.hovered() { TEXT } else { MUTED };
+        let color = if response.hovered() { theme::text() } else { theme::muted() };
         icons::REFRESH_CW.at(&painter, again.min + vec2(0.0, 5.0), 14.0, color);
         painter.galley_with_override_text_color(again.min + vec2(20.0, 4.0), words, color);
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Check again").clicked() {
@@ -154,17 +154,18 @@ impl App {
             let response = ui.interact(row, ui.scope_id().with(("account", &id)), Sense::click());
             if chosen.as_ref() == Some(&id) {
                 let round = egui::CornerRadius { nw: if y < top + 2.0 { 11 } else { 0 }, ..Default::default() };
-                painter.rect_filled(row, round, theme::POPUP_ROW);
+                painter.rect_filled(row, round, theme::popup_row());
             }
-            let (icon, color) = brand(provider["driver"].as_str().unwrap_or_default()).unwrap_or((icons::BOT, MUTED));
+            let (icon, color) =
+                brand(provider["driver"].as_str().unwrap_or_default()).unwrap_or((icons::BOT, theme::muted()));
             icon.brand_or_icon(&painter, row.min + vec2(26.0, 22.0), 16.0, color);
             if let Some(color) = self.account_color(&id) {
                 account_dot(&painter, row.min + vec2(26.0, 22.0), 16.0, color);
             }
             let name = self.config.account_name(&id);
-            let title = sm(TEXT).weight(500.0).fit(ui, row.min + vec2(48.0, 12.0), &name, side - 161.0);
+            let title = sm(theme::text()).weight(500.0).fit(ui, row.min + vec2(48.0, 12.0), &name, side - 161.0);
             let at = row.min + vec2(56.0 + title.rect.width(), 14.0);
-            let version = xs(MUTED).mono().fit(ui, at, &version_of(provider), 80.0);
+            let version = xs(theme::muted()).mono().fit(ui, at, &version_of(provider), 80.0);
             let dot = if needs_attention(provider) { 12.0 } else { 0.0 };
             if dot > 0.0 {
                 painter.circle_filled(row.min + vec2(51.0, 43.0), 3.0, state_color(provider));
@@ -183,20 +184,20 @@ impl App {
             };
             // What is wrong stands in the settings of the account too, and more than that only there.
             let words = [Some(state), more.filter(|_| dot > 0.0)].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-            let mut job = egui::text::LayoutJob::single_section(words, xs(MUTED).size(12.0, 18.0).format());
+            let mut job = egui::text::LayoutJob::single_section(words, xs(theme::muted()).size(12.0, 18.0).format());
             job.wrap = egui::text::TextWrapping {
                 max_width: side - 106.0 - dot - if busy { 20.0 } else { 0.0 },
                 max_rows: 2,
                 break_anywhere: false,
                 overflow_character: Some('…'),
             };
-            let status = theme::label(ui, row.min + vec2(48.0 + dot, 34.0), painter.layout_job(job), MUTED);
+            let status = theme::label(ui, row.min + vec2(48.0 + dot, 34.0), painter.layout_job(job), theme::muted());
             theme::rule(&painter, row.left(), row.right(), row.bottom() - 1.0, line_color());
             advice_sign(ui, at + vec2(version.rect.width() + 18.0, 8.0), &id, provider);
             if busy {
                 ui.put(
                     Rect::from_center_size(pos2(row.right() - 60.0, y + 41.0), vec2(14.0, 14.0)),
-                    egui::Spinner::new().size(12.0).color(MUTED),
+                    egui::Spinner::new().size(12.0).color(theme::muted()),
                 );
             }
             if switch(ui, pos2(row.right() - 46.0, y + 32.0), &id, if busy { !on } else { on }).clicked() {
@@ -220,7 +221,7 @@ impl App {
         y += 83.0 * providers.len() as f32;
         let row = Rect::from_min_size(pos2(card.left() + 1.0, y), vec2(side, 44.0));
         let response = ui.interact(row, ui.scope_id().with("add an account"), Sense::click());
-        let color = if response.hovered() { TEXT } else { MUTED };
+        let color = if response.hovered() { theme::text() } else { theme::muted() };
         icons::PLUS.at(&painter, row.min + vec2(16.0, 14.0), 16.0, color);
         sm(color).at(&painter, row.min + vec2(44.0, 12.0), "Add provider");
         adds |= response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
@@ -246,8 +247,8 @@ impl App {
             });
         }
         let card = card.with_max_y(end);
-        painter.set(frame[0], egui::epaint::RectShape::filled(card, 12.0, theme::POPUP_CARD));
-        let stroke = egui::Stroke::new(1.0, theme::BORDER);
+        painter.set(frame[0], egui::epaint::RectShape::filled(card, 12.0, theme::popup_card()));
+        let stroke = egui::Stroke::new(1.0, theme::border());
         let line = if below {
             egui::Shape::hline(card.x_range(), middle, stroke)
         } else {
@@ -264,10 +265,10 @@ impl App {
         let driver = provider["driver"].as_str().unwrap_or_default().to_owned();
         let left = area.left() + 17.0;
         let right = area.right() - 16.0;
-        let (icon, color) = brand(&driver).unwrap_or((icons::BOT, MUTED));
+        let (icon, color) = brand(&driver).unwrap_or((icons::BOT, theme::muted()));
         icon.brand_or_icon(&painter, pos2(left + 8.0, area.top() + 31.0), 16.0, color);
         let name = self.config.account_name(&id);
-        let head = sm(TEXT).size(16.0, 24.0).weight(600.0);
+        let head = sm(theme::text()).size(16.0, 24.0).weight(600.0);
         head.label(ui, pos2(left + 27.0, area.top() + 19.0), &name);
         let mut end = right;
         let known = self.config.settings["providerInstances"][&id].is_object();
@@ -279,7 +280,7 @@ impl App {
             } else {
                 (icons::UNDO_2, format!("Reset the settings of {name}"))
             };
-            if icon_button(ui, place, &words, icon, 14.0, MUTED).clicked() {
+            if icon_button(ui, place, &words, icon, 14.0, theme::muted()).clicked() {
                 self.question =
                     Some(crate::actions::Question::RemoveAccount { id: id.clone(), title: name.clone(), removes });
             }
@@ -289,9 +290,9 @@ impl App {
             advice_sign(ui, pos2(end - 12.0, area.top() + 31.0), &format!("{id} above"), provider);
             end -= 26.0;
         }
-        let version = xs(MUTED).mono().lay(&painter, &version_of(provider), 120.0);
-        theme::label(ui, pos2(end - 2.0 - version.size().x, area.top() + 22.0), version, MUTED);
-        sm(TEXT).weight(500.0).label(ui, pos2(left, area.top() + 68.0), "Status");
+        let version = xs(theme::muted()).mono().lay(&painter, &version_of(provider), 120.0);
+        theme::label(ui, pos2(end - 2.0 - version.size().x, area.top() + 22.0), version, theme::muted());
+        sm(theme::text()).weight(500.0).label(ui, pos2(left, area.top() + 68.0), "Status");
         let mut y = self.account_state(ui, pos2(left, area.top() + 94.0), area.width() - 40.0, provider) + 14.0;
         let instance = self.instance(&id, &driver);
         theme::rule(&painter, area.left() + 1.0, area.right() - 1.0, y, line_color());
@@ -300,16 +301,16 @@ impl App {
         y = self.setting(ui, area, y, &id, &instance, &display, &name);
         if matches!(driver.as_str(), "claudeAgent" | "codex" | "antigravity") {
             theme::rule(&painter, area.left() + 1.0, area.right() - 1.0, y, line_color());
-            sm(TEXT).weight(500.0).label(ui, pos2(left, y + 12.0), "Usage access");
+            sm(theme::text()).weight(500.0).label(ui, pos2(left, y + 12.0), "Usage access");
             let about = match driver.as_str() {
                 "claudeAgent" => {
                     "Reads its session history, and its sign-in to match limits to your account and ask Anthropic for your reset credits."
                 }
                 _ => "Reads its session history.",
             };
-            let about = xs(MUTED).size(12.0, 18.0).wrap(&painter, about, area.width() - 110.0);
+            let about = xs(theme::muted()).size(12.0, 18.0).wrap(&painter, about, area.width() - 110.0);
             let height = 48.0 + about.size().y;
-            theme::label(ui, pos2(left, y + 36.0), about, MUTED);
+            theme::label(ui, pos2(left, y + 36.0), about, theme::muted());
             let on = instance["usageAccess"] == "allowed";
             if switch(ui, pos2(right - 30.0, y + height / 2.0 - 9.0), "usage access", on).clicked() {
                 let answer = if on { "denied" } else { "allowed" };
@@ -344,7 +345,7 @@ impl App {
     fn account_state(&self, ui: &Ui, at: egui::Pos2, width: f32, provider: &Value) -> f32 {
         let painter = ui.painter();
         let id = ui.scope_id().with(("account status", provider["instanceId"].as_str()));
-        let look = xs(MUTED).size(12.0, 16.0);
+        let look = xs(theme::muted()).size(12.0, 16.0);
         let mut left = at.x;
         if needs_attention(provider) {
             painter.circle_filled(at + vec2(3.0, 9.0), 3.0, state_color(provider));
@@ -363,7 +364,7 @@ impl App {
             let words = [Some(state), more].into_iter().flatten().collect::<Vec<_>>().join(" · ");
             let words = look.wrap(painter, &words, width - (left - at.x));
             let end = at.y + words.size().y;
-            theme::selectable(ui, pos2(left, at.y), words, MUTED, id);
+            theme::selectable(ui, pos2(left, at.y), words, theme::muted(), id);
             return end;
         };
         left += look.label(ui, pos2(left, at.y), "Authenticated as").rect.width() + 4.0;
@@ -377,7 +378,7 @@ impl App {
         let words = if below { look.wrap(painter, &more, width) } else { words };
         let place = if below { pos2(at.x, at.y + 16.0) } else { pos2(left, at.y) };
         let end = place.y + words.size().y;
-        theme::selectable(ui, place, words, MUTED, id.with("details"));
+        theme::selectable(ui, place, words, theme::muted(), id.with("details"));
         end
     }
 
@@ -422,12 +423,12 @@ impl App {
         // The field stands below the words where both have no room in one row.
         let below = area.width() < 480.0 && !field.about.is_empty();
         let room = if below { 33.0 } else { 290.0 };
-        let about = xs(MUTED).size(12.0, 18.0).wrap(&painter, field.about, area.width() - room);
+        let about = xs(theme::muted()).size(12.0, 18.0).wrap(&painter, field.about, area.width() - room);
         let words = 36.0 + about.size().y;
         let height = if field.about.is_empty() { 53.0 } else { words + if below { 50.0 } else { 12.0 } };
         let title = if field.about.is_empty() { y + 16.0 } else { y + 12.0 };
-        sm(TEXT).weight(500.0).label(ui, pos2(left, title), field.title);
-        theme::label(ui, pos2(left, y + 36.0), about, MUTED);
+        sm(theme::text()).weight(500.0).label(ui, pos2(left, title), field.title);
+        theme::label(ui, pos2(left, y + 36.0), about, theme::muted());
         let now = if field.name == "displayName" { &instance["displayName"] } else { &instance["config"][field.name] };
         let now = now.as_str().unwrap_or_default().to_owned();
         let place = if below {
@@ -466,15 +467,15 @@ impl App {
         secret: bool,
     ) -> Option<String> {
         let painter = ui.painter().clone();
-        theme::fill(&painter, place, 8.0, theme::POPUP_FIELD);
-        let look = if mono { sm(TEXT).size(13.0, 20.0).mono() } else { sm(TEXT) };
+        theme::fill(&painter, place, 8.0, theme::popup_field());
+        let look = if mono { sm(theme::text()).size(13.0, 20.0).mono() } else { sm(theme::text()) };
         let text = self.pages.typing.entry(key.to_owned()).or_insert_with(|| now.to_owned());
         let edit = egui::TextEdit::singleline(text).frame(egui::Frame::NONE).margin(egui::Margin::ZERO);
         let inner = place.shrink2(vec2(10.0, 4.0));
         let edit = edit.password(secret).id(ui.scope_id().with(key)).font(look.format().font_id);
         let edit = ui.put(inner, edit);
         if text.is_empty() {
-            theme::Type { color: MUTED, ..look }.within(&painter, inner.min, usual, inner.width());
+            theme::Type { color: theme::muted(), ..look }.within(&painter, inner.min, usual, inner.width());
         }
         theme::focus(&painter, place, 8.0, edit.has_focus());
         if !edit.lost_focus() {
@@ -489,9 +490,9 @@ impl App {
     fn variables(&mut self, ui: &mut Ui, area: Rect, top: f32, id: &str, instance: &Value) -> f32 {
         let painter = ui.painter().clone();
         let (left, right) = (area.left() + 17.0, area.right() - 16.0);
-        sm(TEXT).weight(500.0).label(ui, pos2(left, top), "Variables");
+        sm(theme::text()).weight(500.0).label(ui, pos2(left, top), "Variables");
         let about = "API keys, base URLs, and other per-instance CLI settings.";
-        xs(MUTED).fit(ui, pos2(left, top + 24.0), about, area.width() - 170.0);
+        xs(theme::muted()).fit(ui, pos2(left, top + 24.0), about, area.width() - 170.0);
         let add = Rect::from_min_size(pos2(right - 118.0, top + 6.0), vec2(118.0, 28.0));
         if button(ui, add, "Add variable", "Add variable", false).clicked() {
             self.pages.variable = Some(Default::default());
@@ -503,7 +504,7 @@ impl App {
         for (place, one) in known.iter().enumerate() {
             let name = one["name"].as_str().unwrap_or_default().to_owned();
             let secret = one["sensitive"] == true;
-            sm(TEXT).size(13.0, 20.0).mono().fit(ui, pos2(left, y + 4.0), &name, wide * 0.4);
+            sm(theme::text()).size(13.0, 20.0).mono().fit(ui, pos2(left, y + 4.0), &name, wide * 0.4);
             let field = Rect::from_min_size(pos2(left + wide * 0.42, y), vec2(wide * 0.58, 28.0));
             let now = if secret { "" } else { one["value"].as_str().unwrap_or_default() };
             let usual = if secret { "Stored, and never shown" } else { "value" };
@@ -514,7 +515,7 @@ impl App {
                 change = Some(all);
             }
             let cross = square(right - 26.0, y + 2.0, 24.0);
-            if icon_button(ui, cross, &format!("Remove {name}"), icons::X, 14.0, MUTED).clicked() {
+            if icon_button(ui, cross, &format!("Remove {name}"), icons::X, 14.0, theme::muted()).clicked() {
                 let mut all = known.clone();
                 all.remove(place);
                 change = Some(all);
@@ -525,8 +526,8 @@ impl App {
             let mut open = true;
             for (text, usual, wide_from, wide_to) in [(&mut name, "NAME", 0.0, 0.4), (&mut value, "value", 0.42, 1.0)] {
                 let place = Rect::from_min_max(pos2(left + wide * wide_from, y), pos2(left + wide * wide_to, y + 28.0));
-                theme::fill(&painter, place, 8.0, theme::POPUP_FIELD);
-                let look = sm(TEXT).size(13.0, 20.0).mono();
+                theme::fill(&painter, place, 8.0, theme::popup_field());
+                let look = sm(theme::text()).size(13.0, 20.0).mono();
                 // A new variable is always kept secret, so its value is not shown either.
                 let edit = egui::TextEdit::singleline(text).password(usual == "value");
                 let edit = edit.frame(egui::Frame::NONE).margin(egui::Margin::ZERO);
@@ -534,15 +535,15 @@ impl App {
                 let edit =
                     ui.put(inner, edit.id(ui.scope_id().with(("new variable", usual))).font(look.format().font_id));
                 if text.is_empty() {
-                    theme::Type { color: MUTED, ..look }.at(&painter, inner.min, usual);
+                    theme::Type { color: theme::muted(), ..look }.at(&painter, inner.min, usual);
                 }
                 theme::focus(&painter, place, 8.0, edit.has_focus());
             }
             let cross = square(right - 26.0, y + 2.0, 24.0);
-            open &= !icon_button(ui, cross, "Forget the new variable", icons::X, 14.0, MUTED).clicked();
+            open &= !icon_button(ui, cross, "Forget the new variable", icons::X, 14.0, theme::muted()).clicked();
             y += 36.0;
             let fits = is_variable(&name) && !known.iter().any(|one| one["name"] == name.as_str());
-            xs(MUTED).label(ui, pos2(left, y + 4.0), "The value is stored separately and never shown again.");
+            xs(theme::muted()).label(ui, pos2(left, y + 4.0), "The value is stored separately and never shown again.");
             let save = Rect::from_min_size(pos2(right - 60.0, y), vec2(60.0, 24.0));
             if button(ui, save, "Save", "Save the variable", fits).clicked() && fits {
                 let mut all = known.clone();
@@ -569,14 +570,14 @@ impl App {
         let count = format!("{} model{}", models.len(), if models.len() == 1 { "" } else { "s" });
         let mut changes = Vec::new();
         let words = if all_hidden { "Enable all" } else { "Disable all" };
-        let words = xs(TEXT).weight(500.0).lay(&painter, words, 100.0);
+        let words = xs(theme::text()).weight(500.0).lay(&painter, words, 100.0);
         let all = Rect::from_min_size(pos2(left, top), words.size() + vec2(16.0, 8.0));
         let response = ui.interact(all, ui.scope_id().with("all models"), Sense::click());
         if response.hovered() {
-            theme::fill(&painter, all, 6.0, theme::HOVER);
+            theme::fill(&painter, all, 6.0, theme::hover());
         }
-        painter.galley(all.min + vec2(8.0, 4.0), words, TEXT);
-        xs(MUTED).label(ui, pos2(all.right() + 8.0, top + 4.0), &count);
+        painter.galley(all.min + vec2(8.0, 4.0), words, theme::text());
+        xs(theme::muted()).label(ui, pos2(all.right() + 8.0, top + 4.0), &count);
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             let slugs = models.iter().filter_map(|model| model["slug"].as_str());
             changes.extend(slugs.map(|slug| json!({ "provider": id, "model": slug, "hidden": !all_hidden })));
@@ -586,13 +587,13 @@ impl App {
             let slug = model["slug"].as_str().unwrap_or_default();
             let star = square(left + 4.0, y, 24.0);
             let favorite = self.is_favorite_model(id, slug);
-            let color = if favorite { theme::WARNING_TEXT } else { tint(MUTED, 0.6) };
+            let color = if favorite { theme::warning_text() } else { tint(theme::muted(), 0.6) };
             if icon_button(ui, star, &format!("Favorite {slug}"), icons::STAR, 14.0, color).clicked() {
                 self.set_favorite_model(id, slug, !favorite);
             }
             let name = model["name"].as_str().unwrap_or(slug);
-            let end = xs(TEXT).weight(500.0).fit(ui, pos2(left + 34.0, y + 4.0), name, 200.0).rect.width();
-            xs(MUTED).mono().fit(ui, pos2(left + 42.0 + end, y + 4.0), slug, right - left - end - 100.0);
+            let end = xs(theme::text()).weight(500.0).fit(ui, pos2(left + 34.0, y + 4.0), name, 200.0).rect.width();
+            xs(theme::muted()).mono().fit(ui, pos2(left + 42.0 + end, y + 4.0), slug, right - left - end - 100.0);
             let on = !hidden.iter().any(|one| one == slug);
             if switch(ui, pos2(right - 30.0, y + 3.0), &format!("model {slug}"), on).clicked() {
                 changes.push(json!({ "provider": id, "model": slug, "hidden": on }));
@@ -639,9 +640,9 @@ pub fn color_button(ui: &mut Ui, at: egui::Pos2, id: &str, now: Option<&str>) ->
         theme::fill(ui.painter(), place.shrink(2.0), 6.0, color);
     } else {
         if response.hovered() {
-            theme::fill(ui.painter(), place, 8.0, theme::HOVER);
+            theme::fill(ui.painter(), place, 8.0, theme::hover());
         }
-        icons::PLUS.draw(ui.painter(), place.center(), 16.0, MUTED);
+        icons::PLUS.draw(ui.painter(), place.center(), 16.0, theme::muted());
     }
     let known = egui::Id::unique(("account color", id));
     let words = if now.is_some() { "Change accent color" } else { "Add accent color" };
@@ -678,7 +679,7 @@ pub fn color_button(ui: &mut Ui, at: egui::Pos2, id: &str, now: Option<&str>) ->
 /// The color of an account at the corner of its icon.
 pub fn account_dot(painter: &egui::Painter, center: egui::Pos2, size: f32, color: Color32) {
     let at = center + egui::Vec2::splat(size * 0.42);
-    painter.circle_filled(at, size * 0.28 + 1.0, theme::CANVAS);
+    painter.circle_filled(at, size * 0.28 + 1.0, theme::canvas());
     painter.circle_filled(at, size * 0.28, color);
 }
 

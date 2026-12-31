@@ -4,7 +4,7 @@ use crate::app::{App, Topic};
 use crate::bar::{menu_choice, menu_words};
 use crate::keyboard::{field_id, list_keys};
 use crate::peek::Keyed;
-use crate::theme::{self, Icon, MUTED, TEXT, Type, icons, sm, tint, xs};
+use crate::theme::{self, Icon, Type, icons, sm, tint, xs};
 use crate::title_menu;
 use crate::viewers::View;
 use eframe::egui::{self, Rect, Response, Sense, Ui, pos2, vec2};
@@ -49,27 +49,29 @@ pub fn chooser(ui: &Ui, left: f32, top: f32, look: Type, name: &str, id: &str, m
     let words = look.lay(painter, name, most.min(180.0));
     let rect = Rect::from_min_size(pos2(left, top), vec2(words.size().x + 32.0, 24.0));
     let response = ui.interact(rect, ui.scope_id().with(id), Sense::click());
-    if look.color == TEXT {
-        theme::fill(painter, rect, 8.0, theme::control(painter, response.hovered()));
+    let since = crate::motion::mark(ui);
+    if look.color == theme::text() {
+        crate::key::plain(ui, &response, rect, 8.0);
     } else if response.hovered() {
-        theme::fill(painter, rect, 8.0, theme::HOVER);
+        theme::fill(painter, rect, 8.0, theme::hover());
     }
     painter.galley(rect.min + vec2(8.0, 12.0 - words.size().y / 2.0), words, look.color);
     icons::CHEVRON_DOWN.at(painter, pos2(rect.right() - 20.0, rect.top() + 5.0), 14.0, theme::tint(look.color, 0.7));
+    crate::motion::press(ui, &response, since);
     (response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name), rect.right())
 }
 
 /// A button below the box: an icon and words that light up under the pointer. Gives its right end too.
 fn quiet_button(ui: &Ui, left: f32, top: f32, icon: Icon, name: &str, id: &str, most: f32) -> (Response, f32) {
     let painter = ui.painter();
-    let words = xs(MUTED).lay(painter, name, most);
+    let words = xs(theme::muted()).lay(painter, name, most);
     let rect = Rect::from_min_size(pos2(left, top), vec2(words.size().x + 34.0, 24.0));
     let response = ui.interact(rect, ui.scope_id().with(id), Sense::click());
     if response.hovered() {
-        theme::fill(painter, rect, 8.0, theme::HOVER);
+        theme::fill(painter, rect, 8.0, theme::hover());
     }
-    icon.draw(painter, pos2(rect.left() + 14.0, rect.center().y), 12.0, MUTED);
-    painter.galley(rect.min + vec2(26.0, 12.0 - words.size().y / 2.0), words, MUTED);
+    icon.draw(painter, pos2(rect.left() + 14.0, rect.center().y), 12.0, theme::muted());
+    painter.galley(rect.min + vec2(26.0, 12.0 - words.size().y / 2.0), words, theme::muted());
     (response.on_hover_cursor(egui::CursorIcon::PointingHand), rect.right())
 }
 
@@ -146,15 +148,15 @@ impl App {
         }
         ui.set_width(260.0);
         let (line, _) = ui.allocate_exact_size(vec2(260.0, 32.0), Sense::hover());
-        icons::SEARCH.at(ui.painter(), line.min + vec2(8.0, 9.0), 14.0, MUTED);
+        icons::SEARCH.at(ui.painter(), line.min + vec2(8.0, 9.0), 14.0, theme::muted());
         let field = Rect::from_min_size(line.min + vec2(30.0, 6.0), vec2(220.0, 20.0));
         let count = self.branches.found().len();
         let (mut moved, enter) = list_keys(ui, &mut self.branches.marked, count);
         let edit = egui::TextEdit::singleline(&mut self.branches.search).frame(egui::Frame::NONE);
         let edit = edit.id(id);
-        let edit = ui.put(field, edit.margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id));
+        let edit = ui.put(field, edit.margin(egui::Margin::ZERO).font(sm(theme::text()).format().font_id));
         if self.branches.search.is_empty() {
-            sm(MUTED).at(ui.painter(), field.min, "Search refs...");
+            sm(theme::muted()).at(ui.painter(), field.min, "Search refs...");
         }
         if edit.changed() {
             (self.branches.marked, moved) = (0, true);
@@ -166,7 +168,7 @@ impl App {
         let mut clicked = None;
         if shown.is_empty() {
             let (line, _) = ui.allocate_exact_size(vec2(260.0, 30.0), Sense::hover());
-            sm(MUTED).label(ui, line.min + vec2(8.0, 5.0), "No refs found.");
+            sm(theme::muted()).label(ui, line.min + vec2(8.0, 5.0), "No refs found.");
         }
         egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
             for (place, branch) in shown.iter().enumerate() {
@@ -186,7 +188,7 @@ impl App {
                     theme::row(ui.painter(), row, 8.0, marked);
                     icon.at(ui.painter(), row.min + vec2(8.0, 7.0), 16.0, theme::row_icon(marked));
                     menu_words(ui, place, None, &branch.name, false);
-                    ui.painter().galley(pos2(place.right() - 8.0, row.top() + 7.0), word, MUTED);
+                    ui.painter().galley(pos2(place.right() - 8.0, row.top() + 7.0), word, theme::muted());
                 }
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || (marked && enter) {
                     clicked = Some(branch.name.clone());
@@ -264,7 +266,7 @@ impl App {
         if room < 20.0 {
             return;
         }
-        let width = xs(MUTED).lay(ui.painter(), &words, room).size().x + 34.0;
+        let width = xs(theme::muted()).lay(ui.painter(), &words, room).size().x + 34.0;
         let (response, _) = quiet_button(ui, end - width, top, icons::GIT_BRANCH, &words, "branch", room);
         let response = response.keys(self, "Choose branch", "composer.branch");
         self.open_menu(&response, "branch");
@@ -321,7 +323,7 @@ impl App {
             Compare::Turn(turn) => format!("Turn {turn}"),
             Compare::Commit(_, subject) => subject.clone(),
         };
-        let look = xs(TEXT).weight(500.0);
+        let look = xs(theme::text()).weight(500.0);
         let (response, right) = chooser(ui, left, top, look, &name, "which changes", 180.0);
         if response.clicked() {
             self.load_commits();
@@ -356,7 +358,7 @@ impl App {
                 ui.set_width(300.0);
                 if commits.is_empty() {
                     let (row, _) = ui.allocate_exact_size(vec2(300.0, 28.0), Sense::hover());
-                    sm(MUTED).label(ui, row.min + vec2(8.0, 4.0), "No commits on this branch.");
+                    sm(theme::muted()).label(ui, row.min + vec2(8.0, 4.0), "No commits on this branch.");
                 }
                 egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
                     for (id, subject) in &commits {
@@ -383,11 +385,11 @@ impl App {
         {
             let line = top + 4.0;
             let at = pos2(right + 12.0, line);
-            let from = xs(MUTED).fit(ui, at, &current, 120.0).rect.right();
-            icons::ARROW_RIGHT.at(ui.painter(), pos2(from + 9.0, top + 5.0), 14.0, tint(MUTED, 0.7));
+            let from = xs(theme::muted()).fit(ui, at, &current, 120.0).rect.right();
+            icons::ARROW_RIGHT.at(ui.painter(), pos2(from + 9.0, top + 5.0), 14.0, tint(theme::muted(), 0.7));
             let base = self.viewers.base.clone();
             let name = base.as_deref().unwrap_or("Automatic");
-            let (response, _) = chooser(ui, from + 30.0, top, xs(MUTED), name, "with", 120.0);
+            let (response, _) = chooser(ui, from + 30.0, top, xs(theme::muted()), name, "with", 120.0);
             let response = match self.viewers.compared_with.as_ref().filter(|_| base.is_none()) {
                 Some(usual) => response.on_hover_text(format!("Compared with {usual}")),
                 None => response,

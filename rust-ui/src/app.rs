@@ -51,6 +51,8 @@ pub const BAR: f32 = 46.0;
 pub const SIDEBAR: f32 = 256.0;
 pub const HEADER: f32 = 52.0;
 pub const FOOTER: f32 = 38.0;
+/// What shows of the frame beside the sheet with the work.
+pub const GUTTER: f32 = 8.0;
 
 pub fn notice_rect(area: Rect, bottom: f32, size: egui::Vec2) -> Rect {
     Rect::from_min_size(pos2(area.left() + 10.0, (bottom - size.y).max(area.top() + 8.0)), size)
@@ -517,7 +519,7 @@ pub struct App {
     /// How the side chat comes and goes.
     pub slide: crate::beside::Slide,
     /// What the conversation lies on.
-    pub ground: egui::Color32,
+    pub ground: fn() -> egui::Color32,
     /// Optional highlight border color for the message box (used for the active pane in multi-thread view).
     pub composer_ring: Option<egui::Color32>,
     /// The side chats that are open, by their threads.
@@ -572,6 +574,9 @@ pub struct App {
     pub resets: crate::resets::Resets,
     pub notice: Option<(String, i64)>,
     pub stored: Stored,
+    /// The last change of the look that this window has.
+    dressed: Option<u64>,
+    new_letters: bool,
     /// The threads that were on screen, and which of them is.
     pub visited: Visited,
     pub shortcuts: Shortcuts,
@@ -695,7 +700,7 @@ impl App {
             column_width: 0.0,
             slide: Default::default(),
             drawn_side: None,
-            ground: theme::CANVAS,
+            ground: theme::canvas,
             composer_ring: None,
             sides: HashMap::new(),
             sheet: None,
@@ -737,6 +742,8 @@ impl App {
             resets: Default::default(),
             notice: None,
             stored,
+            dressed: None,
+            new_letters: false,
             visited: Visited::default(),
             shortcuts: Shortcuts::default(),
             stopping: Vec::new(),
@@ -1674,7 +1681,7 @@ impl App {
             }
         };
         let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("notice")));
-        let text = theme::sm(theme::TEXT).wrap(&painter, words, 420f32.min(area.width() - 80.0));
+        let text = theme::sm(theme::text()).wrap(&painter, words, 420f32.min(area.width() - 80.0));
         let saved = words == SAVED;
         let sides = if saved { 72.0 } else { 52.0 };
         let size = text.size() + egui::vec2(sides, 20.0);
@@ -1702,12 +1709,12 @@ impl App {
         let mut above = ui.new_child(egui::UiBuilder::new().layer_id(painter.layer_id()).max_rect(rect));
         above.set_clip_rect(rect.intersect(area));
         above.interact(rect, id.with("card"), egui::Sense::click());
-        theme::selectable(&above, rect.min + egui::vec2(left, 10.0), text, theme::TEXT, id.with("text"));
+        theme::selectable(&above, rect.min + egui::vec2(left, 10.0), text, theme::text(), id.with("text"));
         if saved {
-            theme::icons::CIRCLE_CHECK.at(&painter, rect.min + egui::vec2(12.0, 12.0), 16.0, theme::INFO_TEXT);
+            theme::icons::CIRCLE_CHECK.at(&painter, rect.min + egui::vec2(12.0, 12.0), 16.0, theme::info_text());
         }
         let cross = crate::bar::square(rect.right() - 32.0, rect.center().y - 12.0, 24.0);
-        let dismiss = crate::bar::icon_button(&above, cross, "Dismiss", theme::icons::X, 14.0, theme::MUTED);
+        let dismiss = crate::bar::icon_button(&above, cross, "Dismiss", theme::icons::X, 14.0, theme::muted());
         let tapped_inside = was_shown && clicked && pos.is_some_and(|at| rect.contains(at));
         if dismiss.clicked() || tapped_inside {
             if self.notice.take().is_none() {
@@ -1717,20 +1724,6 @@ impl App {
             ui.ctx().request_repaint();
         }
         rect.top() - 8.0
-    }
-
-    fn starting_logo(ui: &Ui) -> egui::TextureHandle {
-        let id = egui::Id::unique("starting logo");
-        if let Some(logo) = ui.data(|data| data.get_temp(id)) {
-            return logo;
-        }
-        let bytes = include_bytes!("../../assets/prod/slop-black-web-apple-touch-180.png");
-        let logo = image::load_from_memory(bytes).expect("the logo is a picture").into_rgba8();
-        let size = [logo.width() as usize, logo.height() as usize];
-        let image = egui::ColorImage::from_rgba_unmultiplied(size, logo.as_raw());
-        let logo = ui.ctx().load_texture("starting logo", image, egui::TextureOptions::LINEAR);
-        ui.data_mut(|data| data.insert_temp(id, logo.clone()));
-        logo
     }
 
     fn sign_in_page(&mut self, ui: &mut Ui) {
@@ -1749,29 +1742,36 @@ impl App {
         }
         let area = ui.max_rect();
         let left = area.center().x - 200.0;
-        let top = area.center().y - 90.0;
+        let top = area.center().y - if area.height() > 460.0 { 10.0 } else { 90.0 };
         let painter = ui.painter().clone();
-        theme::sm(theme::TEXT).size(24.0, 32.0).at(&painter, pos2(left, top), "Connect to Slop Factory");
-        let hint = "Start the server and paste the pairing link that it prints.";
-        theme::sm(theme::MUTED).at(&painter, pos2(left, top + 40.0), hint);
+        let middle = |look: theme::Type, words: &str, y: f32| {
+            let words = look.lay(&painter, words, 440.0);
+            painter.galley(pos2(area.center().x - words.size().x / 2.0, y), words, look.color);
+        };
+        if area.height() > 460.0 && crate::look::current().mascot {
+            crate::mascot::paint(ui, pos2(area.center().x, top - 92.0), 176.0, crate::mascot::Scene::Lock);
+        }
+        middle(theme::hero(theme::text()), "Connect to Slop Factory", top - 4.0);
+        middle(theme::sm(theme::muted()), "Start the server and paste the link that it prints.", top + 38.0);
         let mut go = false;
         if let Page::SignIn { link, problem, answer } = &mut self.page {
-            let field = Rect::from_min_size(pos2(left, top + 76.0), egui::vec2(400.0, 36.0));
-            theme::fill(&painter, field, 8.0, theme::CONTROL);
+            let field = Rect::from_min_size(pos2(left, top + 76.0), egui::vec2(400.0, 40.0));
+            theme::fill(&painter, field, 11.0, theme::typing());
+            theme::outline_of(&painter, field, 11.0, 1.5, theme::focus_line());
             let edit = egui::TextEdit::singleline(link)
                 .id(field_id(ui, "link"))
                 .frame(egui::Frame::NONE)
                 .hint_text("http://127.0.0.1:13773/pair#token=…");
-            let typed = ui.put(field.shrink2(egui::vec2(10.0, 8.0)), edit);
+            let typed = ui.put(field.shrink2(egui::vec2(12.0, 10.0)), edit);
             if ui.memory(|memory| memory.focused().is_none()) && !typed.lost_focus() {
                 typed.request_focus();
             }
             go = typed.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
             if answer.is_some() {
-                theme::sm(theme::MUTED).at(&painter, pos2(left, top + 124.0), "Connecting…");
+                theme::sm(theme::muted()).at(&painter, pos2(left, top + 128.0), "Connecting…");
             } else if let Some(problem) = problem {
-                let text = theme::sm(theme::ERROR_TEXT).wrap(&painter, problem, 400.0);
-                painter.galley(pos2(left, top + 124.0), text, theme::ERROR_TEXT);
+                let text = theme::sm(theme::error_text()).wrap(&painter, problem, 400.0);
+                painter.galley(pos2(left, top + 128.0), text, theme::error_text());
             }
         }
         if go {
@@ -1828,8 +1828,30 @@ impl App {
         self.inside = None;
     }
 
+    /// Wears the look the person chose, in this window and in all others.
+    fn keep_look(&mut self, ctx: &egui::Context) {
+        match crate::look::chosen() {
+            Some(choice) if choice != self.stored.look => self.stored.look = choice,
+            Some(_) => {}
+            None => crate::look::choose(self.stored.look.clone()),
+        }
+        let dark = ctx.system_theme() != Some(egui::Theme::Light);
+        crate::look::wear(crate::look::Look::of(&self.stored.look, dark));
+        let now = crate::look::worn();
+        if std::mem::take(&mut self.new_letters) {
+            crate::look::letters_changed();
+        }
+        if self.dressed != Some(now) {
+            self.dressed = Some(now);
+            self.new_letters = true;
+            theme::dress(ctx);
+            ctx.request_repaint();
+        }
+    }
+
     /// Draws the window. If that fails the program goes on, with the server and the agents in it.
     pub fn window(&mut self, ui: &mut Ui) {
+        self.keep_look(ui.ctx());
         if let Err(file) = self.speech.poll(ui.ctx())
             && !file.is_some_and(|path| self.open_document(&path))
         {
@@ -1889,31 +1911,15 @@ impl App {
         self.keep_tips(ui);
         self.keep_title(ui.ctx());
         let area = ui.max_rect();
-        theme::fill(ui.painter(), area, 0.0, theme::CANVAS);
+        theme::fill(ui.painter(), area, 0.0, theme::canvas());
         if let Page::Starting(problem) = &self.page {
-            let (words, color) = match problem {
-                Some(problem) => (format!("The server could not start. {problem}"), theme::ERROR_TEXT),
-                None => ("Starting…".to_owned(), theme::MUTED),
-            };
-            let width = (area.width() - 32.0).clamp(1.0, 520.0);
-            let text = theme::sm(color).wrap(ui.painter(), &words, width);
-            let center = area.center();
-            let title = theme::sm(theme::TEXT).size(20.0, 28.0).weight(600.0);
-            let title = title.lay(ui.painter(), "Slop Factory", width);
-            let size = egui::vec2(72.0, 72.0);
-            let height = size.y + 18.0 + title.size().y + 8.0 + text.size().y;
-            let mut top = center.y - text.size().y / 2.0;
-            if area.height() >= height {
-                let logo = Self::starting_logo(ui);
-                top = center.y - height / 2.0;
-                let rect = Rect::from_min_size(pos2(center.x - size.x / 2.0, top), size);
-                egui::Image::new((logo.id(), size)).corner_radius(12).paint_at(ui, rect);
-                top = rect.bottom() + 18.0;
-                let at = pos2(center.x - title.size().x / 2.0, top);
-                top += title.size().y + 8.0;
-                ui.painter().galley(at, title, theme::TEXT);
+            use crate::mascot::Scene;
+            match problem.clone() {
+                Some(problem) => {
+                    crate::mascot::state(ui, area, Scene::Oops, "The server could not start", &problem);
+                }
+                None => crate::light::loading(ui, area, "Starting the factory…"),
             }
-            ui.painter().galley(pos2(center.x - text.size().x / 2.0, top), text, color);
             self.hide_pages();
             return;
         }
@@ -1939,7 +1945,11 @@ impl App {
         let side = if self.has_list() { SIDEBAR } else { 0.0 };
         let (top, rest) = area.split_top_bottom_at_y(area.top() + BAR);
         let (left, main) = rest.split_left_right_at_x(area.left() + side);
-        let (middle, bottom) = main.split_top_bottom_at_y(main.bottom() - FOOTER);
+        let (main, bottom) = main.split_top_bottom_at_y(main.bottom() - FOOTER);
+        let beside = if side > 0.0 { 0.0 } else { GUTTER };
+        let sheet =
+            Rect::from_min_max(pos2(main.left() + beside, main.top()), pos2(main.right() - GUTTER, main.bottom()));
+        let middle = sheet;
         // A new tab covers the thread with all that belongs to it.
         let browser_shown = self.browser_shown();
         let views_shown = self.viewers.shown() && !self.choosing;
@@ -2032,7 +2042,9 @@ impl App {
         self.project_bar(ui, top);
         // It reaches over the whole window, also over the thread list.
         let shades = self.shades();
-        shades.paint_band(ui.painter(), rest);
+        theme::fill(ui.painter(), rest, 0.0, shades.strip);
+        theme::fill(ui.painter(), sheet, 0.0, theme::canvas());
+        shades.paint_band(ui.painter(), sheet);
         if side > 0.0 {
             self.sidebar(ui, left);
         }
@@ -2100,6 +2112,7 @@ impl App {
         if terminals {
             self.terminal_strip(ui, strip);
         }
+        theme::sheet(ui.painter(), sheet, shades.strip);
         if chat.width() > 0.0 && !self.choosing && !grid {
             self.agent_note(ui, content);
             self.floating_chat(ui, content, content);

@@ -4,14 +4,20 @@ use crate::app::App;
 use crate::bar::{icon_control, square};
 use crate::composer::take_shortcut;
 use crate::keyboard::{field_id, pressed_in};
-use crate::theme::{self, MUTED, TEXT, icons, rgb, sm, xs};
+use crate::theme::{self, icons, rgb, sm, xs};
 use eframe::egui::{self, Color32, Galley, Key, Modifiers, Pos2, Rect, Ui, pos2, vec2};
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use std::collections::HashMap;
 
-const MARK: Color32 = rgb(0x8c6c1f);
-const MARK_IN_FRONT: Color32 = rgb(0xeea52b);
-const WORDS_IN_FRONT: Color32 = rgb(0x21180a);
+fn mark_ground() -> Color32 {
+    theme::mix(rgb(0xfdc700), if crate::look::is_dark() { 0.4 } else { 0.55 }, theme::canvas())
+}
+fn mark_in_front() -> Color32 {
+    rgb(0xffb020)
+}
+fn words_in_front() -> Color32 {
+    rgb(0x21180a)
+}
 
 /// A place with the words: the entry, and how many come before it there.
 pub type Spot = (String, usize);
@@ -130,8 +136,8 @@ pub fn mark(ui: &Ui, at: Pos2, galley: &std::sync::Arc<Galley>) {
                 marks.found = Some(marks.found.map_or(row, |found| found.union(row)));
             }
             let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(row));
-            painter.rect_filled(row, 0.0, if front { MARK_IN_FRONT } else { MARK });
-            let color = if front { WORDS_IN_FRONT } else { TEXT };
+            painter.rect_filled(row, 0.0, if front { mark_in_front() } else { mark_ground() });
+            let color = if front { words_in_front() } else { theme::text() };
             painter.galley_with_override_text_color(at, galley.clone(), color);
         }
     }
@@ -253,9 +259,9 @@ impl App {
         let Some(find) = &mut self.find else { return };
         let field = Rect::from_min_size(bar.min + vec2(12.0, 9.0), vec2(bar.width() - 150.0, 20.0));
         let edit = egui::TextEdit::singleline(&mut find.text).frame(egui::Frame::NONE).margin(egui::Margin::ZERO);
-        let edit = ui.put(field, edit.id(field_id(&ui, "find in thread")).font(sm(TEXT).format().font_id));
+        let edit = ui.put(field, edit.id(field_id(&ui, "find in thread")).font(sm(theme::text()).format().font_id));
         if find.text.is_empty() {
-            sm(MUTED).at(&painter, field.min, "Find in thread");
+            sm(theme::muted()).at(&painter, field.min, "Find in thread");
         }
         let mut step = 0;
         if edit.changed() {
@@ -280,15 +286,15 @@ impl App {
             (_, true) => "0/0".into(),
             _ => format!("{}/{}", find.place.min(matches.len() - 1) + 1, matches.len()),
         };
-        let words = xs(MUTED).lay(&painter, &count, 80.0);
-        painter.galley(pos2(bar.right() - 92.0 - words.size().x, bar.top() + 11.0), words, MUTED);
+        let words = xs(theme::muted()).lay(&painter, &count, 80.0);
+        painter.galley(pos2(bar.right() - 92.0 - words.size().x, bar.top() + 11.0), words, theme::muted());
         let mut shut = close;
         for (left, name, icon, by, hint) in [
             (84.0, "Previous match", icons::CHEVRON_UP, -1, "Previous match (Shift+Enter)"),
             (58.0, "Next match", icons::CHEVRON_DOWN, 1, "Next match (Enter)"),
             (32.0, "Close find", icons::X, 0, "Close find (Esc)"),
         ] {
-            if icon_control(&ui, square(bar.right() - left, bar.top() + 7.0, 24.0), name, icon, 14.0, MUTED)
+            if icon_control(&ui, square(bar.right() - left, bar.top() + 7.0, 24.0), name, icon, 14.0, theme::muted())
                 .on_hover_text(hint)
                 .clicked()
             {

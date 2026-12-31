@@ -6,7 +6,7 @@ use crate::bar::menu_choice;
 use crate::keyboard::{field_id, light, named};
 use crate::model::ModelSelection;
 use crate::peek::Keyed;
-use crate::theme::{self, ERROR_TEXT, MUTED, PRIMARY, TEXT, Type, icons, sm, tint, xs};
+use crate::theme::{self, Type, icons, sm, tint, xs};
 use eframe::egui::{self, Key, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
@@ -17,9 +17,13 @@ const KIND: &str = "contextWindow";
 /// How wide the ring is without words.
 pub const RING: f32 = 28.0;
 const MENU: f32 = 292.0;
-const MAIN: Type = sm(TEXT).weight(500.0);
+fn main_words() -> Type {
+    sm(theme::text()).weight(500.0)
+}
 /// Quiet like the effort beside the name of the model, and smaller.
-const DETAIL: Type = xs(MUTED).weight(500.0);
+fn detail() -> Type {
+    xs(theme::muted()).weight(500.0)
+}
 
 /// What the server says about a model, in tokens.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -171,8 +175,8 @@ impl App {
         let Some(words) = self.context_words() else { return [0.0; 3] };
         let wide = |look: Type, words: &str| look.lay(ui.painter(), words, 140.0).size().x;
         let wide = |(main, rest): &(String, String)| {
-            let rest = if rest.is_empty() { 0.0 } else { 4.0 + wide(DETAIL, rest) };
-            RING + 5.0 + wide(MAIN, main) + rest
+            let rest = if rest.is_empty() { 0.0 } else { 4.0 + wide(detail(), rest) };
+            RING + 5.0 + wide(main_words(), main) + rest
         };
         [wide(&words[0]), wide(&words[1]), RING]
     }
@@ -208,9 +212,9 @@ impl App {
         }
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
         let near = crate::motion::lit(ui, &response, response.hovered() || open);
-        theme::fill(&painter, rect, 8.0, tint(theme::COMPOSER_HOVER, near));
+        theme::fill(&painter, rect, 8.0, tint(theme::composer_hover(), near));
         let center = pos2(rect.left() + 14.0, line + 14.0);
-        painter.circle_stroke(center, 7.0, egui::Stroke::new(1.6, tint(MUTED, 0.35)));
+        painter.circle_stroke(center, 7.0, egui::Stroke::new(1.6, tint(theme::muted(), 0.35)));
         let share = (used.unwrap_or(0) as f32 / size.max(1) as f32).min(1.0);
         // Each thread has a ring of its own, which only moves when that thread grows.
         let id = response.id.with(self.draft_key());
@@ -219,11 +223,11 @@ impl App {
             let arc = (0..=24)
                 .map(|step| step as f32 / 24.0 * share * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2)
                 .map(|angle| center + egui::Vec2::angled(angle) * 7.0);
-            painter.line(arc.collect(), egui::Stroke::new(1.6, theme::SUCCESS));
+            painter.line(arc.collect(), egui::Stroke::new(1.6, theme::success()));
         }
         if let Some((main, rest)) = words {
-            let end = MAIN.at(&painter, pos2(rect.left() + RING, line + 4.0), main);
-            DETAIL.at(&painter, pos2(rect.left() + RING + end + 4.0, line + 6.5), rest);
+            let end = main_words().at(&painter, pos2(rect.left() + RING, line + 4.0), main);
+            detail().at(&painter, pos2(rect.left() + RING + end + 4.0, line + 6.5), rest);
         }
         egui::Popup::menu(&response)
             .align(egui::RectAlign::TOP_END)
@@ -242,13 +246,13 @@ impl App {
         let choice = self.chosen_model();
         let used = self.context_used();
         let (head, _) = ui.allocate_exact_size(vec2(MENU, 28.0), Sense::hover());
-        sm(TEXT).weight(500.0).label(ui, head.min + vec2(8.0, 4.0), "Context window");
+        sm(theme::text()).weight(500.0).label(ui, head.min + vec2(8.0, 4.0), "Context window");
         if let Some(used) = used {
-            let words = xs(MUTED).lay(ui.painter(), &format!("{} used", short(used)), 120.0);
-            theme::label(ui, pos2(head.right() - 8.0 - words.size().x, head.top() + 6.0), words, MUTED);
+            let words = xs(theme::muted()).lay(ui.painter(), &format!("{} used", short(used)), 120.0);
+            theme::label(ui, pos2(head.right() - 8.0 - words.size().x, head.top() + 6.0), words, theme::muted());
         }
         let Some(sizes) = self.context_sizes(&choice) else {
-            return note(ui, "The sizes of this model are not known, so its agent decides.", MUTED);
+            return note(ui, "The sizes of this model are not known, so its agent decides.", theme::muted());
         };
         let mut rows = Vec::new();
         if let Some(own) = sizes.own {
@@ -277,11 +281,11 @@ impl App {
         let wanted = typed(&self.composer.own_size);
         match wanted {
             None if !self.composer.own_size.trim().is_empty() => {
-                note(ui, "Write a number of tokens, such as 300k.", ERROR_TEXT);
+                note(ui, "Write a number of tokens, such as 300k.", theme::error_text());
             }
             Some(wanted) if !sizes.has(wanted) => {
                 let (least, most) = (short(sizes.least), short(sizes.most));
-                note(ui, &format!("This model takes between {least} and {most} tokens."), ERROR_TEXT);
+                note(ui, &format!("This model takes between {least} and {most} tokens."), theme::error_text());
             }
             wanted => {
                 let about = "With a smaller size the agent summarizes the conversation earlier. ";
@@ -291,7 +295,7 @@ impl App {
                 } else {
                     "Another size counts from the next message on."
                 };
-                note(ui, &format!("{about}{when}"), MUTED);
+                note(ui, &format!("{about}{when}"), theme::muted());
             }
         }
         if let Some(size) = chosen {
@@ -303,36 +307,36 @@ impl App {
     /// The field for an own number. Gives the number when it is taken.
     fn own_size_row(&mut self, ui: &mut Ui, sizes: &Sizes, now: Option<i64>) -> Option<i64> {
         let (row, _) = ui.allocate_exact_size(vec2(MENU, 34.0), Sense::hover());
-        sm(TEXT).at(ui.painter(), row.min + vec2(32.0, 7.0), "Own size");
+        sm(theme::text()).at(ui.painter(), row.min + vec2(32.0, 7.0), "Own size");
         if now.is_some() {
-            icons::CHECK.at(ui.painter(), row.min + vec2(10.0, 10.0), 14.0, TEXT);
+            icons::CHECK.at(ui.painter(), row.min + vec2(10.0, 10.0), 14.0, theme::text());
         }
         let button = Rect::from_min_size(pos2(row.right() - 48.0, row.top() + 4.0), vec2(42.0, 26.0));
         let field =
             Rect::from_min_max(pos2(row.left() + 148.0, button.top()), pos2(button.left() - 6.0, button.bottom()));
-        theme::fill(ui.painter(), field, 6.0, theme::POPUP_FIELD);
+        theme::fill(ui.painter(), field, 6.0, theme::popup_field());
         let id = field_id(ui, "context size");
         let edit = egui::TextEdit::singleline(&mut self.composer.own_size)
             .id(id)
             .frame(egui::Frame::NONE)
             .margin(egui::Margin::ZERO)
             .char_limit(20)
-            .font(sm(TEXT).format().font_id);
+            .font(sm(theme::text()).format().font_id);
         let edit = ui.put(field.shrink2(vec2(8.0, 3.0)), edit);
         named(ui, &edit, "Own size in tokens");
         theme::focus(ui.painter(), field, 6.0, edit.has_focus());
         if self.composer.own_size.is_empty() {
             let hint = now.map_or_else(|| "300k".to_owned(), short);
-            sm(tint(MUTED, 0.8)).at(ui.painter(), field.min + vec2(8.0, 3.0), &hint);
+            sm(tint(theme::muted(), 0.8)).at(ui.painter(), field.min + vec2(8.0, 3.0), &hint);
         }
         let size = typed(&self.composer.own_size).filter(|size| sizes.has(*size));
         let shown = crate::motion::shows(ui.ctx(), id.with("use"), size.is_some(), crate::motion::COLORS);
         let sense = if size.is_some() { Sense::click() } else { Sense::hover() };
         let response = light(ui, ui.interact(button, id.with("button"), sense));
         named(ui, &response, "Use this size");
-        theme::fill(ui.painter(), button, 6.0, crate::motion::blend(theme::POPUP_CONTROL, PRIMARY, shown));
-        let words = sm(tint(TEXT, 0.5 + shown / 2.0)).lay(ui.painter(), "Use", 40.0);
-        ui.painter().galley(button.center() - words.size() / 2.0, words, TEXT);
+        theme::fill(ui.painter(), button, 6.0, crate::motion::blend(theme::popup_control(), theme::primary(), shown));
+        let words = sm(tint(theme::text(), 0.5 + shown / 2.0)).lay(ui.painter(), "Use", 40.0);
+        ui.painter().galley(button.center() - words.size() / 2.0, words, theme::text());
         let enter = edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
         if enter && size.is_none() {
             edit.request_focus();
@@ -346,7 +350,7 @@ fn size_row(ui: &mut Ui, name: &str, size: i64, chosen: bool) -> Response {
     let line = menu_choice(ui, chosen.then_some(icons::CHECK), name, chosen);
     named(ui, &line, &format!("{name}, {} tokens", spaced(size)));
     let words = sm(theme::row_small(chosen || line.hovered())).lay(ui.painter(), &short(size), 80.0);
-    ui.painter().galley(pos2(line.rect.right() - 8.0 - words.size().x, line.rect.top() + 5.0), words, MUTED);
+    ui.painter().galley(pos2(line.rect.right() - 8.0 - words.size().x, line.rect.top() + 5.0), words, theme::muted());
     line
 }
 

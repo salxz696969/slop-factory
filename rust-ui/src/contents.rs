@@ -4,9 +4,10 @@ use crate::app::{App, Topic};
 use crate::file_icons;
 use crate::highlight;
 use crate::keyboard::field_id;
+use crate::mascot::Scene;
 use crate::palette::{foot, sheet_frame};
 use crate::room;
-use crate::theme::{self, MUTED, PRIMARY, TEXT, icons, rgb, sm, tint, xs};
+use crate::theme::{self, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -136,7 +137,7 @@ fn line_job(found: &Match) -> egui::text::LayoutJob {
             let end = next.min(range.end);
             let mut look = xs(color).mono().size(12.0, 16.0).format();
             look.italics = slanted;
-            look.background = if inside.is_some() { tint(PRIMARY, 0.25) } else { Color32::TRANSPARENT };
+            look.background = if inside.is_some() { tint(theme::primary(), 0.25) } else { Color32::TRANSPARENT };
             job.append(&found.text[at..end], 0.0, look);
             at = end;
         }
@@ -233,32 +234,32 @@ impl App {
             egui::Modal::default_area(egui::Id::unique("palette")).anchor(egui::Align2::CENTER_TOP, vec2(0.0, top));
         let modal = egui::Modal::new(egui::Id::unique("palette")).frame(sheet_frame(12)).area(high);
         let mut chosen = None;
-        let shown = modal.backdrop_color(tint(rgb(0x09090d), 0.64)).show(ui.ctx(), |ui| {
+        let shown = modal.backdrop_color(crate::palette::scrim()).show(ui.ctx(), |ui| {
             let (rect, _) =
                 ui.allocate_exact_size(vec2(sheet, 88.0 + room::list_height(ui.ctx(), 330.0, 88.0)), Sense::hover());
             let painter = ui.painter().clone();
-            icons::SEARCH.at(&painter, rect.min + vec2(19.0, 16.0), 16.0, MUTED);
+            icons::SEARCH.at(&painter, rect.min + vec2(19.0, 16.0), 16.0, theme::muted());
             let field = Rect::from_min_size(rect.min + vec2(41.0, 14.0), vec2(sheet - 189.0, 20.0));
             let edit = egui::TextEdit::singleline(&mut contents.wanted.text).frame(egui::Frame::NONE);
             let edit = edit.id(field_id(ui, "contents"));
-            let edit = ui.put(field, edit.margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id));
+            let edit = ui.put(field, edit.margin(egui::Margin::ZERO).font(sm(theme::text()).format().font_id));
             if contents.wanted.text.is_empty() {
-                sm(MUTED).within(&painter, field.min, &format!("Search in {project}"), sheet - 194.0);
+                sm(theme::muted()).within(&painter, field.min, &format!("Search in {project}"), sheet - 194.0);
             }
             if std::mem::take(&mut contents.fresh) || !edit.has_focus() {
                 edit.request_focus();
             }
             let group = Rect::from_min_size(pos2(rect.right() - 135.0, rect.top() + 9.0), vec2(125.0, 30.0));
-            theme::fill(&painter, group, 8.0, theme::POPUP_CONTROL);
+            theme::fill(&painter, group, 8.0, theme::popup_control());
             let ways = [("Aa", "Match case"), ("ab", "Match whole word"), (".*", "Use regular expression")];
             for (place, (sign, name)) in ways.into_iter().enumerate() {
                 let spot = Rect::from_min_size(group.min + vec2(3.0 + place as f32 * 41.0, 3.0), vec2(37.0, 24.0));
                 let response = ui.interact(spot, ui.scope_id().with(name), Sense::click());
                 let on = contents.wanted.ways[place];
                 if on || response.hovered() {
-                    theme::fill(&painter, spot, 6.0, if on { theme::POPUP_ROW } else { tint(TEXT, 0.07) });
+                    theme::fill(&painter, spot, 6.0, if on { theme::popup_row() } else { tint(theme::text(), 0.07) });
                 }
-                let color = if on { TEXT } else { MUTED };
+                let color = if on { theme::text() } else { theme::muted() };
                 let words = sm(color).mono().lay(&painter, sign, 30.0);
                 let at = spot.center() - words.size() / 2.0;
                 if place == 1 {
@@ -274,20 +275,22 @@ impl App {
             foot(ui, rect, "", "Open file", "Back");
             let mut list = Rect::from_min_max(rect.min + vec2(0.0, 48.0), pos2(rect.right(), rect.bottom() - 40.0));
             if let Some((words, wrong)) = contents.status() {
-                let color = if wrong { theme::ERROR_TEXT } else { MUTED };
+                let color = if wrong { theme::error_text() } else { theme::muted() };
                 xs(color).within(&painter, list.min + vec2(12.0, 10.0), &words, sheet - 24.0);
-                theme::rule(&painter, rect.left(), rect.right(), list.top() + 35.0, theme::BORDER);
+                theme::rule(&painter, rect.left(), rect.right(), list.top() + 35.0, theme::border());
                 list.min.y += 36.0;
             }
             if contents.matches.is_empty() {
                 let words = match contents.status() {
-                    _ if !any_folder => "Open a project to search its files.",
-                    None => "Type to search across your project.",
-                    Some((_, false)) if !contents.waits => "No results found.",
+                    _ if !any_folder => "Open a project first",
+                    None => "Search all files",
+                    Some((_, false)) if !contents.waits => "Nothing found",
                     _ => "",
                 };
-                let words = sm(MUTED).lay(&painter, words, sheet - 74.0);
-                painter.galley(list.center() - words.size() / 2.0, words, MUTED);
+                let of = if any_folder { Scene::Search } else { Scene::Folder };
+                if !words.is_empty() {
+                    crate::mascot::state(ui, list, of, words, "");
+                }
                 return;
             }
             let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(list));
@@ -338,7 +341,7 @@ impl App {
                         overflow_character: Some('…'),
                     };
                     let words = ui.painter().layout_job(job);
-                    ui.painter().galley(pos2(left, row.top() + 6.0), words, TEXT);
+                    ui.painter().galley(pos2(left, row.top() + 6.0), words, theme::text());
                 }
                 ui.add_space(8.0);
             });
@@ -363,13 +366,13 @@ fn file_line(ui: &Ui, row: Rect, path: &str, count: usize) {
     let painter = ui.painter();
     file_icons::draw(painter, row.min + vec2(12.0, 9.0), 14.0, path);
     let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
-    let end = xs(TEXT).weight(500.0).within(painter, row.min + vec2(34.0, 8.0), name, 250.0);
-    xs(MUTED).within(painter, row.min + vec2(42.0 + end, 8.0), folder, row.width() - 114.0 - end);
-    let words = xs(MUTED).size(10.0, 14.0).lay(painter, &count.to_string(), 40.0);
+    let end = xs(theme::text()).weight(500.0).within(painter, row.min + vec2(34.0, 8.0), name, 250.0);
+    xs(theme::muted()).within(painter, row.min + vec2(42.0 + end, 8.0), folder, row.width() - 114.0 - end);
+    let words = xs(theme::muted()).size(10.0, 14.0).lay(painter, &count.to_string(), 40.0);
     let size = vec2((words.size().x + 12.0).max(18.0), 18.0);
     let mark = Rect::from_min_size(pos2(row.right() - 12.0 - size.x, row.top() + 7.0), size);
-    theme::fill(painter, mark, 9.0, theme::POPUP_CONTROL);
-    painter.galley(mark.center() - words.size() / 2.0, words, MUTED);
+    theme::fill(painter, mark, 9.0, theme::popup_control());
+    painter.galley(mark.center() - words.size() / 2.0, words, theme::muted());
 }
 
 #[cfg(test)]

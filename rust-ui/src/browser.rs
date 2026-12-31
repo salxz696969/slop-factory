@@ -386,7 +386,7 @@ impl Browser {
         if self.still.tab != tab || self.still.until.is_none() || self.still.pieces.is_empty() {
             return;
         }
-        crate::theme::fill(painter, area, 0.0, crate::theme::PANEL);
+        crate::theme::fill(painter, area, 0.0, crate::theme::panel());
         let whole = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
         for (share, picture) in &self.still.pieces {
             let at = |share: egui::Pos2| area.min + share.to_vec2() * area.size();

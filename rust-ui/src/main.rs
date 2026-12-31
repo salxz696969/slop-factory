@@ -42,6 +42,7 @@ mod hands;
 mod highlight;
 mod inside;
 mod install;
+mod key;
 mod keyboard;
 mod keys;
 mod launcher;
@@ -51,11 +52,14 @@ mod limited;
 mod limits;
 mod links;
 mod log;
+mod look;
+mod look_page;
 #[cfg(target_os = "macos")]
 mod mac;
 mod machine;
 mod markdown;
 mod markdown_edit;
+mod mascot;
 mod memory;
 mod menu;
 mod meters;
@@ -234,11 +238,11 @@ struct Problem(String);
 impl eframe::App for Problem {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let area = ui.max_rect().shrink(24.0);
-        theme::fill(ui.painter(), ui.max_rect(), 0.0, theme::CANVAS);
-        let look = theme::sm(theme::TEXT);
+        theme::fill(ui.painter(), ui.max_rect(), 0.0, theme::canvas());
+        let look = theme::sm(theme::text());
         let look = if self.0.starts_with("Usage") { look.size(12.0, 18.0).mono() } else { look };
         let text = look.wrap(ui.painter(), &self.0, area.width());
-        ui.painter().galley(area.min, text, theme::TEXT);
+        ui.painter().galley(area.min, text, theme::text());
     }
 }
 

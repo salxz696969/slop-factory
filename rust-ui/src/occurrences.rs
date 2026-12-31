@@ -194,7 +194,7 @@ impl Matches {
                 continue;
             }
             if r.is_empty() {
-                painter.rect_filled(start.expand2(egui::vec2(0.8, 0.0)), 0.0, crate::theme::TEXT);
+                painter.rect_filled(start.expand2(egui::vec2(0.8, 0.0)), 0.0, crate::theme::text());
             } else {
                 let color = egui::Color32::from_rgba_unmultiplied(50, 145, 255, 90);
                 for n in r.start.max(first)..r.end.min(last) {

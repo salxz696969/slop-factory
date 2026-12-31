@@ -4,7 +4,7 @@ use crate::app::{App, Topic};
 use crate::log::Area;
 use crate::mouse::{self, Mouse};
 use crate::panes::{self, Click, Wish};
-use crate::theme::{self, MUTED, TEXT, rgb, sm, tint};
+use crate::theme::{self, rgb, sm, tint};
 use eframe::egui::{
     self, Color32, Event, EventFilter, Key, Modifiers, Rect, Sense, Ui, pos2,
     text::{LayoutJob, TextFormat},
@@ -21,8 +21,12 @@ const MOST_AT_ONCE: usize = 65_536;
 const PASTE: [&str; 2] = ["\x1b[200~", "\x1b[201~"];
 /// Lines that can be scrolled back to. The server keeps more.
 const HISTORY: usize = 2_000;
-const CURSOR: Color32 = rgb(0xc0caf5);
-const SELECTED: Color32 = rgb(0x33467c);
+fn cursor() -> Color32 {
+    theme::primary()
+}
+fn selected() -> Color32 {
+    theme::canvas().blend(tint(theme::primary(), 0.35))
+}
 
 /// The sixteen colors programs choose by number.
 const ANSI: [Color32; 16] = [
@@ -42,6 +46,26 @@ const ANSI: [Color32; 16] = [
     rgb(0xd670d6),
     rgb(0x29b8db),
     rgb(0xe5e5e5),
+];
+
+/// The same on a light window, where bright colors could not be read.
+const ANSI_LIGHT: [Color32; 16] = [
+    rgb(0x1b2130),
+    rgb(0xb3261e),
+    rgb(0x0a7a4a),
+    rgb(0x8a6200),
+    rgb(0x1c55bd),
+    rgb(0x9a2f96),
+    rgb(0x0a6f86),
+    rgb(0x5f6780),
+    rgb(0x747c94),
+    rgb(0xcc3b31),
+    rgb(0x0c8a55),
+    rgb(0x9a6d00),
+    rgb(0x2f6fe0),
+    rgb(0xb144ac),
+    rgb(0x0d829c),
+    rgb(0x2f3648),
 ];
 
 /// Programs ask the terminal some questions and wait for the answer.
@@ -355,7 +379,13 @@ fn color(color: vt100::Color, usual: Color32) -> Color32 {
     match color {
         vt100::Color::Default => usual,
         vt100::Color::Rgb(red, green, blue) => Color32::from_rgb(red, green, blue),
-        vt100::Color::Idx(number @ 0..=15) => ANSI[usize::from(number)],
+        vt100::Color::Idx(number @ 0..=15) => {
+            if crate::look::is_dark() {
+                ANSI[usize::from(number)]
+            } else {
+                ANSI_LIGHT[usize::from(number)]
+            }
+        }
         vt100::Color::Idx(number @ 16..=231) => {
             let level = |value: u8| if value == 0 { 0 } else { 55 + value * 40 };
             let number = number - 16;
@@ -544,8 +574,8 @@ impl App {
 
     pub fn terminal_strip(&mut self, ui: &mut Ui, area: Rect) {
         let painter = ui.painter().clone();
-        theme::fill(&painter, area, 0.0, theme::SURFACE);
-        theme::rule(&painter, area.left(), area.right(), area.top(), tint(TEXT, 0.17));
+        theme::fill(&painter, area, 0.0, theme::surface());
+        theme::rule(&painter, area.left(), area.right(), area.top(), tint(theme::text(), 0.17));
         let edge = Rect::from_min_max(area.min - vec2(0.0, 3.0), pos2(area.right(), area.top() + 3.0));
         let edge = ui.interact(edge, ui.scope_id().with("terminal edge"), Sense::drag());
         if edge.dragged() {
@@ -570,7 +600,7 @@ impl App {
         let shown = groups.iter().find(|group| group.ids.contains(&active)).cloned().unwrap_or_default();
         self.terminals.has_keyboard = false;
         for (place, id) in panes::parts(body, shown.ids.len(), shown.stacked).into_iter().zip(&shown.ids) {
-            let line = tint(theme::BORDER, if *id == active { 1.0 } else { 0.7 });
+            let line = tint(theme::border(), if *id == active { 1.0 } else { 0.7 });
             let mut inner = place;
             if shown.stacked && place.top() > body.top() {
                 theme::rule(&painter, place.left(), place.right(), place.top(), line);
@@ -651,7 +681,7 @@ impl App {
 
     fn draw_terminal(&mut self, ui: &mut Ui, area: Rect, owner: &str, name: &str) {
         let Some(active) = self.terminals.list.iter().position(|terminal| terminal.id == name) else { return };
-        let look = sm(TEXT).size(SIZE, LINE).mono();
+        let look = sm(theme::text()).size(SIZE, LINE).mono();
         let cell = look.lay(ui.painter(), "MMMMMMMMMM", f32::INFINITY).size().x / 10.0;
         let inner = area.shrink2(vec2(4.0, 3.0));
         let size =
@@ -827,7 +857,7 @@ fn paint(ui: &Ui, area: Rect, cell: f32, terminal: &Terminal, focused: bool) {
     let painter = ui.painter().with_clip_rect(area.expand(2.0));
     let screen = terminal.parser.screen();
     let selection = terminal.selection.map(|(a, b)| (a.min(b), a.max(b)));
-    let base = sm(TEXT).size(SIZE, LINE).mono();
+    let base = sm(theme::text()).size(SIZE, LINE).mono();
     for row in 0..terminal.size.1 {
         let top = area.top() + f32::from(row) * LINE;
         let mut job = LayoutJob::default();
@@ -836,7 +866,7 @@ fn paint(ui: &Ui, area: Rect, cell: f32, terminal: &Terminal, focused: bool) {
         let flush = |job: &mut LayoutJob, start: u16| {
             if !job.text.is_empty() {
                 let galley = painter.layout_job(std::mem::take(job));
-                painter.galley(pos2(area.left() + f32::from(start) * cell, top), galley, TEXT);
+                painter.galley(pos2(area.left() + f32::from(start) * cell, top), galley, theme::text());
             }
         };
         for column in 0..terminal.size.0 {
@@ -844,15 +874,15 @@ fn paint(ui: &Ui, area: Rect, cell: f32, terminal: &Terminal, focused: bool) {
             if it.is_wide_continuation() {
                 continue;
             }
-            let (mut front, mut back) = (color(it.fgcolor(), TEXT), color(it.bgcolor(), Color32::TRANSPARENT));
+            let (mut front, mut back) = (color(it.fgcolor(), theme::text()), color(it.bgcolor(), Color32::TRANSPARENT));
             if it.inverse() {
-                (front, back) = (if back == Color32::TRANSPARENT { theme::SURFACE } else { back }, front);
+                (front, back) = (if back == Color32::TRANSPARENT { theme::surface() } else { back }, front);
             }
             if it.dim() {
                 front = tint(front, 0.6);
             }
             if selection.is_some_and(|(from, to)| (row, column) >= from && (row, column) <= to) {
-                back = SELECTED;
+                back = selected();
             }
             let wide = if it.is_wide() { 2.0 } else { 1.0 };
             let left = area.left() + f32::from(column) * cell;
@@ -888,16 +918,16 @@ fn paint(ui: &Ui, area: Rect, cell: f32, terminal: &Terminal, focused: bool) {
         let at = pos2(area.left() + f32::from(column) * cell, area.top() + f32::from(row) * LINE);
         let place = Rect::from_min_size(at, vec2(cell, LINE));
         if focused {
-            painter.rect_filled(place, 0.0, CURSOR);
+            painter.rect_filled(place, 0.0, cursor());
             if let Some(it) = screen.cell(row, column).filter(|it| it.has_contents()) {
-                theme::Type { color: theme::SURFACE, ..base }.at(&painter, at, it.contents());
+                theme::Type { color: theme::surface(), ..base }.at(&painter, at, it.contents());
             }
         } else {
-            theme::outline(&painter, place, 0.0, CURSOR);
+            theme::outline(&painter, place, 0.0, cursor());
         }
     }
     if let Some(ended) = &terminal.ended {
-        sm(MUTED).at(&painter, pos2(area.left() + 8.0, area.bottom() - 26.0), ended);
+        sm(theme::muted()).at(&painter, pos2(area.left() + 8.0, area.bottom() - 26.0), ended);
     }
 }
 

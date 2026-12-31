@@ -5,7 +5,7 @@ use crate::composer::button;
 use crate::keyboard::field_id;
 use crate::palette::{foot, sheet_frame};
 use crate::room;
-use crate::theme::{self, Icon, MUTED, TEXT, icons, rgb, sm, tint, xs};
+use crate::theme::{self, Icon, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
@@ -405,19 +405,19 @@ impl App {
         let area =
             egui::Modal::default_area(egui::Id::unique("new project")).anchor(egui::Align2::CENTER_TOP, vec2(0.0, top));
         let modal = egui::Modal::new(egui::Id::unique("new project")).frame(sheet_frame(12)).area(area);
-        let shown = modal.backdrop_color(tint(rgb(0x09090d), 0.64)).show(ui.ctx(), |ui| {
+        let shown = modal.backdrop_color(crate::palette::scrim()).show(ui.ctx(), |ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(sheet, 88.0 + over + height), Sense::hover());
             let painter = ui.painter().clone();
             let arrow = Rect::from_min_size(rect.min + vec2(11.0, 8.0), vec2(32.0, 32.0));
-            back |= crate::bar::icon_button(ui, arrow, "Back", icons::ARROW_LEFT, 16.0, MUTED).clicked();
+            back |= crate::bar::icon_button(ui, arrow, "Back", icons::ARROW_LEFT, 16.0, theme::muted()).clicked();
             let room = if submits.is_some() { sheet - 204.0 } else { sheet - 64.0 };
             let field = Rect::from_min_size(rect.min + vec2(41.0, 14.0), vec2(room, 20.0));
             // Each step has a text of its own, so what can be undone in one is nothing for the next.
             let id = field_id(ui, "folder").with(dialog.before.len());
             let edit = egui::TextEdit::singleline(&mut dialog.text).id(id).frame(egui::Frame::NONE);
-            let edit = ui.put(field, edit.margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id));
+            let edit = ui.put(field, edit.margin(egui::Margin::ZERO).font(sm(theme::text()).format().font_id));
             if dialog.text.is_empty() {
-                sm(MUTED).at(&painter, field.min, hint);
+                sm(theme::muted()).at(&painter, field.min, hint);
             }
             if edit.changed() {
                 dialog.place = (dialog.step == Step::Sources).then_some(0);
@@ -445,19 +445,19 @@ impl App {
             if let Some((name, icon, title, about)) = &summary {
                 let mut line = top + 8.0;
                 if !name.is_empty() {
-                    xs(MUTED).weight(500.0).label(ui, pos2(rect.left() + 16.0, line + 6.0), name);
+                    xs(theme::muted()).weight(500.0).label(ui, pos2(rect.left() + 16.0, line + 6.0), name);
                     line += 28.0;
                 }
-                icon.at(&painter, pos2(rect.left() + 16.0, line + 8.0), 16.0, MUTED);
-                sm(TEXT).fit(ui, pos2(rect.left() + 40.0, line + 7.0), title, sheet - 64.0);
-                let dim = MUTED;
+                icon.at(&painter, pos2(rect.left() + 16.0, line + 8.0), 16.0, theme::muted());
+                sm(theme::text()).fit(ui, pos2(rect.left() + 40.0, line + 7.0), title, sheet - 64.0);
+                let dim = theme::muted();
                 xs(dim).fit(ui, pos2(rect.left() + 40.0, line + 27.0), about, sheet - 64.0);
                 top += over;
             }
             if dialog.step == Step::Address {
                 let words = "Enter a Git clone URL and press Enter to continue.";
-                let words = sm(MUTED).lay(&painter, words, sheet - 34.0);
-                theme::label(ui, pos2(rect.center().x - words.size().x / 2.0, top + 40.0), words, MUTED);
+                let words = sm(theme::muted()).lay(&painter, words, sheet - 34.0);
+                theme::label(ui, pos2(rect.center().x - words.size().x / 2.0, top + 40.0), words, theme::muted());
                 return;
             }
             let list = Rect::from_min_max(pos2(rect.left() + 8.0, top), pos2(rect.right() - 6.0, rect.bottom() - 40.0));
@@ -467,12 +467,12 @@ impl App {
                 ui.add_space(8.0);
                 if !head.is_empty() {
                     let (line, _) = ui.allocate_exact_size(vec2(sheet - 22.0, 28.0), Sense::hover());
-                    xs(MUTED).weight(500.0).label(ui, line.min + vec2(8.0, 6.0), head);
+                    xs(theme::muted()).weight(500.0).label(ui, line.min + vec2(8.0, 6.0), head);
                 }
                 if let Some(problem) = &dialog.problem {
                     let (line, _) = ui.allocate_exact_size(vec2(sheet - 22.0, 48.0), Sense::hover());
-                    let words = xs(theme::ERROR_TEXT).wrap(ui.painter(), problem, sheet - 44.0);
-                    theme::label(ui, line.min + vec2(8.0, 4.0), words, theme::ERROR_TEXT);
+                    let words = xs(theme::error_text()).wrap(ui.painter(), problem, sheet - 44.0);
+                    theme::label(ui, line.min + vec2(8.0, 4.0), words, theme::error_text());
                 }
                 for (number, row) in rows.iter().enumerate() {
                     let (line, response) = ui.allocate_exact_size(vec2(sheet - 16.0, 32.0), Sense::click());
@@ -491,13 +491,14 @@ impl App {
                     if !ui.is_rect_visible(line) {
                         continue;
                     }
-                    row.icon.at(ui.painter(), line.min + vec2(8.0, 8.0), 16.0, MUTED);
-                    let end = sm(TEXT).within(ui.painter(), line.min + vec2(32.0, 6.0), &row.name, sheet - 74.0);
+                    row.icon.at(ui.painter(), line.min + vec2(8.0, 8.0), 16.0, theme::muted());
+                    let end =
+                        sm(theme::text()).within(ui.painter(), line.min + vec2(32.0, 6.0), &row.name, sheet - 74.0);
                     let at = line.min + vec2(38.0 + end, 8.0);
-                    xs(MUTED).within(ui.painter(), at, &row.detail, (sheet - 94.0 - end).max(20.0));
+                    xs(theme::muted()).within(ui.painter(), at, &row.detail, (sheet - 94.0 - end).max(20.0));
                     if row.run == Do::Go(Step::Sources) {
                         let at = pos2(line.right() - 22.0, line.top() + 8.0);
-                        icons::CHEVRON_RIGHT.at(ui.painter(), at, 16.0, tint(MUTED, 0.7));
+                        icons::CHEVRON_RIGHT.at(ui.painter(), at, 16.0, tint(theme::muted(), 0.7));
                     }
                 }
                 ui.add_space(8.0);
@@ -675,34 +676,35 @@ impl App {
             let (title, about, icon, color, first, second) = match clone["phase"].as_str() {
                 Some("running") => {
                     let title = format!("Cloning {name}");
-                    (title, how_far(&clone), icons::DOWNLOAD, theme::INFO_TEXT, "Cancel", "")
+                    (title, how_far(&clone), icons::DOWNLOAD, theme::info_text(), "Cancel", "")
                 }
-                Some("done") => (format!("Cloned {name}"), place, icons::CHECK, theme::INFO_TEXT, "Open project", ""),
+                Some("done") => (format!("Cloned {name}"), place, icons::CHECK, theme::info_text(), "Open project", ""),
                 Some("cancelled") => {
-                    (format!("Cancelled cloning {name}"), place, icons::X, MUTED, "Retry", "Remove project")
+                    (format!("Cancelled cloning {name}"), place, icons::X, theme::muted(), "Retry", "Remove project")
                 }
                 _ => {
                     let title = format!("Failed to clone {name}");
-                    let (icon, color) = (icons::CIRCLE_ALERT, theme::ERROR_TEXT);
+                    let (icon, color) = (icons::CIRCLE_ALERT, theme::error_text());
                     (title, text(&clone, "error"), icon, color, "Retry", "Remove project")
                 }
             };
             let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("clones"));
             let mut ui = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(area));
             let painter = ui.painter().clone();
-            let words = sm(MUTED).wrap(&painter, &about, 328.0);
+            let words = sm(theme::muted()).wrap(&painter, &about, 328.0);
             let size = vec2(360.0, 82.0 + words.size().y);
             let card = Rect::from_min_size(pos2(area.right() - size.x - 32.0, top), size);
             ui.set_clip_rect(card.expand(12.0));
             let _ = ui.interact(card, ui.scope_id().with(("card", &id)), Sense::click());
             theme::float(&painter, card, 12.0);
             icon.at(&painter, card.min + vec2(14.0, 14.0), 16.0, color);
-            sm(TEXT).weight(500.0).fit(&ui, card.min + vec2(38.0, 12.0), &title, 280.0);
-            theme::label(&ui, card.min + vec2(14.0, 36.0), words, MUTED);
+            sm(theme::text()).weight(500.0).fit(&ui, card.min + vec2(38.0, 12.0), &title, 280.0);
+            theme::label(&ui, card.min + vec2(14.0, 36.0), words, theme::muted());
             let cross = Rect::from_min_size(pos2(card.right() - 30.0, card.top() + 8.0), vec2(24.0, 24.0));
-            let shut = crate::bar::icon_button(&ui, cross, &format!("Close {id}"), icons::X, 14.0, MUTED).clicked();
+            let shut =
+                crate::bar::icon_button(&ui, cross, &format!("Close {id}"), icons::X, 14.0, theme::muted()).clicked();
             let line = card.bottom() - 36.0;
-            let wide = |words: &str| sm(TEXT).weight(500.0).lay(&painter, words, 200.0).size().x + 20.0;
+            let wide = |words: &str| sm(theme::text()).weight(500.0).lay(&painter, words, 200.0).size().x + 20.0;
             let main = Rect::from_min_size(pos2(card.right() - 12.0 - wide(first), line), vec2(wide(first), 26.0));
             let pressed = button(&ui, main, first, &format!("{first} {id}"), first != "Cancel").clicked();
             if !second.is_empty() {
@@ -759,19 +761,22 @@ fn submit_button(ui: &Ui, rect: Rect, words: &str, keys: &str, enabled: bool) ->
     let painter = ui.painter();
     let fade = |color: Color32| if enabled { color } else { tint(color, 0.5) };
     let hint = crate::shortcuts::key_hint(words, keys);
-    let words = xs(fade(TEXT)).weight(500.0).lay(painter, words, 140.0);
-    let keys = xs(fade(MUTED)).weight(500.0).lay(painter, keys, 90.0);
+    let words = xs(fade(theme::text())).weight(500.0).lay(painter, words, 140.0);
+    let keys = xs(fade(theme::muted())).weight(500.0).lay(painter, keys, 90.0);
     let width = words.size().x + keys.size().x + 24.0;
     let place = Rect::from_min_size(pos2(rect.right() - 10.0 - width, rect.top() + 12.0), vec2(width, 24.0));
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let response = ui.interact(place, ui.scope_id().with("submit"), sense);
-    theme::fill(painter, place, 6.0, fade(theme::control(painter, enabled && response.hovered())));
+    let since = crate::motion::mark(ui);
+    let cap = theme::mix(theme::controls(painter).0, if enabled { 1.0 } else { 0.5 }, theme::popup());
+    crate::key::key(ui, &response, place, 7.0, cap);
     let cap = Rect::from_min_max(pos2(place.right() - keys.size().x - 12.0, place.top() + 2.0), place.max)
         .with_max_x(place.right() - 2.0)
         .with_max_y(place.bottom() - 2.0);
-    theme::fill(painter, cap, 4.0, tint(Color32::BLACK, 0.2));
-    painter.galley(pos2(place.left() + 7.0, place.top() + 4.0), words, TEXT);
-    painter.galley(pos2(cap.left() + 5.0, place.top() + 4.0), keys, MUTED);
+    theme::fill(painter, cap, 4.0, tint(theme::text(), 0.12));
+    painter.galley(pos2(place.left() + 7.0, place.top() + 4.0), words, theme::text());
+    painter.galley(pos2(cap.left() + 5.0, place.top() + 4.0), keys, theme::muted());
+    crate::motion::press(ui, &response, since);
     response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked()
 }
 

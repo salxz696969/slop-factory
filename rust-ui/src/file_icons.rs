@@ -1,7 +1,7 @@
 //! Material Icon Theme for files and folders. `assets/file-icons.txt` holds the drawings
 //! and which file gets which; `tools/file-icons.mjs` writes it.
 
-use crate::theme::{MUTED, icons};
+use crate::theme::{self, icons};
 use eframe::egui::{self, Color32, ColorImage, Painter, Pos2, Rect, vec2};
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -98,7 +98,7 @@ fn render(svg: &str, side: u32) -> Option<ColorImage> {
 pub fn draw(painter: &Painter, at: Pos2, side: f32, path: &str) {
     let icon = icon_of(path);
     if !draw_once(painter, at, side, ("material", icon), Color32::WHITE, |pixels| picture(icon, pixels)) {
-        icons::FILE.at(painter, at, side, MUTED);
+        icons::FILE.at(painter, at, side, theme::muted());
     }
 }
 
@@ -106,7 +106,7 @@ pub fn draw_folder(painter: &Painter, at: Pos2, side: f32, path: &str, open: boo
     let icon = folder_icon(path, open);
     if !draw_once(painter, at, side, ("material", icon), Color32::WHITE, |pixels| picture(icon, pixels)) {
         let fallback = if open { icons::FOLDER_OPEN } else { icons::FOLDER };
-        fallback.at(painter, at, side, MUTED);
+        fallback.at(painter, at, side, theme::muted());
     }
 }
 

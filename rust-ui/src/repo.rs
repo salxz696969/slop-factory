@@ -4,51 +4,12 @@
 use crate::app::{App, Topic};
 use crate::clock;
 use crate::keyboard::field_id;
+use crate::mascot::Scene;
 use crate::motion;
 use crate::theme::{self, Icon, icons, rgb, sm, tint, xs};
 use crate::viewers::View;
 use eframe::egui::{self, Color32, CornerRadius, Margin, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use serde_json::{Value, json};
-
-// The colors of GitHub's dark theme, so that the Repo workplace feels like being on GitHub. They stand under the
-// names of the window's colors, so every part of this file takes them.
-/// The page.
-const CANVAS: Color32 = rgb(0x0d1117);
-/// The band of the repository's name and tabs at the top, darker than the page.
-const INSET: Color32 = rgb(0x010409);
-/// The header of a box, and a row under the mouse.
-const SUBTLE: Color32 = rgb(0x151b23);
-const TEXT: Color32 = rgb(0xf0f6fc);
-const MUTED: Color32 = rgb(0x9198a1);
-/// The line around boxes and buttons.
-const BORDER: Color32 = rgb(0x3d444d);
-/// The line between rows.
-const EDGE: Color32 = rgb(0x2a313c);
-const HOVER: Color32 = rgb(0x262c36);
-const FOCUS: Color32 = rgb(0x1f6feb);
-const CODE: Color32 = rgb(0x151b23);
-const POPUP: Color32 = rgb(0x151b23);
-const POPUP_CARD: Color32 = rgb(0x151b23);
-/// Links and names that open something.
-const LINK: Color32 = rgb(0x4493f8);
-const INFO_TEXT: Color32 = rgb(0x4493f8);
-/// Open, passed.
-const SUCCESS: Color32 = rgb(0x3fb950);
-/// Closed, failed.
-const ERROR_TEXT: Color32 = rgb(0xf85149);
-const WARNING_TEXT: Color32 = rgb(0xd29922);
-/// Merged, done.
-const DONE: Color32 = rgb(0xab7df8);
-/// The green of GitHub's main buttons.
-const GREEN: Color32 = rgb(0x238636);
-const GREEN_HOVER: Color32 = rgb(0x29903b);
-/// The gray of its other buttons.
-const BUTTON: Color32 = rgb(0x212830);
-const BUTTON_HOVER: Color32 = rgb(0x262c36);
-/// The line under the open tab.
-const UNDERLINE: Color32 = rgb(0xf78166);
-/// The ground of a log.
-const LOG_BG: Color32 = rgb(0x010409);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RepoTab {
@@ -306,7 +267,7 @@ fn parse_board(v: &Value) -> BoardData {
         .into_iter()
         .flatten()
         .map(|col| {
-            let color = parse_hex_color(col["color"].as_str().unwrap_or_default(), INFO_TEXT);
+            let color = parse_hex_color(col["color"].as_str().unwrap_or_default(), theme::info_text());
             let cards = col["cards"]
                 .as_array()
                 .into_iter()
@@ -366,18 +327,20 @@ struct Paint {
 }
 
 impl Paint {
-    /// GitHub's dark theme: boxes with a thin gray line, their header a little lighter, green main buttons.
-    const GITHUB: Paint = Paint {
-        panel: CANVAS,
-        head: SUBTLE,
-        line: EDGE,
-        main: GREEN,
-        main_hover: GREEN_HOVER,
-        control: BUTTON,
-        control_hover: BUTTON_HOVER,
-        field: CANVAS,
-        accent: UNDERLINE,
-    };
+    /// Without the color of a project.
+    fn plain() -> Paint {
+        Paint {
+            panel: theme::canvas(),
+            head: theme::panel(),
+            line: theme::border(),
+            main: theme::primary(),
+            main_hover: theme::primary_hover(),
+            control: theme::control_rest(),
+            control_hover: theme::control_hover(),
+            field: theme::canvas(),
+            accent: theme::primary(),
+        }
+    }
 }
 
 fn paint_id() -> egui::Id {
@@ -386,7 +349,7 @@ fn paint_id() -> egui::Id {
 
 /// The colors that `repo_view` set for this picture.
 fn paint(ui: &Ui) -> Paint {
-    ui.ctx().data(|data| data.get_temp(paint_id())).unwrap_or(Paint::GITHUB)
+    ui.ctx().data(|data| data.get_temp(paint_id())).unwrap_or_else(Paint::plain)
 }
 
 /// What the forge calls a pull request, many and one, and its runs.
@@ -410,12 +373,14 @@ fn kind_label(kind: &str) -> &'static str {
 
 fn status_visual(status: &str, conclusion: &str) -> (Icon, Color32, &'static str, bool) {
     match (status, conclusion) {
-        (_, "success") | ("success", _) => (icons::CIRCLE_CHECK, SUCCESS, "Passed", false),
-        (_, "failure") | ("failed", _) | (_, "timed_out") => (icons::CIRCLE_ALERT, ERROR_TEXT, "Failed", false),
-        (_, "cancelled") | ("cancelled", _) => (icons::CIRCLE_STOP, MUTED, "Cancelled", false),
-        ("in_progress" | "running", _) => (icons::LOADER, WARNING_TEXT, "Running", true),
-        ("queued" | "pending", _) => (icons::CLOCK, INFO_TEXT, "Queued", true),
-        _ => (icons::CIRCLE_DASHED, MUTED, "Unknown", false),
+        (_, "success") | ("success", _) => (icons::CIRCLE_CHECK, theme::success(), "Passed", false),
+        (_, "failure") | ("failed", _) | (_, "timed_out") => {
+            (icons::CIRCLE_ALERT, theme::error_text(), "Failed", false)
+        }
+        (_, "cancelled") | ("cancelled", _) => (icons::CIRCLE_STOP, theme::muted(), "Cancelled", false),
+        ("in_progress" | "running", _) => (icons::LOADER, theme::warning_text(), "Running", true),
+        ("queued" | "pending", _) => (icons::CLOCK, theme::info_text(), "Queued", true),
+        _ => (icons::CIRCLE_DASHED, theme::muted(), "Unknown", false),
     }
 }
 
@@ -767,13 +732,13 @@ impl App {
             self.inspect_repo();
             self.load_repo_view();
         }
-        let colors = Paint::GITHUB;
+        let colors = Paint::plain();
         ui.ctx().data_mut(|data| data.insert_temp(paint_id(), colors));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
         child.set_clip_rect(area);
         child.spacing_mut().item_spacing = vec2(8.0, 8.0);
         // GitHub's page: the name of the repository and its tabs on a darker band with a line under it.
-        child.painter().rect_filled(area, 0.0, CANVAS);
+        child.painter().rect_filled(area, 0.0, theme::canvas());
         let band = child.painter().add(egui::Shape::Noop);
         let has_remote = self.repo.has_remote || !self.repo.inspected;
         let top =
@@ -787,8 +752,8 @@ impl App {
             });
         let bottom = top.response.rect.bottom();
         let band_rect = Rect::from_min_max(area.min, pos2(area.right(), bottom));
-        child.painter().set(band, egui::Shape::rect_filled(band_rect, 0.0, INSET));
-        theme::rule(child.painter(), area.left(), area.right(), bottom, BORDER);
+        child.painter().set(band, egui::Shape::rect_filled(band_rect, 0.0, theme::ground()));
+        theme::rule(child.painter(), area.left(), area.right(), bottom, theme::edge());
         self.repo_tab_underline(&child, bottom);
         child.add_space(8.0);
         egui::Frame::NONE.inner_margin(Margin { left: 16, right: 16, top: 8, bottom: 12 }).show(&mut child, |ui| {
@@ -800,10 +765,10 @@ impl App {
                 self.repo_host_form(ui);
             }
             if let Some(err) = self.repo.error.clone() {
-                self.repo_banner(ui, icons::CIRCLE_ALERT, &err, ERROR_TEXT, false);
+                self.repo_banner(ui, icons::CIRCLE_ALERT, &err, theme::error_text(), false);
             }
             if let Some(busy) = self.repo.busy.clone() {
-                self.repo_banner(ui, icons::LOADER, &busy, INFO_TEXT, true);
+                self.repo_banner(ui, icons::LOADER, &busy, theme::info_text(), true);
             }
             match self.repo.tab {
                 RepoTab::Code => self.repo_code_tab(ui),
@@ -819,7 +784,7 @@ impl App {
     fn repo_empty_notice(&self, ui: &mut Ui) {
         empty_state(
             ui,
-            icons::FOLDER_GIT_2,
+            Scene::Folder,
             "No Git remote configured",
             "Add an origin remote (GitHub, GitLab, Gitea/Forgejo, or self-hosted Git) to use the Repo workplace.",
             None,
@@ -854,19 +819,19 @@ impl App {
 
         let draw_identity = |ui: &mut Ui, repo: &RepoState| {
             // As GitHub: a book, "owner / name" with the name bold, and a round tag beside it.
-            draw_icon_inline(ui, icons::BOOK_MARKED, 16.0, MUTED);
+            draw_icon_inline(ui, icons::BOOK_MARKED, 16.0, theme::muted());
             if let Some((owner, name)) = repo.remote_path.rsplit_once('/') {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
-                    ui.label(egui::RichText::new(owner).color(TEXT).size(16.0));
-                    ui.label(egui::RichText::new(" / ").color(MUTED).size(16.0));
-                    ui.label(egui::RichText::new(name).color(TEXT).strong().size(16.0));
+                    ui.label(egui::RichText::new(owner).color(theme::text()).size(16.0));
+                    ui.label(egui::RichText::new(" / ").color(theme::muted()).size(16.0));
+                    ui.label(egui::RichText::new(name).color(theme::text()).strong().size(16.0));
                 });
             } else {
                 let title = if repo.remote_path.is_empty() { "Repository" } else { &repo.remote_path };
-                ui.label(egui::RichText::new(title).color(TEXT).strong().size(16.0));
+                ui.label(egui::RichText::new(title).color(theme::text()).strong().size(16.0));
             }
-            pill_tag(ui, kind_label(&repo.remote_kind), MUTED);
+            pill_tag(ui, kind_label(&repo.remote_kind), theme::muted());
         };
 
         let draw_controls = |ui: &mut Ui,
@@ -893,7 +858,7 @@ impl App {
             ui.add_space(4.0);
             if repo.loading {
                 let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
-                spin_ring_at(ui, rect.center(), 6.5, INFO_TEXT);
+                spin_ring_at(ui, rect.center(), 6.5, theme::info_text());
                 if resp.on_hover_text("Refreshing…").clicked() {
                     *refresh = true;
                 }
@@ -934,7 +899,7 @@ impl App {
                     }
                     if self.repo.loading {
                         let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
-                        spin_ring_at(ui, rect.center(), 6.5, INFO_TEXT);
+                        spin_ring_at(ui, rect.center(), 6.5, theme::info_text());
                         if resp.on_hover_text("Refreshing…").clicked() {
                             refresh = true;
                         }
@@ -987,13 +952,13 @@ impl App {
         let mut clear = false;
         let mut close = false;
 
-        card_frame(ui, CODE, EDGE, 12, |ui| {
+        card_frame(ui, theme::code(), theme::border(), 12, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                draw_icon_inline(ui, icons::SERVER, 15.0, INFO_TEXT);
+                draw_icon_inline(ui, icons::SERVER, 15.0, theme::info_text());
                 ui.label(
                     egui::RichText::new(format!("Host connection — {}", self.repo.remote_host))
-                        .color(TEXT)
+                        .color(theme::text())
                         .strong()
                         .size(13.0),
                 );
@@ -1004,10 +969,10 @@ impl App {
                 });
             });
             ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new("Platform").color(MUTED).size(12.0));
+                ui.label(egui::RichText::new("Platform").color(theme::muted()).size(12.0));
                 egui::Frame::NONE
-                    .fill(POPUP)
-                    .stroke(Stroke::new(1.0, BORDER))
+                    .fill(theme::popup())
+                    .stroke(Stroke::new(1.0, theme::edge()))
                     .corner_radius(CornerRadius::same(8))
                     .inner_margin(Margin::same(2))
                     .show(ui, |ui| {
@@ -1028,7 +993,7 @@ impl App {
                     });
             });
             ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new("Access token").color(MUTED).size(12.0));
+                ui.label(egui::RichText::new("Access token").color(theme::muted()).size(12.0));
                 text_input(
                     ui,
                     "repo-host-token",
@@ -1037,7 +1002,7 @@ impl App {
                     260.0,
                     true,
                 );
-                ui.label(egui::RichText::new("API URL").color(MUTED).size(12.0));
+                ui.label(egui::RichText::new("API URL").color(theme::muted()).size(12.0));
                 text_input(
                     ui,
                     "repo-host-api",
@@ -1051,7 +1016,7 @@ impl App {
                 ui,
                 &mut self.repo.insecure_tls_input,
                 "Allow self-signed HTTPS certificate (self-hosted LAN/corporate server)",
-                MUTED,
+                theme::muted(),
             );
             ui.horizontal(|ui| {
                 if action_btn(ui, Some(icons::SAVE), "Save host", true).clicked() {
@@ -1174,13 +1139,13 @@ impl App {
                 let mut so_far = String::new();
                 let parts: Vec<&str> = path.split('/').collect();
                 for (place, part) in parts.iter().enumerate() {
-                    ui.label(egui::RichText::new("/").color(MUTED).size(15.0));
+                    ui.label(egui::RichText::new("/").color(theme::muted()).size(15.0));
                     if !so_far.is_empty() {
                         so_far.push('/');
                     }
                     so_far.push_str(part);
                     if place + 1 == parts.len() {
-                        ui.label(egui::RichText::new(*part).color(TEXT).strong().size(15.0));
+                        ui.label(egui::RichText::new(*part).color(theme::text()).strong().size(15.0));
                     } else if link_words(ui, part, 15.0, false).clicked() {
                         go_to = Some(so_far.clone());
                     }
@@ -1241,16 +1206,16 @@ impl App {
                         }
                         ui.label(
                             egui::RichText::new(format!("{} on {}", words.to_lowercase(), run.branch))
-                                .color(MUTED)
+                                .color(theme::muted())
                                 .size(12.5),
                         );
                     } else {
-                        draw_icon_inline(ui, icons::GIT_COMMIT, 14.0, MUTED);
-                        ui.label(egui::RichText::new(&self.repo.branch).color(TEXT).strong().size(13.0));
+                        draw_icon_inline(ui, icons::GIT_COMMIT, 14.0, theme::muted());
+                        ui.label(egui::RichText::new(&self.repo.branch).color(theme::text()).strong().size(13.0));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if let Some(when) = self.repo.runs.first().and_then(|run| relative_time(&run.created_at, now)) {
-                            ui.label(egui::RichText::new(when).color(MUTED).size(12.0));
+                            ui.label(egui::RichText::new(when).color(theme::muted()).size(12.0));
                         }
                         let sync_words = match (self.repo.ahead, self.repo.behind) {
                             (0, 0) => "Up to date".to_owned(),
@@ -1258,15 +1223,15 @@ impl App {
                             (0, behind) => format!("{behind} behind"),
                             (ahead, behind) => format!("{ahead} ahead, {behind} behind"),
                         };
-                        ui.label(egui::RichText::new(sync_words).color(MUTED).size(12.0));
-                        draw_icon_inline(ui, icons::GIT_BRANCH, 13.0, MUTED);
+                        ui.label(egui::RichText::new(sync_words).color(theme::muted()).size(12.0));
+                        draw_icon_inline(ui, icons::GIT_BRANCH, 13.0, theme::muted());
                     });
                 },
                 |ui| match &entries {
                     None => loading_here(ui, "Loading the files…"),
                     Some(entries) if entries.is_empty() && path.is_empty() => {
                         egui::Frame::NONE.inner_margin(Margin::symmetric(16, 14)).show(ui, |ui| {
-                            ui.label(egui::RichText::new("This repository is empty.").color(MUTED).size(13.0));
+                            ui.label(egui::RichText::new("This repository is empty.").color(theme::muted()).size(13.0));
                         });
                     }
                     Some(entries) => {
@@ -1317,8 +1282,8 @@ impl App {
                 gh_box(
                     ui,
                     |ui| {
-                        draw_icon_inline(ui, icons::BOOK_OPEN, 15.0, MUTED);
-                        ui.label(egui::RichText::new(&file_name).color(TEXT).strong().size(13.0));
+                        draw_icon_inline(ui, icons::BOOK_OPEN, 15.0, theme::muted());
+                        ui.label(egui::RichText::new(&file_name).color(theme::text()).strong().size(13.0));
                     },
                     |ui| {
                         egui::Frame::NONE.inner_margin(Margin::symmetric(24, 18)).show(ui, |ui| {
@@ -1326,7 +1291,7 @@ impl App {
                             match &self.repo.readme {
                                 None => loading_here(ui, "Loading the README…"),
                                 Some(Err(problem)) => {
-                                    ui.label(egui::RichText::new(problem).color(MUTED).size(12.5));
+                                    ui.label(egui::RichText::new(problem).color(theme::muted()).size(12.5));
                                 }
                                 Some(Ok(text)) => {
                                     let text = text.clone();
@@ -1390,8 +1355,8 @@ impl App {
         ui.horizontal(|ui| {
             if !self.repo.boards.is_empty() {
                 egui::Frame::NONE
-                    .fill(POPUP)
-                    .stroke(Stroke::new(1.0, BORDER))
+                    .fill(theme::popup())
+                    .stroke(Stroke::new(1.0, theme::edge()))
                     .corner_radius(CornerRadius::same(8))
                     .inner_margin(Margin::same(2))
                     .show(ui, |ui| {
@@ -1407,8 +1372,8 @@ impl App {
                     });
             }
             if self.repo.board_loading && self.repo.active_board.is_some() {
-                spin_ring(ui, 13.0, INFO_TEXT);
-                ui.label(egui::RichText::new("Syncing board…").color(MUTED).size(12.0));
+                spin_ring(ui, 13.0, theme::info_text());
+                ui.label(egui::RichText::new("Syncing board…").color(theme::muted()).size(12.0));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.repo.active_board.as_ref().is_some_and(|b| b.source == "local")
@@ -1420,7 +1385,7 @@ impl App {
         });
 
         if let Some(note) = self.repo.board_note.clone() {
-            self.repo_banner(ui, icons::TRIANGLE_ALERT, &note, WARNING_TEXT, false);
+            self.repo_banner(ui, icons::TRIANGLE_ALERT, &note, theme::warning_text(), false);
         }
 
         if self.repo.adding_column {
@@ -1454,15 +1419,15 @@ impl App {
 
         // Selected card detail preview bar
         if let Some((col_id, card)) = self.repo.selected_card.clone() {
-            card_frame(ui, POPUP_CARD, EDGE, 12, |ui| {
+            card_frame(ui, theme::popup_card(), theme::border(), 12, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     if let Some(n) = card.number {
-                        ui.label(egui::RichText::new(format!("#{n}")).monospace().color(MUTED).size(12.5));
+                        ui.label(egui::RichText::new(format!("#{n}")).monospace().color(theme::muted()).size(12.5));
                     }
-                    ui.label(egui::RichText::new(&card.title).color(TEXT).strong().size(13.5));
+                    ui.label(egui::RichText::new(&card.title).color(theme::text()).strong().size(13.5));
                     if !card.author.is_empty() {
-                        ui.label(egui::RichText::new(format!("@{}", card.author)).color(MUTED).size(11.5));
+                        ui.label(egui::RichText::new(format!("@{}", card.author)).color(theme::muted()).size(11.5));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
@@ -1493,11 +1458,11 @@ impl App {
                     });
                 });
                 if !card.body.trim().is_empty() {
-                    ui.add(egui::Label::new(egui::RichText::new(&card.body).color(MUTED).size(12.0)).wrap());
+                    ui.add(egui::Label::new(egui::RichText::new(&card.body).color(theme::muted()).size(12.0)).wrap());
                 }
                 if let Some(board) = self.repo.active_board.clone() {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(egui::RichText::new("Move to").color(MUTED).size(11.5));
+                        ui.label(egui::RichText::new("Move to").color(theme::muted()).size(11.5));
                         for col in &board.columns {
                             if col.id == col_id {
                                 continue;
@@ -1518,7 +1483,7 @@ impl App {
             } else {
                 empty_state(
                     ui,
-                    icons::SQUARE_KANBAN,
+                    Scene::Sleep,
                     "No board yet",
                     "Refresh to look for the boards of this repository.",
                     None,
@@ -1538,8 +1503,8 @@ impl App {
                     // A column of GitHub's project boards: the darker ground with a gray line, its color only in the dot.
                     let _ = has_cards;
                     egui::Frame::NONE
-                        .fill(INSET)
-                        .stroke(Stroke::new(1.0, BORDER))
+                        .fill(theme::ground())
+                        .stroke(Stroke::new(1.0, theme::edge()))
                         .corner_radius(CornerRadius::same(6))
                         .inner_margin(Margin::same(10))
                         .show(ui, |ui| {
@@ -1551,7 +1516,7 @@ impl App {
                                 ui.horizontal(|ui| {
                                     let (dot_rect, _) = ui.allocate_exact_size(vec2(10.0, 14.0), Sense::hover());
                                     ui.painter().circle_filled(dot_rect.center(), 4.0, col.color);
-                                    ui.label(egui::RichText::new(&col.name).color(TEXT).strong().size(13.0));
+                                    ui.label(egui::RichText::new(&col.name).color(theme::text()).strong().size(13.0));
                                     tinted_count_chip(ui, col.cards.len(), col.color);
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         if ghost_icon_btn(ui, icons::PLUS, "Add card", adding).clicked() {
@@ -1568,7 +1533,7 @@ impl App {
 
                                 // Inline add card form (Enter submits, Escape cancels)
                                 if adding {
-                                    card_frame(ui, POPUP_CARD, tint(col.color, 0.45), 10, |ui| {
+                                    card_frame(ui, theme::popup_card(), tint(col.color, 0.45), 10, |ui| {
                                         ui.set_width(ui.available_width());
                                         let submitted = text_input_enter(
                                             ui,
@@ -1632,8 +1597,8 @@ impl App {
                                                     .selected_card
                                                     .as_ref()
                                                     .is_some_and(|(_, c)| c.id == card.id);
-                                                let stroke = if selected { LINK } else { BORDER };
-                                                card_frame(ui, SUBTLE, stroke, 10, |ui| {
+                                                let stroke = if selected { theme::link() } else { theme::edge() };
+                                                card_frame(ui, theme::panel(), stroke, 10, |ui| {
                                                     ui.set_width(ui.available_width());
                                                     ui.spacing_mut().item_spacing.y = 5.0;
                                                     if card.number.is_some() || !card.author.is_empty() {
@@ -1642,7 +1607,7 @@ impl App {
                                                                 ui.label(
                                                                     egui::RichText::new(format!("#{n}"))
                                                                         .monospace()
-                                                                        .color(MUTED)
+                                                                        .color(theme::muted())
                                                                         .size(11.0),
                                                                 );
                                                             }
@@ -1655,7 +1620,7 @@ impl App {
                                                                                 "@{}",
                                                                                 card.author
                                                                             ))
-                                                                            .color(MUTED)
+                                                                            .color(theme::muted())
                                                                             .size(11.0),
                                                                         );
                                                                     },
@@ -1670,7 +1635,7 @@ impl App {
                                                     let title_resp = ui.add(
                                                         egui::Label::new(
                                                             egui::RichText::new(&card.title)
-                                                                .color(TEXT)
+                                                                .color(theme::text())
                                                                 .strong()
                                                                 .size(12.5),
                                                         )
@@ -1687,7 +1652,7 @@ impl App {
                                                         ui.horizontal_wrapped(|ui| {
                                                             ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
                                                             for label in card.labels.iter().take(4) {
-                                                                pill_tag(ui, label, INFO_TEXT);
+                                                                pill_tag(ui, label, theme::info_text());
                                                             }
                                                         });
                                                     }
@@ -1815,19 +1780,19 @@ impl App {
             gh_box(
                 ui,
                 |ui| {
-                    draw_icon_inline(ui, icons::GIT_PULL_REQUEST, 15.0, SUCCESS);
-                    ui.label(egui::RichText::new("Open a pull request").color(TEXT).strong().size(13.0));
+                    draw_icon_inline(ui, icons::GIT_PULL_REQUEST, 15.0, theme::success());
+                    ui.label(egui::RichText::new("Open a pull request").color(theme::text()).strong().size(13.0));
                 },
                 |ui| {
                     egui::Frame::NONE.inner_margin(Margin::symmetric(14, 12)).show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                         ui.horizontal_wrapped(|ui| {
-                            draw_icon_inline(ui, icons::GIT_MERGE, 13.0, MUTED);
-                            ui.label(egui::RichText::new("base").color(MUTED).size(12.0));
+                            draw_icon_inline(ui, icons::GIT_MERGE, 13.0, theme::muted());
+                            ui.label(egui::RichText::new("base").color(theme::muted()).size(12.0));
                             text_input(ui, "repo-pr-base", &mut self.repo.new_pr_base, "main", 130.0, false);
-                            draw_icon_inline(ui, icons::ARROW_LEFT, 13.0, MUTED);
-                            ui.label(egui::RichText::new("compare").color(MUTED).size(12.0));
+                            draw_icon_inline(ui, icons::ARROW_LEFT, 13.0, theme::muted());
+                            ui.label(egui::RichText::new("compare").color(theme::muted()).size(12.0));
                             text_input(ui, "repo-pr-head", &mut self.repo.new_pr_head, "branch", 150.0, false);
                         });
                         text_input(
@@ -1847,7 +1812,7 @@ impl App {
                             4,
                         );
                         ui.horizontal(|ui| {
-                            check_box(ui, &mut self.repo.new_pr_draft, "Open as a draft", MUTED);
+                            check_box(ui, &mut self.repo.new_pr_draft, "Open as a draft", theme::muted());
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 let words = if self.repo.new_pr_draft { "Create draft" } else { "Create pull request" };
                                 if action_btn(ui, None, words, true).clicked()
@@ -1889,17 +1854,17 @@ impl App {
                 ui.set_max_width(ui.available_width() - 18.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
-                        egui::RichText::new(detail["title"].as_str().unwrap_or_default()).color(TEXT).size(24.0),
+                        egui::RichText::new(detail["title"].as_str().unwrap_or_default()).color(theme::text()).size(24.0),
                     );
-                    ui.label(egui::RichText::new(format!("#{number}")).color(MUTED).size(24.0));
+                    ui.label(egui::RichText::new(format!("#{number}")).color(theme::muted()).size(24.0));
                 });
                 ui.horizontal_wrapped(|ui| {
                     state_badge(ui, icon, state, color);
-                    ui.label(egui::RichText::new(&author).color(TEXT).strong().size(12.5));
+                    ui.label(egui::RichText::new(&author).color(theme::text()).strong().size(12.5));
                     let verb = if open { "wants to merge into" } else { "asked to merge into" };
-                    ui.label(egui::RichText::new(verb).color(MUTED).size(12.5));
+                    ui.label(egui::RichText::new(verb).color(theme::muted()).size(12.5));
                     branch_chip(ui, &target);
-                    ui.label(egui::RichText::new("from").color(MUTED).size(12.5));
+                    ui.label(egui::RichText::new("from").color(theme::muted()).size(12.5));
                     branch_chip(ui, &branch);
                 });
                 // GitHub's tabs of a pull request. Its conversation is here; the checks and the changed files open
@@ -1918,9 +1883,9 @@ impl App {
                     here.rect
                 });
                 let line = tabs.response.rect.bottom();
-                theme::rule(ui.painter(), ui.min_rect().left(), ui.max_rect().right(), line, BORDER);
+                theme::rule(ui.painter(), ui.min_rect().left(), ui.max_rect().right(), line, theme::edge());
                 let under = Rect::from_min_max(pos2(tabs.inner.left(), line - 2.0), pos2(tabs.inner.right(), line));
-                theme::fill(ui.painter(), under, 1.0, UNDERLINE);
+                theme::fill(ui.painter(), under, 1.0, theme::primary());
                 ui.add_space(16.0);
                 let body = detail["body"].as_str().unwrap_or_default();
                 comment_box(&mut self.repo.markdown, ui, &format!("pr-{number}"), &author, None, body);
@@ -1941,8 +1906,8 @@ impl App {
                         ui,
                         |ui| {
                             draw_icon_inline(ui, icons::GIT_MERGE, 15.0, color);
-                            ui.label(egui::RichText::new("Merge").color(TEXT).strong().size(13.0));
-                            ui.label(egui::RichText::new(format!("{branch} into {target}")).color(MUTED).size(12.0));
+                            ui.label(egui::RichText::new("Merge").color(theme::text()).strong().size(13.0));
+                            ui.label(egui::RichText::new(format!("{branch} into {target}")).color(theme::muted()).size(12.0));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 ui.spacing_mut().item_spacing.x = 4.0;
                                 if !web.is_empty()
@@ -1998,8 +1963,8 @@ impl App {
                 gh_box(
                     ui,
                     |ui| {
-                        draw_icon_inline(ui, icons::MESSAGE_SQUARE, 14.0, MUTED);
-                        ui.label(egui::RichText::new("Add a comment").color(TEXT).strong().size(12.5));
+                        draw_icon_inline(ui, icons::MESSAGE_SQUARE, 14.0, theme::muted());
+                        ui.label(egui::RichText::new("Add a comment").color(theme::text()).strong().size(12.5));
                     },
                     |ui| {
                         egui::Frame::NONE.inner_margin(Margin::symmetric(14, 12)).show(ui, |ui| {
@@ -2035,7 +2000,7 @@ impl App {
                 if self.repo.pulls.is_empty() {
                     if empty_state(
                         ui,
-                        icons::GIT_PULL_REQUEST,
+                        Scene::Sleep,
                         &format!("No open {}", many.to_lowercase()),
                         "Open one from your current branch, or refresh to check for new ones.",
                         Some("New pull request"),
@@ -2050,8 +2015,8 @@ impl App {
                 gh_box(
                     ui,
                     |ui| {
-                        draw_icon_inline(ui, icons::GIT_PULL_REQUEST, 15.0, TEXT);
-                        ui.label(egui::RichText::new(format!("{count} Open")).color(TEXT).strong().size(12.5));
+                        draw_icon_inline(ui, icons::GIT_PULL_REQUEST, 15.0, theme::text());
+                        ui.label(egui::RichText::new(format!("{count} Open")).color(theme::text()).strong().size(12.5));
                     },
                     |ui| {
                         for (place, pr) in self.repo.pulls.iter().enumerate() {
@@ -2063,12 +2028,14 @@ impl App {
                                     ui.vertical(|ui| {
                                         ui.spacing_mut().item_spacing.y = 4.0;
                                         ui.horizontal_wrapped(|ui| {
-                                            ui.label(egui::RichText::new(&pr.title).color(TEXT).strong().size(13.5));
+                                            ui.label(
+                                                egui::RichText::new(&pr.title).color(theme::text()).strong().size(13.5),
+                                            );
                                             for label in pr.labels.iter().take(4) {
                                                 gh_label(ui, label);
                                             }
                                             if is_current {
-                                                pill_tag(ui, "Your branch", MUTED);
+                                                pill_tag(ui, "Your branch", theme::muted());
                                             }
                                         });
                                         ui.horizontal_wrapped(|ui| {
@@ -2076,7 +2043,7 @@ impl App {
                                             let by = if pr.draft { "draft by" } else { "opened by" };
                                             ui.label(
                                                 egui::RichText::new(format!("#{} {by} {}", pr.number, pr.author))
-                                                    .color(MUTED)
+                                                    .color(theme::muted())
                                                     .size(12.0),
                                             );
                                             ui.add_space(4.0);
@@ -2129,7 +2096,7 @@ impl App {
         let mut close_log = false;
 
         if let Some(err) = self.repo.ci_error.clone() {
-            self.repo_banner(ui, icons::TRIANGLE_ALERT, &err, WARNING_TEXT, false);
+            self.repo_banner(ui, icons::TRIANGLE_ALERT, &err, theme::warning_text(), false);
         }
 
         let now = self.now;
@@ -2144,7 +2111,7 @@ impl App {
             if self.repo.runs.is_empty() {
                 empty_state(
                     ui,
-                    icons::WORKFLOW,
+                    Scene::Sleep,
                     "No workflow runs yet",
                     "Runs of workflows and pipelines of this repository show here.",
                     None,
@@ -2155,10 +2122,10 @@ impl App {
             gh_box(
                 ui,
                 |ui| {
-                    draw_icon_inline(ui, icons::WORKFLOW, 15.0, TEXT);
+                    draw_icon_inline(ui, icons::WORKFLOW, 15.0, theme::text());
                     let what = if word == "Pipelines" { "pipeline" } else { "workflow run" };
                     let runs = if count == 1 { format!("1 {what}") } else { format!("{count} {what}s") };
-                    ui.label(egui::RichText::new(runs).color(TEXT).strong().size(12.5));
+                    ui.label(egui::RichText::new(runs).color(theme::text()).strong().size(12.5));
                 },
                 |ui| {
                     for (place, run) in self.repo.runs.iter().enumerate() {
@@ -2173,12 +2140,16 @@ impl App {
                                 }
                                 ui.vertical(|ui| {
                                     ui.spacing_mut().item_spacing.y = 4.0;
-                                    ui.label(egui::RichText::new(&run.name).color(TEXT).strong().size(13.5));
+                                    ui.label(egui::RichText::new(&run.name).color(theme::text()).strong().size(13.5));
                                     ui.horizontal_wrapped(|ui| {
                                         ui.spacing_mut().item_spacing.x = 6.0;
                                         ui.label(egui::RichText::new(status_text).color(color).size(12.0));
                                         if let Some(ago) = relative_time(&run.created_at, now) {
-                                            ui.label(egui::RichText::new(format!("· {ago}")).color(MUTED).size(12.0));
+                                            ui.label(
+                                                egui::RichText::new(format!("· {ago}"))
+                                                    .color(theme::muted())
+                                                    .size(12.0),
+                                            );
                                         }
                                         if !run.branch.is_empty() {
                                             branch_chip(ui, &run.branch);
@@ -2188,7 +2159,7 @@ impl App {
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                                     ui.spacing_mut().item_spacing.x = 4.0;
                                     let chevron = if selected { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT };
-                                    draw_icon_inline(ui, chevron, 14.0, MUTED);
+                                    draw_icon_inline(ui, chevron, 14.0, theme::muted());
                                     if !run.web_url.is_empty()
                                         && ghost_icon_btn(ui, icons::EXTERNAL_LINK, "Open run in browser", false)
                                             .clicked()
@@ -2223,7 +2194,9 @@ impl App {
                                 }
                                 if self.repo.ci_jobs.is_empty() {
                                     ui.label(
-                                        egui::RichText::new("This run has no jobs to show.").color(MUTED).size(12.0),
+                                        egui::RichText::new("This run has no jobs to show.")
+                                            .color(theme::muted())
+                                            .size(12.0),
                                     );
                                     return;
                                 }
@@ -2332,8 +2305,8 @@ impl App {
             gh_box(
                 ui,
                 |ui| {
-                    draw_icon_inline(ui, icons::CIRCLE_DOT, 15.0, SUCCESS);
-                    ui.label(egui::RichText::new("New issue").color(TEXT).strong().size(13.0));
+                    draw_icon_inline(ui, icons::CIRCLE_DOT, 15.0, theme::success());
+                    ui.label(egui::RichText::new("New issue").color(theme::text()).strong().size(13.0));
                 },
                 |ui| {
                     egui::Frame::NONE.inner_margin(Margin::symmetric(14, 12)).show(ui, |ui| {
@@ -2394,8 +2367,8 @@ impl App {
                 // Room for the scroll bar, which stands over what is beside it.
                 ui.set_max_width(ui.available_width() - 18.0);
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new(&title).color(TEXT).size(24.0));
-                    ui.label(egui::RichText::new(format!("#{number}")).color(MUTED).size(24.0));
+                    ui.label(egui::RichText::new(&title).color(theme::text()).size(24.0));
+                    ui.label(egui::RichText::new(format!("#{number}")).color(theme::muted()).size(24.0));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         if !web.is_empty()
@@ -2411,13 +2384,13 @@ impl App {
                 ui.horizontal_wrapped(|ui| {
                     state_badge(ui, icon, state_word, color);
                     if !author.is_empty() {
-                        ui.label(egui::RichText::new(&author).color(TEXT).strong().size(12.5));
-                        ui.label(egui::RichText::new("opened this issue").color(MUTED).size(12.5));
+                        ui.label(egui::RichText::new(&author).color(theme::text()).strong().size(12.5));
+                        ui.label(egui::RichText::new("opened this issue").color(theme::muted()).size(12.5));
                     }
                     let n = comments.len();
                     if n > 0 {
                         let words = if n == 1 { "· 1 comment".to_owned() } else { format!("· {n} comments") };
-                        ui.label(egui::RichText::new(words).color(MUTED).size(12.5));
+                        ui.label(egui::RichText::new(words).color(theme::muted()).size(12.5));
                     }
                     for label in detail["labels"].as_array().into_iter().flatten().filter_map(Value::as_str) {
                         gh_label(ui, label);
@@ -2441,8 +2414,8 @@ impl App {
                 gh_box(
                     ui,
                     |ui| {
-                        draw_icon_inline(ui, icons::MESSAGE_SQUARE, 14.0, MUTED);
-                        ui.label(egui::RichText::new("Add a comment").color(TEXT).strong().size(12.5));
+                        draw_icon_inline(ui, icons::MESSAGE_SQUARE, 14.0, theme::muted());
+                        ui.label(egui::RichText::new("Add a comment").color(theme::text()).strong().size(12.5));
                     },
                     |ui| {
                         egui::Frame::NONE.inner_margin(Margin::symmetric(14, 12)).show(ui, |ui| {
@@ -2500,7 +2473,7 @@ impl App {
                     } else {
                         ("No issues match", "Try other words in the filter.", None)
                     };
-                    if empty_state(ui, icons::CIRCLE_DOT, title, sub, cta) {
+                    if empty_state(ui, Scene::Sleep, title, sub, cta) {
                         self.repo.creating_issue = true;
                     }
                     return;
@@ -2509,18 +2482,23 @@ impl App {
                 gh_box(
                     ui,
                     |ui| {
-                        draw_icon_inline(ui, icons::CIRCLE_DOT, 15.0, TEXT);
-                        ui.label(egui::RichText::new(format!("{count} Open")).color(TEXT).strong().size(12.5));
+                        draw_icon_inline(ui, icons::CIRCLE_DOT, 15.0, theme::text());
+                        ui.label(egui::RichText::new(format!("{count} Open")).color(theme::text()).strong().size(12.5));
                     },
                     |ui| {
                         for (place, issue) in shown.iter().enumerate() {
                             let row = gh_row(ui, place == 0, false, |ui| {
                                 ui.horizontal_top(|ui| {
-                                    draw_icon_inline(ui, icons::CIRCLE_DOT, 15.0, SUCCESS);
+                                    draw_icon_inline(ui, icons::CIRCLE_DOT, 15.0, theme::success());
                                     ui.vertical(|ui| {
                                         ui.spacing_mut().item_spacing.y = 4.0;
                                         ui.horizontal_wrapped(|ui| {
-                                            ui.label(egui::RichText::new(&issue.title).color(TEXT).strong().size(13.5));
+                                            ui.label(
+                                                egui::RichText::new(&issue.title)
+                                                    .color(theme::text())
+                                                    .strong()
+                                                    .size(13.5),
+                                            );
                                             for label in issue.labels.iter().take(4) {
                                                 gh_label(ui, label);
                                             }
@@ -2530,7 +2508,7 @@ impl App {
                                                 "#{} opened by {}",
                                                 issue.number, issue.author
                                             ))
-                                            .color(MUTED)
+                                            .color(theme::muted())
                                             .size(12.0),
                                         );
                                     });
@@ -2547,10 +2525,10 @@ impl App {
                                         if issue.comments_count > 0 {
                                             ui.label(
                                                 egui::RichText::new(issue.comments_count.to_string())
-                                                    .color(MUTED)
+                                                    .color(theme::muted())
                                                     .size(12.0),
                                             );
-                                            draw_icon_inline(ui, icons::MESSAGE_SQUARE, 13.0, MUTED);
+                                            draw_icon_inline(ui, icons::MESSAGE_SQUARE, 13.0, theme::muted());
                                         }
                                     });
                                 });
@@ -2605,7 +2583,7 @@ impl App {
                 "General",
                 "Repository metadata, visibility, and merge options.",
                 |ui| {
-                    ui.label(egui::RichText::new("Description").color(MUTED).size(11.5));
+                    ui.label(egui::RichText::new("Description").color(theme::muted()).size(11.5));
                     text_input(
                         ui,
                         "repo-set-desc",
@@ -2615,16 +2593,16 @@ impl App {
                         false,
                     );
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(egui::RichText::new("Default branch").color(MUTED).size(12.0));
+                        ui.label(egui::RichText::new("Default branch").color(theme::muted()).size(12.0));
                         text_input(ui, "repo-set-branch", &mut self.repo.set_default_branch, "main", 150.0, false);
                         ui.add_space(8.0);
-                        check_box(ui, &mut self.repo.set_private, "Private repository", TEXT);
+                        check_box(ui, &mut self.repo.set_private, "Private repository", theme::text());
                     });
                     ui.horizontal_wrapped(|ui| {
-                        check_box(ui, &mut self.repo.set_squash, "Squash merge", MUTED);
-                        check_box(ui, &mut self.repo.set_merge, "Merge commit", MUTED);
-                        check_box(ui, &mut self.repo.set_rebase, "Rebase merge", MUTED);
-                        check_box(ui, &mut self.repo.set_delete_branch, "Auto-delete head branch", MUTED);
+                        check_box(ui, &mut self.repo.set_squash, "Squash merge", theme::muted());
+                        check_box(ui, &mut self.repo.set_merge, "Merge commit", theme::muted());
+                        check_box(ui, &mut self.repo.set_rebase, "Rebase merge", theme::muted());
+                        check_box(ui, &mut self.repo.set_delete_branch, "Auto-delete head branch", theme::muted());
                     });
                     if action_btn(ui, Some(icons::SAVE), "Save general settings", true).clicked() {
                         update_payload = Some(json!({
@@ -2653,12 +2631,22 @@ impl App {
                 },
                 "Safeguard your default branch from accidental pushes or unreviewed merges.",
                 |ui| {
-                    check_box(ui, &mut self.repo.prot_enabled, "Protect default branch", TEXT);
+                    check_box(ui, &mut self.repo.prot_enabled, "Protect default branch", theme::text());
                     if self.repo.prot_enabled {
                         ui.indent("repo-prot-indent", |ui| {
-                            check_box(ui, &mut self.repo.prot_require_pr, "Require pull / merge request", MUTED);
-                            check_box(ui, &mut self.repo.prot_require_checks, "Require passing CI checks", MUTED);
-                            check_box(ui, &mut self.repo.prot_block_force, "Block force pushes", MUTED);
+                            check_box(
+                                ui,
+                                &mut self.repo.prot_require_pr,
+                                "Require pull / merge request",
+                                theme::muted(),
+                            );
+                            check_box(
+                                ui,
+                                &mut self.repo.prot_require_checks,
+                                "Require passing CI checks",
+                                theme::muted(),
+                            );
+                            check_box(ui, &mut self.repo.prot_block_force, "Block force pushes", theme::muted());
                         });
                     }
                     if action_btn(ui, Some(icons::SHIELD_CHECK), "Save branch protection", true).clicked() {
@@ -2683,20 +2671,22 @@ impl App {
                 "Environment values exposed to Actions and CI pipelines.",
                 |ui| {
                     if self.repo.variables.is_empty() && self.repo.secrets.is_empty() {
-                        ui.label(egui::RichText::new("No variables or secrets configured.").color(MUTED).size(12.0));
+                        ui.label(
+                            egui::RichText::new("No variables or secrets configured.").color(theme::muted()).size(12.0),
+                        );
                     }
                     for (name, value, masked) in self.repo.variables.clone() {
                         egui::Frame::NONE
-                            .fill(POPUP)
-                            .stroke(Stroke::new(1.0, BORDER))
+                            .fill(theme::popup())
+                            .stroke(Stroke::new(1.0, theme::edge()))
                             .corner_radius(CornerRadius::same(7))
                             .inner_margin(Margin::symmetric(10, 6))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.horizontal(|ui| {
-                                    ui.label(egui::RichText::new(&name).monospace().color(TEXT).size(12.0));
+                                    ui.label(egui::RichText::new(&name).monospace().color(theme::text()).size(12.0));
                                     let shown = if masked { "••••••" } else { value.as_str() };
-                                    ui.label(egui::RichText::new(shown).monospace().color(MUTED).size(11.5));
+                                    ui.label(egui::RichText::new(shown).monospace().color(theme::muted()).size(11.5));
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         if ghost_icon_btn(ui, icons::TRASH_2, "Delete variable", false).clicked() {
                                             update_payload = Some(json!({
@@ -2711,15 +2701,15 @@ impl App {
                     }
                     for (name, _) in self.repo.secrets.clone() {
                         egui::Frame::NONE
-                            .fill(POPUP)
-                            .stroke(Stroke::new(1.0, BORDER))
+                            .fill(theme::popup())
+                            .stroke(Stroke::new(1.0, theme::edge()))
                             .corner_radius(CornerRadius::same(7))
                             .inner_margin(Margin::symmetric(10, 6))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.horizontal(|ui| {
-                                    pill_tag(ui, "Secret", WARNING_TEXT);
-                                    ui.label(egui::RichText::new(&name).monospace().color(TEXT).size(12.0));
+                                    pill_tag(ui, "Secret", theme::warning_text());
+                                    ui.label(egui::RichText::new(&name).monospace().color(theme::text()).size(12.0));
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         if ghost_icon_btn(ui, icons::TRASH_2, "Delete secret", false).clicked() {
                                             update_payload = Some(json!({
@@ -2743,7 +2733,7 @@ impl App {
                             self.repo.new_var_secret,
                         );
                         if self.repo.can_set_secrets {
-                            check_box(ui, &mut self.repo.new_var_secret, "Secret", MUTED);
+                            check_box(ui, &mut self.repo.new_var_secret, "Secret", theme::muted());
                         }
                         if action_btn(ui, Some(icons::PLUS), "Set", true).clicked()
                             && !self.repo.new_var_name.trim().is_empty()
@@ -2807,14 +2797,14 @@ fn settings_section(ui: &mut Ui, icon: Icon, title: &str, subtitle: &str, body: 
     gh_box(
         ui,
         |ui| {
-            draw_icon_inline(ui, icon, 15.0, MUTED);
-            ui.label(egui::RichText::new(title).color(TEXT).strong().size(13.0));
+            draw_icon_inline(ui, icon, 15.0, theme::muted());
+            ui.label(egui::RichText::new(title).color(theme::text()).strong().size(13.0));
         },
         |ui| {
             egui::Frame::NONE.inner_margin(Margin::symmetric(14, 12)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                ui.label(egui::RichText::new(subtitle).color(MUTED).size(12.0));
+                ui.label(egui::RichText::new(subtitle).color(theme::muted()).size(12.0));
                 body(ui);
             });
         },
@@ -2848,20 +2838,20 @@ fn spin_ring_at(ui: &Ui, center: Pos2, radius: f32, color: Color32) {
 
 /// GitHub's button that names the branch: gray with a line, the branch icon, its name and an arrow.
 fn branch_button(ui: &mut Ui, branch: &str) -> egui::Response {
-    let galley = sm(TEXT).weight(600.0).lay(ui.painter(), branch.trim(), 240.0);
+    let galley = sm(theme::text()).weight(600.0).lay(ui.painter(), branch.trim(), 240.0);
     let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 54.0, 32.0), Sense::hover());
     let hover = motion::lit(ui, &response, response.hovered());
-    theme::fill(ui.painter(), rect, 6.0, motion::blend(BUTTON, BUTTON_HOVER, hover));
-    theme::outline(ui.painter(), rect, 6.0, BORDER);
-    icons::GIT_BRANCH.draw(ui.painter(), pos2(rect.left() + 17.0, rect.center().y), 14.0, MUTED);
-    ui.painter().galley(pos2(rect.left() + 30.0, rect.center().y - galley.size().y / 2.0), galley, TEXT);
-    icons::CHEVRON_DOWN.draw(ui.painter(), pos2(rect.right() - 13.0, rect.center().y), 12.0, MUTED);
+    theme::fill(ui.painter(), rect, 6.0, motion::blend(theme::control_rest(), theme::control_hover(), hover));
+    theme::outline(ui.painter(), rect, 6.0, theme::edge());
+    icons::GIT_BRANCH.draw(ui.painter(), pos2(rect.left() + 17.0, rect.center().y), 14.0, theme::muted());
+    ui.painter().galley(pos2(rect.left() + 30.0, rect.center().y - galley.size().y / 2.0), galley, theme::text());
+    icons::CHEVRON_DOWN.draw(ui.painter(), pos2(rect.right() - 13.0, rect.center().y), 12.0, theme::muted());
     response
 }
 
 /// Words that open something, as GitHub's links: blue, or white when `strong`, and underlined under the mouse.
 fn link_words(ui: &mut Ui, words: &str, size: f32, strong: bool) -> egui::Response {
-    let color = if strong { TEXT } else { LINK };
+    let color = if strong { theme::text() } else { theme::link() };
     let mut text = egui::RichText::new(words).color(color).size(size);
     if strong {
         text = text.strong();
@@ -2869,7 +2859,7 @@ fn link_words(ui: &mut Ui, words: &str, size: f32, strong: bool) -> egui::Respon
     let response = ui.add(egui::Label::new(text.clone()).sense(Sense::click()).selectable(false));
     if response.hovered() {
         let line = response.rect.bottom() - 1.0;
-        ui.painter().hline(response.rect.x_range(), line, Stroke::new(1.0, LINK));
+        ui.painter().hline(response.rect.x_range(), line, Stroke::new(1.0, theme::link()));
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -2879,19 +2869,24 @@ fn file_row(ui: &mut Ui, first: bool, icon: Icon, name: &str) -> egui::Response 
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
     let lit = motion::lit(ui, &response, response.hovered());
     if lit > 0.0 {
-        ui.painter().rect_filled(rect.shrink(1.0), 0.0, tint(SUBTLE, lit));
+        ui.painter().rect_filled(rect.shrink(1.0), 0.0, tint(theme::panel(), lit));
     }
     if !first {
-        theme::rule(ui.painter(), rect.left(), rect.right(), rect.top(), BORDER);
+        theme::rule(ui.painter(), rect.left(), rect.right(), rect.top(), theme::edge());
     }
     let folder = icon == icons::FOLDER;
-    icon.draw(ui.painter(), pos2(rect.left() + 24.0, rect.center().y), 15.0, if folder { LINK } else { MUTED });
-    let color = if response.hovered() { LINK } else { TEXT };
+    icon.draw(
+        ui.painter(),
+        pos2(rect.left() + 24.0, rect.center().y),
+        15.0,
+        if folder { theme::link() } else { theme::muted() },
+    );
+    let color = if response.hovered() { theme::link() } else { theme::text() };
     let galley = sm(color).lay(ui.painter(), name, (rect.width() - 60.0).max(40.0));
     let at = pos2(rect.left() + 42.0, rect.center().y - galley.size().y / 2.0);
     if response.hovered() {
         let underline = egui::Rangef::new(at.x, at.x + galley.size().x);
-        ui.painter().hline(underline, at.y + galley.size().y, Stroke::new(1.0, LINK));
+        ui.painter().hline(underline, at.y + galley.size().y, Stroke::new(1.0, theme::link()));
     }
     ui.painter().galley(at, galley, color);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -2901,118 +2896,119 @@ fn pill_tag(ui: &mut Ui, text: &str, color: Color32) {
     // As GitHub's "Public" beside the name of a repository: words in a thin round line.
     let galley = xs(color).weight(500.0).lay(ui.painter(), text, 180.0);
     let (rect, _) = ui.allocate_exact_size(vec2(galley.size().x + 14.0, 20.0), Sense::hover());
-    theme::outline(ui.painter(), rect, 10.0, BORDER);
+    theme::outline(ui.painter(), rect, 10.0, theme::edge());
     ui.painter().galley(rect.center() - galley.size() / 2.0, galley, color);
 }
 
 fn tinted_count_chip(ui: &mut Ui, count: usize, color: Color32) {
     let text = count.to_string();
-    let galley = xs(tint(TEXT, 0.85)).weight(600.0).lay(ui.painter(), &text, 48.0);
+    let galley = xs(tint(theme::text(), 0.85)).weight(600.0).lay(ui.painter(), &text, 48.0);
     let (rect, _) = ui.allocate_exact_size(vec2((galley.size().x + 10.0).max(20.0), 18.0), Sense::hover());
     let _ = color;
-    theme::fill(ui.painter(), rect, 9.0, rgb(0x2f3742));
-    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, tint(TEXT, 0.85));
+    theme::fill(ui.painter(), rect, 9.0, theme::active());
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, tint(theme::text(), 0.85));
 }
 
 /// The name of a branch as GitHub writes it: blue, in code letters, on a little of its blue.
 fn branch_chip(ui: &mut Ui, branch: &str) {
-    let galley = xs(LINK).mono().lay(ui.painter(), branch, 240.0);
+    let galley = xs(theme::link()).mono().lay(ui.painter(), branch, 240.0);
     let (rect, _) = ui.allocate_exact_size(vec2(galley.size().x + 12.0, 20.0), Sense::hover());
-    theme::fill(ui.painter(), rect, 6.0, tint(FOCUS, 0.16));
-    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, LINK);
+    theme::fill(ui.painter(), rect, 6.0, tint(theme::primary(), 0.16));
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, theme::link());
 }
 
 /// A tab of GitHub's line of tabs under the name of a repository: an icon, its word and a gray counter, a gray round
 /// ground under the mouse, and the open one in white with an orange line under it (drawn by the bar).
 fn nav_tab_btn(ui: &mut Ui, icon: Icon, label: &str, count: Option<usize>, active: bool) -> egui::Response {
-    let label_g = sm(TEXT).weight(if active { 600.0 } else { 400.0 }).lay(ui.painter(), label, 140.0);
-    let count_g = count.map(|n| xs(TEXT).weight(500.0).lay(ui.painter(), &n.to_string(), 40.0));
+    let label_g = sm(theme::text()).weight(if active { 600.0 } else { 400.0 }).lay(ui.painter(), label, 140.0);
+    let count_g = count.map(|n| xs(theme::text()).weight(500.0).lay(ui.painter(), &n.to_string(), 40.0));
     let count_w = count_g.as_ref().map_or(0.0, |g| (g.size().x + 12.0).max(20.0) + 8.0);
     let width = 8.0 + 16.0 + 8.0 + label_g.size().x + count_w + 8.0;
     let (rect, response) = ui.allocate_exact_size(vec2(width, 40.0), Sense::click());
     let inner = Rect::from_center_size(rect.center(), vec2(rect.width(), 32.0));
     let hover = motion::lit(ui, &response, response.hovered());
     if hover > 0.0 {
-        theme::fill(ui.painter(), inner, 6.0, tint(HOVER, hover));
+        theme::fill(ui.painter(), inner, 6.0, tint(theme::hover(), hover));
     }
-    let icon_color = if active { TEXT } else { MUTED };
+    let icon_color = if active { theme::text() } else { theme::muted() };
     icon.draw(ui.painter(), pos2(rect.left() + 16.0, rect.center().y), 15.0, icon_color);
     let text_x = rect.left() + 32.0;
-    ui.painter().galley(pos2(text_x, rect.center().y - label_g.size().y / 2.0), label_g.clone(), TEXT);
+    ui.painter().galley(pos2(text_x, rect.center().y - label_g.size().y / 2.0), label_g.clone(), theme::text());
     if let Some(cg) = count_g {
         let pill_w = (cg.size().x + 12.0).max(20.0);
         let pill = Rect::from_center_size(
             pos2(text_x + label_g.size().x + 8.0 + pill_w / 2.0, rect.center().y),
             vec2(pill_w, 18.0),
         );
-        theme::fill(ui.painter(), pill, 9.0, rgb(0x2f3742));
-        ui.painter().galley(pill.center() - cg.size() / 2.0, cg, TEXT);
+        theme::fill(ui.painter(), pill, 9.0, theme::active());
+        ui.painter().galley(pill.center() - cg.size() / 2.0, cg, theme::text());
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// A button of a group of joined buttons, as GitHub's Fetch / Pull / Push would be. `active` is the chosen one.
 fn seg_btn(ui: &mut Ui, icon: Option<Icon>, text: &str, active: bool) -> egui::Response {
-    let galley = xs(TEXT).weight(500.0).lay(ui.painter(), text, 140.0);
+    let galley = xs(theme::text()).weight(500.0).lay(ui.painter(), text, 140.0);
     let icon_w = if icon.is_some() { 18.0 } else { 0.0 };
     let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + icon_w + 20.0, 28.0), Sense::click());
     let hover = motion::lit(ui, &response, response.hovered());
-    let fill = if active { rgb(0x2f3742) } else { motion::blend(BUTTON, BUTTON_HOVER, hover) };
+    let fill =
+        if active { theme::active() } else { motion::blend(theme::control_rest(), theme::control_hover(), hover) };
     theme::fill(ui.painter(), rect, 6.0, fill);
-    theme::outline(ui.painter(), rect, 6.0, BORDER);
+    theme::outline(ui.painter(), rect, 6.0, theme::edge());
     let mut x = rect.left() + 10.0;
     if let Some(icon) = icon {
-        icon.draw(ui.painter(), pos2(x + 6.0, rect.center().y), 13.0, MUTED);
+        icon.draw(ui.painter(), pos2(x + 6.0, rect.center().y), 13.0, theme::muted());
         x += icon_w;
     }
-    ui.painter().galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, TEXT);
+    ui.painter().galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, theme::text());
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// A button of GitHub: green for the main one, else gray, both with a thin line and round 6.
 fn action_btn(ui: &mut Ui, icon: Option<Icon>, text: &str, primary: bool) -> egui::Response {
     let since = motion::mark(ui);
-    let galley = sm(TEXT).weight(500.0).lay(ui.painter(), text, 240.0);
+    let galley = sm(theme::text()).weight(500.0).lay(ui.painter(), text, 240.0);
     let icon_w = if icon.is_some() { 20.0 } else { 0.0 };
     let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + icon_w + 24.0, 32.0), Sense::click());
     let colors = paint(ui);
     let (fill, over, line) = if primary {
-        (colors.main, colors.main_hover, tint(TEXT, 0.10))
+        (colors.main, colors.main_hover, tint(theme::text(), 0.10))
     } else {
-        (colors.control, colors.control_hover, BORDER)
+        (colors.control, colors.control_hover, theme::edge())
     };
     theme::fill(ui.painter(), rect, 6.0, motion::near(ui, &response, fill, over));
     theme::outline(ui.painter(), rect, 6.0, line);
     let mut x = rect.left() + 12.0;
     if let Some(icon) = icon {
-        let color = if primary { TEXT } else { MUTED };
+        let color = if primary { theme::text() } else { theme::muted() };
         icon.draw(ui.painter(), pos2(x + 7.0, rect.center().y), 14.0, color);
         x += icon_w;
     }
-    ui.painter().galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, TEXT);
+    ui.painter().galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, theme::text());
     crate::keyboard::ring(ui.painter(), &response, 6.0);
     motion::press(ui, &response, since);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn dot_btn(ui: &mut Ui, dot: Color32, text: &str) -> egui::Response {
-    let galley = xs(TEXT).weight(500.0).lay(ui.painter(), text, 140.0);
+    let galley = xs(theme::text()).weight(500.0).lay(ui.painter(), text, 140.0);
     let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 26.0, 24.0), Sense::click());
     let hover = motion::lit(ui, &response, response.hovered());
     theme::fill(ui.painter(), rect, 6.0, tint(dot, 0.08 + 0.10 * hover));
     theme::outline(ui.painter(), rect, 6.0, tint(dot, 0.25 + 0.25 * hover));
     ui.painter().circle_filled(pos2(rect.left() + 10.0, rect.center().y), 3.5, dot);
-    ui.painter().galley(pos2(rect.left() + 18.0, rect.center().y - galley.size().y / 2.0), galley, TEXT);
+    ui.painter().galley(pos2(rect.left() + 18.0, rect.center().y - galley.size().y / 2.0), galley, theme::text());
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn ghost_icon_btn(ui: &mut Ui, icon: Icon, tip: &str, active: bool) -> egui::Response {
     let (rect, place) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
     if active {
-        theme::fill(ui.painter(), rect, 6.0, BUTTON);
+        theme::fill(ui.painter(), rect, 6.0, theme::control_rest());
     }
     // Under the id of its own place, so that two buttons with the same words in one list do not share an id.
-    let color = if active { TEXT } else { MUTED };
+    let color = if active { theme::text() } else { theme::muted() };
     ui.push_id(place.id, |ui| crate::bar::icon_button(ui, rect, tip, icon, 14.0, color)).inner
 }
 
@@ -3023,7 +3019,7 @@ fn empty_column_placeholder(ui: &mut Ui, color: Color32) -> egui::Response {
     if hover > 0.0 {
         theme::fill(ui.painter(), rect, 8.0, tint(color, 0.07 * hover));
     }
-    let fg = motion::blend(MUTED, TEXT, hover);
+    let fg = motion::blend(theme::muted(), theme::text(), hover);
     let label = xs(fg).weight(500.0).lay(ui.painter(), "Add task", 120.0);
     let total_w = 14.0 + 4.0 + label.size().x;
     let start_x = rect.center().x - total_w / 2.0;
@@ -3032,29 +3028,18 @@ fn empty_column_placeholder(ui: &mut Ui, color: Color32) -> egui::Response {
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn empty_state(ui: &mut Ui, icon: Icon, title: &str, subtitle: &str, cta: Option<&str>) -> bool {
-    let mut clicked = false;
-    ui.add_space(36.0);
-    ui.vertical_centered(|ui| {
-        let (badge, _) = ui.allocate_exact_size(vec2(46.0, 46.0), Sense::hover());
-        icon.draw(ui.painter(), badge.center(), 24.0, MUTED);
-        ui.add_space(4.0);
-        ui.label(egui::RichText::new(title).color(TEXT).strong().size(20.0));
-        ui.label(egui::RichText::new(subtitle).color(MUTED).size(13.0));
-        if let Some(label) = cta {
-            ui.add_space(6.0);
-            if action_btn(ui, Some(icons::PLUS), label, true).clicked() {
-                clicked = true;
-            }
-        }
-    });
-    clicked
+fn empty_state(ui: &mut Ui, of: Scene, title: &str, subtitle: &str, cta: Option<&str>) -> bool {
+    ui.add_space(12.0);
+    crate::mascot::state_band(ui, 280.0, of, title, subtitle);
+    let Some(label) = cta else { return false };
+    ui.add_space(8.0);
+    ui.vertical_centered(|ui| action_btn(ui, Some(icons::PLUS), label, true).clicked()).inner
 }
 
 fn search_input(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, width: f32) {
     let id = field_id(ui, id_name);
     let focused = ui.memory(|m| m.has_focus(id));
-    let stroke = if focused { Stroke::new(1.0, FOCUS) } else { Stroke::new(1.0, BORDER) };
+    let stroke = if focused { Stroke::new(1.0, theme::primary()) } else { Stroke::new(1.0, theme::edge()) };
     egui::Frame::NONE
         .fill(paint(ui).field)
         .stroke(stroke)
@@ -3063,15 +3048,15 @@ fn search_input(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, widt
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                draw_icon_inline(ui, icons::SEARCH, 13.0, MUTED);
+                draw_icon_inline(ui, icons::SEARCH, 13.0, theme::muted());
                 ui.add(
                     egui::TextEdit::singleline(value)
                         .id(id)
                         .frame(egui::Frame::NONE)
                         .margin(Margin::ZERO)
                         .desired_width((width - 36.0).max(60.0))
-                        .hint_text(egui::RichText::new(hint).color(MUTED).size(12.0))
-                        .font(xs(TEXT).format().font_id),
+                        .hint_text(egui::RichText::new(hint).color(theme::muted()).size(12.0))
+                        .font(xs(theme::text()).format().font_id),
                 );
             });
         });
@@ -3084,7 +3069,7 @@ fn text_input(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, width:
 fn text_input_enter(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, width: f32, password: bool) -> bool {
     let id = field_id(ui, id_name);
     let focused = ui.memory(|m| m.has_focus(id));
-    let stroke = if focused { Stroke::new(1.0, FOCUS) } else { Stroke::new(1.0, BORDER) };
+    let stroke = if focused { Stroke::new(1.0, theme::primary()) } else { Stroke::new(1.0, theme::edge()) };
     let mut submitted = false;
     egui::Frame::NONE
         .fill(paint(ui).field)
@@ -3099,8 +3084,8 @@ fn text_input_enter(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, 
                     .frame(egui::Frame::NONE)
                     .margin(Margin::ZERO)
                     .desired_width((width - 16.0).max(40.0))
-                    .hint_text(egui::RichText::new(hint).color(MUTED).size(12.0))
-                    .font(xs(TEXT).format().font_id),
+                    .hint_text(egui::RichText::new(hint).color(theme::muted()).size(12.0))
+                    .font(xs(theme::text()).format().font_id),
             );
             if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 submitted = true;
@@ -3112,7 +3097,7 @@ fn text_input_enter(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, 
 fn multiline_input(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, width: f32, rows: usize) {
     let id = field_id(ui, id_name);
     let focused = ui.memory(|m| m.has_focus(id));
-    let stroke = if focused { Stroke::new(1.0, FOCUS) } else { Stroke::new(1.0, BORDER) };
+    let stroke = if focused { Stroke::new(1.0, theme::primary()) } else { Stroke::new(1.0, theme::edge()) };
     egui::Frame::NONE
         .fill(paint(ui).field)
         .stroke(stroke)
@@ -3126,8 +3111,8 @@ fn multiline_input(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, w
                     .margin(Margin::ZERO)
                     .desired_rows(rows)
                     .desired_width((width - 16.0).max(60.0))
-                    .hint_text(egui::RichText::new(hint).color(MUTED).size(12.0))
-                    .font(xs(TEXT).format().font_id),
+                    .hint_text(egui::RichText::new(hint).color(theme::muted()).size(12.0))
+                    .font(xs(theme::text()).format().font_id),
             );
         });
 }
@@ -3143,11 +3128,11 @@ fn check_box(ui: &mut Ui, checked: &mut bool, label: &str, color: Color32) {
     let box_rect = Rect::from_center_size(Pos2::new(rect.left() + 8.0, rect.center().y), vec2(15.0, 15.0));
     let colors = paint(ui);
     let fill = if *checked { colors.main } else { colors.field };
-    let stroke = if *checked { colors.main } else { motion::blend(BORDER, MUTED, hover) };
+    let stroke = if *checked { colors.main } else { motion::blend(theme::edge(), theme::muted(), hover) };
     theme::fill(ui.painter(), box_rect, 4.0, fill);
     theme::outline(ui.painter(), box_rect, 4.0, stroke);
     if *checked {
-        icons::CHECK.draw(ui.painter(), box_rect.center(), 11.0, TEXT);
+        icons::CHECK.draw(ui.painter(), box_rect.center(), 11.0, theme::text());
     }
     ui.painter().galley(pos2(rect.left() + 22.0, rect.center().y - galley.size().y / 2.0), galley, color);
     response.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -3162,9 +3147,11 @@ fn check_box(ui: &mut Ui, checked: &mut bool, label: &str, color: Color32) {
 /// gray above the rows.
 fn gh_box(ui: &mut Ui, header: impl FnOnce(&mut Ui), body: impl FnOnce(&mut Ui)) {
     let colors = paint(ui);
-    egui::Frame::NONE.fill(colors.panel).stroke(Stroke::new(1.0, BORDER)).corner_radius(CornerRadius::same(6)).show(
-        ui,
-        |ui| {
+    egui::Frame::NONE
+        .fill(colors.panel)
+        .stroke(Stroke::new(1.0, theme::edge()))
+        .corner_radius(CornerRadius::same(6))
+        .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 0.0;
             let head = egui::Frame::NONE
@@ -3177,10 +3164,9 @@ fn gh_box(ui: &mut Ui, header: impl FnOnce(&mut Ui), body: impl FnOnce(&mut Ui))
                     ui.horizontal(header);
                 });
             let rect = head.response.rect;
-            theme::rule(ui.painter(), rect.left(), rect.right(), rect.bottom(), BORDER);
+            theme::rule(ui.painter(), rect.left(), rect.right(), rect.bottom(), theme::edge());
             body(ui);
-        },
-    );
+        });
     ui.add_space(8.0);
 }
 
@@ -3196,10 +3182,10 @@ fn gh_row(ui: &mut Ui, first: bool, selected: bool, body: impl FnOnce(&mut Ui)) 
     let response = inner.response;
     let rect = response.rect;
     let lit = motion::lit(ui, &response, response.contains_pointer());
-    let fill = if selected { paint(ui).head } else { tint(SUBTLE, lit) };
+    let fill = if selected { paint(ui).head } else { tint(theme::panel(), lit) };
     ui.painter().set(backdrop, egui::Shape::rect_filled(rect.shrink(1.0), 0.0, fill));
     if !first {
-        theme::rule(ui.painter(), rect.left(), rect.right(), rect.top(), BORDER);
+        theme::rule(ui.painter(), rect.left(), rect.right(), rect.top(), theme::edge());
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -3213,7 +3199,7 @@ fn label_color(name: &str) -> Color32 {
 /// A label as GitHub draws it: a pill in its own color with readable words.
 fn gh_label(ui: &mut Ui, name: &str) {
     let color = label_color(name);
-    let words = theme::readable(color, CANVAS.blend(tint(color, 0.18)), theme::FOR_WORDS);
+    let words = theme::readable(color, theme::canvas().blend(tint(color, 0.18)), theme::FOR_WORDS);
     let galley = xs(words).weight(500.0).lay(ui.painter(), name, 200.0);
     let (rect, _) = ui.allocate_exact_size(vec2(galley.size().x + 14.0, 20.0), Sense::hover());
     theme::fill(ui.painter(), rect, 10.0, tint(color, 0.18));
@@ -3225,36 +3211,40 @@ fn gh_label(ui: &mut Ui, name: &str) {
 fn state_badge(ui: &mut Ui, icon: Icon, text: &str, color: Color32) {
     // Solid, as GitHub's: the dark green, purple, red or gray of the state with white words.
     let fill = theme::mix(color, 0.62, rgb(0x000000));
-    let galley = sm(TEXT).weight(600.0).lay(ui.painter(), text, 160.0);
+    let galley = sm(theme::text()).weight(600.0).lay(ui.painter(), text, 160.0);
     let (rect, _) = ui.allocate_exact_size(vec2(galley.size().x + 40.0, 32.0), Sense::hover());
     theme::fill(ui.painter(), rect, 16.0, fill);
-    icon.draw(ui.painter(), pos2(rect.left() + 17.0, rect.center().y), 15.0, TEXT);
-    ui.painter().galley(pos2(rect.left() + 29.0, rect.center().y - galley.size().y / 2.0), galley, TEXT);
+    icon.draw(ui.painter(), pos2(rect.left() + 17.0, rect.center().y), 15.0, theme::text());
+    ui.painter().galley(pos2(rect.left() + 29.0, rect.center().y - galley.size().y / 2.0), galley, theme::text());
 }
 
 fn pull_state(draft: bool, state: &str) -> (Icon, Color32, &'static str) {
     match state {
-        "merged" => (icons::GIT_MERGE, DONE, "Merged"),
-        "closed" => (icons::GIT_PULL_REQUEST_CLOSED, ERROR_TEXT, "Closed"),
-        _ if draft => (icons::GIT_PULL_REQUEST_DRAFT, MUTED, "Draft"),
-        _ => (icons::GIT_PULL_REQUEST, SUCCESS, "Open"),
+        "merged" => (icons::GIT_MERGE, theme::link_mail(), "Merged"),
+        "closed" => (icons::GIT_PULL_REQUEST_CLOSED, theme::error_text(), "Closed"),
+        _ if draft => (icons::GIT_PULL_REQUEST_DRAFT, theme::muted(), "Draft"),
+        _ => (icons::GIT_PULL_REQUEST, theme::success(), "Open"),
     }
 }
 
 /// The icon, color and word of an issue.
 fn issue_state(state: &str) -> (Icon, Color32, &'static str) {
-    if state == "open" { (icons::CIRCLE_DOT, SUCCESS, "Open") } else { (icons::CIRCLE_CHECK, DONE, "Closed") }
+    if state == "open" {
+        (icons::CIRCLE_DOT, theme::success(), "Open")
+    } else {
+        (icons::CIRCLE_CHECK, theme::link_mail(), "Closed")
+    }
 }
 
 /// A round mark with the first letter of a name, in a color picked from it, where GitHub shows a picture.
 fn avatar(ui: &mut Ui, name: &str, size: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
     let color = label_color(name);
-    ui.painter().circle_filled(rect.center(), size / 2.0, theme::mix(color, 0.35, CANVAS));
+    ui.painter().circle_filled(rect.center(), size / 2.0, theme::mix(color, 0.35, theme::canvas()));
     ui.painter().circle_stroke(rect.center(), size / 2.0 - 0.5, Stroke::new(1.0, tint(color, 0.5)));
     let letter: String = name.chars().next().map(|it| it.to_uppercase().collect()).unwrap_or_default();
-    let galley = xs(TEXT).weight(600.0).lay(ui.painter(), &letter, size);
-    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, TEXT);
+    let galley = xs(theme::text()).weight(600.0).lay(ui.painter(), &letter, size);
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, theme::text());
 }
 
 /// Markdown as the chat draws it, kept laid out between pictures under `key`.
@@ -3287,15 +3277,20 @@ fn comment_box(
             gh_box(
                 ui,
                 |ui| {
-                    ui.label(egui::RichText::new(author).color(TEXT).strong().size(12.5));
+                    ui.label(egui::RichText::new(author).color(theme::text()).strong().size(12.5));
                     let words = when.map_or_else(|| "commented".to_owned(), |when| format!("commented {when}"));
-                    ui.label(egui::RichText::new(words).color(MUTED).size(12.0));
+                    ui.label(egui::RichText::new(words).color(theme::muted()).size(12.0));
                 },
                 |ui| {
                     egui::Frame::NONE.inner_margin(Margin::symmetric(14, 12)).show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         if body.trim().is_empty() {
-                            ui.label(egui::RichText::new("No description provided.").color(MUTED).italics().size(12.5));
+                            ui.label(
+                                egui::RichText::new("No description provided.")
+                                    .color(theme::muted())
+                                    .italics()
+                                    .size(12.5),
+                            );
                         } else {
                             markdown_body(docs, ui, key, body);
                         }
@@ -3317,26 +3312,30 @@ fn job_row(ui: &mut Ui, job: &CiJob, open: bool) -> egui::Response {
     let (icon, color, words, live) = status_visual(&job.status, &job.conclusion);
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
     let lit = motion::lit(ui, &response, response.hovered());
-    theme::fill(ui.painter(), rect, 8.0, if open { paint(ui).head } else { tint(HOVER, lit) });
+    theme::fill(ui.painter(), rect, 8.0, if open { paint(ui).head } else { tint(theme::hover(), lit) });
     let middle = rect.center().y;
     let turned = motion::shows(ui.ctx(), response.id.with("turned"), open, motion::FOLD);
     let arrow = if turned > 0.5 { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT };
-    arrow.draw(ui.painter(), pos2(rect.left() + 14.0, middle), 12.0, MUTED);
+    arrow.draw(ui.painter(), pos2(rect.left() + 14.0, middle), 12.0, theme::muted());
     let at = pos2(rect.left() + 34.0, middle);
     if live {
         spin_ring_at(ui, at, 5.5, color);
     } else {
         icon.draw(ui.painter(), at, 13.5, color);
     }
-    let name = sm(TEXT).weight(500.0).lay(ui.painter(), &job.name, (rect.width() - 200.0).max(40.0));
+    let name = sm(theme::text()).weight(500.0).lay(ui.painter(), &job.name, (rect.width() - 200.0).max(40.0));
     let name_w = name.size().x;
-    ui.painter().galley(pos2(rect.left() + 48.0, middle - name.size().y / 2.0), name, TEXT);
+    ui.painter().galley(pos2(rect.left() + 48.0, middle - name.size().y / 2.0), name, theme::text());
     if !job.stage.is_empty() {
-        let stage = xs(MUTED).lay(ui.painter(), &job.stage, 160.0);
-        ui.painter().galley(pos2(rect.left() + 56.0 + name_w, middle - stage.size().y / 2.0), stage, MUTED);
+        let stage = xs(theme::muted()).lay(ui.painter(), &job.stage, 160.0);
+        ui.painter().galley(pos2(rect.left() + 56.0 + name_w, middle - stage.size().y / 2.0), stage, theme::muted());
     }
-    let state = xs(MUTED).lay(ui.painter(), words, 120.0);
-    ui.painter().galley(pos2(rect.right() - 12.0 - state.size().x, middle - state.size().y / 2.0), state, MUTED);
+    let state = xs(theme::muted()).lay(ui.painter(), words, 120.0);
+    ui.painter().galley(
+        pos2(rect.right() - 12.0 - state.size().x, middle - state.size().y / 2.0),
+        state,
+        theme::muted(),
+    );
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -3344,8 +3343,8 @@ fn job_row(ui: &mut Ui, job: &CiJob, open: bool) -> egui::Response {
 fn log_panel(ui: &mut Ui, id: &str, log: &str) -> Option<LogAsk> {
     let mut ask = None;
     egui::Frame::NONE
-        .fill(LOG_BG)
-        .stroke(Stroke::new(1.0, EDGE))
+        .fill(theme::code())
+        .stroke(Stroke::new(1.0, theme::border()))
         .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin { left: 14, right: 6, top: 6, bottom: 10 })
         .show(ui, |ui| {
@@ -3353,7 +3352,7 @@ fn log_panel(ui: &mut Ui, id: &str, log: &str) -> Option<LogAsk> {
             ui.horizontal(|ui| {
                 let lines = log.lines().count();
                 let words = if lines == 1 { "1 line".to_owned() } else { format!("{lines} lines") };
-                ui.label(egui::RichText::new(words).color(MUTED).size(11.5));
+                ui.label(egui::RichText::new(words).color(theme::muted()).size(11.5));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     if ghost_icon_btn(ui, icons::MESSAGE_SQUARE_PLUS, "Diagnose in chat", false).clicked() {
@@ -3369,7 +3368,7 @@ fn log_panel(ui: &mut Ui, id: &str, log: &str) -> Option<LogAsk> {
                 |ui| {
                     ui.set_width(ui.available_width() - 8.0);
                     ui.add(
-                        egui::Label::new(egui::RichText::new(log).monospace().color(MUTED).size(11.5))
+                        egui::Label::new(egui::RichText::new(log).monospace().color(theme::muted()).size(11.5))
                             .wrap()
                             .selectable(true),
                     );
@@ -3388,7 +3387,7 @@ fn right_row(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
 
 /// What stands where a list or a page is while it loads, in the look of the whole window.
 fn loading_here(ui: &mut Ui, words: &str) {
-    crate::light::loading_band(ui, 140.0, words);
+    crate::light::loading_band(ui, 240.0, words);
 }
 
 #[cfg(test)]

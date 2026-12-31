@@ -3,7 +3,7 @@
 //! The server reads both when an agent starts (`rust/src/previews.rs`), and Claude starts again by itself when it changes.
 
 use crate::app::App;
-use crate::theme::{self, MUTED, TEXT, icons, sm, xs};
+use crate::theme::{self, icons, sm, xs};
 use crate::webview::Action;
 use eframe::egui::{self, Rect, Ui, pos2, vec2};
 use serde_json::json;
@@ -52,14 +52,14 @@ impl App {
     /// The card in the settings. Gives where it ends.
     pub fn browser_card(&mut self, ui: &mut Ui, left: f32, width: f32, top: f32) -> f32 {
         let painter = ui.painter().clone();
-        icons::GLOBE.at(&painter, pos2(left + 16.0, top + 4.0), 16.0, TEXT);
-        sm(TEXT).size(16.0, 24.0).weight(600.0).label(ui, pos2(left + 40.0, top), "Browser");
+        icons::GLOBE.at(&painter, pos2(left + 16.0, top + 4.0), 16.0, theme::text());
+        sm(theme::text()).size(16.0, 24.0).weight(600.0).label(ui, pos2(left + 40.0, top), "Browser");
         let card = Rect::from_min_size(pos2(left, top + 36.0), vec2(width, 0.0));
         let frame = painter.add(egui::Shape::Noop);
-        sm(TEXT).weight(500.0).label(ui, pos2(card.left() + 17.0, card.top() + 12.0), "Where agents browse");
-        let words = xs(MUTED).size(12.0, 18.0).wrap(&painter, ABOUT, card.width() - 290.0);
+        sm(theme::text()).weight(500.0).label(ui, pos2(card.left() + 17.0, card.top() + 12.0), "Where agents browse");
+        let words = xs(theme::muted()).size(12.0, 18.0).wrap(&painter, ABOUT, card.width() - 290.0);
         let bottom = card.top() + 48.0 + words.size().y;
-        theme::label(ui, pos2(card.left() + 17.0, card.top() + 35.0), words, MUTED);
+        theme::label(ui, pos2(card.left() + 17.0, card.top() + 35.0), words, theme::muted());
         let mut outside = self.agents_browse_outside();
         if crate::pages::pair(
             ui,
@@ -71,17 +71,17 @@ impl App {
             let place = if outside { "outside" } else { "app" };
             self.change_settings(json!({ "agentBrowserPlace": place }));
         }
-        theme::rule(&painter, card.left(), card.right(), bottom, theme::BORDER);
+        theme::rule(&painter, card.left(), card.right(), bottom, theme::border());
         let top = bottom;
-        sm(TEXT).weight(500.0).label(ui, pos2(card.left() + 17.0, top + 12.0), "Agents may use your screen");
-        let words = xs(MUTED).size(12.0, 18.0).wrap(&painter, SCREEN, card.width() - 290.0);
+        sm(theme::text()).weight(500.0).label(ui, pos2(card.left() + 17.0, top + 12.0), "Agents may use your screen");
+        let words = xs(theme::muted()).size(12.0, 18.0).wrap(&painter, SCREEN, card.width() - 290.0);
         let bottom = top + 48.0 + words.size().y;
-        theme::label(ui, pos2(card.left() + 17.0, top + 35.0), words, MUTED);
+        theme::label(ui, pos2(card.left() + 17.0, top + 35.0), words, theme::muted());
         let on = self.config.settings["agentScreenControl"] != "off";
         if crate::pages::switch(ui, pos2(card.right() - 46.0, top + 14.0), "Agents may use your screen", on).clicked() {
             self.change_settings(json!({ "agentScreenControl": if on { "off" } else { "ask" } }));
         }
-        painter.set(frame, egui::epaint::RectShape::filled(card.with_max_y(bottom), 12.0, theme::POPUP_CARD));
+        painter.set(frame, egui::epaint::RectShape::filled(card.with_max_y(bottom), 12.0, theme::popup_card()));
         bottom
     }
 
@@ -109,7 +109,7 @@ impl App {
     pub fn agent_color(&self, thread: Option<&str>) -> egui::Color32 {
         let project = thread.and_then(|thread| self.shell.threads.get(thread)).map(|it| it.project_id.clone());
         let project = project.and_then(|id| self.shell.project(&id).cloned());
-        project.map_or(theme::PRIMARY, |project| self.project_color(&project))
+        project.map_or(theme::primary(), |project| self.project_color(&project))
     }
 
     /// The tab of an agent comes to the front when its thread is on the screen, so that the person sees what it does.

@@ -5,8 +5,8 @@ use crate::bar::{icon_button, square};
 use crate::composer::{button, take_shortcut};
 use crate::minimap::plain;
 use crate::model::Item;
-use crate::theme::{self, Icon, MUTED, TEXT, icons, rgb, sm, tint, xs};
-use eframe::egui::{self, Color32, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
+use crate::theme::{self, Icon, icons, sm, tint, xs};
+use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
 /// How much of a reply goes along with an answer to it, and how much of that is its name.
@@ -189,18 +189,18 @@ impl App {
             answer = Some(None);
         }
         let modal = egui::Modal::new(egui::Id::unique("rewind")).frame(theme::frame(16));
-        let shown = modal.backdrop_color(tint(rgb(0x09090d), 0.64)).show(ui.ctx(), |ui| {
+        let shown = modal.backdrop_color(crate::palette::scrim()).show(ui.ctx(), |ui| {
             let wide = crate::room::width(ui.ctx(), 510.0);
             let painter = ui.painter().clone();
             let about = "Rewind chat to before this message. Your prompt and attachments return to the composer. “Revert files too” also undoes your own edits.";
-            let about = sm(MUTED).wrap(&painter, about, wide - 48.0);
+            let about = sm(theme::muted()).wrap(&painter, about, wide - 48.0);
             let (rect, _) = ui.allocate_exact_size(vec2(wide, 148.5 + about.size().y), Sense::hover());
-            sm(TEXT).size(20.0, 27.5).weight(600.0).label(ui, rect.min + vec2(24.0, 24.0), "Edit from here?");
-            theme::label(ui, rect.min + vec2(24.0, 59.5), about, MUTED);
+            sm(theme::text()).size(20.0, 27.5).weight(600.0).label(ui, rect.min + vec2(24.0, 24.0), "Edit from here?");
+            theme::label(ui, rect.min + vec2(24.0, 59.5), about, theme::muted());
             let foot = rect.with_min_y(rect.bottom() - 65.0);
             let round = egui::CornerRadius { sw: 16, se: 16, ..egui::CornerRadius::ZERO };
-            painter.rect_filled(foot, round, tint(TEXT, 0.02));
-            theme::rule(&painter, foot.left(), foot.right(), foot.top(), theme::BORDER);
+            painter.rect_filled(foot, round, tint(theme::text(), 0.02));
+            theme::rule(&painter, foot.left(), foot.right(), foot.top(), theme::border());
             let line = |right: f32, width: f32| {
                 Rect::from_min_size(pos2(rect.right() - right - width, foot.top() + 17.0), vec2(width, 32.0))
             };
@@ -208,8 +208,8 @@ impl App {
                 answer = Some(Some(false));
             }
             let files = line(225.5, 124.4);
-            let color = if with_files { theme::ERROR_TEXT } else { MUTED };
-            theme::fill(&painter, files, 8.0, theme::POPUP_CONTROL);
+            let color = if with_files { theme::error_text() } else { theme::muted() };
+            theme::fill(&painter, files, 8.0, theme::popup_control());
             let words = sm(color).weight(500.0).lay(&painter, "Revert files too", 124.0);
             painter.galley(files.center() - words.size() / 2.0, words, color);
             let response = ui.interact(files, ui.scope_id().with("files too"), Sense::click());
@@ -258,12 +258,12 @@ impl App {
         let painter = ui.painter().clone();
         let line = strip.top() + 8.0;
         let x = strip.left() + 32.0;
-        let end = x + xs(TEXT).weight(500.0).at(&painter, pos2(x, line), "Replying to") + 4.0;
+        let end = x + xs(theme::text()).weight(500.0).at(&painter, pos2(x, line), "Replying to") + 4.0;
         let room = strip.right() - 40.0 - end;
-        let words = xs(MUTED).lay(&painter, &label, room);
+        let words = xs(theme::muted()).lay(&painter, &label, room);
         let place = Rect::from_min_size(pos2(end, line), words.size());
         let response = ui.interact(place, ui.scope_id().with("replying to"), Sense::click());
-        let color = crate::motion::near(ui, &response, MUTED, TEXT);
+        let color = crate::motion::near(ui, &response, theme::muted(), theme::text());
         painter.galley_with_override_text_color(place.min, words, color);
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.timeline.goto = Some(item);
@@ -285,10 +285,10 @@ impl App {
     pub fn quote(&mut self, ui: &mut Ui, place: Rect, label: &str, of: usize) {
         let painter = ui.painter().clone();
         // A side chat has nothing blue below it, on which black could be seen.
-        let ground = if self.is_side { tint(TEXT, 0.07) } else { tint(Color32::BLACK, 0.35) };
+        let ground = if self.is_side { tint(theme::text(), 0.07) } else { tint(theme::text(), 0.09) };
         theme::fill(&painter, place, 8.0, ground);
         let response = ui.interact(place, ui.scope_id().with(("quote", of)), Sense::click());
-        let color = crate::motion::near(ui, &response, MUTED, TEXT);
+        let color = crate::motion::near(ui, &response, theme::muted(), theme::text());
         sm(color).within(&painter, place.min + vec2(10.0, 6.0), label, place.width() - 20.0);
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             if let Some(id) = self.answered_by(of) {
@@ -324,19 +324,21 @@ pub fn strip(ui: &Ui, frame: Rect, icon: Icon, end: &str) -> (Rect, bool) {
     let strip = Rect::from_min_max(frame.min + vec2(22.0, -STRIP), pos2(frame.right() - 22.0, frame.top()));
     let painter = ui.painter();
     let round = egui::CornerRadius { nw: 16, ne: 16, ..egui::CornerRadius::ZERO };
-    painter.rect_filled(strip, round, theme::POPUP_CARD);
-    painter.rect_stroke(strip, round, egui::Stroke::new(1.0, tint(TEXT, 0.05)), egui::StrokeKind::Inside);
-    icon.at(painter, strip.min + vec2(10.0, 10.0), 12.0, MUTED);
+    painter.rect_filled(strip, round, theme::popup_card());
+    painter.rect_stroke(strip, round, egui::Stroke::new(1.0, tint(theme::text(), 0.05)), egui::StrokeKind::Inside);
+    icon.at(painter, strip.min + vec2(10.0, 10.0), 12.0, theme::muted());
     let cross = square(strip.right() - 27.0, strip.top() + 4.0, 24.0);
     (
         strip,
-        crate::bar::icon_control(ui, cross, end, icons::X, 14.0, MUTED).on_hover_text(format!("{end} (Esc)")).clicked(),
+        crate::bar::icon_control(ui, cross, end, icons::X, 14.0, theme::muted())
+            .on_hover_text(format!("{end} (Esc)"))
+            .clicked(),
     )
 }
 
 /// A small button with an icon below a message, with the words of the web app as its hint.
 pub fn small_button(ui: &Ui, at: egui::Pos2, words: &str, icon: Icon) -> bool {
-    icon_button(ui, square(at.x, at.y, 24.0), words, icon, 12.0, MUTED).clicked()
+    icon_button(ui, square(at.x, at.y, 24.0), words, icon, 12.0, theme::muted()).clicked()
 }
 
 #[cfg(test)]

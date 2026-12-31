@@ -5,7 +5,7 @@
 use crate::app::{App, Topic};
 use crate::model::{Conversation, Item, Shell};
 use crate::speech::Speech;
-use crate::theme::{self, MUTED, TEXT, icons, sm, xs};
+use crate::theme::{self, icons, sm, xs};
 use eframe::egui::{self, Context, Rect, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use std::collections::{HashSet, VecDeque};
@@ -312,8 +312,8 @@ impl App {
         use crate::peek::Keyed;
         let on = Mode::of(&self.config.settings) == Mode::Live;
         let (words, icon, color) = match on {
-            true => ("Turn live talk off", icons::VOLUME_2, TEXT),
-            false => ("Turn live talk on", icons::VOLUME_X, MUTED),
+            true => ("Turn live talk off", icons::VOLUME_2, theme::text()),
+            false => ("Turn live talk on", icons::VOLUME_X, theme::muted()),
         };
         if crate::bar::icon_control(ui, place, words, icon, 16.0, color).keys(self, words, COMMAND).clicked() {
             self.log_command(COMMAND, None);
@@ -324,15 +324,15 @@ impl App {
     /// The card in the settings. Gives where it ends.
     pub fn talk_card(&mut self, ui: &mut Ui, left: f32, width: f32, top: f32) -> f32 {
         let painter = ui.painter().clone();
-        icons::VOLUME_2.at(&painter, pos2(left + 16.0, top + 4.0), 16.0, TEXT);
-        sm(TEXT).size(16.0, 24.0).weight(600.0).label(ui, pos2(left + 40.0, top), "Live talk");
+        icons::VOLUME_2.at(&painter, pos2(left + 16.0, top + 4.0), 16.0, theme::text());
+        sm(theme::text()).size(16.0, 24.0).weight(600.0).label(ui, pos2(left + 40.0, top), "Live talk");
         let card = Rect::from_min_size(pos2(left, top + 36.0), vec2(width, 0.0));
         // The frame lies below the rest, and its height is known at the end.
         let frame = painter.add(egui::Shape::Noop);
-        sm(TEXT).weight(500.0).label(ui, pos2(card.left() + 17.0, card.top() + 12.0), "Say what agents do");
-        let words = xs(MUTED).size(12.0, 18.0).wrap(&painter, ABOUT, card.width() - 290.0);
+        sm(theme::text()).weight(500.0).label(ui, pos2(card.left() + 17.0, card.top() + 12.0), "Say what agents do");
+        let words = xs(theme::muted()).size(12.0, 18.0).wrap(&painter, ABOUT, card.width() - 290.0);
         let bottom = card.top() + 48.0 + words.size().y;
-        theme::label(ui, pos2(card.left() + 17.0, card.top() + 35.0), words, MUTED);
+        theme::label(ui, pos2(card.left() + 17.0, card.top() + 35.0), words, theme::muted());
         let now = Mode::of(&self.config.settings);
         let place = Mode::ALL.iter().position(|mode| *mode == now).unwrap_or_default();
         let names = Mode::ALL.map(Mode::name);
@@ -340,7 +340,7 @@ impl App {
         if let Some(chosen) = chosen {
             self.set_talk(Mode::ALL[chosen]);
         }
-        painter.set(frame, egui::epaint::RectShape::filled(card.with_max_y(bottom), 12.0, theme::POPUP_CARD));
+        painter.set(frame, egui::epaint::RectShape::filled(card.with_max_y(bottom), 12.0, theme::popup_card()));
         bottom
     }
 }

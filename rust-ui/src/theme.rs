@@ -1,5 +1,6 @@
 //! Colors, fonts and icons, the same as in `apps/web/src/slopDarkTheme.ts` and `index.css`.
 
+use crate::look::Corners;
 use eframe::egui::emath::GuiRounding as _;
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Galley, Painter, Pos2, Rect,
@@ -10,87 +11,13 @@ use eframe::egui::{
 };
 use std::sync::Arc;
 
-pub const CANVAS: Color32 = rgb(0x0a0a0d);
-pub const SURFACE: Color32 = rgb(0x08080b);
-pub const SIDEBAR: Color32 = rgb(0x08080b);
-pub const TEXT: Color32 = rgb(0xffffff);
-pub const MUTED: Color32 = rgb(0xa8aec9);
-pub const ICON: Color32 = rgb(0x8c91aa);
-/// Keys beside what they do, as the menus have them: white that takes the color of its ground.
-pub const KEYS: Color32 = Color32::from_rgba_premultiplied(115, 115, 115, 115);
-pub const KEYS_LIT: Color32 = Color32::from_rgba_premultiplied(191, 191, 191, 191);
-/// A thin line between parts. It is see-through, so it shows on black and on every gray.
-pub const BORDER: Color32 = Color32::from_rgba_premultiplied(22, 22, 22, 22);
-/// Lies over what is below it, for the same reason.
-pub const HOVER: Color32 = Color32::from_rgba_premultiplied(26, 26, 26, 26);
-pub const FOCUS: Color32 = rgb(0x5f82d8);
-pub const PRIMARY: Color32 = rgb(0x0285ff);
-pub const PRIMARY_HOVER: Color32 = rgb(0x0169cc);
-pub const MESSAGE: Color32 = rgb(0x004f99);
-pub const COMPOSER: Color32 = rgb(0x282828);
-pub const COMPOSER_HOVER: Color32 = rgb(0x414141);
-/// Gray things in the window itself: cards in a conversation and the strip on the message box. What floats is `POPUP`.
-pub const PANEL: Color32 = COMPOSER;
-/// Code in the message box.
-pub const CODE_IN_BOX: Color32 = rgb(0x1e1e1e);
-/// What one reads: code, commands with their output, a comment on a changed line. Close to the page, without a line.
-pub const CODE: Color32 = rgb(0x151518);
-/// The field in the box of a comment.
-pub const FIELD: Color32 = rgb(0x232327);
-/// The line between a terminal and its list or its buttons: white at 13%.
-pub const EDGE: Color32 = Color32::from_rgba_premultiplied(33, 33, 33, 33);
-/// Buttons and fields in the window itself.
-pub const CONTROL: Color32 = rgb(0x363636);
-pub const CONTROL_HOVER: Color32 = COMPOSER_HOVER;
-/// The chosen part of a control, and a switch that is off.
-pub const ACTIVE: Color32 = rgb(0x4d4d4d);
-/// The cross on a photo, which can be white or black.
-pub const CROSS: Color32 = rgb(0x5a5a5a);
-pub const CROSS_HOVER: Color32 = rgb(0x6e6e6e);
-pub const SUCCESS: Color32 = rgb(0x00bc7d);
-pub const WARNING: Color32 = rgb(0xe0af68);
-pub const WARNING_TEXT: Color32 = rgb(0xffb900);
-pub const INFO: Color32 = rgb(0x2b7fff);
-pub const INFO_TEXT: Color32 = rgb(0x6bb0ff);
-/// Only Archive is gray.
-pub const GRAY: Color32 = rgb(0xa1a1a1);
-pub const ERROR: Color32 = rgb(0xdb4b4b);
-pub const ERROR_TEXT: Color32 = rgb(0xff8587);
-pub const LINK: Color32 = rgb(0x7aa2f7);
-/// The links in a conversation, a color for each place they lead to. `links::look_of` chooses.
-pub const LINK_WEB: Color32 = rgb(0x50a2ff);
-pub const LINK_HERE: Color32 = rgb(0x4ade80);
-pub const LINK_FILE: Color32 = rgb(0xffb454);
-pub const LINK_PICTURE: Color32 = rgb(0xff8ad8);
-pub const LINK_MAIL: Color32 = rgb(0xc4a1ff);
-pub const LINK_THREAD: Color32 = rgb(0x52dfd7);
+/// The colors of the look the person chose. `look.rs` works them out.
+pub use crate::look::tokens::*;
 
-/// A color of a link on the blue of a message of the person.
+/// A color of a link on the ground of a message of the person.
 pub fn on_message(link: Color32) -> Color32 {
-    crate::motion::blend(link, Color32::WHITE, 0.4)
+    readable(link, message(), FOR_WORDS)
 }
-
-/// Everything that floats over the window: menus, lists, dialogs, sheets, notices, hints and hover cards.
-pub const POPUP: Color32 = rgb(0x141417);
-/// The line around it: white at 12%.
-pub const POPUP_LINE: Color32 = Color32::from_rgba_premultiplied(31, 31, 31, 31);
-/// A card in a sheet, one small step lighter than the sheet.
-pub const POPUP_CARD: Color32 = rgb(0x1c1c20);
-pub const POPUP_FIELD: Color32 = rgb(0x282828);
-/// Buttons, dropdowns and key labels.
-pub const POPUP_CONTROL: Color32 = rgb(0x2e2e31);
-pub const POPUP_CONTROL_HOVER: Color32 = rgb(0x3b3b3f);
-/// The chosen part of a control, and a switch that is off.
-pub const POPUP_ACTIVE: Color32 = rgb(0x4a4a4f);
-/// The row under the mouse, chosen with the keyboard or chosen in a list: `PRIMARY` at 22%.
-pub const POPUP_ROW: Color32 = Color32::from_rgba_premultiplied(0, 29, 56, 56);
-/// The icon, and the keys and small words, in such a row.
-pub const POPUP_ROW_ICON: Color32 = INFO_TEXT;
-pub const POPUP_ROW_SMALL: Color32 = rgb(0xc4dcf6);
-/// The floating chat: a chat and no menu, so it is close to the page.
-pub const FLOATING: Color32 = rgb(0x0e0e11);
-/// The line around it: white at 14%.
-pub const FLOATING_LINE: Color32 = Color32::from_rgba_premultiplied(36, 36, 36, 36);
 
 pub const fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
@@ -112,29 +39,24 @@ pub fn pops(painter: &Painter) -> bool {
 
 /// A button without a color of its own, at rest and under the mouse.
 pub fn controls(painter: &Painter) -> (Color32, Color32) {
-    if pops(painter) { (POPUP_CONTROL, POPUP_CONTROL_HOVER) } else { (CONTROL, CONTROL_HOVER) }
-}
-
-pub fn control(painter: &Painter, hovered: bool) -> Color32 {
-    let (rest, near) = controls(painter);
-    if hovered { near } else { rest }
+    if pops(painter) { (popup_control(), popup_control_hover()) } else { (control_rest(), control_hover()) }
 }
 
 /// The ground of a row in a popup while it is lit.
 pub fn row(painter: &Painter, rect: Rect, radius: f32, lit: bool) {
     if lit {
-        fill(painter, rect, radius, POPUP_ROW);
+        fill(painter, rect, radius, popup_row());
     }
 }
 
 /// The color of an icon in such a row.
 pub fn row_icon(lit: bool) -> Color32 {
-    if lit { POPUP_ROW_ICON } else { MUTED }
+    if lit { popup_row_icon() } else { muted() }
 }
 
 /// The color of keys and small words in such a row.
 pub fn row_small(lit: bool) -> Color32 {
-    if lit { POPUP_ROW_SMALL } else { MUTED }
+    if lit { popup_row_small() } else { muted() }
 }
 
 /// `part` of one color with the rest of another, as `color-mix` in CSS.
@@ -145,14 +67,7 @@ pub fn mix(color: Color32, part: f32, rest: Color32) -> Color32 {
 
 /// How well a color can be read on another, as WCAG counts it.
 pub fn contrast(color: Color32, below: Color32) -> f32 {
-    let light = |color: Color32| {
-        let part = |channel: u8| {
-            let share = f32::from(channel) / 255.0;
-            if share <= 0.04045 { share / 12.92 } else { ((share + 0.055) / 1.055).powf(2.4) }
-        };
-        0.2126 * part(color.r()) + 0.7152 * part(color.g()) + 0.0722 * part(color.b()) + 0.05
-    };
-    let (one, other) = (light(color), light(below));
+    let (one, other) = (luminance(color) + 0.05, luminance(below) + 0.05);
     one.max(other) / one.min(other)
 }
 
@@ -160,10 +75,25 @@ pub fn contrast(color: Color32, below: Color32) -> f32 {
 pub const FOR_WORDS: f32 = 4.5;
 pub const FOR_ICONS: f32 = 3.0;
 
-/// The color, or a lighter one when it could not be read on this ground.
+/// How bright a color is for the eye, 0 to 1.
+pub fn luminance(color: Color32) -> f32 {
+    let part = |channel: u8| {
+        let share = f32::from(channel) / 255.0;
+        if share <= 0.04045 { share / 12.92 } else { ((share + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * part(color.r()) + 0.7152 * part(color.g()) + 0.0722 * part(color.b())
+}
+
+/// The color, or one closer to white or to black when it could not be read on this ground.
 pub fn readable(color: Color32, below: Color32, least: f32) -> Color32 {
-    let lighter = (0..=20).map(|step| mix(Color32::WHITE, step as f32 / 20.0, color));
-    lighter.into_iter().find(|color| contrast(*color, below) >= least).unwrap_or(Color32::WHITE)
+    let end = if luminance(below) < 0.18 { Color32::WHITE } else { Color32::BLACK };
+    let clearer = (0..=20).map(|step| mix(end, step as f32 / 20.0, color));
+    clearer.into_iter().find(|color| contrast(*color, below) >= least).unwrap_or(end)
+}
+
+/// The color of a project or a picture as it is seen on this window: deeper on a light one.
+pub fn seen(color: Color32) -> Color32 {
+    if crate::look::is_dark() { color } else { readable(color, canvas(), 3.4) }
 }
 
 /// The colors a project can have, in the order that picks one from its name.
@@ -253,27 +183,37 @@ pub fn install(ctx: &egui::Context) {
 
     // `zoom.rs` has these keys, with the steps of Chrome.
     ctx.options_mut(|options| options.zoom_with_keyboard = false);
-    ctx.set_theme(egui::Theme::Dark);
+    dress(ctx);
+}
+
+/// Gives the look to what egui draws by itself. Again after each change of it.
+pub fn dress(ctx: &egui::Context) {
+    let dark = crate::look::is_dark();
+    ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
     ctx.all_styles_mut(|style| {
         let visuals = &mut style.visuals;
-        *visuals = egui::Visuals::dark();
-        visuals.panel_fill = CANVAS;
-        visuals.window_fill = POPUP;
-        visuals.window_stroke = Stroke::new(1.0, POPUP_LINE);
-        visuals.popup_shadow = SHADOW;
-        visuals.window_corner_radius = CornerRadius::same(12);
+        *visuals = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
+        visuals.panel_fill = canvas();
+        visuals.window_fill = popup();
+        visuals.window_stroke = Stroke::new(1.0, popup_line());
+        visuals.popup_shadow = shadow();
+        visuals.window_corner_radius = CornerRadius::same(14);
         visuals.menu_corner_radius = CornerRadius::same(8);
         style.spacing.menu_margin = egui::Margin::symmetric(10, 7);
         // Scroll bars have nothing behind them, because they also stand on gray.
         visuals.extreme_bg_color = Color32::TRANSPARENT;
-        visuals.override_text_color = Some(TEXT);
-        visuals.hyperlink_color = LINK;
-        visuals.selection.bg_fill = tint(PRIMARY, 0.45);
-        visuals.selection.stroke = Stroke::new(1.0, TEXT);
-        visuals.text_cursor.stroke = Stroke::new(1.0, TEXT);
-        // The closest to how Chrome draws light letters on the owner's Windows, see `specimen.rs`.
-        visuals.text_options.color_transfer_function =
-            egui::epaint::FontColorTransferFunction::TwoCoverageMinusCoverageSq;
+        visuals.override_text_color = Some(text());
+        visuals.hyperlink_color = link();
+        visuals.selection.bg_fill = tint(primary(), 0.45);
+        visuals.selection.stroke = Stroke::new(1.0, text());
+        visuals.text_cursor.stroke = Stroke::new(1.0, text());
+        // The closest to how Chrome draws light letters on the owner's Windows, see `specimen.rs`. Dark letters
+        // would get too heavy with it.
+        visuals.text_options.color_transfer_function = if dark {
+            egui::epaint::FontColorTransferFunction::TwoCoverageMinusCoverageSq
+        } else {
+            egui::epaint::FontColorTransferFunction::Off
+        };
         style.spacing.item_spacing = Vec2::ZERO;
         style.interaction.selectable_labels = true;
         // The scroll bars of the web app: 6 wide, always there, and brighter under the mouse.
@@ -292,7 +232,7 @@ pub fn install(ctx: &egui::Context) {
         for (widget, light) in
             [(&mut widgets.inactive, 0.36), (&mut widgets.hovered, 0.45), (&mut widgets.active, 0.45)]
         {
-            widget.bg_fill = tint(Color32::WHITE, light);
+            widget.bg_fill = tint(text(), light);
             widget.corner_radius = CornerRadius::same(3);
         }
         // Lists end where they end. The bounce would also pull the text away when older messages are added.
@@ -338,14 +278,31 @@ pub const fn xs(color: Color32) -> Type {
     Type { size: 12.0, line: 16.0, weight: 400.0, color, mono: false }
 }
 
+/// The name of a page, a dialog or a card.
+pub const fn title(color: Color32) -> Type {
+    Type { size: 17.0, line: 24.0, weight: 800.0, color, mono: false }
+}
+
+/// The large words of a page that has nothing else to show.
+pub const fn hero(color: Color32) -> Type {
+    Type { size: 28.0, line: 34.0, weight: 880.0, color, mono: false }
+}
+
 /// The text of a conversation.
 pub const fn body(color: Color32) -> Type {
     Type { size: 14.0, line: 22.75, weight: 400.0, color, mono: false }
 }
 
 impl Type {
+    /// Names and headings stand out: what the web app has at 500 and 600 is heavier here.
     pub const fn weight(mut self, weight: f32) -> Self {
-        self.weight = weight;
+        self.weight = if weight == 500.0 {
+            580.0
+        } else if weight == 600.0 {
+            730.0
+        } else {
+            weight
+        };
         self
     }
 
@@ -568,6 +525,11 @@ pub mod icons {
         FILE_SEARCH '\u{e0cb}'
         HASH '\u{e0ef}'
         KEYBOARD '\u{e284}'
+        PALETTE '\u{e1dd}'
+        SUN '\u{e178}'
+        MOON '\u{e11e}'
+        MONITOR '\u{e11d}'
+        SHUFFLE '\u{e15e}'
         FOLDER_GIT_2 '\u{e40a}'
         DOWNLOAD '\u{e0b2}'
         VOLUME_2 '\u{e1ab}'
@@ -592,7 +554,7 @@ const GEMINI_MONO_SVG: &str = r##"<path fill="#fff" d="M141.201 4.886c2.282-6.17
 /// The rounded 4-point Google Gemini sparkle, in Google's four colors (or muted monochrome).
 fn draw_gemini(painter: &Painter, center: Pos2, size: f32, color: Color32) {
     let at = center - Vec2::splat(size / 2.0);
-    let (body, tint) = if color == MUTED {
+    let (body, tint) = if color == muted() {
         (GEMINI_MONO_SVG, color)
     } else {
         (GEMINI_COLOR_SVG, Color32::from_white_alpha(color.a()))
@@ -616,7 +578,7 @@ impl Icon {
         if self.0 == '\u{e003}' {
             return draw_gemini(painter, center, size, color);
         }
-        if !matches!(self.0, '\u{e000}'..='\u{e004}') || color == MUTED {
+        if !matches!(self.0, '\u{e000}'..='\u{e004}') || color == muted() {
             return self.draw(painter, center, size, color);
         }
         let font = FontId::new(size, FontFamily::Name("brands".into()));
@@ -634,41 +596,86 @@ impl Icon {
     pub fn settled(painter: &Painter, center: Pos2, size: f32) -> Pos2 {
         // This one is as high above the middle of its box as below it, and all of them stand on the same line.
         let even = icons::CHEVRON_RIGHT.0.to_string();
-        let galley = painter.layout_no_wrap(even, FontId::new(size, FontFamily::Name("icons".into())), TEXT);
+        let galley = painter.layout_no_wrap(even, FontId::new(size, FontFamily::Name("icons".into())), text());
         let top = (center.y - galley.mesh_bounds.center().y).round_to_pixels(painter.pixels_per_point());
         egui::pos2(center.x, top + galley.size().y / 2.0)
     }
 }
 
+/// The corners as the person likes them. What is round stays round.
+pub fn bend(rect: Rect, radius: f32) -> f32 {
+    let half = rect.width().min(rect.height()) / 2.0;
+    if radius <= 0.0 || radius >= half - 0.5 {
+        return radius.max(0.0);
+    }
+    match crate::look::current().corners {
+        Corners::Sharp => (radius * 0.35).min(4.0),
+        Corners::Round => radius,
+        Corners::Soft => (radius * 1.7).min(half),
+    }
+}
+
 pub fn fill(painter: &Painter, rect: Rect, radius: f32, color: Color32) {
-    painter.rect_filled(rect, CornerRadius::same(radius as u8), color);
+    painter.rect_filled(rect, CornerRadius::same(bend(rect, radius) as u8), color);
 }
 
 /// Sets a gray thing apart from the gray below it.
-pub const SHADOW: egui::Shadow =
-    egui::Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_rgba_premultiplied(0, 0, 0, 110) };
+pub fn shadow() -> egui::Shadow {
+    let color = if crate::look::is_dark() { tint(Color32::BLACK, 0.5) } else { tint(ink(), 0.2) };
+    egui::Shadow { offset: [0, 8], blur: 28, spread: 0, color }
+}
 
 /// A panel that floats over other things, with a thin light line.
+/// Rounds the corners of the sheet with the work, over all that was drawn on it, and draws its edge.
+pub fn sheet(painter: &Painter, rect: Rect, frame: Color32) {
+    let radius = match crate::look::current().corners {
+        Corners::Sharp => 5.0,
+        Corners::Round => 14.0,
+        Corners::Soft => 22.0,
+    };
+    let mut mesh = egui::Mesh::default();
+    for (corner, inward) in [
+        (rect.left_top(), egui::vec2(1.0, 1.0)),
+        (rect.right_top(), egui::vec2(-1.0, 1.0)),
+        (rect.right_bottom(), egui::vec2(-1.0, -1.0)),
+        (rect.left_bottom(), egui::vec2(1.0, -1.0)),
+    ] {
+        let first = mesh.vertices.len() as u32;
+        mesh.colored_vertex(corner, frame);
+        for step in 0..=8u32 {
+            let turn = step as f32 / 8.0 * std::f32::consts::FRAC_PI_2;
+            let away = egui::vec2(1.0 - turn.cos(), 1.0 - turn.sin()) * radius;
+            mesh.colored_vertex(corner + away * inward, frame);
+            if step > 0 {
+                mesh.add_triangle(first, first + step, first + step + 1);
+            }
+        }
+    }
+    painter.add(mesh);
+    let line = if crate::look::is_dark() { tint(text(), 0.09) } else { tint(ink(), 0.2) };
+    painter.rect_stroke(rect, CornerRadius::same(radius as u8), Stroke::new(1.0, line), egui::StrokeKind::Middle);
+}
+
 pub fn float(painter: &Painter, rect: Rect, radius: f32) {
-    float_in(painter, rect, radius, POPUP, POPUP_LINE);
+    float_in(painter, rect, radius, popup(), popup_line());
 }
 
 /// The same with another gray or another line.
 pub fn float_in(painter: &Painter, rect: Rect, radius: f32, color: Color32, line: Color32) {
-    painter.add(SHADOW.as_shape(rect, radius as u8));
+    painter.add(shadow().as_shape(rect, bend(rect, radius) as u8));
     fill(painter, rect, radius, color);
     outline(painter, rect, radius, line);
 }
 
 /// The frame of a menu, a dialog or a sheet.
 pub fn frame(radius: u8) -> egui::Frame {
-    egui::Frame::NONE.fill(POPUP).stroke(Stroke::new(1.0, POPUP_LINE)).corner_radius(radius).shadow(SHADOW)
+    egui::Frame::NONE.fill(popup()).stroke(Stroke::new(1.0, popup_line())).corner_radius(radius).shadow(shadow())
 }
 
 /// The line around a field in a popup while the keyboard is in it.
 pub fn focus(painter: &Painter, rect: Rect, radius: f32, has_focus: bool) {
     if has_focus {
-        outline_of(painter, rect, radius, 1.5, PRIMARY);
+        outline_of(painter, rect, radius, 1.5, primary());
     }
 }
 
@@ -678,7 +685,12 @@ pub fn outline(painter: &Painter, rect: Rect, radius: f32, color: Color32) {
 }
 
 pub fn outline_of(painter: &Painter, rect: Rect, radius: f32, width: f32, color: Color32) {
-    painter.rect_stroke(rect, CornerRadius::same(radius as u8), Stroke::new(width, color), egui::StrokeKind::Inside);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(bend(rect, radius) as u8),
+        Stroke::new(width, color),
+        egui::StrokeKind::Inside,
+    );
 }
 
 /// The same with a line in short pieces, for what is not sent yet.
@@ -713,72 +725,108 @@ mod tests {
     #[test]
     fn colors_mix_as_in_css() {
         // The bar of a violet project, measured in the web app.
-        assert_eq!(mix(rgb(0xa684ff), 0.24, CANVAS), rgb(0x2f2747));
-        assert_eq!(mix(rgb(0xa684ff), 0.45, CANVAS), rgb(0x50417a));
-        assert_eq!(tint(TEXT, 0.5).a(), 128);
+        assert_eq!(mix(rgb(0xa684ff), 0.24, rgb(0x0a0a0d)), rgb(0x2f2747));
+        assert_eq!(mix(rgb(0xa684ff), 0.45, rgb(0x0a0a0d)), rgb(0x50417a));
+        assert_eq!(tint(text(), 0.5).a(), 128);
+    }
+
+    /// Each theme and each color of its own that a person can give it, dark and light.
+    fn every_look(mut look_at: impl FnMut(&str)) {
+        use crate::look::{ACCENTS, Choice, Look, Mode, THEMES};
+        for theme in &THEMES {
+            for accent in std::iter::once(None).chain(ACCENTS.iter().map(|(name, ..)| Some((*name).to_owned()))) {
+                for mode in [Mode::Dark, Mode::Light] {
+                    let choice = Choice { theme: theme.id.into(), mode, accent: accent.clone(), ..Choice::default() };
+                    crate::look::wear(Look::of(&choice, true));
+                    look_at(&format!("{} {mode:?} {accent:?}", theme.name));
+                }
+            }
+        }
     }
 
     #[test]
-    fn text_can_be_read_on_every_gray() {
-        let over = |below: Color32| below.blend(HOVER);
+    fn text_can_be_read_in_every_look() {
+        let mut bad = Vec::new();
+        every_look(|look| {
+            for (text, below) in pairs() {
+                let found = contrast(text, below);
+                if found < 4.5 {
+                    bad.push(format!("{look}: {text:?} on {below:?}: {found}"));
+                }
+            }
+        });
+        assert!(bad.is_empty(), "{} pairs, such as {:#?}", bad.len(), &bad[..bad.len().min(12)]);
+    }
+
+    /// Words and what is below them.
+    fn pairs() -> Vec<(Color32, Color32)> {
+        let over = |below: Color32| below.blend(hover());
         let mut pairs = Vec::new();
         // The window itself.
-        for below in [PANEL, over(PANEL), CONTROL, CONTROL_HOVER] {
-            pairs.extend([TEXT, MUTED].map(|text| (text, below)));
+        for below in [panel(), over(panel()), control_rest(), control_hover()] {
+            pairs.extend([text(), muted()].map(|text| (text, below)));
         }
-        for below in [PANEL, over(PANEL), CONTROL] {
-            pairs.extend([ERROR_TEXT, INFO_TEXT, WARNING, WARNING_TEXT].map(|text| (text, below)));
+        for below in [panel(), over(panel()), control_rest()] {
+            pairs.extend([error_text(), info_text(), warning(), warning_text()].map(|text| (text, below)));
         }
-        for below in [CANVAS, over(CANVAS), FLOATING, over(FLOATING), CODE, over(CODE), CODE_IN_BOX] {
-            pairs.extend([TEXT, MUTED, LINK, ERROR_TEXT, INFO_TEXT, WARNING, WARNING_TEXT].map(|text| (text, below)));
-            pairs.extend(crate::highlight::ALL.map(|text| (text, below)));
+        for below in [canvas(), over(canvas()), floating(), over(floating()), code(), over(code()), code_in_box()] {
+            pairs.extend(
+                [text(), muted(), link(), error_text(), info_text(), warning(), warning_text()]
+                    .map(|text| (text, below)),
+            );
+            pairs.extend(crate::highlight::all().into_iter().map(|text| (text, below)));
         }
-        let links = [LINK_WEB, LINK_HERE, LINK_FILE, LINK_PICTURE, LINK_MAIL, LINK_THREAD];
+        let links = [link_web(), link_here(), link_file(), link_picture(), link_mail(), link_thread()];
         // The card at a link is a popup, and names of files stand on the light gray of code.
-        for below in [CANVAS, over(CANVAS), FLOATING, over(FLOATING), POPUP] {
+        for below in [canvas(), over(canvas()), floating(), over(floating()), popup()] {
             pairs.extend(links.map(|text| (text, below)));
         }
-        let in_code = |below: Color32| below.blend(tint(TEXT, 0.1));
-        pairs.extend([CANVAS, FLOATING].map(|below| (LINK_FILE, in_code(below))));
-        pairs.push((on_message(LINK_FILE), in_code(MESSAGE)));
+        let in_code = |below: Color32| below.blend(tint(text(), 0.1));
+        pairs.extend([canvas(), floating()].map(|below| (link_file(), in_code(below))));
+        pairs.push((on_message(link_file()), in_code(message())));
         // A message in a side chat has no ground of its own.
-        for below in [MESSAGE, CANVAS, FLOATING] {
+        for below in [message(), canvas(), floating()] {
             pairs.extend(links.map(|text| (on_message(text), below)));
         }
-        pairs.push((on_message(MUTED), MESSAGE));
-        pairs.extend([TEXT, MUTED, ERROR_TEXT, WARNING_TEXT].map(|text| (text, FIELD)));
-        pairs.extend([ACTIVE, CROSS, CROSS_HOVER].map(|below| (TEXT, below)));
-        pairs.extend(PROJECT_COLORS.map(|(_, color, _)| (TEXT, crate::bar::front_fill(color))));
-        pairs.extend(crate::highlight::ALL.map(|text| (text, PANEL)));
+        pairs.push((on_message(muted()), message()));
+        pairs.extend([text(), muted(), error_text(), warning_text()].map(|text| (text, field())));
+        pairs.extend([active(), cross(), cross_hover()].map(|below| (text(), below)));
+        pairs.extend(PROJECT_COLORS.map(|(_, color, _)| (text(), crate::bar::front_fill(color))));
+        pairs.extend(crate::highlight::all().into_iter().map(|text| (text, panel())));
         // What floats over it.
-        for below in [POPUP, over(POPUP), POPUP_CARD, over(POPUP_CARD), POPUP_FIELD, POPUP_CONTROL] {
-            pairs.extend([TEXT, MUTED, ERROR_TEXT, INFO_TEXT, WARNING, WARNING_TEXT].map(|text| (text, below)));
-            pairs.push((POPUP_ROW_SMALL, below));
+        for below in [popup(), over(popup()), popup_card(), over(popup_card()), popup_field(), popup_control()] {
+            pairs.extend(
+                [text(), muted(), error_text(), info_text(), warning(), warning_text()].map(|text| (text, below)),
+            );
+            pairs.push((popup_row_small(), below));
         }
-        for below in [POPUP, POPUP_CARD, POPUP_CONTROL].map(|below| below.blend(POPUP_ROW)) {
-            let small = [POPUP_ROW_ICON, POPUP_ROW_SMALL];
-            pairs.extend([TEXT, WARNING_TEXT].into_iter().chain(small).map(|text| (text, below)));
+        for below in [popup(), popup_card(), popup_control()].map(|below| below.blend(popup_row())) {
+            let small = [popup_row_icon(), popup_row_small()];
+            pairs.extend([text(), warning_text()].into_iter().chain(small).map(|text| (text, below)));
         }
-        pairs.extend([POPUP, POPUP_CARD].map(|below| (ERROR_TEXT, below.blend(POPUP_ROW))));
+        pairs.extend([popup(), popup_card()].map(|below| (error_text(), below.blend(popup_row()))));
         // Lines of code that were found in the files of the project.
-        for below in [POPUP, POPUP.blend(POPUP_ROW)] {
-            pairs.extend(crate::highlight::ALL.map(|text| (text, below)));
+        for below in [popup(), popup().blend(popup_row())] {
+            pairs.extend(crate::highlight::all().into_iter().map(|text| (text, below)));
         }
-        pairs.push((LINK, POPUP));
-        pairs.extend([TEXT, MUTED].map(|text| (text, POPUP_CONTROL_HOVER)));
-        pairs.push((TEXT, POPUP_ACTIVE));
-        for (text, below) in pairs {
-            let found = contrast(text, below);
-            assert!(found >= 4.5, "{text:?} on {below:?}: {found}");
-        }
+        pairs.push((link(), popup()));
+        pairs.extend([text(), muted()].map(|text| (text, popup_control_hover())));
+        pairs.push((text(), popup_active()));
+        pairs.extend([primary(), primary_hover()].map(|below| (on_primary(), below)));
+        pairs.extend([text(), muted()].map(|text| (text, ground())));
+        pairs
     }
 
     #[test]
-    fn a_lit_row_is_blue_over_every_popup() {
-        let [_, _, _, alpha] = POPUP_ROW.to_array();
-        assert_eq!(alpha, (0.22f32 * 255.0).round() as u8);
-        assert_eq!(POPUP_ROW, tint(PRIMARY, 0.22));
-        assert_eq!([POPUP_LINE, FLOATING_LINE], [0.12, 0.14].map(|share| tint(TEXT, share)));
+    fn what_is_chosen_can_be_told_from_its_ground() {
+        every_look(|look| {
+            for below in [canvas(), popup()] {
+                let found = contrast(focus_line(), below);
+                assert!(found >= 2.9, "{look}: {found}");
+            }
+            // A chosen row shows without its words.
+            assert!(contrast(popup().blend(popup_row()), popup()) > 1.12, "{look}");
+        });
     }
 
     #[test]

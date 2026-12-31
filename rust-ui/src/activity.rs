@@ -4,8 +4,9 @@ use crate::actions::Question;
 use crate::app::App;
 use crate::clock;
 use crate::composer::button;
+use crate::mascot::Scene;
 use crate::pages::pair;
-use crate::theme::{self, ERROR_TEXT, MUTED, PRIMARY, TEXT, sm, xs};
+use crate::theme::{self, sm, xs};
 use chrono::{Local, TimeZone};
 use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
 use serde_json::Value;
@@ -209,7 +210,7 @@ fn from_to(start: i64, end: i64, week: bool) -> String {
 }
 
 fn title(ui: &Ui, at: egui::Pos2, words: &str) {
-    xs(MUTED).weight(500.0).label(ui, at, words);
+    xs(theme::muted()).weight(500.0).label(ui, at, words);
 }
 
 /// Names with how much time each took. Gives where the list ends.
@@ -220,12 +221,12 @@ fn bars(ui: &Ui, at: egui::Pos2, width: f32, words: &str, rows: &[(String, i64)]
     let mut y = at.y + 28.0;
     for (name, seconds) in rows.iter().take(SHOWN) {
         let id = ui.scope_id().with(("activity bars", words, name));
-        sm(TEXT).selectable(ui, pos2(at.x, y), name, width - 90.0, id);
-        let time = xs(TEXT).lay(painter, &long(*seconds), 80.0);
-        theme::selectable(ui, pos2(at.x + width - time.size().x, y + 3.0), time, TEXT, id.with("time"));
+        sm(theme::text()).selectable(ui, pos2(at.x, y), name, width - 90.0, id);
+        let time = xs(theme::text()).lay(painter, &long(*seconds), 80.0);
+        theme::selectable(ui, pos2(at.x + width - time.size().x, y + 3.0), time, theme::text(), id.with("time"));
         let track = Rect::from_min_size(pos2(at.x, y + 24.0), vec2(width, 4.0));
-        theme::fill(painter, track, 2.0, theme::POPUP_CONTROL);
-        theme::fill(painter, track.with_max_x(track.left() + width * *seconds as f32 / whole), 2.0, PRIMARY);
+        theme::fill(painter, track, 2.0, theme::popup_control());
+        theme::fill(painter, track.with_max_x(track.left() + width * *seconds as f32 / whole), 2.0, theme::primary());
         y += 36.0;
     }
     y
@@ -237,12 +238,18 @@ fn commands(ui: &Ui, at: egui::Pos2, width: f32, all: &BTreeMap<(String, String)
     let mut y = at.y + 28.0;
     for ((name, keys), count) in most(all).into_iter().take(SHOWN) {
         let id = ui.scope_id().with(("activity command", name, keys));
-        let keys = xs(MUTED).lay(painter, keys, 120.0);
+        let keys = xs(theme::muted()).lay(painter, keys, 120.0);
         let room = width - 56.0 - keys.size().x;
-        sm(TEXT).selectable(ui, pos2(at.x, y), &command_name(name), room, id);
-        theme::selectable(ui, pos2(at.x + width - 44.0 - keys.size().x, y + 3.0), keys, MUTED, id.with("keys"));
-        let count = sm(TEXT).lay(painter, &count.to_string(), 60.0);
-        theme::selectable(ui, pos2(at.x + width - count.size().x, y), count, TEXT, id.with("count"));
+        sm(theme::text()).selectable(ui, pos2(at.x, y), &command_name(name), room, id);
+        theme::selectable(
+            ui,
+            pos2(at.x + width - 44.0 - keys.size().x, y + 3.0),
+            keys,
+            theme::muted(),
+            id.with("keys"),
+        );
+        let count = sm(theme::text()).lay(painter, &count.to_string(), 60.0);
+        theme::selectable(ui, pos2(at.x + width - count.size().x, y), count, theme::text(), id.with("count"));
         y += 28.0;
     }
     y
@@ -261,19 +268,25 @@ impl App {
         for (index, time) in times.iter().take(shown).enumerate() {
             let id = ui.scope_id().with(("activity time", time.start, index));
             let when = from_to(time.start, time.end, self.pages.week);
-            xs(MUTED).selectable(ui, pos2(at.x, y + 2.0), &when, 152.0, id.with("when"));
+            xs(theme::muted()).selectable(ui, pos2(at.x, y + 2.0), &when, 152.0, id.with("when"));
             let name = match (&time.page, &time.thread) {
                 (Some(page), _) => place_name(page),
                 (_, Some(thread)) => self.known_title(thread),
                 _ => "New thread".into(),
             };
-            sm(TEXT).selectable(ui, pos2(at.x + 160.0, y), &name, width - 250.0, id);
+            sm(theme::text()).selectable(ui, pos2(at.x + 160.0, y), &name, width - 250.0, id);
             let mut about: Vec<String> = time.project.iter().cloned().collect();
             about.extend(time.panels.iter().map(|panel| place_name(panel)));
             about.extend((time.messages > 0).then(|| format!("Messages: {}", time.messages)));
-            xs(MUTED).selectable(ui, pos2(at.x + 160.0, y + 20.0), &about.join(" · "), width - 250.0, id.with("about"));
-            let took = xs(TEXT).lay(&painter, &long(time.seconds), 80.0);
-            theme::selectable(ui, pos2(at.x + width - took.size().x, y + 2.0), took, TEXT, id.with("took"));
+            xs(theme::muted()).selectable(
+                ui,
+                pos2(at.x + 160.0, y + 20.0),
+                &about.join(" · "),
+                width - 250.0,
+                id.with("about"),
+            );
+            let took = xs(theme::text()).lay(&painter, &long(time.seconds), 80.0);
+            theme::selectable(ui, pos2(at.x + width - took.size().x, y + 2.0), took, theme::text(), id.with("took"));
             y += 44.0;
         }
         if times.len() > shown {
@@ -290,8 +303,8 @@ impl App {
         let sum = match &self.pages.events {
             None => return crate::light::loading(ui, area, "Loading your activity…"),
             Some(Err(_)) => {
-                let words = "Your activity could not be read. Close this page and open it again.";
-                sm(MUTED).label(ui, area.min + vec2(24.0, 24.0), words);
+                let words = "Close this page and open it again.";
+                crate::mascot::state(ui, area, Scene::Oops, "Your activity could not be read", words);
                 return;
             }
             Some(Ok(events)) => summary(events),
@@ -303,15 +316,16 @@ impl App {
         egui::ScrollArea::vertical().id_salt("activity").auto_shrink(false).show(&mut inside, |ui| {
             let top = ui.max_rect().top();
             let painter = ui.painter().clone();
-            sm(TEXT).size(36.0, 40.0).weight(600.0).label(ui, pos2(left, top + 24.0), &long(sum.seconds));
+            sm(theme::text()).size(36.0, 40.0).weight(600.0).label(ui, pos2(left, top + 24.0), &long(sum.seconds));
             let line = format!("Messages sent: {} · Threads finished: {}", sum.messages, sum.finished);
-            xs(MUTED).label(ui, pos2(left, top + 68.0), &line);
+            xs(theme::muted()).label(ui, pos2(left, top + 68.0), &line);
             again = pair(ui, left + width, top + 24.0, ["Today", "This week"], &mut self.pages.week);
             let mut y = top + 116.0;
             if sum.seconds == 0 && sum.messages == 0 && sum.finished == 0 {
-                let words = "Nothing here yet. The app writes down what you do as you use it.";
-                sm(MUTED).label(ui, pos2(left, y), words);
-                y += 40.0;
+                let place = Rect::from_min_size(pos2(left, y), vec2(width, 280.0));
+                let words = "The app writes down what you do as you use it.";
+                crate::mascot::state(ui, place, Scene::Chart, "Nothing here yet", words);
+                y += 290.0;
             } else {
                 let half = (width - 32.0) / 2.0;
                 let name = |all: &BTreeMap<String, i64>, name: &dyn Fn(&str) -> String| -> Vec<(String, i64)> {
@@ -342,24 +356,24 @@ impl App {
                     title(ui, pos2(left, y), "Sites");
                     let sites: Vec<&str> =
                         most(&sum.sites).into_iter().take(12).map(|(name, _)| name.as_str()).collect();
-                    let words = sm(MUTED).wrap(&painter, &sites.join(" · "), width);
+                    let words = sm(theme::muted()).wrap(&painter, &sites.join(" · "), width);
                     let height = words.size().y;
-                    theme::label(ui, pos2(left, y + 28.0), words, MUTED);
+                    theme::label(ui, pos2(left, y + 28.0), words, theme::muted());
                     y += 52.0 + height;
                 }
                 y = self.times(ui, pos2(left, y), width, &sum.times) + 24.0;
             }
-            theme::rule(&painter, left, left + width, y, theme::BORDER);
+            theme::rule(&painter, left, left + width, y, theme::border());
             let words =
                 "This stays on your laptop. It never holds what you typed, what a page showed or a full web address. \
                  While tips are on, counts of the commands you use go to your own Claude or Codex account for tips, at \
                  most once a day. Nothing else does.";
-            let words = xs(MUTED).wrap(&painter, words, 448.0);
-            theme::label(ui, pos2(left, y + 17.0), words, MUTED);
+            let words = xs(theme::muted()).wrap(&painter, words, 448.0);
+            theme::label(ui, pos2(left, y + 17.0), words, theme::muted());
             let place = Rect::from_min_size(pos2(left + width - 95.0, y + 21.0), vec2(95.0, 24.0));
             let response = button(ui, place, "", "Delete the log", false);
-            let words = xs(ERROR_TEXT).weight(500.0).lay(&painter, "Delete the log", 90.0);
-            painter.galley(place.center() - words.size() / 2.0, words, ERROR_TEXT);
+            let words = xs(theme::error_text()).weight(500.0).lay(&painter, "Delete the log", 90.0);
+            painter.galley(place.center() - words.size() / 2.0, words, theme::error_text());
             if response.clicked() {
                 self.question = Some(Question::DeleteLog);
             }

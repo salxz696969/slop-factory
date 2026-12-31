@@ -3,7 +3,7 @@
 use crate::app::App;
 use crate::bar::{icon_button, square};
 use crate::diff::{Change, File};
-use crate::theme::{self, MUTED, TEXT, icons, rgb, sm};
+use crate::theme::{self, icons, sm};
 use eframe::egui::{self, Color32, Rect, Sense, Ui, pos2, vec2};
 use std::collections::BTreeSet;
 
@@ -65,10 +65,10 @@ fn add(files: &[(usize, &str)], folder: &str, depth: usize, closed: &BTreeSet<St
 
 fn look(change: &Change) -> (&'static str, Color32) {
     match change {
-        Change::New => ("A", rgb(0x00cab1)),
-        Change::Changed => ("M", rgb(0x08c0ef)),
-        Change::Renamed => ("R", rgb(0xffd452)),
-        Change::Deleted => ("D", rgb(0xff6762)),
+        Change::New => ("A", theme::success()),
+        Change::Changed => ("M", theme::info_text()),
+        Change::Renamed => ("R", theme::warning_text()),
+        Change::Deleted => ("D", theme::error_text()),
     }
 }
 
@@ -82,10 +82,10 @@ impl App {
         closed: &mut BTreeSet<String>,
     ) -> Option<String> {
         let painter = ui.painter().clone();
-        painter.rect_filled(area.with_max_x(area.left() + 1.0), 0.0, theme::BORDER);
-        sm(TEXT).size(12.0, 20.0).weight(500.0).at(&painter, area.min + vec2(13.0, 11.0), "Files");
-        let count = sm(MUTED).size(12.0, 16.0).lay(&painter, &files.len().to_string(), 60.0);
-        painter.galley(pos2(area.right() - 36.0 - count.size().x, area.top() + 13.0), count, MUTED);
+        painter.rect_filled(area.with_max_x(area.left() + 1.0), 0.0, theme::border());
+        sm(theme::text()).size(12.0, 20.0).weight(500.0).at(&painter, area.min + vec2(13.0, 11.0), "Files");
+        let count = sm(theme::muted()).size(12.0, 16.0).lay(&painter, &files.len().to_string(), 60.0);
+        painter.galley(pos2(area.right() - 36.0 - count.size().x, area.top() + 13.0), count, theme::muted());
         let paths: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
         let folders = |closed: &BTreeSet<String>| {
             let folders = rows(&paths, closed).into_iter().filter(|row| row.file.is_none());
@@ -99,7 +99,7 @@ impl App {
                 false => ("Expand all folders", icons::CHEVRONS_UP_DOWN),
             };
             let fold = square(area.right() - 32.0, area.top() + 9.0, 24.0);
-            if icon_button(ui, fold, name, icon, 14.0, MUTED).clicked() {
+            if icon_button(ui, fold, name, icon, 14.0, theme::muted()).clicked() {
                 *closed = if open { every } else { BTreeSet::new() };
             }
         }
@@ -112,7 +112,7 @@ impl App {
                 let (place, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
                 let painter = ui.painter();
                 if response.hovered() {
-                    theme::fill(painter, place.shrink2(vec2(8.0, 0.0)), 6.0, theme::HOVER);
+                    theme::fill(painter, place.shrink2(vec2(8.0, 0.0)), 6.0, theme::hover());
                 }
                 let left = place.left() + 23.0 + row.depth as f32 * 18.0;
                 let words = |color| sm(color).size(12.0, 20.0);
@@ -125,12 +125,12 @@ impl App {
                             painter,
                             pos2(left - 6.0, place.center().y),
                             12.0,
-                            MUTED,
+                            theme::muted(),
                             f32::from(u8::from(open)),
                         );
                         crate::file_icons::draw_folder(painter, pos2(left, place.top() + 4.0), 16.0, &row.path, open);
-                        words(TEXT).within(painter, at, &row.name, sign.x - at.x - 12.0);
-                        painter.circle_filled(sign, 3.0, rgb(0x09657e));
+                        words(theme::text()).within(painter, at, &row.name, sign.x - at.x - 12.0);
+                        painter.circle_filled(sign, 3.0, theme::tint(theme::info_text(), 0.55));
                     }
                     Some(file) => {
                         let (letter, color) = look(&files[file].change);

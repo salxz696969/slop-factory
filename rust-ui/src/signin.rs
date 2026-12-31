@@ -7,7 +7,7 @@ use crate::app::{App, Topic};
 use crate::composer::button;
 use crate::keyboard::field_id;
 use crate::pages::Sheet;
-use crate::theme::{self, MUTED, TEXT, icons, sm, xs};
+use crate::theme::{self, icons, sm, xs};
 use eframe::egui::{self, Key, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -94,7 +94,7 @@ fn description(state: &Value, signed_in: bool, machine: &str) -> String {
 
 /// A button as high as a field, ending at `right`. Gives whether it was clicked, and where it begins.
 pub fn wide_button(ui: &mut Ui, right: f32, top: f32, words: &str, name: &str, look: Look, on: bool) -> (bool, f32) {
-    let width = sm(TEXT).weight(500.0).lay(ui.painter(), words, 260.0).size().x + 22.0;
+    let width = sm(theme::text()).weight(500.0).lay(ui.painter(), words, 260.0).size().x + 22.0;
     let place = Rect::from_min_size(pos2(right - width, top), vec2(width, 28.0));
     let mut faded = ui.new_child(egui::UiBuilder::new().max_rect(place).id_salt(name));
     if !on {
@@ -103,9 +103,9 @@ pub fn wide_button(ui: &mut Ui, right: f32, top: f32, words: &str, name: &str, l
     let clicked = if matches!(look, Look::Ghost | Look::Quiet) {
         let response = faded.interact(place, ui.scope_id().with(("button", name)), Sense::click());
         if response.hovered() && on {
-            theme::fill(faded.painter(), place, 8.0, theme::HOVER);
+            theme::fill(faded.painter(), place, 8.0, theme::hover());
         }
-        let color = if look == Look::Quiet && !response.hovered() { MUTED } else { TEXT };
+        let color = if look == Look::Quiet && !response.hovered() { theme::muted() } else { theme::text() };
         sm(color).weight(500.0).at(faded.painter(), place.min + vec2(11.0, 4.0), words);
         crate::keyboard::ring(faded.painter(), &response, 8.0);
         response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(words).clicked()
@@ -127,13 +127,13 @@ pub enum Look {
 /// A field in the look of the settings. Nothing in it is shown when it is secret.
 pub fn line_field(ui: &mut Ui, place: Rect, id: egui::Id, text: &mut String, usual: &str, secret: bool) -> Response {
     let painter = ui.painter().clone();
-    theme::fill(&painter, place, 8.0, theme::POPUP_FIELD);
+    theme::fill(&painter, place, 8.0, theme::popup_field());
     let edit = egui::TextEdit::singleline(text).password(secret).id(id).char_limit(16_384);
-    let edit = edit.frame(egui::Frame::NONE).margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id);
+    let edit = edit.frame(egui::Frame::NONE).margin(egui::Margin::ZERO).font(sm(theme::text()).format().font_id);
     let inner = place.shrink2(vec2(10.0, 4.0));
     let edit = ui.put(inner, edit);
     if text.is_empty() {
-        sm(MUTED).within(&painter, inner.min, usual, inner.width());
+        sm(theme::muted()).within(&painter, inner.min, usual, inner.width());
     }
     theme::focus(&painter, place, 8.0, edit.has_focus());
     edit
@@ -142,10 +142,9 @@ pub fn line_field(ui: &mut Ui, place: Rect, id: egui::Id, text: &mut String, usu
 /// A closed list of choices. Gives the one that was chosen now.
 pub fn choice_field(ui: &mut Ui, place: Rect, name: &str, shown: &str, all: &[(String, String)]) -> Option<String> {
     let response = ui.interact(place, ui.scope_id().with(("choice", name)), Sense::click());
-    theme::fill(ui.painter(), place, 8.0, theme::control(ui.painter(), response.hovered()));
-    crate::keyboard::ring(ui.painter(), &response, 8.0);
-    sm(TEXT).within(ui.painter(), place.min + vec2(10.0, 4.0), shown, place.width() - 34.0);
-    icons::CHEVRON_DOWN.at(ui.painter(), pos2(place.right() - 20.0, place.top() + 7.0), 14.0, MUTED);
+    crate::key::plain(ui, &response, place, 9.0);
+    sm(theme::text()).within(ui.painter(), place.min + vec2(10.0, 4.0), shown, place.width() - 34.0);
+    icons::CHEVRON_DOWN.at(ui.painter(), pos2(place.right() - 20.0, place.top() + 7.0), 14.0, theme::muted());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     let mut chosen = None;
     egui::Popup::menu(&response).frame(crate::title_menu::frame()).show(|ui| {
@@ -156,7 +155,7 @@ pub fn choice_field(ui: &mut Ui, place: Rect, name: &str, shown: &str, all: &[(S
             let response = crate::keyboard::line(ui, response);
             crate::keyboard::named(ui, &response, words);
             theme::row(ui.painter(), row, 8.0, words == shown || response.hovered());
-            sm(TEXT).within(ui.painter(), row.min + vec2(8.0, 4.0), words, row.width() - 16.0);
+            sm(theme::text()).within(ui.painter(), row.min + vec2(8.0, 4.0), words, row.width() - 16.0);
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 chosen = Some(id.clone());
                 ui.close();
@@ -267,7 +266,7 @@ impl App {
         let mail = provider["auth"]["email"].as_str().map(str::trim).filter(|mail| !mail.is_empty());
         let mail = mail.filter(|_| signed_in && !active);
         let failed = (state["phase"] == "failed").then(|| state["message"].as_str()).flatten();
-        sm(TEXT).weight(500.0).label(ui, pos2(left, y + 12.0), "Account");
+        sm(theme::text()).weight(500.0).label(ui, pos2(left, y + 12.0), "Account");
 
         // The buttons, from the right. With little room they stand below the words.
         let below = right - left < 480.0;
@@ -277,8 +276,8 @@ impl App {
         };
         let high = |look: theme::Type, words: &str| look.wrap(&painter, words, right - left).size().y;
         let top = if below {
-            let more = failed.map_or(0.0, |failed| 4.0 + high(xs(MUTED).size(12.0, 16.0), failed));
-            y + 44.0 + high(xs(MUTED).size(12.0, 18.0), &about) + more
+            let more = failed.map_or(0.0, |failed| 4.0 + high(xs(theme::muted()).size(12.0, 16.0), failed));
+            y + 44.0 + high(xs(theme::muted()).size(12.0, 18.0), &about) + more
         } else {
             y + 23.0 + if mail.is_some() { 9.0 } else { 0.0 }
         };
@@ -295,7 +294,7 @@ impl App {
             }
             if let Some(page) = page_of(&state).map(str::to_owned) {
                 let copy = Rect::from_min_size(pos2(end - 28.0, top), vec2(28.0, 28.0));
-                let copied = crate::bar::icon_button(ui, copy, "Copy sign-in link", icons::COPY, 16.0, MUTED);
+                let copied = crate::bar::icon_button(ui, copy, "Copy sign-in link", icons::COPY, 16.0, theme::muted());
                 let copied = copied.clicked() && ready;
                 end = copy.left() - 6.0;
                 let (opened, next) = wide_button(ui, end, top, "Open browser", "open the page", Look::Outline, ready);
@@ -358,28 +357,28 @@ impl App {
         // The words, in what the buttons leave.
         let room = if below { right - left } else { (end - left - 10.0).max(110.0) };
         let mut bottom = y + 36.0;
-        let words = xs(MUTED).size(12.0, 18.0).wrap(&painter, &about, room);
-        theme::label(ui, pos2(left, bottom), words.clone(), MUTED);
+        let words = xs(theme::muted()).size(12.0, 18.0).wrap(&painter, &about, room);
+        theme::label(ui, pos2(left, bottom), words.clone(), theme::muted());
         bottom += words.size().y;
         if let Some(failed) = failed {
-            let words = xs(MUTED).size(12.0, 16.0).wrap(&painter, failed, room);
-            theme::label(ui, pos2(left, bottom + 4.0), words.clone(), MUTED);
+            let words = xs(theme::muted()).size(12.0, 16.0).wrap(&painter, failed, room);
+            theme::label(ui, pos2(left, bottom + 4.0), words.clone(), theme::muted());
             bottom += 4.0 + words.size().y;
         }
         bottom = bottom.max(top + 28.0);
 
         let field = field_id(ui, &format!("sign-in {id}"));
         if asked["type"] == "deviceCode" {
-            let wide = sm(MUTED).label(ui, pos2(left, bottom + 8.0), "Enter code ").rect.width();
+            let wide = sm(theme::muted()).label(ui, pos2(left, bottom + 8.0), "Enter code ").rect.width();
             let code = part(&asked, "userCode");
-            let look = sm(TEXT).mono();
+            let look = sm(theme::text()).mono();
             let words = look.lay(&painter, code, 240.0);
             let place = Rect::from_min_size(pos2(left + wide, bottom + 8.0), words.size());
-            let response = theme::label(ui, place.min, words, TEXT);
+            let response = theme::label(ui, place.min, words, theme::text());
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Copy").clicked() {
                 ui.copy_text(code.to_owned());
             }
-            sm(MUTED).label(ui, pos2(place.right(), bottom + 8.0), " in your browser.");
+            sm(theme::muted()).label(ui, pos2(place.right(), bottom + 8.0), " in your browser.");
             bottom += 36.0;
         }
         let key = &asked["fields"][0];
@@ -391,7 +390,7 @@ impl App {
                 (false, true) => "Paste the code",
                 (false, false) => "If the final localhost page does not load, paste its full URL here.",
             };
-            sm(TEXT).label(ui, pos2(left, bottom + 9.0), title);
+            sm(theme::text()).label(ui, pos2(left, bottom + 9.0), title);
             let place = Rect::from_min_max(pos2(left, bottom + 33.0), pos2(right, bottom + 61.0));
             let secret = if asks_key { key["secret"] != false } else { claude };
             let mut typed = std::mem::take(&mut self.sign_ins.all.entry(id.to_owned()).or_default().typed);
@@ -399,7 +398,7 @@ impl App {
             let enter = edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
             let words = if asks_key { "Connect" } else { "Continue" };
             let on = ready && (asks_key || !typed.trim().is_empty());
-            let width = sm(TEXT).weight(500.0).lay(&painter, words, 200.0).size().x + 22.0;
+            let width = sm(theme::text()).weight(500.0).lay(&painter, words, 200.0).size().x + 22.0;
             let (clicked, _) =
                 wide_button(ui, left + width, bottom + 69.0, words, "send what was typed", Look::Outline, on);
             if (clicked || enter) && on {
@@ -419,8 +418,8 @@ impl App {
             ui.ctx().data_mut(|data| data.remove::<egui::widgets::text_edit::TextEditState>(field));
         }
         if let Some(problem) = problem {
-            let words = xs(theme::ERROR_TEXT).size(12.0, 18.0).wrap(&painter, &problem, right - left);
-            theme::label(ui, pos2(left, bottom + 8.0), words.clone(), theme::ERROR_TEXT);
+            let words = xs(theme::error_text()).size(12.0, 18.0).wrap(&painter, &problem, right - left);
+            theme::label(ui, pos2(left, bottom + 8.0), words.clone(), theme::error_text());
             bottom += 8.0 + words.size().y;
         }
         if let Some((what, payload)) = act {

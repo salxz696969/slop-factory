@@ -6,7 +6,7 @@ use crate::bar::{icon_button, square};
 use crate::clock;
 use crate::keyboard::field_id;
 use crate::peek::Keyed;
-use crate::theme::{self, ICON, INFO_TEXT, MUTED, TEXT, icons, sm, tint, xs};
+use crate::theme::{self, icons, sm, tint, xs};
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -174,9 +174,11 @@ impl App {
         let icon = pos2(16.0, top + 8.0);
         if !self.search.open {
             let response = ui.interact(field, ui.scope_id().with("search"), Sense::click());
-            theme::outline(ui.painter(), field, 6.0, theme::mix(theme::FOCUS, 0.36, self.shades().band));
-            let color = if response.hovered() { TEXT } else { MUTED };
-            icons::SEARCH.at(ui.painter(), icon, 16.0, ICON);
+            let fill = if response.hovered() { theme::control_hover() } else { theme::typing() };
+            theme::fill(ui.painter(), field, 10.0, fill);
+            theme::outline(ui.painter(), field, 10.0, theme::border());
+            let color = if response.hovered() { theme::text() } else { theme::muted() };
+            icons::SEARCH.at(ui.painter(), icon, 16.0, theme::icon());
             let label_w = sm(color).weight(500.0).at(ui.painter(), pos2(40.0, top + 6.5), "Search");
             // Its keys are shown on the way in, and not all the time.
             if response.hovered() {
@@ -199,28 +201,30 @@ impl App {
             }
             return;
         }
-        let ground = self.shades().on;
-        theme::fill(ui.painter(), field, 6.0, ground);
-        icons::SEARCH.at(ui.painter(), icon, 16.0, theme::readable(ICON, ground, theme::FOR_ICONS));
+        let ground = theme::typing();
+        theme::fill(ui.painter(), field, 10.0, ground);
+        theme::outline(ui.painter(), field, 10.0, theme::border());
+        icons::SEARCH.at(ui.painter(), icon, 16.0, theme::readable(theme::icon(), ground, theme::FOR_ICONS));
         let place = Rect::from_min_size(pos2(40.0, top + 6.0), vec2(field.width() - 64.0, 20.0));
         let edit = egui::TextEdit::singleline(&mut self.search.text).frame(egui::Frame::NONE);
         let edit = edit.id(field_id(ui, "search"));
-        let edit = ui.put(place, edit.margin(egui::Margin::ZERO).font(sm(TEXT).weight(500.0).format().font_id));
+        let edit =
+            ui.put(place, edit.margin(egui::Margin::ZERO).font(sm(theme::text()).weight(500.0).format().font_id));
         if self.search.text.is_empty() {
-            let color = theme::readable(MUTED, ground, theme::FOR_WORDS);
+            let color = theme::readable(theme::muted(), ground, theme::FOR_WORDS);
             sm(color).weight(500.0).at(ui.painter(), place.min, "Search");
         }
         if std::mem::take(&mut self.search.fresh) {
             edit.request_focus();
         }
-        let border = if edit.has_focus() { theme::FOCUS } else { theme::mix(theme::FOCUS, 0.36, ground) };
-        theme::outline(ui.painter(), field, 6.0, border);
+        let border = if edit.has_focus() { theme::focus_line() } else { theme::mix(theme::focus_line(), 0.36, ground) };
+        theme::outline_of(ui.painter(), field, 10.0, 1.5, border);
         if edit.changed() {
             self.search.place = 0;
         }
         let shut = square(field.right() - 28.0, top + 6.0, 20.0);
-        let cleared =
-            !self.search.text.is_empty() && icon_button(ui, shut, "Clear the search", icons::X, 12.0, MUTED).clicked();
+        let cleared = !self.search.text.is_empty()
+            && icon_button(ui, shut, "Clear the search", icons::X, 12.0, theme::muted()).clicked();
         let enter = edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
         // Only the focused field takes Escape.
         let escape = edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Escape));
@@ -286,9 +290,7 @@ impl App {
         }
         let results = self.search_results(projects);
         if results.is_empty() {
-            let (row, _) = ui.allocate_exact_size(vec2(255.0, 48.0), Sense::hover());
-            let words = xs(tint(MUTED, 0.6)).lay(ui.painter(), "No threads found", 220.0);
-            theme::label(ui, row.center() - words.size() / 2.0, words, MUTED);
+            crate::mascot::state_band(ui, 190.0, crate::mascot::Scene::Search, "No threads found", "");
         }
         let query = self.search.messages.query.clone();
         for (place, (id, hit)) in results.into_iter().enumerate() {
@@ -301,15 +303,15 @@ impl App {
                 self.search.place = place;
             }
             if place == self.search.place {
-                theme::fill(&painter, row, 6.0, theme::HOVER);
+                theme::fill(&painter, row, 6.0, theme::hover());
                 ui.scroll_to_rect(row, None);
             }
             self.project_icon(ui, square(row.left() + 10.0, row.center().y - 8.0, 16.0), &thread.project_id);
             let when = hit.as_ref().and_then(|hit| hit.at).unwrap_or_else(|| thread.active_at());
             let line = if hit.is_some() { row.top() + 4.0 } else { row.top() + 8.0 };
-            let ago = xs(tint(MUTED, 0.55)).lay(&painter, &clock::ago(when, self.now), 40.0);
-            sm(TEXT).weight(500.0).within(&painter, pos2(row.left() + 36.0, line), &thread.title, 151.0);
-            painter.galley(pos2(row.right() - 10.0 - ago.size().x, line + 2.0), ago, MUTED);
+            let ago = xs(tint(theme::muted(), 0.55)).lay(&painter, &clock::ago(when, self.now), 40.0);
+            sm(theme::text()).weight(500.0).within(&painter, pos2(row.left() + 36.0, line), &thread.title, 151.0);
+            painter.galley(pos2(row.right() - 10.0 - ago.size().x, line + 2.0), ago, theme::muted());
             if let Some(hit) = &hit {
                 said(&painter, pos2(row.left() + 36.0, line + 20.0), hit, &query, 193.0);
             }
@@ -323,7 +325,7 @@ impl App {
 
 /// Who wrote a message, and the part of it with the words that were looked for.
 fn said(painter: &egui::Painter, at: egui::Pos2, hit: &Hit, query: &str, width: f32) {
-    let (who, color) = if hit.by_person { ("You:", INFO_TEXT) } else { ("Agent:", theme::POPUP_ROW_SMALL) };
+    let (who, color) = if hit.by_person { ("You:", theme::info_text()) } else { ("Agent:", theme::popup_row_small()) };
     let end = xs(color).at(painter, at, who) + 4.0;
     snippet(painter, at + vec2(end, 0.0), &hit.snippet, query, width - end);
 }
@@ -332,7 +334,7 @@ fn said(painter: &egui::Painter, at: egui::Pos2, hit: &Hit, query: &str, width: 
 fn snippet(painter: &egui::Painter, at: egui::Pos2, text: &str, query: &str, width: f32) {
     let mut job = egui::text::LayoutJob::default();
     for (piece, found) in marked(text, query) {
-        let look = if found { xs(TEXT).weight(600.0) } else { xs(tint(MUTED, 0.85)) };
+        let look = if found { xs(theme::text()).weight(600.0) } else { xs(tint(theme::muted(), 0.85)) };
         job.append(piece, 0.0, look.format());
     }
     job.wrap =
@@ -340,7 +342,7 @@ fn snippet(painter: &egui::Painter, at: egui::Pos2, text: &str, query: &str, wid
             max_width: width, max_rows: 1, break_anywhere: true, overflow_character: Some('…')
         };
     let words = painter.layout_job(job);
-    painter.galley(at, words, MUTED);
+    painter.galley(at, words, theme::muted());
 }
 
 #[cfg(test)]

@@ -602,6 +602,15 @@ pub const ACTIONS: &[Action] = &[
         "use tokens cost spend limits stats analytics",
         &[("ctrl+shift+u", HERE)],
     ),
+    action(
+        "look.open",
+        Whole,
+        "Look",
+        PALETTE,
+        "appearance theme themes colors dark light accent corners customize",
+        &[],
+    ),
+    action("look.light", Whole, "Switch between light and dark", SUN, "look theme mode day night appearance", &[]),
     action("settings.open", Whole, "Settings", SETTINGS, "preferences configuration accounts", &[("ctrl+,", "")]),
     action(
         "shortcuts.open",

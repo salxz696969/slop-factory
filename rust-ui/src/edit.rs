@@ -8,7 +8,7 @@ use crate::highlight;
 use crate::markdown_edit;
 use crate::peek::Keyed;
 use crate::pictures::Picture;
-use crate::theme::{self, BORDER, MUTED, TEXT, Type, icons, sm, tint, xs};
+use crate::theme::{self, Type, icons, sm, tint, xs};
 use crate::viewers::View;
 use eframe::egui::{
     self, Color32, Galley, Pos2, Rect, Ui, pos2,
@@ -42,6 +42,8 @@ pub struct Edit {
     sent: Vec<String>,
     /// The text that was laid out last, so that it is done once for each change.
     drawn: Option<(String, f32, Arc<Galley>)>,
+    /// The look that it has the colors of.
+    look: u64,
     /// Cached rich Markdown layout and its last screen corner for live `.md` editing.
     rich: Option<Arc<markdown_edit::Laid>>,
     rich_pos: Pos2,
@@ -118,6 +120,7 @@ impl Edit {
             replace: false,
             sent: Vec::new(),
             drawn: None,
+            look: 0,
             rich: None,
             rich_pos: Pos2::ZERO,
         }
@@ -141,6 +144,10 @@ impl Edit {
     }
 
     fn lay_out(&mut self, ui: &Ui, text: &str, name: &str, look: Type, most: f32) -> Arc<Galley> {
+        let worn = crate::look::changes();
+        if std::mem::replace(&mut self.look, worn) != worn {
+            self.drawn = None;
+        }
         if let Some((.., galley)) = self
             .drawn
             .as_ref()
@@ -313,14 +320,14 @@ impl App {
         let painter = ui.painter().clone();
         let changed = edit.is_changed();
         let save = square(right - 28.0, area.top() + 2.0, 24.0);
-        let color = if changed { theme::PRIMARY } else { tint(MUTED, 0.5) };
+        let color = if changed { theme::primary() } else { tint(theme::muted(), 0.5) };
         let wanted =
             icon_control(ui, save, "Save file", icons::SAVE, 14.0, color).keys(self, "Save", "file.save").clicked();
         if changed {
             // It is more than looked at now, so the next file from the tree gets a tab of its own.
             self.viewers.glance.take_if(|glance| glance == path);
             let words = if edit.saving.is_some() { "Saving…" } else { "Not saved" };
-            let words = xs(MUTED).lay(&painter, words, 80.0);
+            let words = xs(theme::muted()).lay(&painter, words, 80.0);
             let keys = if edit.saving.is_none() && self.reveals_keys() {
                 self.shortcuts.label("file.save")
             } else {
@@ -328,12 +335,12 @@ impl App {
             };
             if !keys.is_empty() {
                 let tail = format!(" \u{00b7} {keys}");
-                let tail = xs(theme::KEYS).lay(&painter, &tail, 90.0);
+                let tail = xs(theme::keys()).lay(&painter, &tail, 90.0);
                 let tail_left = save.left() - 8.0 - tail.size().x;
-                painter.galley(pos2(tail_left, area.top() + 6.0), tail, theme::KEYS);
-                painter.galley(pos2(tail_left - words.size().x, area.top() + 6.0), words, MUTED);
+                painter.galley(pos2(tail_left, area.top() + 6.0), tail, theme::keys());
+                painter.galley(pos2(tail_left - words.size().x, area.top() + 6.0), words, theme::muted());
             } else {
-                painter.galley(pos2(save.left() - 8.0 - words.size().x, area.top() + 6.0), words, MUTED);
+                painter.galley(pos2(save.left() - 8.0 - words.size().x, area.top() + 6.0), words, theme::muted());
             }
         }
         wanted
@@ -405,7 +412,7 @@ impl App {
                         let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
                         let image = egui::epaint::RectShape::filled(rect, 8.0, Color32::WHITE);
                         ui.painter().add(image.with_texture(texture.id(), whole));
-                        theme::outline(ui.painter(), rect, 8.0, tint(BORDER, 0.4));
+                        theme::outline(ui.painter(), rect, 8.0, tint(theme::border(), 0.4));
                     }
                 }
             });
@@ -434,7 +441,7 @@ impl App {
         let Some(mut edit) = self.edits.remove(&file) else { return false };
         let wanted = self.save_header(ui, area, right, path, &edit);
         let body = area.with_min_y(area.top() + 32.0);
-        let look = sm(TEXT).size(13.0, LINE).mono();
+        let look = sm(theme::text()).size(13.0, LINE).mono();
         let lines = edit.text.matches('\n').count() + 1;
         let side = lines.to_string().len().max(2) as f32 * 7.8 + 28.0;
         let name = path.rsplit(['.', '/']).next().unwrap_or_default().to_owned();
@@ -475,13 +482,14 @@ impl App {
             edit.text = text;
             // The numbers stay where they are when the text is scrolled sideways.
             let clip = ui.clip_rect().intersect(body);
-            theme::fill(ui.painter(), clip.with_max_x(clip.left() + side - 6.0), 0.0, theme::CANVAS);
+            theme::fill(ui.painter(), clip.with_max_x(clip.left() + side - 6.0), 0.0, theme::canvas());
             let first = tops.partition_point(|top| corner.y + top + LINE < clip.top());
             for (line, top) in tops.iter().enumerate().skip(first) {
                 if corner.y + top > clip.bottom() {
                     break;
                 }
-                let number = Type { color: tint(MUTED, 0.6), ..look }.lay(ui.painter(), &(line + 1).to_string(), 90.0);
+                let number =
+                    Type { color: tint(theme::muted(), 0.6), ..look }.lay(ui.painter(), &(line + 1).to_string(), 90.0);
                 let at = pos2(clip.left() + side - 16.0 - number.size().x, corner.y + top);
                 ui.painter().galley(at, number, Color32::PLACEHOLDER);
             }

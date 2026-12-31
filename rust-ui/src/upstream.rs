@@ -6,9 +6,10 @@ use crate::app::{App, Page};
 use crate::clock;
 use crate::composer::button;
 use crate::log::Answer;
+use crate::mascot::Scene;
 use crate::motion;
 use crate::pages::Sheet;
-use crate::theme::{self, INFO_TEXT, LINK, MUTED, PRIMARY, TEXT, icons, sm, xs};
+use crate::theme::{self, icons, sm, xs};
 use eframe::egui::{self, Id, Rect, Sense, Ui, pos2, vec2};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -208,16 +209,16 @@ impl Flow {
     }
 
     fn button(&mut self, ui: &Ui, words: &str, name: &str) -> bool {
-        let wide = sm(TEXT).weight(500.0).lay(ui.painter(), words, 300.0).size().x;
+        let wide = sm(theme::text()).weight(500.0).lay(ui.painter(), words, 300.0).size().x;
         let rect = self.place(wide + 24.0);
         button(ui, rect, words, name, false).clicked()
     }
 
     fn link(&mut self, ui: &Ui, words: &str, address: String, id: Id) {
-        let galley = xs(LINK).weight(500.0).lay(ui.painter(), words, 300.0);
+        let galley = xs(theme::link()).weight(500.0).lay(ui.painter(), words, 300.0);
         let rect = self.place(galley.size().x + 8.0);
         let response = ui.interact(rect, id, Sense::click());
-        let color = motion::blend(LINK, TEXT, motion::lit(ui, &response, response.hovered()));
+        let color = motion::blend(theme::link(), theme::text(), motion::lit(ui, &response, response.hovered()));
         let at = pos2(rect.left() + 4.0, rect.center().y - galley.size().y / 2.0);
         ui.painter().galley_with_override_text_color(at, galley, color);
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&address).clicked() {
@@ -252,29 +253,31 @@ fn card(ui: &mut Ui, place: Rect, item: &Item, (stage, note): (Stage, &str), cho
         "large" => "Large job",
         _ => "",
     };
-    let size = xs(MUTED).lay(&painter, size, 100.0);
+    let size = xs(theme::muted()).lay(&painter, size, 100.0);
     let aside = if size.size().x > 0.0 { size.size().x + 16.0 } else { 0.0 };
-    theme::label(ui, pos2(place.right() - INSET - size.size().x, place.top() + 14.0), size, MUTED);
-    write(sm(TEXT).weight(500.0), &item.title, width - aside, 4.0);
-    write(sm(TEXT), &item.what, width, 4.0);
-    write(xs(MUTED).size(12.0, 18.0), &item.why, width, 4.0);
+    theme::label(ui, pos2(place.right() - INSET - size.size().x, place.top() + 14.0), size, theme::muted());
+    write(sm(theme::text()).weight(500.0), &item.title, width - aside, 4.0);
+    write(sm(theme::text()), &item.what, width, 4.0);
+    write(xs(theme::muted()).size(12.0, 18.0), &item.why, width, 4.0);
     let (color, words) = match stage {
-        Stage::Open | Stage::Dismissed => (MUTED, ""),
-        Stage::Queued => (PRIMARY, "In the queue"),
-        Stage::Working => (INFO_TEXT, "Being rewritten"),
-        Stage::Ready => (INFO_TEXT, "Ready to try. Nothing is installed until you decide about a new version."),
-        Stage::Failed => (theme::ERROR, "Did not work"),
-        Stage::Taken => (INFO_TEXT, "In this app"),
+        Stage::Open | Stage::Dismissed => (theme::muted(), ""),
+        Stage::Queued => (theme::primary(), "In the queue"),
+        Stage::Working => (theme::info_text(), "Being rewritten"),
+        Stage::Ready => {
+            (theme::info_text(), "Ready to try. Nothing is installed until you decide about a new version.")
+        }
+        Stage::Failed => (theme::error(), "Did not work"),
+        Stage::Taken => (theme::info_text(), "In this app"),
     };
     if !words.is_empty() {
         let words = match note {
             "" => words.to_owned(),
             note => format!("{}. {note}", words.trim_end_matches('.')),
         };
-        let words = xs(TEXT).size(12.0, 18.0).wrap(&painter, &words, width - 16.0);
+        let words = xs(theme::text()).size(12.0, 18.0).wrap(&painter, &words, width - 16.0);
         painter.circle_filled(pos2(left + 4.0, y + 13.0), 4.0, color);
         let height = words.size().y;
-        painter.galley(pos2(left + 16.0, y + 4.0), words, TEXT);
+        painter.galley(pos2(left + 16.0, y + 4.0), words, theme::text());
         y += height + 8.0;
     }
     let mut row = Flow { left, right: left + width, next: left, top: y + 6.0 };
@@ -303,7 +306,7 @@ fn card(ui: &mut Ui, place: Rect, item: &Item, (stage, note): (Stage, &str), cho
     }
     let bottom = if row.next > row.left { row.top + Flow::LINE + 12.0 } else { y + 8.0 };
     let whole = place.with_max_y(bottom);
-    painter.set(frame, egui::epaint::RectShape::filled(whole, 12.0, theme::POPUP_CARD));
+    painter.set(frame, egui::epaint::RectShape::filled(whole, 12.0, theme::popup_card()));
     whole.height()
 }
 
@@ -400,15 +403,16 @@ impl App {
         let painter = ui.painter();
         let place = Rect::from_min_size(pos2(left, top), vec2(width, 0.0));
         let frame = painter.add(egui::Shape::Noop);
-        let title = sm(TEXT).weight(500.0).label(ui, pos2(left + 17.0, top + 12.0), "T3 Code updates").rect.width();
+        let title =
+            sm(theme::text()).weight(500.0).label(ui, pos2(left + 17.0, top + 12.0), "T3 Code updates").rect.width();
         if self.has_upstream_news() {
-            painter.circle_filled(pos2(left + 17.0 + title + 10.0, top + 22.0), 3.0, PRIMARY);
+            painter.circle_filled(pos2(left + 17.0 + title + 10.0, top + 22.0), 3.0, theme::primary());
         }
         let words = "What its new releases brought, and what of it to rewrite in Rust for this app.";
-        let words = xs(MUTED).size(12.0, 18.0).wrap(painter, words, width - 120.0);
+        let words = xs(theme::muted()).size(12.0, 18.0).wrap(painter, words, width - 120.0);
         let bottom = top + 48.0 + words.size().y;
-        theme::label(ui, pos2(left + 17.0, top + 35.0), words, MUTED);
-        painter.set(frame, egui::epaint::RectShape::filled(place.with_max_y(bottom), 12.0, theme::POPUP_CARD));
+        theme::label(ui, pos2(left + 17.0, top + 35.0), words, theme::muted());
+        painter.set(frame, egui::epaint::RectShape::filled(place.with_max_y(bottom), 12.0, theme::popup_card()));
         let middle = (top + bottom) / 2.0;
         let rect = Rect::from_min_size(pos2(left + width - 80.0, middle - 14.0), vec2(64.0, 28.0));
         if button(ui, rect, "Open", "open T3 Code updates", false).clicked() {
@@ -422,9 +426,8 @@ impl App {
         let left = area.center().x - width / 2.0;
         let Some(known) = self.upstream.known.clone() else {
             if self.upstream.failed {
-                let words = "The updates could not be read. Close this page and open it again.";
-                let words = sm(MUTED).wrap(ui.painter(), words, width);
-                theme::label(ui, pos2(left, area.top() + 24.0), words, MUTED);
+                let words = "Close this page and open it again.";
+                crate::mascot::state(ui, area, Scene::Oops, "The updates could not be read", words);
             } else {
                 crate::light::loading(ui, area, "Loading the updates…");
             }
@@ -437,6 +440,11 @@ impl App {
             let mut y = self.upstream_head(ui, left, width, top + 24.0, &known);
             for release in known.review.iter().flat_map(|review| &review.releases) {
                 y = self.release(ui, Rect::from_min_size(pos2(left, y), vec2(width, 0.0)), release, &known, &mut click);
+            }
+            let done = known.review.as_ref().is_some_and(|review| review.releases.iter().all(|it| it.items.is_empty()));
+            if done && crate::look::current().mascot && area.height() > 320.0 {
+                crate::mascot::paint(ui, pos2(area.center().x, y + 110.0), 180.0, Scene::Done);
+                y += 200.0;
             }
             ui.allocate_rect(Rect::from_min_max(pos2(left, top), pos2(left + width, y + 24.0)), Sense::hover());
         });
@@ -456,13 +464,14 @@ impl App {
             y += height + 4.0;
         };
         match &known.review {
-            None if known.busy => write(sm(MUTED), "Asking GitHub…"),
-            None => {
-                write(sm(TEXT), "No release of T3 Code was reviewed yet. The first review comes with the next one.")
-            }
+            None if known.busy => write(sm(theme::muted()), "Asking GitHub…"),
+            None => write(
+                sm(theme::text()),
+                "No release of T3 Code was reviewed yet. The first review comes with the next one.",
+            ),
             Some(review) => {
                 if review.releases.iter().all(|it| it.items.is_empty()) {
-                    write(sm(TEXT), "There is nothing new from T3 Code.");
+                    write(sm(theme::text()), "There is nothing new from T3 Code.");
                 }
                 let when = match clock::parse(&review.checked_at) {
                     Some(at) => clock::ago_in_words(at, self.now),
@@ -472,12 +481,12 @@ impl App {
                 if !review.reviewed.is_empty() {
                     words = format!("{words}, up to {}", review.reviewed);
                 }
-                write(xs(MUTED), &(words + "."));
+                write(xs(theme::muted()), &(words + "."));
             }
         }
-        write(xs(MUTED), known.trouble().unwrap_or_default());
+        write(xs(theme::muted()), known.trouble().unwrap_or_default());
         if self.is_guest {
-            write(xs(MUTED), "Choose in the first window of the app.");
+            write(xs(theme::muted()), "Choose in the first window of the app.");
         }
         y + 12.0
     }
@@ -487,23 +496,23 @@ impl App {
         let painter = ui.painter().clone();
         let (left, width) = (place.left(), place.width());
         let mut y = place.top();
-        theme::rule(&painter, left, left + width, y, theme::BORDER);
+        theme::rule(&painter, left, left + width, y, theme::border());
         y += 20.0;
-        let name = sm(TEXT).size(16.0, 24.0).weight(600.0);
+        let name = sm(theme::text()).size(16.0, 24.0).weight(600.0);
         let mut end = left + name.fit(ui, pos2(left, y), &release.version, width - 160.0).rect.width() + 10.0;
-        end += xs(MUTED).fit(ui, pos2(end, y + 5.0), &release.date, 120.0).rect.width() + 6.0;
+        end += xs(theme::muted()).fit(ui, pos2(end, y + 5.0), &release.date, 120.0).rect.width() + 6.0;
         if let Some(address) = address_of(&release.url) {
             let rect = Rect::from_min_size(pos2(end, y), vec2(24.0, 24.0));
             let words = format!("Open {} on GitHub", release.version);
-            let link = crate::bar::icon_control(ui, rect, &words, icons::EXTERNAL_LINK, 14.0, MUTED);
+            let link = crate::bar::icon_control(ui, rect, &words, icons::EXTERNAL_LINK, 14.0, theme::muted());
             if link.on_hover_text(&address).clicked() {
                 open(ui, address);
             }
         }
         y += 30.0;
-        let words = sm(MUTED).wrap(&painter, &release.verdict, width);
+        let words = sm(theme::muted()).wrap(&painter, &release.verdict, width);
         y += words.size().y + 14.0;
-        theme::label(ui, pos2(left, y - words.size().y - 14.0), words, MUTED);
+        theme::label(ui, pos2(left, y - words.size().y - 14.0), words, theme::muted());
 
         let items: Vec<_> = release.items.iter().map(|item| (item, known.stage(&item.id, &TAKEN))).collect();
         for (key, title, open_at_first) in GROUPS {
@@ -527,10 +536,10 @@ impl App {
                 true => motion::toward(ui.ctx(), id.with("fold"), f32::from(u8::from(is_open)), motion::FOLD),
                 false => motion::shows(ui.ctx(), id.with("fold"), is_open, motion::FOLD),
             };
-            let color = motion::blend(MUTED, TEXT, motion::lit(ui, &response, response.hovered()));
+            let color = motion::blend(theme::muted(), theme::text(), motion::lit(ui, &response, response.hovered()));
             motion::chevron(&painter, pos2(left + 7.0, y + 14.0), 14.0, color, share);
             let wide = sm(color).weight(500.0).at(&painter, pos2(left + 20.0, y + 4.0), title);
-            xs(MUTED).at(&painter, pos2(left + 28.0 + wide, y + 6.0), &items.len().to_string());
+            xs(theme::muted()).at(&painter, pos2(left + 28.0 + wide, y + 6.0), &items.len().to_string());
             response.on_hover_cursor(egui::CursorIcon::PointingHand);
             y += 32.0;
             if share <= 0.0 {

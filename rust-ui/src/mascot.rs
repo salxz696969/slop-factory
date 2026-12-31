@@ -1,0 +1,429 @@
+//! Sloppy, the slime that works in the factory, and what a place shows while it has nothing else to show: nothing here
+//! yet, nothing found, something went wrong, still loading. All of it is drawn here and wears the colors of the theme.
+
+use crate::look;
+use crate::motion;
+use crate::theme::{self, body, mix, rgb, sm, tint};
+use eframe::egui::{self, Color32, Id, Painter, Pos2, Rect, Ui, Vec2, pos2, vec2};
+use std::time::Duration;
+
+/// What Sloppy does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Scene {
+    Hello,
+    /// Nothing is here yet.
+    Sleep,
+    Search,
+    Work,
+    Oops,
+    Offline,
+    Done,
+    Folder,
+    Lock,
+    Chart,
+    Idea,
+}
+
+#[cfg(test)]
+pub const ALL: [Scene; 11] = [
+    Scene::Hello,
+    Scene::Sleep,
+    Scene::Search,
+    Scene::Work,
+    Scene::Oops,
+    Scene::Offline,
+    Scene::Done,
+    Scene::Folder,
+    Scene::Lock,
+    Scene::Chart,
+    Scene::Idea,
+];
+
+/// The parts of a picture that lie over each other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Part {
+    Rest,
+    Eyes,
+    Shut,
+}
+
+const SIDE: f32 = 240.0;
+
+/// The body with its drips. The arms begin behind it, so that they belong to it.
+const BODY: &str = r##"<path d="M120 66C88 66 70 92 66 126C63 150 48 158 48 176C48 189 61 191 70 186C78 182 82 189 91 191C101 193 106 184 116 186C126 188 131 195 141 191C150 188 155 186 163 189C176 194 193 190 193 176C193 158 177 150 174 126C170 92 152 66 120 66Z" fill="{B}" stroke="{K}" stroke-width="7" stroke-linejoin="round"/>
+<path d="M170 130C173 152 186 160 188 175C188 185 175 188 163 184C155 182 150 184 141 187C158 176 166 156 163 128C161 110 157 98 150 88C162 96 168 112 170 130Z" fill="{D}"/>
+<path d="M84 112C87 98 93 89 101 84" fill="none" stroke="{W}" stroke-opacity=".75" stroke-width="7" stroke-linecap="round"/>
+<circle cx="80" cy="126" r="4" fill="{W}" fill-opacity=".75"/>
+<circle cx="78" cy="168" r="6" fill="{D}"/><circle cx="96" cy="175" r="3.5" fill="{D}"/>"##;
+
+const HAT: &str = r##"<g transform="rotate(-5 120 70)"><path d="M80 74C80 44 97 28 120 28C143 28 160 44 160 74Z" fill="{H}" stroke="{K}" stroke-width="7" stroke-linejoin="round"/>
+<path d="M145 37C153 45 157 57 157 71L143 71C144 57 143 45 137 34Z" fill="{K}" fill-opacity=".16"/>
+<path d="M92 58C94 48 98 43 103 40" fill="none" stroke="{W}" stroke-opacity=".8" stroke-width="6" stroke-linecap="round"/>
+<path d="M111 27C111 21 129 21 129 27L130 62L110 62Z" fill="{H}" stroke="{K}" stroke-width="6" stroke-linejoin="round"/>
+<rect x="66" y="66" width="108" height="15" rx="7.5" fill="{H}" stroke="{K}" stroke-width="7"/></g>"##;
+
+const EYES: &str = r##"<ellipse cx="103" cy="118" rx="8" ry="11" fill="{K}"/><ellipse cx="139" cy="118" rx="8" ry="11" fill="{K}"/>
+<circle cx="106" cy="113" r="3.2" fill="{W}"/><circle cx="142" cy="113" r="3.2" fill="{W}"/>"##;
+
+const SHUT: &str = r##"<path d="M94 119Q103 126 112 119M130 119Q139 126 148 119" fill="none" stroke="{K}" stroke-width="6" stroke-linecap="round"/>"##;
+
+const CHEEKS: &str = r##"<ellipse cx="89" cy="136" rx="8" ry="5" fill="{R}" fill-opacity=".55"/><ellipse cx="153" cy="136" rx="8" ry="5" fill="{R}" fill-opacity=".55"/>"##;
+
+const SMILE: &str = r##"<path d="M112 134Q121 147 130 134Z" fill="{K}" stroke="{K}" stroke-width="5" stroke-linejoin="round"/><path d="M117 140Q121 136 125 140L121 143Z" fill="{R}"/>"##;
+
+const ARM: &str = r##"fill="{B}" stroke="{K}" stroke-width="7" stroke-linejoin="round""##;
+
+fn arm(path: &str) -> String {
+    format!(r##"<path d="{path}" {ARM}/>"##)
+}
+
+/// What lies behind the body, the face without its eyes, and what lies before it.
+fn scene(of: Scene) -> (String, &'static str, &'static str) {
+    // The arms that hang down a little.
+    let left = arm("M76 136C58 140 44 150 40 162C37 173 50 178 57 169C62 161 74 158 84 158Z");
+    let right = arm("M164 136C182 140 196 150 200 162C203 173 190 178 183 169C178 161 166 158 156 158Z");
+    match of {
+        Scene::Hello => (
+            left + &arm("M160 140C182 136 196 118 200 98C203 84 220 88 219 102C216 130 196 156 164 162Z")
+                + r##"<path d="M222 74L229 64M232 90L243 87M208 72L207 60" stroke="{H}" stroke-width="6" stroke-linecap="round"/>"##,
+            SMILE,
+            "",
+        ),
+        Scene::Sleep => (
+            left + &right
+                + r##"<path d="M176 74H190L176 90H190" fill="none" stroke="{A}" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><path d="M200 42H221L200 64H221" fill="none" stroke="{A}" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>"##,
+            r##"<ellipse cx="121" cy="138" rx="5" ry="6" fill="{K}"/>"##,
+            "",
+        ),
+        Scene::Search => (
+            left,
+            r##"<path d="M106 142Q113 136 120 142" fill="none" stroke="{K}" stroke-width="6" stroke-linecap="round"/>"##,
+            r##"<path d="M160 146L184 176" stroke="{K}" stroke-width="19" stroke-linecap="round"/><path d="M162 148L183 175" stroke="{H}" stroke-width="8" stroke-linecap="round"/>
+<path d="M156 178C168 170 180 166 190 158C200 152 209 163 201 172C192 182 178 190 164 192Z" fill="{B}" stroke="{K}" stroke-width="7" stroke-linejoin="round"/>
+<circle cx="143" cy="120" r="27" fill="{W}" stroke="{K}" stroke-width="8"/><circle cx="143" cy="120" r="21" fill="{A}" fill-opacity=".28"/>
+<ellipse cx="143" cy="121" rx="11" ry="14" fill="{K}"/><circle cx="147" cy="114" r="4.4" fill="{W}"/>
+<path d="M126 113C128 106 133 102 138 100" fill="none" stroke="{W}" stroke-width="5" stroke-linecap="round"/>"##,
+        ),
+        Scene::Work => (
+            left + &arm("M160 140C180 138 192 126 196 112C200 100 215 105 213 118C209 140 192 158 164 162Z")
+                + r##"<path d="M206 118L212 66" stroke="{K}" stroke-width="15" stroke-linecap="round"/><path d="M206 116L212 70" stroke="{T}" stroke-width="5" stroke-linecap="round"/>
+<path d="M194 70C188 54 198 40 212 40L208 56L218 62L230 52C234 66 224 80 208 78Z" fill="{G}" stroke="{K}" stroke-width="6" stroke-linejoin="round"/>"##,
+            SMILE,
+            r##"<path d="M22 197H218" stroke="{K}" stroke-width="15" stroke-linecap="round"/><path d="M24 196H216" stroke="{G}" stroke-width="5" stroke-linecap="round"/>
+<g fill="{W}" stroke="{K}" stroke-width="6" stroke-linejoin="round"><rect x="26" y="166" width="30" height="26" rx="5"/></g><path d="M41 168V178" stroke="{H}" stroke-width="7"/>"##,
+        ),
+        Scene::Oops => (
+            left + &right
+                + r##"<path d="M36 100L24 92M34 118H20M196 90L208 80M204 108L219 106" stroke="{R}" stroke-width="6" stroke-linecap="round"/>"##,
+            r##"<path d="M94 110L110 126M110 110L94 126M131 110L147 126M147 110L131 126" stroke="{K}" stroke-width="6.5" stroke-linecap="round"/>
+<path d="M105 145C109 138 114 138 118 143C122 148 127 148 132 141" fill="none" stroke="{K}" stroke-width="6" stroke-linecap="round"/>"##,
+            r##"<g transform="rotate(24 160 84)"><rect x="140" y="78" width="38" height="15" rx="7.5" fill="{P}" stroke="{K}" stroke-width="5"/><path d="M155 82V89M163 82V89" stroke="{K}" stroke-width="3" stroke-linecap="round"/></g>
+<path d="M170 208L184 180L198 208Z" fill="{H}" stroke="{K}" stroke-width="6" stroke-linejoin="round"/><path d="M184 190V198" stroke="{K}" stroke-width="5" stroke-linecap="round"/><circle cx="184" cy="203.5" r="2.4" fill="{K}"/>"##,
+        ),
+        Scene::Offline => (
+            String::new(),
+            r##"<path d="M112 143Q121 135 130 143" fill="none" stroke="{K}" stroke-width="6" stroke-linecap="round"/>"##,
+            r##"<path d="M54 172C30 176 14 188 6 204" fill="none" stroke="{K}" stroke-width="13" stroke-linecap="round"/><path d="M54 172C30 176 14 188 6 204" fill="none" stroke="{T}" stroke-width="4.5" stroke-linecap="round"/>
+<path d="M186 172C210 176 226 188 234 204" fill="none" stroke="{K}" stroke-width="13" stroke-linecap="round"/><path d="M186 172C210 176 226 188 234 204" fill="none" stroke="{T}" stroke-width="4.5" stroke-linecap="round"/>
+<path d="M92 160H104M92 174H104" stroke="{K}" stroke-width="7" stroke-linecap="round"/>
+<rect x="62" y="150" width="32" height="34" rx="9" fill="{H}" stroke="{K}" stroke-width="7"/><rect x="134" y="150" width="40" height="34" rx="9" fill="{H}" stroke="{K}" stroke-width="7"/><path d="M141 160H150M141 174H150" stroke="{K}" stroke-width="6" stroke-linecap="round"/>
+<path d="M119 152V146M119 188V182M112 167H109M126 167H129" stroke="{R}" stroke-width="5" stroke-linecap="round"/>
+<path d="M58 140C48 150 46 164 56 174C64 181 74 172 68 163C64 157 70 152 78 150Z" fill="{B}" stroke="{K}" stroke-width="6" stroke-linejoin="round"/><path d="M182 140C194 150 198 164 188 174C180 181 169 172 174 163C178 157 172 152 164 150Z" fill="{B}" stroke="{K}" stroke-width="6" stroke-linejoin="round"/>"##,
+        ),
+        Scene::Done => (
+            arm("M80 140C58 136 44 118 40 98C37 84 20 88 21 102C24 130 44 156 76 162Z")
+                + &arm("M160 140C182 136 196 118 200 98C203 84 220 88 219 102C216 130 196 156 164 162Z")
+                + r##"<g stroke-width="7" stroke-linecap="round"><path d="M44 58L52 66" stroke="{A}"/><path d="M196 52L188 62" stroke="{R}"/><path d="M66 30L70 40" stroke="{H}"/><path d="M178 24L174 34" stroke="{B}"/></g><circle cx="26" cy="66" r="5" fill="{H}"/><circle cx="216" cy="68" r="5" fill="{A}"/><rect x="204" y="34" width="10" height="10" rx="2" transform="rotate(20 209 39)" fill="{P}"/><rect x="28" y="38" width="10" height="10" rx="2" transform="rotate(-18 33 43)" fill="{R}"/>"##,
+            SMILE,
+            "",
+        ),
+        Scene::Folder => (
+            String::new(),
+            SMILE,
+            r##"<path d="M70 160C70 155 73 152 78 152H98L107 160H164C169 160 172 163 172 168V200C172 205 169 208 164 208H78C73 208 70 205 70 200Z" fill="{H}" stroke="{K}" stroke-width="7" stroke-linejoin="round"/>
+<path d="M74 176H168V200C168 202 166 204 164 204H78C76 204 74 202 74 200Z" fill="{W}" fill-opacity=".35"/><path d="M121 180V198M112 189H130" stroke="{K}" stroke-width="6" stroke-linecap="round"/>
+<path d="M58 146C46 156 46 172 58 180C68 186 82 186 82 177C82 169 70 170 68 164C67 158 74 154 80 152Z" fill="{B}" stroke="{K}" stroke-width="6" stroke-linejoin="round"/><path d="M182 146C196 156 196 172 184 180C174 186 160 186 160 177C160 169 172 170 174 164C175 158 168 154 162 152Z" fill="{B}" stroke="{K}" stroke-width="6" stroke-linejoin="round"/>"##,
+        ),
+        Scene::Lock => (
+            left,
+            SMILE,
+            r##"<path d="M160 138C184 138 196 140 206 146C216 152 210 166 199 162C188 158 178 160 160 164Z" fill="{B}"/><path d="M168 138C186 138 196 140 206 146C216 152 210 166 199 162C188 158 180 160 168 163" fill="none" stroke="{K}" stroke-width="7" stroke-linecap="round"/>
+<g transform="rotate(-28 200 120)"><path d="M200 118V176H213M200 160H210" fill="none" stroke="{K}" stroke-width="17" stroke-linejoin="round" stroke-linecap="round"/><path d="M200 118V176H213M200 160H210" fill="none" stroke="{H}" stroke-width="6.5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="200" cy="100" r="22" fill="{H}" stroke="{K}" stroke-width="7"/><circle cx="200" cy="96" r="7" fill="{K}"/></g>
+<path d="M190 148C198 142 210 146 211 154C212 163 202 167 195 163Z" fill="{B}" stroke="{K}" stroke-width="6" stroke-linejoin="round"/>"##,
+        ),
+        Scene::Chart => (
+            left + r##"<path d="M202 120V204" stroke="{K}" stroke-width="15" stroke-linecap="round"/><path d="M202 122V202" stroke="{T}" stroke-width="5" stroke-linecap="round"/>"##,
+            SMILE,
+            r##"<rect x="166" y="48" width="70" height="62" rx="11" fill="{W}" stroke="{K}" stroke-width="7"/><g stroke-width="10" stroke-linecap="round"><path d="M183 94V88" stroke="{A}"/><path d="M201 94V76" stroke="{H}"/><path d="M219 94V65" stroke="{R}"/></g>
+<path d="M156 142C178 138 192 138 202 142C212 148 208 162 197 160C186 158 176 160 156 164Z" fill="{B}"/><path d="M168 140C182 138 194 138 202 142C212 148 208 162 197 160C186 158 178 160 168 162" fill="none" stroke="{K}" stroke-width="7" stroke-linecap="round"/>"##,
+        ),
+        Scene::Idea => (
+            left + &arm("M160 140C180 138 190 126 194 112C198 100 213 105 211 118C207 140 192 158 164 162Z")
+                + r##"<path d="M172 38L165 31M202 18V8M232 38L239 31" stroke="{H}" stroke-width="6" stroke-linecap="round"/>
+<path d="M202 28C185 28 176 41 177 54C178 65 188 70 190 82H214C216 70 226 65 227 54C228 41 219 28 202 28Z" fill="{H}" stroke="{K}" stroke-width="7" stroke-linejoin="round"/><path d="M188 50C189 44 193 40 198 39" fill="none" stroke="{W}" stroke-width="5" stroke-linecap="round"/><rect x="189" y="82" width="26" height="15" rx="6" fill="{G}" stroke="{K}" stroke-width="6"/>"##,
+            SMILE,
+            "",
+        ),
+    }
+}
+
+fn drawing(of: Scene, part: Part) -> String {
+    let (back, face, front) = scene(of);
+    match part {
+        Part::Rest => {
+            let shadow = r##"<ellipse cx="120" cy="206" rx="78" ry="9" fill="{K}" fill-opacity=".18"/>"##;
+            format!("{shadow}{back}{BODY}{HAT}{CHEEKS}{face}{front}")
+        }
+        // Behind the glass there is a large eye, and the other one looks along.
+        Part::Eyes | Part::Shut if of == Scene::Search => {
+            r##"<ellipse cx="99" cy="118" rx="7" ry="10" fill="{K}"/><circle cx="102" cy="113" r="3" fill="{W}"/>"##
+                .into()
+        }
+        Part::Eyes | Part::Shut if of == Scene::Oops => String::new(),
+        Part::Eyes if of != Scene::Sleep => EYES.into(),
+        _ => SHUT.into(),
+    }
+}
+
+/// The colors by the letter that the drawings have for them.
+fn colors() -> [(char, Color32); 11] {
+    let slime = theme::slime();
+    let night = rgb(0x10203c);
+    [
+        ('B', slime),
+        ('D', mix(slime, 0.76, night)),
+        ('H', theme::second()),
+        ('K', night),
+        ('W', Color32::WHITE),
+        ('A', rgb(0x5ea8ff)),
+        ('R', rgb(0xff7b86)),
+        ('P', rgb(0xffd9b8)),
+        ('T', rgb(0xc9d3e6)),
+        ('G', rgb(0x9aa9c4)),
+        ('S', mix(slime, 0.5, Color32::WHITE)),
+    ]
+}
+
+fn image(of: Scene, part: Part, pixels: u32) -> Option<egui::ColorImage> {
+    let mut drawing = drawing(of, part);
+    for (letter, color) in colors() {
+        let hex = format!("#{:02x}{:02x}{:02x}", color.r(), color.g(), color.b());
+        drawing = drawing.replace(&format!("{{{letter}}}"), &hex);
+    }
+    crate::file_icons::render_svg("-6 0 252 252", &drawing, pixels)
+}
+
+fn draw(painter: &Painter, at: Pos2, side: f32, of: Scene, part: Part, shown: f32) {
+    let ctx = painter.ctx();
+    let dots = ctx.pixels_per_point();
+    let pixels = (side * dots).round().max(1.0) as u32;
+    let id = Id::unique(("mascot", of, part));
+    // One picture of each part is kept, in the size and the look of now.
+    let now = (pixels, look::worn());
+    let known: Option<((u32, u64), Option<egui::TextureHandle>)> = ctx.data(|data| data.get_temp(id));
+    let texture = known.filter(|(made, _)| *made == now).map(|(_, texture)| texture).unwrap_or_else(|| {
+        let made = image(of, part, pixels).map(|image| ctx.load_texture("mascot", image, egui::TextureOptions::LINEAR));
+        ctx.data_mut(|data| data.insert_temp(id, (now, made.clone())));
+        made
+    });
+    let Some(texture) = texture else { return };
+    let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+    painter.image(texture.id(), Rect::from_min_size(at, Vec2::splat(side)), whole, tint(Color32::WHITE, shown));
+}
+
+/// When the eyes shut after Sloppy came, in seconds. After that the window rests, as it draws only when something
+/// happens.
+const BLINKS: [f64; 4] = [1.4, 4.2, 4.5, 9.0];
+const BLINK: f64 = 0.12;
+
+/// Whether the eyes are shut now, and how long this stays as it is.
+fn blinks(time: f64) -> (bool, Option<f64>) {
+    for start in BLINKS {
+        if time < start {
+            return (false, Some(start - time));
+        }
+        if time < start + BLINK {
+            return (true, Some(start + BLINK - time));
+        }
+    }
+    (false, None)
+}
+
+/// Sloppy with the feet in the middle of the lower edge of a square of `side`.
+pub fn paint(ui: &Ui, center: Pos2, side: f32, of: Scene) {
+    let ctx = ui.ctx();
+    let id = ui.scope_id().with(("mascot", of));
+    let shown = motion::shows(ctx, id.with("shown"), true, motion::PAGE);
+    let time = ui.input(|input| input.time);
+    let since = ui.data_mut(|data| {
+        let (since, last) = data.get_temp::<(f64, f64)>(id).unwrap_or((time, time));
+        // It was away for a while, and comes again.
+        let since = if time - last > 12.0 { time } else { since };
+        data.insert_temp(id, (since, time));
+        since
+    });
+    let rests = motion::still(ctx);
+    let (shut, next) = if rests { (false, None) } else { blinks(time - since) };
+    if let Some(next) = next {
+        ctx.request_repaint_after(Duration::from_secs_f64(next.max(0.01)));
+    }
+    // While something is on its way there is the light over the words, whose pictures move this along.
+    let hop = if of == Scene::Work && !rests { ((time * 7.0).sin().abs() * 3.0) as f32 } else { 0.0 };
+    let dots = ctx.pixels_per_point();
+    let corner = center - Vec2::splat(side / 2.0) + vec2(0.0, 10.0 * (1.0 - shown) - hop);
+    let corner = ((corner.to_vec2() * dots).round() / dots).to_pos2();
+    draw(ui.painter(), corner, side, of, Part::Rest, shown);
+    draw(ui.painter(), corner, side, of, if shut { Part::Shut } else { Part::Eyes }, shown);
+}
+
+/// How large Sloppy can be above words that are `words` high, or nothing where there is no room.
+fn side_in(area: Rect, words: f32) -> f32 {
+    if !look::current().mascot {
+        return 0.0;
+    }
+    let side = (area.height() - words - 28.0).min(area.width() * 0.6).min(SIDE * 0.72);
+    if side < 76.0 { 0.0 } else { side.round() }
+}
+
+/// What a place shows in its middle while it has nothing else: Sloppy, a title and a line about it. Gives where that
+/// ends.
+pub fn state(ui: &Ui, area: Rect, of: Scene, title: &str, line: &str) -> f32 {
+    let painter = ui.painter();
+    let wide = (area.width() - 32.0).clamp(80.0, 380.0);
+    let small = area.width() < 300.0 || area.height() < 200.0;
+    let look = if small { sm(theme::text()).weight(700.0) } else { body(theme::text()).size(20.0, 27.0).weight(820.0) };
+    let centered = |look: theme::Type, words: &str| {
+        let mut job = egui::text::LayoutJob::single_section(words.to_owned(), look.format());
+        job.wrap.max_width = wide;
+        job.halign = egui::Align::Center;
+        painter.layout_job(job)
+    };
+    let title = centered(look, title);
+    // What went wrong can be selected, to look for it elsewhere.
+    let wrong = matches!(of, Scene::Oops | Scene::Offline);
+    let look = sm(theme::muted());
+    let line = (!line.is_empty())
+        .then(|| (if wrong { look.wrap(painter, line, wide) } else { centered(look, line) }, line.to_owned()));
+    let words = title.size().y + line.as_ref().map_or(0.0, |(line, _)| line.size().y + 6.0);
+    let side = side_in(area, words);
+    let mut top = (area.center().y - (side + words) / 2.0).max(area.top() + 4.0);
+    if side > 0.0 {
+        paint(ui, pos2(area.center().x, top + side / 2.0), side, of);
+        // The feet do not reach the lower edge.
+        top += side * 0.93;
+    }
+    let center = area.center().x.round();
+    let high = title.size().y;
+    painter.galley(pos2(center, top.round()), title, theme::text());
+    top += high;
+    if let Some((words, text)) = line {
+        top += 6.0;
+        let size = words.size();
+        if wrong {
+            let at = pos2((center - size.x / 2.0).round(), top.round());
+            theme::selectable(ui, at, words, theme::muted(), ui.scope_id().with(("state", text)));
+        } else {
+            painter.galley(pos2(center, top.round()), words, theme::muted());
+        }
+        top += size.y;
+    }
+    top
+}
+
+/// Sloppy at work over words in the middle of `area`, once the wait is long enough to be seen. Gives how far the words
+/// move down for it, which does not change later.
+pub fn waits(ui: &Ui, area: Rect, words: f32) -> f32 {
+    let side = side_in(area, words).min(132.0);
+    if side <= 0.0 {
+        return 0.0;
+    }
+    let id = ui.scope_id().with("mascot waits");
+    let time = ui.input(|input| input.time);
+    let (since, _) = ui.data_mut(|data| {
+        let (since, last) = data.get_temp::<(f64, f64)>(id).unwrap_or((time, time));
+        let now = (if time - last > 1.0 { time } else { since }, time);
+        data.insert_temp(id, now);
+        now
+    });
+    if time - since > 0.3 {
+        paint(ui, area.center() - vec2(0.0, words / 2.0 + 4.0), side, Scene::Work);
+    }
+    side / 2.0 + 4.0
+}
+
+/// Sloppy says hello over the first words of a page, whose upper middle is `at`.
+pub fn greet(ui: &Ui, at: Pos2, top: f32) {
+    let side = (at.y - top - 16.0).min(176.0);
+    if look::current().mascot && side >= 84.0 {
+        paint(ui, at - vec2(-6.0, side / 2.0 - 8.0), side, Scene::Hello);
+    }
+}
+
+/// `state` in a band of the layout that is `height` high.
+pub fn state_band(ui: &mut Ui, height: f32, of: Scene, title: &str, line: &str) {
+    let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
+    state(ui, area, of, title, line);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_scene_can_be_drawn_and_has_no_color_left_out() {
+        for of in ALL {
+            for part in [Part::Rest, Part::Eyes, Part::Shut] {
+                let mut left = drawing(of, part);
+                for (letter, _) in colors() {
+                    left = left.replace(&format!("{{{letter}}}"), "");
+                }
+                assert!(!left.contains('{'), "{of:?} {part:?}");
+                let image = image(of, part, 64).expect("the drawing is a picture");
+                assert_eq!(image.resolution(), [64, 64]);
+                if part == Part::Rest {
+                    assert!(image.pixels().iter().filter(|pixel| pixel.a() > 200).count() > 900, "{of:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn it_blinks_a_few_times_and_then_rests() {
+        assert!(blinks(1.45).0);
+        assert!(!blinks(3.0).0);
+        assert_eq!(blinks(100.0), (false, None));
+    }
+
+    #[test]
+    fn a_small_place_has_only_the_words() {
+        let area = |high| Rect::from_min_size(Pos2::ZERO, vec2(400.0, high));
+        assert_eq!(side_in(area(90.0), 40.0), 0.0);
+        assert!(side_in(area(400.0), 40.0) > 150.0);
+        look::wear(look::Look { mascot: false, ..look::current() });
+        assert_eq!(side_in(area(400.0), 40.0), 0.0);
+    }
+
+    /// All scenes on one sheet, in the look that `THEME` and `MODE` name: `SHOTS=folder cargo test mascot_shots`.
+    #[test]
+    #[ignore = "makes pictures to look at"]
+    fn mascot_shots() {
+        let ctx = egui::Context::default();
+        for mode in [look::Mode::Dark, look::Mode::Light] {
+            let theme = std::env::var("THEME").unwrap_or_else(|_| "slime".into());
+            let choice = look::Choice { theme, mode, ..look::Choice::default() };
+            look::wear(look::Look::of(&choice, true));
+            theme::install(&ctx);
+            let mut camera = crate::shots::Camera::default();
+            let picture = camera.take(&ctx, vec2(1200.0, 900.0), 1.0, 14, |ui| {
+                ui.painter().rect_filled(ui.max_rect(), 0.0, theme::canvas());
+                for (place, of) in ALL.into_iter().enumerate() {
+                    let at = pos2((place % 4) as f32 * 300.0, (place / 4) as f32 * 300.0);
+                    let area = Rect::from_min_size(at, Vec2::splat(300.0));
+                    state(ui, area.shrink(14.0), of, &format!("{of:?}"), "A line that says what one can do here.");
+                }
+            });
+            crate::shots::save(&picture, &format!("mascot-{mode:?}"));
+        }
+    }
+}

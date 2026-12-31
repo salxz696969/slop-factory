@@ -2,7 +2,7 @@
 //! has the screen, with Stop. The server decides who may hold it (`rust/src/extra/agent_tools/screen.rs`).
 
 use crate::app::{App, Topic};
-use crate::theme::{self, MUTED, TEXT, icons, sm, xs};
+use crate::theme::{self, icons, sm, xs};
 use eframe::egui::{self, Id, LayerId, Order, Rect, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
@@ -87,17 +87,17 @@ impl App {
             let card = Rect::from_min_size(pos2(area.center().x - width / 2.0, area.top() + 56.0), vec2(width, 132.0));
             theme::float(&painter, card, 12.0);
             let inside = ui.new_child(egui::UiBuilder::new().layer_id(painter.layer_id()).max_rect(card));
-            icons::LAPTOP.at(&painter, card.min + vec2(16.0, 16.0), 16.0, TEXT);
+            icons::LAPTOP.at(&painter, card.min + vec2(16.0, 16.0), 16.0, theme::text());
             let account = if ask.account.is_empty() { "An agent" } else { &ask.account };
             let title = format!("{account} wants to use your screen");
-            sm(TEXT).weight(600.0).within(&painter, card.min + vec2(42.0, 14.0), &title, width - 58.0);
+            sm(theme::text()).weight(600.0).within(&painter, card.min + vec2(42.0, 14.0), &title, width - 58.0);
             let words = format!(
                 "For {}. It sees your whole screen, clicks and types until the thread is done. Press Esc on the \
                  keyboard to stop it at any time.",
                 self.thread_name(&ask.thread)
             );
-            let words = xs(MUTED).size(12.0, 18.0).wrap(&painter, &words, width - 58.0);
-            theme::label(&inside, card.min + vec2(42.0, 40.0), words, MUTED);
+            let words = xs(theme::muted()).size(12.0, 18.0).wrap(&painter, &words, width - 58.0);
+            theme::label(&inside, card.min + vec2(42.0, 40.0), words, theme::muted());
             let at = |from_right: f32, wide: f32| {
                 Rect::from_min_size(pos2(card.right() - from_right, card.bottom() - 42.0), vec2(wide, 28.0))
             };
@@ -116,7 +116,7 @@ impl App {
             painter.circle_filled(bar.min + vec2(18.0, 18.0), 4.0, egui::Color32::from_rgb(235, 87, 87));
             let account = if holder.account.is_empty() { "An agent" } else { &holder.account };
             let words = format!("{account} {} · Esc stops it", holder.step);
-            sm(TEXT).within(&painter, bar.min + vec2(32.0, 8.0), &words, width - 120.0);
+            sm(theme::text()).within(&painter, bar.min + vec2(32.0, 8.0), &words, width - 120.0);
             let stop = Rect::from_min_size(pos2(bar.right() - 76.0, bar.top() + 4.0), vec2(68.0, 28.0));
             if crate::composer::button(&inside, stop, "Stop", "stop the agent on the screen", true).clicked() {
                 self.stop_screen();

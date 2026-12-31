@@ -8,7 +8,7 @@ use crate::composer::button;
 use crate::limits::time_left;
 use crate::motion::{self, COLORS};
 use crate::pages::Sheet;
-use crate::theme::{MUTED, TEXT, tint, xs};
+use crate::theme::{self, tint, xs};
 use eframe::egui::{Rect, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -101,7 +101,12 @@ impl App {
             let shown = motion::shows(ui.ctx(), ui.scope_id().with(("reset", id, name)), true, COLORS);
             let words = if busy { "Using…" } else { "Use reset" };
             let place = Rect::from_min_size(pos2(area.right() - 84.0, y + 2.0), vec2(84.0, 26.0));
-            xs(tint(MUTED, shown)).within(&painter, pos2(area.left(), y + 7.0), &choice.words, area.width() - 96.0);
+            xs(tint(theme::muted(), shown)).within(
+                &painter,
+                pos2(area.left(), y + 7.0),
+                &choice.words,
+                area.width() - 96.0,
+            );
             let clicked = button(ui, place, words, &format!("Use {name} of {id}"), false).clicked();
             buttons.push(place);
             if clicked && !busy {
@@ -112,14 +117,14 @@ impl App {
             y += LINE;
         }
         if let Some(said) = self.resets.said.get(id) {
-            xs(TEXT).within(&painter, pos2(area.left(), y + 7.0), said, area.width());
+            xs(theme::text()).within(&painter, pos2(area.left(), y + 7.0), said, area.width());
             y += LINE;
         }
         if self.needs_access(id) {
             // The same as the switch "Usage access" in the settings of the account.
             let place = Rect::from_min_size(pos2(area.right() - 56.0, y + 2.0), vec2(56.0, 26.0));
             let words = "Allow usage access to see and use its saved resets.";
-            xs(MUTED).within(&painter, pos2(area.left(), y + 7.0), words, area.width() - 68.0);
+            xs(theme::muted()).within(&painter, pos2(area.left(), y + 7.0), words, area.width() - 68.0);
             if button(ui, place, "Allow", &format!("Allow usage access for {id}"), false).clicked() {
                 self.change_account(id, |instance| instance["usageAccess"] = "allowed".into());
                 self.pages.spend.forget();

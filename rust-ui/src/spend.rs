@@ -5,7 +5,7 @@ use crate::app::{App, Topic};
 use crate::bar::{icon_button, square};
 use crate::composer::{brand, button};
 use crate::pages::{segments, switch};
-use crate::theme::{self, MUTED, TEXT, icons, rgb, sm, tint, xs};
+use crate::theme::{self, icons, rgb, sm, tint, xs};
 use chrono::{DateTime, Days, Local, NaiveDate, SecondsFormat, TimeDelta, Timelike, Utc};
 use eframe::egui::{self, Color32, Mesh, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -20,19 +20,25 @@ const PLOT_TOP: f32 = 8.0 / 260.0 * PLOT;
 const LABELS: f32 = 64.0;
 
 /// Name, color and driver of what the server calls a provider here, in the order of the web app.
-const KINDS: [(&str, &str, Color32, &str); 8] = [
-    ("codex", "Codex", TEXT, "codex"),
-    ("claude", "Claude Code", rgb(0xd97757), "claudeAgent"),
-    ("grok", "Grok", rgb(0xb8b8ba), "grok"),
-    ("cursor", "Grok Build", rgb(0x8b8b8b), "cursor"),
-    ("opencode", "OpenCode", rgb(0x5b9bbd), "opencode"),
-    ("antigravity", "Google", rgb(0x78a9ff), "antigravity"),
-    ("pi", "Pi", rgb(0x4d9f8a), "pi"),
-    ("muse", "Muse Code", rgb(0x0866ff), "muse"),
-];
+fn kinds() -> [(&'static str, &'static str, Color32, &'static str); 8] {
+    let seen = |hex: u32| theme::seen(rgb(hex));
+    [
+        ("codex", "Codex", theme::text(), "codex"),
+        ("claude", "Claude Code", seen(0xd97757), "claudeAgent"),
+        ("grok", "Grok", seen(0xb8b8ba), "grok"),
+        ("cursor", "Grok Build", seen(0x8b8b8b), "cursor"),
+        ("opencode", "OpenCode", seen(0x5b9bbd), "opencode"),
+        ("antigravity", "Google", seen(0x78a9ff), "antigravity"),
+        ("pi", "Pi", seen(0x4d9f8a), "pi"),
+        ("muse", "Muse Code", seen(0x3f8bff), "muse"),
+    ]
+}
 
 fn kind(name: &str) -> (&'static str, Color32, &'static str) {
-    KINDS.iter().find(|(known, ..)| *known == name).map_or(("Other", MUTED, ""), |it| (it.1, it.2, it.3))
+    kinds()
+        .into_iter()
+        .find(|(known, ..)| *known == name)
+        .map_or(("Other", theme::muted(), ""), |it| (it.1, it.2, it.3))
 }
 
 #[derive(Default)]
@@ -344,7 +350,8 @@ impl App {
     fn spend(&mut self, ui: &mut Ui, place: Rect, cost: bool) -> f32 {
         let (left, right, top, width) = (place.left(), place.right(), place.top(), place.width());
         let days = self.usage_days();
-        let again = icon_button(ui, square(right - 28.0, top, 28.0), "Refresh usage", icons::REFRESH_CW, 14.0, MUTED);
+        let again =
+            icon_button(ui, square(right - 28.0, top, 28.0), "Refresh usage", icons::REFRESH_CW, 14.0, theme::muted());
         let on = PERIODS.iter().position(|(known, _)| *known == days).unwrap_or(2);
         let commands = ["usage.period.day", "usage.period.week", "usage.period.month", "usage.period.quarter"];
         let hints = std::array::from_fn::<_, 4, _>(|i| self.with_keys(PERIODS[i].1, commands[i]));
@@ -372,27 +379,31 @@ impl App {
                 Some(problem) => format!("Costs and tokens could not be read. {problem}"),
                 None => "Reading your usage…".into(),
             };
-            let words = sm(MUTED).wrap(&painter, &words, width);
-            theme::label(ui, pos2(left, top + 48.0), words, MUTED);
+            let words = sm(theme::muted()).wrap(&painter, &words, width);
+            theme::label(ui, pos2(left, top + 48.0), words, theme::muted());
             return top + 120.0;
         };
         // What stands there is from another period, or is still being read.
         let pale = if spend.loading || sum.days != days { 0.4 } else { 1.0 };
         let whole = format(sum.whole.of(cost));
-        sm(tint(TEXT, pale)).size(36.0, 40.0).weight(600.0).label(ui, pos2(left, top), &whole);
+        sm(tint(theme::text(), pale)).size(36.0, 40.0).weight(600.0).label(ui, pos2(left, top), &whole);
         let s = if sum.sessions == 1 { "" } else { "s" };
         let about = if cost { " · estimate at API prices" } else { "" };
         let sessions = format!("{} session{s}{about}", grouped(sum.sessions));
-        xs(tint(MUTED, pale)).label(ui, pos2(left, top + 44.0), &sessions);
+        xs(tint(theme::muted(), pale)).label(ui, pos2(left, top + 44.0), &sessions);
         let mut y = top + 92.0;
         if sum.models.is_empty() {
-            let words = if spend.loading { "Reading your usage…" } else { "Nothing used in this period." };
-            let words = sm(MUTED).lay(&painter, words, width);
-            theme::label(ui, pos2(place.center().x - words.size().x / 2.0, y + 48.0), words, MUTED);
-            y += 116.0 + 32.0;
+            let room = Rect::from_min_size(pos2(left, y), vec2(width, 280.0));
+            if spend.loading {
+                crate::light::loading(ui, room, "Reading your usage…");
+            } else {
+                let words = "What your agents use shows up here.";
+                crate::mascot::state(ui, room, crate::mascot::Scene::Chart, "Nothing used in this period", words);
+            }
+            y += 280.0 + 32.0;
         } else {
             y = chart(ui, pos2(left, y), width, sum, cost) + 32.0;
-            sm(TEXT).weight(500.0).label(ui, pos2(left, y), "Models");
+            sm(theme::text()).weight(500.0).label(ui, pos2(left, y), "Models");
             y += 24.0;
             let mut models: Vec<&Model> = sum.models.iter().collect();
             // Models without a price stand in the order of their tokens.
@@ -404,31 +415,31 @@ impl App {
             let count = if more && !spend.all_models { SHOWN_MODELS } else { models.len() };
             for model in &models[..count] {
                 let (_, color, driver) = kind(&model.provider);
-                let (icon, tone) = brand(driver).unwrap_or((icons::BOT, MUTED));
+                let (icon, tone) = brand(driver).unwrap_or((icons::BOT, theme::muted()));
                 icon.brand_or_icon(&painter, pos2(left + 7.0, y + 18.0), 14.0, tone);
-                sm(TEXT).fit(ui, pos2(left + 22.0, y + 8.0), &model.name, width - 260.0);
+                sm(theme::text()).fit(ui, pos2(left + 22.0, y + 8.0), &model.name, width - 260.0);
                 let track = Rect::from_min_size(pos2(right - 224.0, y + 15.0), vec2(128.0, 6.0));
-                theme::fill(&painter, track, 3.0, tint(TEXT, 0.1));
+                theme::fill(&painter, track, 3.0, tint(theme::text(), 0.1));
                 let share = if most > 0.0 { (model.amount.of(cost) / most) as f32 } else { 0.0 };
                 if share > 0.0 {
                     theme::fill(&painter, track.with_max_x(track.left() + 128.0 * share), 3.0, color);
                 }
                 let unknown = cost && model.records > 0 && model.unpriced >= model.records;
                 let words = if unknown { "No price".into() } else { format(model.amount.of(cost)) };
-                let words = sm(if unknown { MUTED } else { TEXT }).lay(&painter, &words, 90.0);
-                theme::label(ui, pos2(right - words.size().x, y + 8.0), words, TEXT);
+                let words = sm(if unknown { theme::muted() } else { theme::text() }).lay(&painter, &words, 90.0);
+                theme::label(ui, pos2(right - words.size().x, y + 8.0), words, theme::text());
                 y += 36.0;
             }
             if more {
                 let all = spend.all_models;
                 let words = if all { "Show fewer".into() } else { format!("Show all {}", models.len()) };
-                let words = xs(MUTED).weight(500.0).lay(&painter, &words, 160.0);
+                let words = xs(theme::muted()).weight(500.0).lay(&painter, &words, 160.0);
                 let place = Rect::from_min_size(pos2(left, y + 2.0), words.size() + vec2(14.0, 8.0));
                 let response = ui.interact(place, ui.scope_id().with("all models"), Sense::click());
                 if response.hovered() {
-                    theme::fill(&painter, place, 6.0, theme::HOVER);
+                    theme::fill(&painter, place, 6.0, theme::hover());
                 }
-                painter.galley(place.min + vec2(7.0, 4.0), words, MUTED);
+                painter.galley(place.min + vec2(7.0, 4.0), words, theme::muted());
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     self.pages.spend.all_models = !all;
                 }
@@ -439,9 +450,9 @@ impl App {
         let spend = &self.pages.spend;
         let notes = spend.summary.iter().flat_map(|sum| &sum.notes).chain(&spend.problem);
         for note in notes {
-            let words = xs(MUTED).wrap(&painter, note, width);
+            let words = xs(theme::muted()).wrap(&painter, note, width);
             let height = words.size().y;
-            theme::label(ui, pos2(left, y), words, MUTED);
+            theme::label(ui, pos2(left, y), words, theme::muted());
             y += height + 8.0;
         }
         y
@@ -453,23 +464,23 @@ impl App {
         let left = area.center().x - 192.0;
         let top = area.top() + ((area.height() - height) / 2.0).max(12.0);
         let painter = ui.painter().clone();
-        sm(TEXT).size(20.0, 27.5).weight(600.0).label(ui, pos2(left, top), "Show agent usage?");
+        sm(theme::text()).size(20.0, 27.5).weight(600.0).label(ui, pos2(left, top), "Show agent usage?");
         let about = "Slop Factory reads these from each agent, system-wide. Pick which agents to allow.";
-        let about = sm(MUTED).wrap(&painter, about, 384.0);
-        theme::label(ui, pos2(left, top + 31.5), about, MUTED);
+        let about = sm(theme::muted()).wrap(&painter, about, 384.0);
+        theme::label(ui, pos2(left, top + 31.5), about, theme::muted());
         let list = Rect::from_min_size(pos2(left, top + 92.0), vec2(384.0, questions.len() as f32 * 63.0));
-        theme::fill(&painter, list, 12.0, theme::POPUP_CARD);
+        theme::fill(&painter, list, 12.0, theme::popup_card());
         for (place, (account, driver)) in questions.iter().enumerate() {
             let row = list.top() + place as f32 * 63.0;
             if place > 0 {
-                theme::rule(&painter, list.left(), list.right(), row, theme::BORDER);
+                theme::rule(&painter, list.left(), list.right(), row, theme::border());
             }
-            let (icon, tone) = brand(driver).unwrap_or((icons::BOT, MUTED));
+            let (icon, tone) = brand(driver).unwrap_or((icons::BOT, theme::muted()));
             icon.brand_or_icon(&painter, pos2(left + 24.0, row + 31.5), 20.0, tone);
             let name = self.config.account_name(account);
-            sm(TEXT).weight(500.0).fit(ui, pos2(left + 46.0, row + 12.0), &name, 270.0);
+            sm(theme::text()).weight(500.0).fit(ui, pos2(left + 46.0, row + 12.0), &name, 270.0);
             let reads = if driver == "claudeAgent" { "Session history and sign-in" } else { "Session history" };
-            xs(MUTED).label(ui, pos2(left + 46.0, row + 34.0), reads);
+            xs(theme::muted()).label(ui, pos2(left + 46.0, row + 34.0), reads);
             let on = !self.pages.spend.declined.contains(account);
             if switch(ui, pos2(list.right() - 44.0, row + 22.0), account, on).clicked() {
                 if on {
@@ -512,8 +523,8 @@ fn chart(ui: &Ui, at: Pos2, width: f32, sum: &Summary, cost: bool) -> f32 {
             let (label, color, _) = kind(name);
             painter.circle_filled(pos2(x + 4.0, top + 8.0), 4.0, color);
             x += 14.0;
-            x += xs(MUTED).label(ui, pos2(x, top), label).rect.width() + 6.0;
-            x += xs(TEXT).weight(500.0).label(ui, pos2(x, top), &format(*value)).rect.width() + 20.0;
+            x += xs(theme::muted()).label(ui, pos2(x, top), label).rect.width() + 6.0;
+            x += xs(theme::text()).weight(500.0).label(ui, pos2(x, top), &format(*value)).rect.width() + 20.0;
         }
         top += 32.0;
     }
@@ -530,9 +541,9 @@ fn chart(ui: &Ui, at: Pos2, width: f32, sum: &Summary, cost: bool) -> f32 {
     let small = |color| xs(color).size(10.0, 14.0);
     for line in lines {
         let y = height(line);
-        theme::rule(painter, plot.left(), plot.right(), y - 0.5, theme::BORDER);
-        let words = small(MUTED).lay(painter, &if line == 0.0 { "0".into() } else { format(line) }, LABELS);
-        theme::label(ui, pos2(plot.left() - 8.0 - words.size().x, y - 7.0), words, MUTED);
+        theme::rule(painter, plot.left(), plot.right(), y - 0.5, theme::border());
+        let words = small(theme::muted()).lay(painter, &if line == 0.0 { "0".into() } else { format(line) }, LABELS);
+        theme::label(ui, pos2(plot.left() - 8.0 - words.size().x, y - 7.0), words, theme::muted());
     }
     let step = plot.width() / (sum.periods.len().max(2) - 1) as f32;
     let curves: Vec<_> = providers
@@ -552,11 +563,12 @@ fn chart(ui: &Ui, at: Pos2, width: f32, sum: &Summary, cost: bool) -> f32 {
     }
     let count = sum.periods.len();
     let name = |place: usize| sum.periods.get(place).map(|it| period_name(it).to_uppercase()).unwrap_or_default();
-    let words = [0, count / 2, count.saturating_sub(1)].map(|place| small(MUTED).lay(painter, &name(place), 80.0));
+    let words =
+        [0, count / 2, count.saturating_sub(1)].map(|place| small(theme::muted()).lay(painter, &name(place), 80.0));
     let middle = (plot.left() + words[0].size().x + plot.right() - words[2].size().x - words[1].size().x) / 2.0;
     let places = [plot.left(), middle, plot.right() - words[2].size().x];
     for (words, x) in words.into_iter().zip(places) {
-        theme::label(ui, pos2(x, plot.bottom() + 4.0), words, MUTED);
+        theme::label(ui, pos2(x, plot.bottom() + 4.0), words, theme::muted());
     }
     if let Some(pointer) = ui.input(|input| input.pointer.hover_pos()).filter(|at| plot.contains(*at))
         && ui.rect_contains_pointer(plot)
@@ -564,7 +576,7 @@ fn chart(ui: &Ui, at: Pos2, width: f32, sum: &Summary, cost: bool) -> f32 {
     {
         let place = (((pointer.x - plot.left()) / step).round() as usize).min(count - 1);
         let x = plot.left() + place as f32 * step;
-        painter.vline(x, plot.top() + PLOT_TOP..=plot.bottom(), Stroke::new(1.0, MUTED));
+        painter.vline(x, plot.top() + PLOT_TOP..=plot.bottom(), Stroke::new(1.0, theme::muted()));
         let rows: Vec<_> = providers.iter().map(|(name, _)| (*name, value(name, &sum.periods[place]))).collect();
         hint(ui, plot, pointer, &period_name(&sum.periods[place]), &rows, format);
     }
@@ -573,11 +585,11 @@ fn chart(ui: &Ui, at: Pos2, width: f32, sum: &Summary, cost: bool) -> f32 {
 
 fn hint(ui: &Ui, plot: Rect, pointer: Pos2, name: &str, rows: &[(&str, f64)], format: fn(f64) -> String) {
     let painter = ui.painter();
-    let total = xs(TEXT).lay(painter, &format(rows.iter().map(|(_, value)| value).sum()), 90.0);
+    let total = xs(theme::text()).lay(painter, &format(rows.iter().map(|(_, value)| value).sum()), 90.0);
     let lines: Vec<_> = rows
         .iter()
-        .map(|(name, value)| (kind(name), xs(TEXT).lay(painter, &format(*value), 90.0)))
-        .map(|((label, _, driver), value)| (xs(MUTED).lay(painter, label, 120.0), driver, value))
+        .map(|(name, value)| (kind(name), xs(theme::text()).lay(painter, &format(*value), 90.0)))
+        .map(|((label, _, driver), value)| (xs(theme::muted()).lay(painter, label, 120.0), driver, value))
         .collect();
     let wide = lines.iter().map(|(label, _, value)| label.size().x + value.size().x + 50.0);
     let size = vec2(wide.fold(144.0, f32::max), 57.0 + lines.len() as f32 * 16.0);
@@ -590,18 +602,18 @@ fn hint(ui: &Ui, plot: Rect, pointer: Pos2, name: &str, rows: &[(&str, f64)], fo
     }
     let card = Rect::from_min_size(at, size);
     theme::float(painter, card, 12.0);
-    xs(MUTED).at(painter, at + vec2(11.0, 9.0), name);
+    xs(theme::muted()).at(painter, at + vec2(11.0, 9.0), name);
     let mut y = at.y + 29.0;
     for (label, driver, value) in lines {
-        let (icon, tone) = brand(driver).unwrap_or((icons::BOT, MUTED));
+        let (icon, tone) = brand(driver).unwrap_or((icons::BOT, theme::muted()));
         icon.brand_or_icon(painter, pos2(at.x + 17.0, y + 8.0), 12.0, tone);
-        painter.galley(pos2(at.x + 29.0, y), label, MUTED);
-        painter.galley(pos2(card.right() - 11.0 - value.size().x, y), value, TEXT);
+        painter.galley(pos2(at.x + 29.0, y), label, theme::muted());
+        painter.galley(pos2(card.right() - 11.0 - value.size().x, y), value, theme::text());
         y += 16.0;
     }
-    theme::rule(painter, card.left() + 11.0, card.right() - 11.0, y + 4.0, theme::BORDER);
-    xs(MUTED).at(painter, pos2(at.x + 11.0, y + 8.0), "Total");
-    painter.galley(pos2(card.right() - 11.0 - total.size().x, y + 8.0), total, TEXT);
+    theme::rule(painter, card.left() + 11.0, card.right() - 11.0, y + 4.0, theme::border());
+    xs(theme::muted()).at(painter, pos2(at.x + 11.0, y + 8.0), "Total");
+    painter.galley(pos2(card.right() - 11.0 - total.size().x, y + 8.0), total, theme::text());
 }
 
 #[cfg(test)]

@@ -5,7 +5,7 @@ use crate::app::App;
 use crate::browser::ZOOM;
 use crate::composer::take_events;
 use crate::log::Area;
-use crate::theme::{self, MUTED, TEXT, xs};
+use crate::theme::{self, xs};
 use crate::viewers::View;
 use eframe::egui::{self, Context, Event, Id, LayerId, Order, Rect, Sense, Ui, Vec2, ViewportCommand, pos2, vec2};
 
@@ -223,9 +223,9 @@ impl App {
         ui.set_clip_rect(ui.ctx().content_rect());
         let ui = &mut ui;
         let painter = ui.painter().clone();
-        let text = xs(TEXT).weight(500.0).lay(&painter, &words, 200.0);
+        let text = xs(theme::text()).weight(500.0).lay(&painter, &words, 200.0);
         let resets = level(ui.ctx()) != 1.0;
-        let reset = xs(TEXT).weight(500.0).lay(&painter, "Reset", 80.0);
+        let reset = xs(theme::text()).weight(500.0).lay(&painter, "Reset", 80.0);
         let wide = text.size().x + 24.0 + if resets { reset.size().x + 24.0 } else { 0.0 };
         let id = Id::unique((LAYER, self.zoom.notice_started.to_bits()));
         let place = crate::app::notice_rect(area, bottom, vec2(wide, 32.0));
@@ -238,7 +238,7 @@ impl App {
         }
         ui.data_mut(|data| data.insert_temp(shown, id));
         theme::float(&painter, place, 12.0);
-        painter.galley(place.min + vec2(12.0, 8.0), text, MUTED);
+        painter.galley(place.min + vec2(12.0, 8.0), text, theme::muted());
         let over = ui.interact(place, Id::unique("zoom notice"), Sense::click());
         let mut reset_clicked = false;
         if resets {
@@ -250,9 +250,9 @@ impl App {
                 &painter,
                 button,
                 7.0,
-                crate::motion::near(ui, &response, theme::POPUP_CONTROL, theme::POPUP_CONTROL_HOVER),
+                crate::motion::near(ui, &response, theme::popup_control(), theme::popup_control_hover()),
             );
-            painter.galley(button.center() - reset.size() / 2.0, reset, TEXT);
+            painter.galley(button.center() - reset.size() / 2.0, reset, theme::text());
             crate::keyboard::named(ui, &response, "Reset the zoom");
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 reset_clicked = true;

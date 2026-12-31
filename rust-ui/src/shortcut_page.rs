@@ -8,7 +8,7 @@ use crate::keyboard::field_id;
 use crate::keys::{as_typed, read};
 use crate::pages::Sheet;
 use crate::shortcuts::usual_chords;
-use crate::theme::{self, ERROR_TEXT, MUTED, TEXT, icons, sm, xs};
+use crate::theme::{self, icons, sm, xs};
 use eframe::egui::{self, Key, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -46,6 +46,7 @@ impl App {
     pub fn open_shortcut_page(&mut self) {
         self.open_sheet(Sheet::Settings);
         self.shortcut_page.shown = true;
+        self.pages.look_shown = false;
         self.peek.clear_held_cache();
     }
 
@@ -100,9 +101,9 @@ impl App {
         let mut top = area.top() + BAR;
         if self.shortcut_page.broken {
             let words = "keybindings.json in the data folder is not valid JSON. Until it is repaired the usual keys count, and nothing is saved here.";
-            let words = xs(ERROR_TEXT).size(12.0, 18.0).wrap(&painter, words, width - 34.0);
+            let words = xs(theme::error_text()).size(12.0, 18.0).wrap(&painter, words, width - 34.0);
             let height = words.size().y + 8.0;
-            theme::label(ui, pos2(left + 17.0, top), words, ERROR_TEXT);
+            theme::label(ui, pos2(left + 17.0, top), words, theme::error_text());
             top += height;
         }
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area.with_min_y(top)));
@@ -115,9 +116,9 @@ impl App {
             let searches = !self.shortcut_page.search.trim().is_empty();
             if !searches {
                 let hint = "Click a shortcut and press your keys. Enter saves, Backspace clears and Escape cancels.";
-                let hint = xs(MUTED).size(12.0, 18.0).wrap(ui.painter(), hint, width - 34.0);
+                let hint = xs(theme::muted()).size(12.0, 18.0).wrap(ui.painter(), hint, width - 34.0);
                 let height = hint.size().y;
-                theme::selectable(ui, pos2(left + 17.0, y), hint, MUTED, ui.scope_id().with("shortcuts help"));
+                theme::selectable(ui, pos2(left + 17.0, y), hint, theme::muted(), ui.scope_id().with("shortcuts help"));
                 y += height + 20.0;
             }
             for part in Part::ALL {
@@ -140,8 +141,9 @@ impl App {
                 });
             }
             if shown.is_empty() && fixed.is_empty() {
-                sm(MUTED).label(ui, pos2(left + 17.0, y + 8.0), "No action fits these words.");
-                y += 40.0;
+                let place = Rect::from_min_max(pos2(left, y), pos2(area.right() - 40.0, y + 240.0));
+                crate::mascot::state(ui, place, crate::mascot::Scene::Search, "No action fits these words", "");
+                y += 250.0;
             }
             ui.allocate_rect(Rect::from_min_max(corner, pos2(area.right() - 16.0, y)), Sense::hover());
         });
@@ -152,16 +154,19 @@ impl App {
 
     fn shortcut_search(&mut self, ui: &mut Ui, field: Rect) {
         let painter = ui.painter().clone();
-        theme::fill(&painter, field, 8.0, theme::POPUP_FIELD);
-        icons::SEARCH.at(&painter, field.min + vec2(10.0, 8.0), 16.0, MUTED);
+        theme::fill(&painter, field, 8.0, theme::popup_field());
+        icons::SEARCH.at(&painter, field.min + vec2(10.0, 8.0), 16.0, theme::muted());
         let inner = Rect::from_min_max(field.min + vec2(34.0, 6.0), field.max - vec2(10.0, 6.0));
         let edit = egui::TextEdit::singleline(&mut self.shortcut_page.search).frame(egui::Frame::NONE);
-        let edit = edit.id(field_id(ui, "search shortcuts")).margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id);
+        let edit = edit
+            .id(field_id(ui, "search shortcuts"))
+            .margin(egui::Margin::ZERO)
+            .font(sm(theme::text()).format().font_id);
         let edit = ui.put(inner, edit);
         // Keys can be typed here too.
         self.shortcut_page.writes |= edit.has_focus();
         if self.shortcut_page.search.is_empty() {
-            sm(MUTED).within(&painter, inner.min, "Search by name or by keys", inner.width());
+            sm(theme::muted()).within(&painter, inner.min, "Search by name or by keys", inner.width());
         }
         theme::focus(&painter, field, 8.0, edit.has_focus());
         if edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Escape)) {
@@ -179,18 +184,18 @@ impl App {
         count: usize,
         mut add: impl FnMut(&mut App, &mut Ui, usize, f32) -> f32,
     ) -> f32 {
-        sm(TEXT).size(16.0, 24.0).weight(600.0).label(ui, pos2(row.left + 15.0, top), name);
+        sm(theme::text()).size(16.0, 24.0).weight(600.0).label(ui, pos2(row.left + 15.0, top), name);
         let frame = ui.painter().add(egui::Shape::Noop);
         let begin = top + 34.0;
         let mut y = begin;
         for place in 0..count {
             if place > 0 {
-                theme::rule(ui.painter(), row.left, row.left + row.width, y, theme::BORDER);
+                theme::rule(ui.painter(), row.left, row.left + row.width, y, theme::border());
             }
             y = add(self, ui, place, y);
         }
         let card = Rect::from_min_max(pos2(row.left, begin), pos2(row.left + row.width, y));
-        ui.painter().set(frame, egui::epaint::RectShape::filled(card, 12.0, theme::POPUP_CARD));
+        ui.painter().set(frame, egui::epaint::RectShape::filled(card, 12.0, theme::popup_card()));
         y + 28.0
     }
 
@@ -217,14 +222,14 @@ impl App {
         let changed = self.shortcuts.is_changed(id);
         let mut end = if row.below { right } else { place.left() - 12.0 };
         if changed {
-            let words = xs(TEXT).weight(500.0).lay(&painter, "Put back", 80.0);
+            let words = xs(theme::text()).weight(500.0).lay(&painter, "Put back", 80.0);
             let size = words.size() + vec2(14.0, 8.0);
             let middle = if row.below { y + 20.0 } else { place.center().y };
             let back = Rect::from_min_size(pos2(end - size.x, middle - size.y / 2.0), size);
             let response = ui.interact(back, ui.scope_id().with(("put back", id)), Sense::click());
             let near = response.hovered() || response.has_focus();
-            theme::fill(&painter, back, 6.0, if near { theme::POPUP_CONTROL_HOVER } else { theme::POPUP_CONTROL });
-            painter.galley(back.min + vec2(7.0, 4.0), words, TEXT);
+            theme::fill(&painter, back, 6.0, if near { theme::popup_control_hover() } else { theme::popup_control() });
+            painter.galley(back.min + vec2(7.0, 4.0), words, theme::text());
             let usual = usual_chords(id);
             let usual = if usual.is_empty() { "No keys".to_owned() } else { as_typed(&usual) };
             let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -236,10 +241,16 @@ impl App {
         let name = self.action_name(action);
         let at = pos2(left, y + if row.below { 10.0 } else { 14.0 });
         let text_id = ui.scope_id().with(("shortcut text", id));
-        let used = sm(TEXT).weight(500.0).selectable(ui, at, &name, end - left, text_id);
+        let used = sm(theme::text()).weight(500.0).selectable(ui, at, &name, end - left, text_id);
         let about = self.shortcuts.place(id);
         if !about.is_empty() && left + used + 60.0 < end {
-            xs(MUTED).selectable(ui, at + vec2(used + 8.0, 2.0), about, end - left - used - 8.0, text_id.with("about"));
+            xs(theme::muted()).selectable(
+                ui,
+                at + vec2(used + 8.0, 2.0),
+                about,
+                end - left - used - 8.0,
+                text_id.with("about"),
+            );
         }
         self.shortcut_box(ui, place, field, id);
         let mut down = place.bottom() + 6.0;
@@ -254,7 +265,7 @@ impl App {
     /// What stands below a box: why it was not saved, who else has its keys, or system/laptop conflicts.
     fn notes_of(&self, id: &str) -> Vec<(String, egui::Color32)> {
         if let Some(problem) = self.shortcut_page.problems.get(id) {
-            return vec![(problem.clone(), ERROR_TEXT)];
+            return vec![(problem.clone(), theme::error_text())];
         }
         let chords = match self.shortcut_page.typing.get(id) {
             Some(typed) => match read(typed) {
@@ -268,7 +279,7 @@ impl App {
 
     fn shortcut_box(&mut self, ui: &mut Ui, place: Rect, field: egui::Id, id: &'static str) {
         let painter = ui.painter().clone();
-        theme::fill(&painter, place, 8.0, theme::POPUP_FIELD);
+        theme::fill(&painter, place, 8.0, theme::popup_field());
         let now = as_typed(&self.shortcuts.chords(id));
         let mut text = self.shortcut_page.typing.get(id).cloned().unwrap_or_else(|| now.clone());
         if ui.memory(|m| m.has_focus(field)) {
@@ -313,15 +324,15 @@ impl App {
         }
         let edit = egui::TextEdit::singleline(&mut text).frame(egui::Frame::NONE).margin(egui::Margin::ZERO);
         let inner = place.shrink2(vec2(10.0, 4.0));
-        let edit = ui.put(inner, edit.id(field).font(sm(TEXT).format().font_id));
+        let edit = ui.put(inner, edit.id(field).font(sm(theme::text()).format().font_id));
         let (name, enabled) = (format!("Keys of {id}"), ui.is_enabled());
         edit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, enabled, &name));
         if text.is_empty() {
-            sm(MUTED).within(&painter, inner.min, "No keys", inner.width());
+            sm(theme::muted()).within(&painter, inner.min, "No keys", inner.width());
         }
         theme::focus(&painter, place, 8.0, edit.has_focus());
         if self.shortcut_page.problems.contains_key(id) && !edit.has_focus() {
-            theme::outline(&painter, place, 8.0, ERROR_TEXT);
+            theme::outline(&painter, place, 8.0, theme::error_text());
         }
         if edit.gained_focus() {
             edit.scroll_to_me(None);
@@ -427,16 +438,22 @@ impl App {
 fn fixed_row(ui: &Ui, row: &Row, y: f32, (name, keys, about): &(&str, &str, &str)) -> f32 {
     let painter = ui.painter();
     let (left, right) = (row.left + 17.0, row.left + row.width - 16.0);
-    let words = sm(MUTED).lay(painter, keys, 160.0);
+    let words = sm(theme::muted()).lay(painter, keys, 160.0);
     let end = right - words.size().x;
     let id = ui.scope_id().with(("fixed shortcut", name));
-    theme::selectable(ui, pos2(end, y + 10.0), words, MUTED, id.with("keys"));
-    let used = sm(TEXT).weight(500.0).selectable(ui, pos2(left, y + 10.0), name, end - 12.0 - left, id);
+    theme::selectable(ui, pos2(end, y + 10.0), words, theme::muted(), id.with("keys"));
+    let used = sm(theme::text()).weight(500.0).selectable(ui, pos2(left, y + 10.0), name, end - 12.0 - left, id);
     if left + used + 70.0 < end {
-        xs(MUTED).selectable(ui, pos2(left + used + 8.0, y + 12.0), about, end - 20.0 - left - used, id.with("about"));
+        xs(theme::muted()).selectable(
+            ui,
+            pos2(left + used + 8.0, y + 12.0),
+            about,
+            end - 20.0 - left - used,
+            id.with("about"),
+        );
         return y + 40.0;
     }
-    xs(MUTED).selectable(ui, pos2(left, y + 30.0), about, end - 12.0 - left, id.with("about"));
+    xs(theme::muted()).selectable(ui, pos2(left, y + 30.0), about, end - 12.0 - left, id.with("about"));
     y + if about.is_empty() { 40.0 } else { 56.0 }
 }
 
