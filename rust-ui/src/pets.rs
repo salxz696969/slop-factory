@@ -234,7 +234,8 @@ pub fn on_edge(ui: &Ui, edge: Rect, pet: &Pet, hat: &str, mood: Mood, steps: usi
     let first = place(seed(&pet.name));
     let known = ui.data(|data| data.get_temp::<Spot>(id));
     let mut spot = known.unwrap_or(Spot { steps, from: first, to: first, ..Spot::default() });
-    let room = (edge.width() - SIDE).max(1.0);
+    // "Scroll to end" has its place at the right end.
+    let room = (edge.width() - SIDE - 120.0).max(1.0);
     let far = (spot.to - spot.from).abs() * room;
     let takes = (far / WALK).clamp(0.01, 3.0);
     let age = (time - spot.since) as f32;

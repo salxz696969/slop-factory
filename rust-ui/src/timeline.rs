@@ -757,9 +757,10 @@ fn fade(painter: &egui::Painter, strip: Rect, ground: Color32, steps: &[(f32, f3
 
 /// Text fades out at the bottom while "Scroll to end" shows, so the button never lies over words that can be read.
 fn fade_above_end(painter: &egui::Painter, area: Rect, ground: Color32) {
-    const HIGH: f32 = 56.0;
-    let bottom = area.bottom() + 4.0;
-    let steps = [(0.0, 0.0), (0.3, 0.35), (0.55, 0.75), (0.75, 0.95), (1.0, 1.0)];
+    // It goes on behind the round corners of the message box.
+    const HIGH: f32 = 72.0;
+    let bottom = area.bottom() + 20.0;
+    let steps = [(0.0, 0.0), (0.24, 0.35), (0.43, 0.75), (0.58, 0.95), (0.78, 1.0), (1.0, 1.0)];
     // The scroll bar stays as it is.
     let strip = Rect::from_min_max(pos2(area.left(), bottom - HIGH), pos2(area.right() - 6.0, bottom));
     fade(painter, strip, ground, &steps);
@@ -860,7 +861,10 @@ impl App {
             Some((since, least)) => (least + (1.0 - least) * motion::since(ui.ctx(), since, motion::PAGE), 0.0),
             None => (1.0, 0.0),
         };
-        let left_over = self.timeline.paint_old(&inside, whole, self.conversation.loaded);
+        // The words go on behind the message box and end there, so that none come out below it.
+        let ends = self.composer.place.map(|it| it.bottom() - 16.0);
+        let ends = ends.filter(|ends| (area.bottom()..whole.bottom()).contains(ends)).unwrap_or(whole.bottom());
+        let left_over = self.timeline.paint_old(&inside, whole.with_max_y(ends), self.conversation.loaded);
         self.timeline.old_area = Some(whole);
         let total: f32 = sizes.iter().map(|(gap, height)| gap + height).sum();
         let mut scroll = egui::ScrollArea::vertical()
@@ -879,6 +883,7 @@ impl App {
         self.timeline.turns.clear();
         let shown = scroll.show_viewport(&mut inside, |ui, _| {
             ui.multiply_opacity(faint);
+            ui.shrink_clip_rect(whole.with_max_y(ends));
             let top = ui.max_rect().top();
             self.timeline.flow.paint_leaving(ui, area.top(), motion::soon(ui.ctx()));
             let mut y = top;
@@ -1227,7 +1232,9 @@ impl App {
     fn scroll_to_end(&mut self, ui: &mut Ui, area: Rect) {
         let words = xs(theme::text()).weight(500.0).lay(ui.painter(), "Scroll to end", 120.0);
         let size = vec2(words.size().x + 32.0, 24.0);
-        let place = Rect::from_min_size(pos2(area.center().x - size.x / 2.0, area.bottom() - 42.0), size);
+        // The pet stands further to the left.
+        let (left, width) = column(area);
+        let place = Rect::from_min_size(pos2(left + width - size.x, area.bottom() - 34.0), size);
         let response = ui.interact(place, ui.scope_id().with("to the end"), Sense::click());
         let fill = motion::near(ui, &response, theme::popup(), theme::popup_control());
         theme::float_in(ui.painter(), place, 12.0, fill, theme::popup_line());
@@ -2514,6 +2521,40 @@ mod tests {
         app.send(false);
         draw_at(&mut app, 1.081, vec![]);
         assert!(app.timeline.writing.is_empty());
+    }
+
+    #[test]
+    fn no_words_come_out_below_the_message_box() {
+        let (mut app, _) = window(200);
+        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 800.0));
+        let mut below = 0;
+        for step in 0..12u8 {
+            app.timeline.goto = None;
+            let time = Some(1.0 + f64::from(step));
+            let events = vec![
+                egui::Event::PointerMoved(pos2(500.0, 200.0)),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, 37.0),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: egui::Modifiers::NONE,
+                    source: egui::MouseWheelSource::Unknown,
+                },
+            ];
+            let input = egui::RawInput { screen_rect: Some(area), time, events, ..Default::default() };
+            let mut output = app.ctx.clone().run_ui(input, |ui| {
+                app.timeline(ui, area.with_max_y(800.0 - app.room), app.room);
+                app.room = app.composer(ui, area);
+            });
+            output.textures_delta.clear();
+            let ends = app.composer.place.unwrap().bottom();
+            if step > 2 {
+                let words = output.shapes.iter().filter(|it| matches!(it.shape, egui::Shape::Text(_)));
+                below +=
+                    words.filter(|it| it.shape.visual_bounding_rect().intersect(it.clip_rect).bottom() > ends).count();
+            }
+        }
+        assert_eq!(below, 0);
     }
 
     /// Not a test: says how long pictures take. `cargo test --release -- --ignored --nocapture pictures_take`
