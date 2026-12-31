@@ -1114,10 +1114,6 @@ img.brand {
   background: var(--glass-hi);
   -webkit-backdrop-filter: var(--blur);
   backdrop-filter: var(--blur);
-  box-shadow:
-    0 10px 30px rgba(0, 0, 0, 0.48),
-    inset 0 0 0 var(--hair) var(--line-2),
-    var(--highlight);
   transition:
     transform var(--d-med) var(--ease-ios),
     opacity var(--d-fast);
@@ -1251,7 +1247,6 @@ img.brand {
   color: var(--t1);
   display: grid;
   place-items: center;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52);
   transition:
     transform var(--d-med) var(--ease-ios),
     opacity var(--d-fast);
@@ -2522,7 +2517,6 @@ img.brand {
   align-items: center;
   justify-content: center;
   color: var(--t1);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 #to-bottom {
   grid-column: 2;
@@ -2548,13 +2542,20 @@ img.brand {
   transform: translateY(0);
   pointer-events: auto;
 }
-/* As big as New chat, so the two read as one family. */
+#tabs,
+#new-thread,
+#chat-options {
+  box-shadow:
+    0 10px 30px rgba(0, 0, 0, 0.48),
+    inset 0 0 0 var(--hair) var(--line-2),
+    var(--highlight);
+}
 #chat-options {
   width: var(--fab);
   height: var(--fab);
   padding: 0;
   margin-left: auto;
-  border-radius: 50%;
+  border-radius: var(--r-sm);
   background: var(--blue);
 }
 #chat-options:active {

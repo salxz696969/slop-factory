@@ -1439,6 +1439,7 @@ class Talk {
     element.rows = undefined;
     element.innerHTML = "";
     this.onInteract = (event) => {
+      this.stopSendScroll();
       if (!this.reveals.size) return;
       if (event.target?.closest?.(".ai")) this.showWhole();
     };
@@ -1448,7 +1449,7 @@ class Talk {
       if (scrollRaf) return;
       scrollRaf = requestAnimationFrame(() => {
         scrollRaf = 0;
-        if (this.closed) return;
+        if (this.closed || this.sendFrame !== undefined) return;
         const left = element.scrollHeight - element.clientHeight - element.scrollTop;
         this.stick = left < 80;
         const shouldShow = left > 240;
@@ -1497,6 +1498,7 @@ class Talk {
   close() {
     this.closed = true;
     clearTimeout(this.timer);
+    this.stopSendScroll();
     this.arrival?.cancel();
     cancelAnimationFrame(this.frame);
     this.reveals.clear();
@@ -1772,6 +1774,33 @@ class Talk {
     return html;
   }
 
+  stopSendScroll() {
+    cancelAnimationFrame(this.sendFrame);
+    this.sendFrame = undefined;
+  }
+
+  // Follow the changing bottom as the pending bubble gains its status and live row.
+  scrollForSend() {
+    const el = this.element;
+    if (!this.stick || !this.ready || el.scrollHeight <= el.clientHeight) return;
+    this.stopSendScroll();
+    const from = el.scrollTop;
+    const start = performance.now();
+    const step = (now) => {
+      const progress = Math.max(0, (now - start) / 320);
+      const bottom = el.scrollHeight - el.clientHeight;
+      if (progress >= 1 || this.motion.matches || !this.stick) {
+        this.sendFrame = undefined;
+        if (this.stick) el.scrollTop = bottom;
+        return;
+      }
+      const remaining = Math.min(el.clientHeight * 0.7, Math.max(0, bottom - from));
+      el.scrollTop = bottom - remaining * (1 - progress) ** 2;
+      this.sendFrame = requestAnimationFrame(step);
+    };
+    this.sendFrame = requestAnimationFrame(step);
+  }
+
   // The server can replace the pending bubble before the lift finishes.
   liftSent(visible, items) {
     if (this.motion.matches) this.sends.clear();
@@ -1785,10 +1814,11 @@ class Talk {
         if (current.effect.target !== node) current.effect.target = node;
         return;
       }
+      this.scrollForSend();
       const animation = node.animate(
         [
-          { transform: "translateY(16px)", opacity: 0, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
-          { opacity: 1, offset: 150 / 320 },
+          { transform: "translateY(40px)", opacity: 0, easing: "cubic-bezier(0.25, 0.1, 0.25, 1)" },
+          { opacity: 1, offset: 0.55 },
           { transform: "translateY(0)", opacity: 1 },
         ],
         320,
@@ -1870,7 +1900,7 @@ class Talk {
         });
       }
     }
-    if (this.stick) element.scrollTop = element.scrollHeight;
+    if (this.stick && this.sendFrame === undefined) element.scrollTop = element.scrollHeight;
     tick();
     this.painted?.();
   }
@@ -1905,7 +1935,7 @@ class Talk {
       else if (reveal.frame(time / 1000)) continue;
       this.reveals.delete(key);
     }
-    if (this.stick) this.element.scrollTop = this.element.scrollHeight;
+    if (this.stick && this.sendFrame === undefined) this.element.scrollTop = this.element.scrollHeight;
     if (this.reveals.size) this.frame = requestAnimationFrame(this.animate);
   };
 
@@ -4913,7 +4943,7 @@ function fit() {
   $("app").style.top = top ? `${top}px` : "";
   document.documentElement.classList.toggle("typing", typing);
   measureStack();
-  for (const talk of [main, side]) if (talk?.stick) talk.element.scrollTop = talk.element.scrollHeight;
+  for (const talk of [main, side]) if (talk?.stick && talk.sendFrame === undefined) talk.element.scrollTop = talk.element.scrollHeight;
 }
 /** Follows the visible part on each frame until it has stood still for a while, as the keyboard comes or goes. */
 let following = 0;
