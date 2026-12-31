@@ -1,7 +1,9 @@
 //! Handles CLI requests on the desktop UI thread using the same actions as the window.
 use crate::app::{App, Topic};
+use crate::webview::{Area, PageId, Place};
 use eframe::egui::{
-    self, Context, Event, Key, Modifiers, PointerButton, RawInput, Ui, ViewportCommand, ViewportId, pos2, vec2,
+    self, Color32, ColorImage, Context, Event, Key, Modifiers, PointerButton, RawInput, Ui, ViewportCommand,
+    ViewportId, pos2, vec2,
 };
 use image::ImageEncoder;
 use serde_json::json;
@@ -157,10 +159,6 @@ impl Control {
                 });
                 let _ = work.answer.send(result);
             }
-            Action::Screen => {
-                let scale = raw.viewport().native_pixels_per_point.unwrap_or(1.0) * ctx.zoom_factor();
-                screenshot(ctx, target, scale, work.answer);
-            }
             _ => *self.draw.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(InFrame { target, work }),
         }
     }
@@ -188,11 +186,48 @@ fn window_command(ctx: &Context, target: ViewportId, command: &str) -> Reply {
     Ok(json!({ "command": command }))
 }
 
-fn screenshot(ctx: &Context, target: ViewportId, scale: f32, answer: Answer) {
+/// A picture of the window that waits for those of its pages, which the window does not draw itself.
+pub struct Taking {
+    answer: Answer,
+    since: i64,
+    pages: Vec<(PageId, Place, Option<ColorImage>)>,
+}
+
+/// So long a page may take to give its picture, in milliseconds.
+const TAKES: i64 = 2_000;
+
+/// Puts the picture of a page where it stands, below what the window has over it.
+fn lay(bytes: &mut [u8], [width, height]: [usize; 2], place: &Place, picture: &ColorImage) {
+    let Area { x, y, width: wide, height: tall } = place.area;
+    let [w, h] = picture.resolution();
+    if wide <= 0 || tall <= 0 || w == 0 || h == 0 {
+        return;
+    }
+    let is_in = |area: &Area, at: i32, down: i32| {
+        (area.x..area.right()).contains(&at) && (area.y..area.bottom()).contains(&down)
+    };
+    for down in y.max(0)..(y + tall).min(height as i32) {
+        for at in x.max(0)..(x + wide).min(width as i32) {
+            if place.holes.iter().any(|hole| is_in(&hole.area, at, down)) {
+                continue;
+            }
+            let (left, top) = ((at - x) as usize * w / wide as usize, (down - y) as usize * h / tall as usize);
+            let start = (down as usize * width + at as usize) * 4;
+            let below = Color32::from_rgb(bytes[start], bytes[start + 1], bytes[start + 2]);
+            let color = below.blend(picture.pixels()[top * w + left]);
+            bytes[start..start + 4].copy_from_slice(&color.to_array());
+        }
+    }
+}
+
+fn screenshot(ctx: &Context, target: ViewportId, scale: f32, pages: Vec<(Place, ColorImage)>, answer: Answer) {
     let capture = egui::ScreenshotCallback::new(move |image| {
         let [width, height] = image.resolution();
         let mut png = Vec::new();
-        let bytes: Vec<_> = image.pixels().iter().flat_map(|pixel| pixel.to_array()).collect();
+        let mut bytes: Vec<_> = image.pixels().iter().flat_map(|pixel| pixel.to_array()).collect();
+        for (place, picture) in &pages {
+            lay(&mut bytes, [width, height], place, picture);
+        }
         let result = image::codecs::png::PngEncoder::new(&mut png)
             .write_image(&bytes, width as u32, height as u32, image::ExtendedColorType::Rgba8)
             .map_err(|error| error.to_string())
@@ -322,7 +357,6 @@ impl App {
                 )),
                 Action::Run { command } => self.cli_run(ui, &command),
                 Action::Look { part, value } => self.cli_look(part.as_deref(), value.as_deref()),
-                Action::Pet { thread, kind, name } => self.cli_pet(&thread, kind, name),
                 Action::OpenProject { path } => {
                     if !self.connected || self.is_covered(ui.ctx()) {
                         let _ = answer
@@ -360,11 +394,46 @@ impl App {
                     self.cli_rpc(ui, method, payload, first, answer);
                     return;
                 }
-                Action::Screen | Action::Input { .. } | Action::Windows | Action::Window { .. } | Action::NewWindow => {
+                Action::Screen => {
+                    self.take_screen(answer);
+                    ui.ctx().request_repaint();
+                    return;
+                }
+                Action::Input { .. } | Action::Windows | Action::Window { .. } | Action::NewWindow => {
                     Err("This action needs an active desktop frame.".into())
                 }
             };
         let _ = answer.send(reply);
+    }
+
+    fn take_screen(&mut self, answer: Answer) {
+        let pages: Vec<_> = self.placed.iter().map(|(page, place)| (*page, place.clone(), None)).collect();
+        pages.iter().for_each(|(page, ..)| crate::webview::act(*page, crate::webview::Action::Picture));
+        self.taking = Some(Taking { answer, since: self.now, pages });
+    }
+
+    /// Whether this picture of a page was asked for by a picture of the window.
+    pub fn takes_picture(&mut self, page: PageId, picture: &[u8]) -> bool {
+        let pages = self.taking.iter_mut().flat_map(|taking| &mut taking.pages);
+        let Some((.., taken)) = pages.into_iter().find(|(id, _, taken)| *id == page && taken.is_none()) else {
+            return false;
+        };
+        *taken = crate::pictures::decode(picture).ok().or_else(|| Some(ColorImage::default()));
+        true
+    }
+
+    /// Takes the picture of the window once those of its pages are there.
+    pub fn finish_taking(&mut self, ctx: &Context) {
+        let now = crate::clock::now();
+        let ready = |taking: &mut Taking| {
+            now - taking.since > TAKES || taking.pages.iter().all(|(.., picture)| picture.is_some())
+        };
+        if let Some(Taking { answer, pages, .. }) = self.taking.take_if(ready) {
+            let pages = pages.into_iter().filter_map(|(_, place, picture)| Some((place, picture?))).collect();
+            screenshot(ctx, ctx.viewport_id(), ctx.pixels_per_point(), pages, answer);
+        } else if self.taking.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
     }
 
     fn cli_rpc(&mut self, ui: &Ui, method: String, payload: serde_json::Value, first: bool, answer: Answer) {

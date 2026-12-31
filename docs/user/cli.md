@@ -13,7 +13,7 @@ slop file 'D:\UserData\Coding\snapkh\README.md'
 
 `state` returns project and thread IDs and the open project tabs. `commands` lists the actions in the desktop command menu and explains why an action is unavailable. `run` follows the same path as the command menu, including confirmation dialogs.
 
-Use `slop run modelPicker.toggle` to choose a model and `slop run composer.effort` to open the same list with the keyboard on its effort slider. Use `slop run composer.increaseEffort` or `slop run composer.decreaseEffort` for one step. Verify the level with `slop screen effort.png`. The commands are disabled for models without adjustable effort.
+Use `slop run modelPicker.toggle` to choose a model and `slop run composer.effort` to open the same list with the keyboard on its effort slider. `slop run composer.compact` has the agent of the open chat summarize it. Use `slop run composer.increaseEffort` or `slop run composer.decreaseEffort` for one step. Verify the level with `slop screen effort.png`. The commands are disabled for models without adjustable effort.
 
 ## App services
 
@@ -33,7 +33,7 @@ The method registrations and handlers in the Rust server define the JSON fields.
 
 ## Look and pets
 
-`slop look` shows how the app looks now under `look`, and everything there is to choose under `options`. `slop look <part> <value>` changes one part in all windows at once. Use `on` or `off` for a switch, and `none` for no background, no typing sound or no hat. `layout` is `messages` (projects at the left, a pet for each agent) or `studio` (projects as tabs at the top, short rows in groups, and the limits below them). `meters` is what the computer does, at the foot of the list.
+`slop look` shows how the app looks now under `look`, and everything there is to choose under `options`. `slop look <part> <value>` changes one part in all windows at once. Use `on` or `off` for a switch, and `none` for no background, no typing sound or no hat. `layout` is `messages` (projects at the left) or `studio` (projects as tabs at the top, short rows in groups, and the limits below them). `meters` is what the computer does, at the foot of the list.
 
 ```powershell
 slop look theme angkor
@@ -43,7 +43,9 @@ slop look layout studio
 slop look meters off
 ```
 
-Each agent has a pet with a name. `slop pet <thread-id>` shows it, and `slop pet <thread-id> <kind> [name]` gives the agent another one. Verify both with the answer or with `slop screen look.png`.
+`slop look pets off` hides the pet, `slop look pet_place sidebar` or `chat` says where it walks, and `slop look pet fox` chooses another one. Verify it with the answer or with `slop screen look.png`.
+
+`slop file <path>` opens a file, also a video or a document, and `slop run file.togglePreview` switches between its text and its preview. `slop run file.next`, `file.previous`, `file.left` and `file.right` go through the open files.
 
 ## Phone step details and alerts
 

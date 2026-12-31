@@ -93,6 +93,13 @@ pub enum Topic {
     ProjectIcon(String),
     Pdf(String),
     Whole(String),
+    /// Where the page of files finds one.
+    Linked(String),
+    /// A video of a message, for its first picture.
+    Poster {
+        key: String,
+        name: String,
+    },
     /// Changes, with the number of the question.
     Changes(u64),
     Commits,
@@ -291,6 +298,7 @@ impl Topic {
             | Topic::File(_)
             | Topic::Pdf(_)
             | Topic::Whole(_)
+            | Topic::Linked(_)
             | Topic::Changes(_)
             | Topic::Commits
             | Topic::Contents(_)
@@ -452,6 +460,10 @@ pub struct App {
     pub panel_browser: bool,
     pub small: crate::room::Room,
     pub browser: Browser,
+    pub files_page: crate::files_page::FilesPage,
+    /// The pages on the screen in this picture, which the window does not draw itself.
+    pub placed: Vec<(crate::webview::PageId, crate::webview::Place)>,
+    pub taking: Option<crate::control::Taking>,
     /// The views of threads that are not on screen, without what they showed.
     pub other_viewers: HashMap<String, Viewers>,
     /// Where the person left threads that they had scrolled.
@@ -672,6 +684,9 @@ impl App {
             panel_browser: false,
             small: Default::default(),
             browser: Browser::default(),
+            files_page: Default::default(),
+            placed: Vec::new(),
+            taking: None,
             other_viewers: HashMap::new(),
             places: HashMap::new(),
             edits: HashMap::new(),
@@ -1135,6 +1150,8 @@ impl App {
             (Some(Topic::Picture(key)), outcome) => self.hear_picture(key, outcome),
             (Some(Topic::Pdf(path)), outcome) => self.hear_pdf(path, outcome),
             (Some(Topic::Whole(path)), outcome) => self.hear_whole(path, outcome),
+            (Some(Topic::Linked(key)), outcome) => self.hear_link_of_file(key, outcome),
+            (Some(Topic::Poster { key, name }), outcome) => self.hear_poster(key, name, outcome),
             (Some(Topic::Changes(asked)), outcome) => self.hear_changes(asked, outcome),
             (Some(Topic::Spend { asked, days, periods, again }), outcome) => {
                 self.hear_spend(asked, days, periods, again, outcome);
@@ -1918,6 +1935,7 @@ impl App {
         self.hear_inside();
         self.listen();
         self.hear_pages(ui.ctx());
+        self.hear_files_page(ui.ctx());
         self.offer_tabs();
         self.keep_time();
         self.keep_text_size();
@@ -2166,7 +2184,10 @@ impl App {
         self.put_panes_away();
         crate::lens::take_rest(ui.ctx());
         // A side chat is drawn in the picture of its window.
+        self.placed.clear();
         let page = self.place_pages(ui);
+        let page = self.place_files_page(ui).or(page);
+        self.finish_taking(ui.ctx());
         crate::motion::layers(ui.ctx(), page);
         self.note_keyboard(ui);
         self.remember(ui);

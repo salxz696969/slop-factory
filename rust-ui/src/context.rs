@@ -252,7 +252,8 @@ impl App {
             theme::label(ui, pos2(head.right() - 8.0 - words.size().x, head.top() + 6.0), words, theme::muted());
         }
         let Some(sizes) = self.context_sizes(&choice) else {
-            return note(ui, "The sizes of this model are not known, so its agent decides.", theme::muted());
+            note(ui, "The sizes of this model are not known, so its agent decides.", theme::muted());
+            return self.compact_row(ui);
         };
         let mut rows = Vec::new();
         if let Some(own) = sizes.own {
@@ -287,19 +288,40 @@ impl App {
                 let (least, most) = (short(sizes.least), short(sizes.most));
                 note(ui, &format!("This model takes between {least} and {most} tokens."), theme::error_text());
             }
-            wanted => {
-                let about = "With a smaller size the agent summarizes the conversation earlier. ";
-                let full = used.is_some_and(|used| used > wanted.unwrap_or(size));
-                let when = if full {
-                    "This chat holds more than that, so it is summarized with the next message."
-                } else {
-                    "Another size counts from the next message on."
-                };
-                note(ui, &format!("{about}{when}"), theme::muted());
-            }
+            _ => {}
         }
+        self.compact_row(ui);
         if let Some(size) = chosen {
             self.choose_size(size);
+            ui.close();
+        }
+    }
+
+    /// Whether the open thread holds something that its agent can summarize.
+    pub fn can_compact(&self) -> bool {
+        let Some(thread) = self.open_thread() else { return false };
+        let provider = self.config.provider(&thread.model_selection.instance_id);
+        let mut commands = provider.and_then(|it| it["slashCommands"].as_array()).into_iter().flatten();
+        self.context_used().is_some_and(|used| used > 0) && commands.any(|command| command["name"] == "compact")
+    }
+
+    /// Has the agent summarize the conversation so far, after its turn when it is at work.
+    pub fn compact(&mut self) -> bool {
+        let Some(thread) = self.open.clone().filter(|_| self.can_compact()) else { return false };
+        self.send_text_to(&thread, "/compact".into());
+        true
+    }
+
+    fn compact_row(&mut self, ui: &mut Ui) {
+        if !self.can_compact() {
+            return;
+        }
+        let (row, _) = ui.allocate_exact_size(vec2(MENU, 42.0), Sense::hover());
+        let button = Rect::from_min_max(row.min + vec2(6.0, 7.0), row.max - vec2(6.0, 5.0));
+        let response = crate::composer::button(ui, button, "Compact", "compact", false);
+        if response.keys(self, "Summarize the chat so far", "composer.compact").clicked() {
+            self.log_command("composer.compact", None);
+            self.compact();
             ui.close();
         }
     }
@@ -356,8 +378,7 @@ fn size_row(ui: &mut Ui, name: &str, size: i64, chosen: bool) -> Response {
 
 fn note(ui: &mut Ui, text: &str, color: egui::Color32) {
     let words = xs(color).wrap(ui.painter(), text, MENU - 16.0);
-    // Room for three lines, so that the menu does not change its height with the words.
-    let (rect, _) = ui.allocate_exact_size(vec2(MENU, words.size().y.max(48.0) + 12.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(MENU, words.size().y + 12.0), Sense::hover());
     theme::label(ui, rect.min + vec2(8.0, 6.0), words, color);
 }
 
@@ -377,6 +398,23 @@ fn spaced(number: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chat_with_something_in_it_can_be_compacted() {
+        let (mut app, mut wire) = sized();
+        app.show_draft();
+        assert!(!app.can_compact() && !app.compact(), "a new chat holds nothing");
+        app.go_to_thread("a");
+        app.config.providers[0]["slashCommands"] = json!([{ "name": "compact" }]);
+        let instance = app.config.providers[0]["instanceId"].as_str().unwrap().to_owned();
+        app.shell.threads.get_mut("a").unwrap().model_selection.instance_id = instance;
+        app.conversation.usage = None;
+        assert!(!app.compact(), "nothing is known to be in it");
+        app.conversation.usage = Some((50_000, 200_000));
+        assert!(app.compact());
+        let (_, sent) = wire.asked("orchestration.dispatchCommand");
+        assert!(sent.to_string().contains("/compact"), "{sent}");
+    }
     use crate::app::fake::window;
     use eframe::egui::{Event, Modifiers, PointerButton, RawInput, Shape};
 

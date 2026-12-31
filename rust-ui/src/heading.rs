@@ -5,7 +5,7 @@ use crate::bar::{icon_control, square};
 use crate::peek::Keyed;
 
 use crate::theme::{self, icons, tint, xs};
-use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
+use eframe::egui::{self, Rect, Sense, Ui, pos2};
 
 /// From one button to the next.
 const STEP: f32 = 34.0;
@@ -31,19 +31,7 @@ impl App {
 
         let thread = self.open_thread().cloned();
         let several = self.is_multi_chat();
-        let mood = thread.as_ref().map_or(crate::pets::Mood::Awake, |thread| self.mood_of(thread));
-        let face = Rect::from_min_size(pos2(left, area.top() + 7.0), vec2(38.0, 38.0));
-        if studio {
-            // The project has its picture on the tab above.
-        } else if self.stored.look.pets && !several {
-            let pet = self.pet_here();
-            let hat = self.stored.look.hat.clone();
-            crate::pets::paint_in(ui, face.center(), 38.0, &pet.kind, &hat, mood);
-            crate::pets::pat(ui, face, &pet.name);
-        } else {
-            self.project_icon(ui, square(left + 7.0, area.top() + 14.0, 24.0), &project);
-        }
-        let left = if studio { left + 4.0 } else { face.right() + 10.0 };
+        let left = left + 4.0;
         let line = area.top() + 27.0;
         if several {
             let count = self.main_threads().len();
@@ -87,17 +75,6 @@ impl App {
             let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
             if response.on_hover_text(format!("Forked from {title}")).clicked() {
                 self.go_to_thread(&id);
-            }
-        }
-    }
-
-    /// The pet of the chat on the screen. A new one has the pet that the person likes best.
-    pub fn pet_here(&self) -> crate::pets::Pet {
-        match &self.open {
-            Some(thread) => self.pet_of(thread),
-            None => {
-                let kind = crate::pets::kind(&self.stored.look.pet);
-                crate::pets::Pet { kind: kind.id.into(), name: kind.name.into() }
             }
         }
     }

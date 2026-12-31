@@ -343,11 +343,22 @@ pub enum Corners {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Layout {
-    /// A strip with the projects, and agents with faces, as in a program for messages.
+    /// A strip with the projects, and the agents as in a program for messages.
     #[default]
     Messages,
     /// The projects as tabs at the top, and a short list of threads with their state.
     Studio,
+}
+
+/// Where the pet walks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PetPlace {
+    /// On the message box.
+    #[default]
+    Chat,
+    /// Below the list of agents.
+    Sidebar,
 }
 
 /// The version of what is kept of a look. The looks of version 5.134 and before had other themes and buttons.
@@ -369,9 +380,9 @@ pub struct Choice {
     /// Whether the strips beside the chat, menus and dialogs are see-through.
     pub glass: bool,
     pub mascot: bool,
-    /// Each agent has a pet.
     pub pets: bool,
-    /// One of `pets::KINDS` for all agents, or `pets::EACH`.
+    pub pet_place: PetPlace,
+    /// One of `pets::KINDS`.
     pub pet: String,
     /// It is worn after good work.
     pub hat: String,
@@ -404,7 +415,10 @@ impl<'de> Deserialize<'de> for Choice {
             glass: part(&kept, "glass", usual.glass),
             mascot: part(&kept, "mascot", usual.mascot),
             pets: part(&kept, "pets", usual.pets),
-            pet: part(&kept, "pet", usual.pet),
+            pet_place: part(&kept, "pet_place", usual.pet_place),
+            pet: Some(part(&kept, "pet", usual.pet))
+                .filter(|pet| crate::pets::KINDS.iter().any(|kind| kind.id == pet))
+                .unwrap_or_else(|| crate::pets::USUAL.into()),
             hat: part(&kept, "hat", usual.hat),
             typing: part(&kept, "typing", usual.typing),
             sound_done: part(&kept, "sound_done", usual.sound_done),
@@ -426,7 +440,8 @@ impl Default for Choice {
             glass: true,
             mascot: true,
             pets: true,
-            pet: crate::pets::EACH.into(),
+            pet_place: PetPlace::Chat,
+            pet: crate::pets::USUAL.into(),
             hat: "cap".into(),
             typing: Some("cream".into()),
             sound_done: true,

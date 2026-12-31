@@ -805,6 +805,16 @@ fn windows_path(link: &str, address: &str) -> Option<String> {
     Some(path.replace("\\\\", "\\"))
 }
 
+/// What a text names that could be a file: where its links lead, and its short pieces of code.
+pub fn files_in(text: &str) -> Vec<String> {
+    let named = |event: &Event| match event {
+        Event::Start(Tag::Link { dest_url, .. }) => Some(dest_url.to_string()),
+        Event::Code(words) if words.contains('.') && words.len() < 300 => Some(words.to_string()),
+        _ => None,
+    };
+    Parser::new_ext(text, options()).filter_map(|event| named(&event)).collect()
+}
+
 fn picture_of<'e>(event: &'e Event) -> Option<&'e str> {
     match event {
         Event::Start(Tag::Image { dest_url, .. }) => Some(dest_url),

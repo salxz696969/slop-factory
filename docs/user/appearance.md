@@ -14,9 +14,11 @@ To replace the desktop interface with your own build or try live edits, see [Cus
 
 ## Layout of the desktop app
 
-**Settings → Appearance → Layout** has two layouts. **Messages** shows the projects at the left edge and each agent with its pet. **Studio** shows the projects as tabs at the top, short rows in groups, and how much of your plans is used. **Computer stats** turns the memory, processor and network at the foot of the list on or off.
+**Settings → Appearance → Layout** has two layouts. **Messages** shows the projects at the left edge and the agents like mails. **Studio** shows the projects as tabs at the top, short rows in groups, and how much of your plans is used. **Computer stats** turns the memory, processor and network at the foot of the list on or off.
 
 Drag the edge of the agents list or of the side panel to resize it. Push it together to close it, and double-click the edge to get the usual width back.
+
+**Pet** under Look chooses an animal that walks in the chat or in the sidebar, or none.
 
 ## Composer context
 

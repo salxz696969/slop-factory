@@ -460,7 +460,8 @@ pub fn label(ui: &Ui, at: Pos2, galley: Arc<Galley>, color: Color32) -> egui::Re
 
 /// Paints read-only text with egui's shared drag selection and clipboard support.
 pub fn selectable(ui: &Ui, at: Pos2, galley: Arc<Galley>, color: Color32, id: egui::Id) -> egui::Response {
-    let rect = Rect::from_min_size(at, galley.size());
+    // Words around a middle reach to both sides of `at`.
+    let rect = galley.rect.translate(at.to_vec2());
     let response = ui.interact(rect, id, egui::Sense::click_and_drag());
     if rect.is_positive() && ui.is_rect_visible(rect) {
         egui::text_selection::LabelSelectionState::label_text_selection(ui, &response, at, galley, color, Stroke::NONE);
@@ -612,7 +613,6 @@ pub mod icons {
         SQUARE_KANBAN '\u{e170}'
         BOOK_MARKED '\u{e3f1}'
         BOOK_OPEN '\u{e05f}'
-        PAW_PRINT '\u{e4f5}'
         GIT_COMMIT '\u{e0e3}'
         CIRCLE_PLAY '\u{e080}'
     }

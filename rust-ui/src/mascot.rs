@@ -561,8 +561,7 @@ pub fn state(ui: &Ui, area: Rect, of: Scene, title: &str, line: &str) -> f32 {
     // What went wrong can be selected, to look for it elsewhere.
     let wrong = matches!(of, Scene::Oops | Scene::Offline);
     let look = sm(theme::muted());
-    let line = (!line.is_empty())
-        .then(|| (if wrong { look.wrap(painter, line, wide) } else { centered(look, line) }, line.to_owned()));
+    let line = (!line.is_empty()).then(|| (centered(look, line), line.to_owned()));
     let words = title.size().y + line.as_ref().map_or(0.0, |(line, _)| line.size().y + 6.0);
     let side = side_in(area, words);
     let mut top = (area.center().y - (side + words) / 2.0).max(area.top() + 4.0);
@@ -579,8 +578,13 @@ pub fn state(ui: &Ui, area: Rect, of: Scene, title: &str, line: &str) -> f32 {
         top += 6.0;
         let size = words.size();
         if wrong {
-            let at = pos2((center - size.x / 2.0).round(), top.round());
-            theme::selectable(ui, at, words, theme::muted(), ui.scope_id().with(("state", text)));
+            theme::selectable(
+                ui,
+                pos2(center, top.round()),
+                words,
+                theme::muted(),
+                ui.scope_id().with(("state", text)),
+            );
         } else {
             painter.galley(pos2(center, top.round()), words, theme::muted());
         }

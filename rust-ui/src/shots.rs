@@ -371,7 +371,7 @@ pub mod tests {
         let small = if var("SMALL").is_some() { "-small" } else { "" };
         let scale = if var("SHARP").is_some() { 2.0 } else { 1.0 };
         type Stop = (&'static str, fn(&mut crate::app::App));
-        let stops: [Stop; 18] = [
+        let stops: [Stop; 24] = [
             ("thread", |_| {}),
             ("new", |app| app.show_draft()),
             ("choose", |app| app.new_tab()),
@@ -380,12 +380,43 @@ pub mod tests {
             ("repo", |app| app.open_view(View::Repo)),
             ("settings", |app| app.open_sheet(Sheet::Settings)),
             ("look", |app| app.open_look_page()),
+            ("pet", |app| app.open_look_page()),
             ("usage", |app| app.open_sheet(Sheet::Usage)),
             ("activity", |app| app.open_sheet(Sheet::Activity)),
             ("upstream", |app| app.open_sheet(Sheet::Upstream)),
             ("palette", |app| app.open_palette()),
             ("models", |app| app.composer.show_models = true),
             ("effort", |app| app.composer.opens = Some("effort")),
+            ("terminal", |app| app.toggle_terminals()),
+            ("gone", |app| {
+                app.open_page_tab("https://example.com/", crate::browser::DEFAULT);
+                for tab in app.browser.tabs.values_mut() {
+                    tab.gone = Some("The program behind it ended.".into());
+                }
+            }),
+            ("failed", |app| {
+                app.open_page_tab("http://localhost:3000/", crate::browser::DEFAULT);
+                for tab in app.browser.tabs.values_mut() {
+                    (tab.failed, tab.details) = (Some("ERR_CONNECTION_REFUSED".into()), true);
+                }
+            }),
+            ("context", |app| {
+                app.conversation.usage = Some((48_000, 200_000));
+                for provider in &mut app.config.providers {
+                    provider["slashCommands"] = serde_json::json!([{ "name": "compact" }]);
+                }
+                app.composer.opens = Some("context");
+            }),
+            // With the files that `FILES` names, one after the other with a comma between.
+            ("cards", |app| {
+                let files = std::env::var("FILES").unwrap_or_default();
+                let named: Vec<String> = files.split(',').map(|file| format!("`{file}`")).collect();
+                let reply = app.conversation.items.iter_mut().rfind(|item| item.kind == "assistant_message");
+                if let Some(reply) = reply {
+                    reply.text = format!("All of it is ready: {}.", named.join(", "));
+                    reply.version += 1;
+                }
+            }),
             ("nothing", |app| {
                 app.shell.threads.clear();
                 app.show_draft();
@@ -405,6 +436,9 @@ pub mod tests {
             if let Some(scene) = var("SCENE") {
                 app.stored.look.scene = Some(scene).filter(|it| it != "none");
             }
+            if var("PET").as_deref() == Some("sidebar") {
+                app.stored.look.pet_place = crate::look::PetPlace::Sidebar;
+            }
             if var("LAYOUT").as_deref() == Some("studio") {
                 app.stored.look.layout = crate::look::Layout::Studio;
             }
@@ -414,6 +448,25 @@ pub mod tests {
             let mut camera = Camera::default();
             camera.take(&ctx, size, scale, 3, |ui| app.window(ui));
             go(&mut app);
+            if name == "pet" {
+                // Far down on the page of the look, by `DOWN` points.
+                let down = var("DOWN").and_then(|it| it.parse().ok()).unwrap_or(2300.0);
+                camera.take(&ctx, size, scale, 8, |ui| app.window(ui));
+                camera.events.push(egui::Event::PointerMoved((size / 2.0 + Vec2::new(120.0, 0.0)).to_pos2()));
+                camera.take(&ctx, size, scale, 2, |ui| app.window(ui));
+                camera.events.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: Vec2::new(0.0, -down),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: egui::Modifiers::NONE,
+                    source: egui::MouseWheelSource::Unknown,
+                });
+            }
+            if name == "cards" {
+                // The reply is written out first.
+                camera.take(&ctx, size, scale, 90, |ui| app.window(ui));
+                std::thread::sleep(std::time::Duration::from_secs(3));
+            }
             let picture = camera.take(&ctx, size, scale, 14, |ui| app.window(ui));
             save(&picture, &format!("{theme}-{}-{name}{small}", if mode == Mode::Light { "light" } else { "dark" }));
         }

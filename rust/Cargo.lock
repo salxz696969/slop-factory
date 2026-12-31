@@ -1565,6 +1565,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "consoles",
+ "flate2",
  "fs4",
  "futures-util",
  "gethostname",

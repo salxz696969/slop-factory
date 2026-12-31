@@ -25,9 +25,9 @@ own (`cloud/rust-feat-*`); all of them are merged here, and their notes stand be
 ## The window as an inbox
 
 - The strip at the left edge has "All" and a button for each open project, with the number of agents that wait for an answer. Below stand the limits, the activity and the settings.
-- The list beside it has all agents like mails: who it is, the title, when, and what it does now. A request can be answered there with "Allow" or "No".
-- "Studio" under Look, Layout is the other way to stand: the projects as tabs at the top, short rows in groups without pets, and the limits below them. "Messages" is the one above.
-- Each agent has a pet with a name. It reads while the agent works, is glad when it is done and sleeps when nobody is there. In the open chat it stands on the message box; it can be patted and carried. The menu of a thread has "Pet" for another one or a name.
+- The list beside it has all agents like mails: the title, when, the project and what it does now. A request can be answered there with "Allow" or "No".
+- "Studio" under Look, Layout is the other way to stand: the projects as tabs at the top, short rows in groups, and the limits below them. "Messages" is the one above.
+- A pet walks now and then on the message box or below the list of agents, or is off: "Pet" under Look. It reads while an agent works, is glad when the work is done, and can be patted and carried.
 - The heading over the chat has one button for the side panel, which has a tab each for changes, files, the browser and the repo. Its edge and that of the agents list can be dragged, and close them when they are pushed together. The terminal is behind the three dots.
 - Buttons, the message box, menus and dialogs are glass with light on their edge. "Glass" under Look makes them and the strips solid.
 - Under Look there are 17 themes with letters of their own, 18 pictures behind the chat, 18 sounds of typing, and sounds for an agent that is done or needs you. All of it can be turned off, also with `slop look`.
@@ -36,7 +36,12 @@ own (`cloud/rust-feat-*`); all of them are merged here, and their notes stand be
 ## Editing and reading
 
 - In a Markdown file, the columns button shows a live preview beside the source, or below it in a narrow pane.
-- In a file editor, Ctrl+D selects the word under the cursor and then adds the next match. Ctrl+Shift+L selects all matches. Type to replace them together or press Escape to return to one cursor.
+- In a file the keys of VS Code work: Ctrl+D adds the next match, Ctrl+Shift+L all of them, Alt+click and Ctrl+Alt+Up or Down more cursors, Alt+Up and Down move a line, Ctrl+/ makes a comment, F1 lists all of it. Ctrl+Tab goes to the file used before, Ctrl+Shift+[ and ] to the one beside it. On a Mac Ctrl is Command, but not for Ctrl+Tab.
+- The terminal shows the picture behind the chat, or the color of the theme without one.
+- On a Mac the browser beside the chat uses the web engine of the system.
+- Files open in the Monaco editor, with colors for many languages and suggestions while you type. Suggestions come from the open files and the words of the language, not from the whole project.
+- Videos, sounds, 3D models, Word, Excel and PowerPoint files, tables, notebooks, diagrams, archives, fonts, books and maps open as a preview. For kinds that are also text, the eye button (`slop run file.togglePreview`) switches between preview and text.
+- Files that a finished reply names show as cards below it, with a first picture on a Mac. A click on a card or on a file you sent opens it beside the chat.
 - Hover over an assistant reply and click the speaker to read it aloud using the voice of the computer. Click again to stop.
 - Live talk says aloud what the agent of the open chat does while it works, in plain words, and sums up its reply. Other chats only say when they are finished, failed or need you. Turn it on with the speaker in the heading of a chat, with Ctrl+Alt+T, in the settings, or with `slop voice live`. It is off at first. Each line is a short question to the model for small texts, and none is asked when little is left of the plan.
 - Choose the destination project in the Ideas popup or full page before saving.
@@ -354,6 +359,7 @@ Claude Code). A number that the model cannot do is refused with the range that i
 - "Recommended" sends nothing, so a later version of the agent decides anew. An account with a size of its own shows that as "Set for this account".
 - The percentage is of the chosen size. What Codex reports is 95% of it, because it keeps a rest for itself.
 - An own size stays with its thread: a new thread does not take it over. Another model of the same maker keeps it if it can do it.
+- "Compact" below the sizes has the agent summarize the chat now, or after its turn. `slop run composer.compact` does the same.
 - Another size counts from the next message on. A command that Codex left running in the background ends when it opens the conversation again.
 - A model that is in none of the lists shows what its agent says and offers no sizes.
 

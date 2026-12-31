@@ -129,6 +129,14 @@ impl App {
                 _ => None,
             };
             if let Some(edit) = edit {
+                let page = match id.as_str() {
+                    CUT => "cut",
+                    COPY => "copy",
+                    _ => "paste",
+                };
+                if crate::webview::edit(page) {
+                    continue;
+                }
                 ui.ctx().send_viewport_cmd(edit);
                 continue;
             }

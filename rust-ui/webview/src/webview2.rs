@@ -77,6 +77,8 @@ struct Page {
     waiting_url: Option<String>,
     waiting_focus: bool,
     asked: Option<Asked>,
+    /// The server of the app, for a page of the app itself. It goes nowhere else.
+    own: Option<String>,
     place: Place,
     /// Its own scale while it is drawn larger, to go back to.
     usual: Option<f64>,
@@ -109,6 +111,8 @@ struct Host {
     /// When the app gave the keyboard to a page last. That page says so a little later.
     gave: Option<Instant>,
     keys: HashMap<Chord, bool>,
+    /// The same for the pages of the app itself.
+    own_keys: HashMap<Chord, bool>,
     watched: HashSet<isize>,
     /// How far two fingers on the touchpad went apart over each window, in notches of a wheel.
     pinched: HashMap<isize, f32>,
@@ -165,6 +169,40 @@ pub fn want_keys(keys: impl IntoIterator<Item = (Chord, bool)>) {
 }
 
 /// Whether the page has the keyboard, or gets it as soon as its window has it.
+pub fn want_own_keys(keys: impl IntoIterator<Item = (Chord, bool)>) {
+    host(|host| host.own_keys = keys.into_iter().collect());
+}
+
+/// Pages hear these keys themselves here.
+pub fn edit(_: &str) -> bool {
+    false
+}
+
+/// Whether there are pages of the app itself.
+pub fn shows_files() -> bool {
+    true
+}
+
+/// A page of the app itself, which may reach its server and talk with the window. It shows nothing but what is under
+/// `/viewer/` there, and keeps nothing.
+pub fn open_own(window: Window, url: &str) -> PageId {
+    let server = url.find("/viewer/").map(|end| url[..end].to_owned()).unwrap_or_default();
+    open_page(window, url, Profile { name: "own".into(), private: true }, 1.0, None, Some(server))
+}
+
+/// Whether this page may go there.
+fn may_go(id: PageId, url: &str) -> bool {
+    match with(id, |page| page.own.clone()).flatten() {
+        Some(server) => is_own(&server, url),
+        None => may_open(url),
+    }
+}
+
+fn is_own(server: &str, url: &str) -> bool {
+    url.strip_prefix(server).is_some_and(|rest| !server.is_empty() && rest.starts_with("/viewer/"))
+        || ["blob:", "about:"].iter().any(|start| url.starts_with(start))
+}
+
 pub fn has_keyboard(id: PageId) -> bool {
     host(|host| host.keyboard == Some(id))
 }
@@ -189,10 +227,17 @@ fn handle(window: Window) -> HWND {
 
 /// Opens a page in this window. It shows once it has a place.
 pub fn open(window: Window, url: &str, profile: Profile, zoom: f64) -> PageId {
-    open_page(window, url, profile, zoom, None)
+    open_page(window, url, profile, zoom, None, None)
 }
 
-fn open_page(window: Window, url: &str, profile: Profile, zoom: f64, asked: Option<Asked>) -> PageId {
+fn open_page(
+    window: Window,
+    url: &str,
+    profile: Profile,
+    zoom: f64,
+    asked: Option<Asked>,
+    own: Option<String>,
+) -> PageId {
     let id = PageId::new();
     let result = watch(window).and_then(|()| make_frame(window));
     let frame = match result {
@@ -212,7 +257,7 @@ fn open_page(window: Window, url: &str, profile: Profile, zoom: f64, asked: Opti
         muted: false,
         audible: false,
     };
-    let allowed = may_open(url);
+    let allowed = own.as_ref().map_or_else(|| may_open(url), |server| is_own(server, url));
     let page = Page {
         window,
         frame,
@@ -222,6 +267,7 @@ fn open_page(window: Window, url: &str, profile: Profile, zoom: f64, asked: Opti
         waiting_url: asked.is_none().then(|| if allowed { url.to_owned() } else { "about:blank".into() }),
         waiting_focus: false,
         asked,
+        own,
         place: Place::default(),
         usual: None,
         state: state.clone(),
@@ -396,17 +442,42 @@ unsafe fn prepare(id: PageId, live: &Live, zoom: f64) -> Result<()> {
         let settings = live.webview.Settings()?;
         // As in Chrome: F12 opens the tools for developers, and passwords and addresses are offered and kept, each
         // in the profile of the page. A private page keeps nothing after it closes.
-        settings.SetAreDevToolsEnabled(true)?;
+        let own = with(id, |page| page.own.is_some()).unwrap_or(false);
+        settings.SetAreDevToolsEnabled(!own)?;
         settings.SetAreHostObjectsAllowed(false)?;
-        settings.SetIsWebMessageEnabled(false)?;
+        settings.SetIsWebMessageEnabled(own)?;
         let settings = settings.cast::<ICoreWebView2Settings4>()?;
         let keeps = with(id, |page| !page.profile.private).unwrap_or(false);
         settings.SetIsPasswordAutosaveEnabled(keeps)?;
         settings.SetIsGeneralAutofillEnabled(keeps)?;
         live.controller.SetZoomFactor(zoom)?;
-        close_servers(&live.webview)?;
+        if own {
+            hear_own(id, &live.webview)?;
+        } else {
+            close_servers(&live.webview)?;
+        }
         follow(id, live)
     }
+}
+
+/// Takes what a page of the app itself says.
+///
+/// # Safety
+/// Only on the thread that made the page.
+unsafe fn hear_own(id: PageId, webview: &ICoreWebView2) -> Result<()> {
+    let mut token = 0;
+    let said = WebMessageReceivedEventHandler::create(Box::new(move |_, arguments| {
+        let Some(arguments) = arguments else { return Ok(()) };
+        // SAFETY: called on the thread of the page with arguments that are alive.
+        let (from, words) = unsafe {
+            (text(|out| arguments.Source(out)), text(|out| arguments.TryGetWebMessageAsString(out)))
+        };
+        if may_go(id, &from) {
+            tell(id, Event::Said(words));
+        }
+        Ok(())
+    }));
+    unsafe { webview.add_WebMessageReceived(&said, &mut token) }
 }
 
 /// Requests to the servers of the app get no further than here, whatever part of a page makes them.
@@ -548,6 +619,10 @@ unsafe fn act_on(id: PageId, live: &Live, action: Action) -> Result<()> {
                     Ok(())
                 }));
                 webview.CallDevToolsProtocolMethod(&HSTRING::from(method), &HSTRING::from(parameters), &done)
+            }
+            Action::Run(script) => {
+                let done = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
+                webview.ExecuteScript(&HSTRING::from(script), &done)
             }
             Action::Navigate(_) => Ok(()),
         }
@@ -1233,7 +1308,9 @@ unsafe fn take_key(id: PageId, arguments: &ICoreWebView2AcceleratorKeyPressedEve
         // The right Alt key of many keyboards is Ctrl+Alt, and writes signs.
         let writes = chord.ctrl && down(VK_RMENU.0);
         let system = down(VK_LWIN.0) || down(VK_RWIN.0);
-        let leaves = host(|host| host.keys.get(&chord).copied()).filter(|_| !writes && !system);
+        let own = with(id, |page| page.own.is_some()).unwrap_or(false);
+        let keys = |host: &mut Host| if own { host.own_keys.get(&chord).copied() } else { host.keys.get(&chord).copied() };
+        let leaves = host(keys).filter(|_| !writes && !system);
         let Some(leaves) = leaves else { return Ok(()) };
         arguments.SetHandled(true)?;
         // Before the next picture, or the letters after the key would still go to the page.
@@ -1256,7 +1333,7 @@ unsafe fn follow(id: PageId, live: &Live) -> Result<()> {
         let starting = NavigationStartingEventHandler::create(Box::new(move |_, arguments| {
             let Some(arguments) = arguments else { return Ok(()) };
             let url = text(|out| arguments.Uri(out));
-            if !may_open(&url) {
+            if !may_go(id, &url) {
                 return arguments.SetCancel(!goes_to_program(&arguments, &url));
             }
             let mut navigation = 0;
@@ -1271,7 +1348,7 @@ unsafe fn follow(id: PageId, live: &Live) -> Result<()> {
         let frame = NavigationStartingEventHandler::create(Box::new(move |_, arguments| {
             let Some(arguments) = arguments else { return Ok(()) };
             let url = text(|out| arguments.Uri(out));
-            arguments.SetCancel(!may_open(&url) && !goes_to_program(&arguments, &url))
+            arguments.SetCancel(!may_go(id, &url) && !goes_to_program(&arguments, &url))
         }));
         webview.add_FrameNavigationStarting(&frame, &mut token)?;
 
@@ -1336,12 +1413,13 @@ unsafe fn follow(id: PageId, live: &Live) -> Result<()> {
             let Some(arguments) = arguments else { return Ok(()) };
             arguments.SetHandled(true)?;
             let url = text(|out| arguments.Uri(out));
-            if !(url.is_empty() || may_open(&url)) {
+            let own = with(id, |page| page.own.is_some()).unwrap_or(true);
+            if own || !(url.is_empty() || may_open(&url)) {
                 return Ok(());
             }
             let Some((window, profile)) = with(id, |page| (page.window, page.profile.clone())) else { return Ok(()) };
             let asked = Asked { deferral: arguments.GetDeferral()?, arguments };
-            let page = open_page(window, &url, profile, 1.0, Some(asked));
+            let page = open_page(window, &url, profile, 1.0, Some(asked), None);
             tell(id, Event::Opened { page, url });
             Ok(())
         }));

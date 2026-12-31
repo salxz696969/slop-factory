@@ -183,6 +183,7 @@ fn place_name(when: &Value) -> &'static str {
         () if is("usagePageOpen") => "on the usage page",
         () if is("previewFocus") => "in a page of the browser",
         () if is("fileEditorFocus") => "in the file editor",
+        () if is("filesFocus") => "in the files",
         () if is("terminalFocus") => "in the terminal",
         () if is("composerFocus") => "in the message box",
         () if is("composerEmpty") => "with an empty message box",
@@ -448,6 +449,7 @@ impl App {
     pub fn holds_now(&self, ui: &Ui, name: &str, undoes: bool) -> bool {
         match name {
             "fileEditorFocus" => self.focused_editor(),
+            "filesFocus" => self.is_in_files(),
             "terminalFocus" => self.terminals.shown && self.area == Area::Terminal,
             "terminalOpen" => self.terminals.shown,
             "editableFocus" => ui.ctx().egui_wants_keyboard_input() && !undoes,
@@ -642,6 +644,7 @@ impl App {
             "composer.increaseEffort" => return self.step_effort(true),
             "composer.mode" => self.composer.opens = Some("mode"),
             "composer.context" => self.composer.opens = Some("context"),
+            "composer.compact" => return self.compact(),
             "composer.workspace" if self.open.is_none() => self.composer.opens = Some("workspace"),
             "composer.branch" if self.open.is_none() => self.composer.opens = Some("branch"),
             "thread.next" | "thread.previous" => return self.switch_threads(ui, command == "thread.previous"),
@@ -691,6 +694,7 @@ impl App {
             "file.selectNext" | "file.selectAllMatches" => {
                 return self.select_matches(command == "file.selectAllMatches");
             }
+            "file.next" | "file.previous" | "file.right" | "file.left" => return self.step_file(command),
             "file.save" => return self.save_front_file(),
             "file.toggleWrap" => return self.toggle_view_wrap(),
             "file.toggleTree" => return self.toggle_view_tree(),

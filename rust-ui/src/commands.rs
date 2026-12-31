@@ -90,6 +90,7 @@ const HERE: &str = "!terminalFocus";
 const PAGE: &str = "previewFocus";
 const NO_PAGE: &str = "!previewFocus";
 const IN_TERMINAL: &str = "terminalFocus";
+const IN_FILES: &str = "filesFocus";
 const USAGE: &str = "usagePageOpen";
 /// Outside a terminal and a page, which both have these keys for themselves.
 const OUTSIDE_PAGE: &str = "!terminalFocus && !previewFocus";
@@ -108,8 +109,8 @@ pub const ACTIONS: &[Action] = &[
         "no project without none laptop computer chat",
         &[("ctrl+alt+n", HERE)],
     ),
-    action("thread.next", Threads, "Next thread", HISTORY, "switch list last recent", &[("ctrl+tab", "")]),
-    action("thread.previous", Threads, "Previous thread", HISTORY, "switch list", &[("ctrl+shift+tab", "")]),
+    action("thread.next", Threads, "Next thread", HISTORY, "switch list last recent", &[("ctrl+tab", "!filesFocus")]),
+    action("thread.previous", Threads, "Previous thread", HISTORY, "switch list", &[("ctrl+shift+tab", "!filesFocus")]),
     action(FIRST[0].0, Threads, "First thread of Recently done", CIRCLE_CHECK, "group top open", &[("alt+1", "")]),
     action(FIRST[1].0, Threads, "First thread of Needs my input", BOT, "group top open", &[("alt+2", "")]),
     action(FIRST[2].0, Threads, "First thread of Working", LOADER, "group top open", &[("alt+3", "")]),
@@ -246,6 +247,7 @@ pub const ACTIONS: &[Action] = &[
         "size tokens memory summarize compact limit",
         &[("ctrl+alt+c", HERE)],
     ),
+    action("composer.compact", Message, "Compact the chat", GAUGE, "summarize context tokens shorter", &[]),
     action(
         "composer.workspace",
         Message,
@@ -479,6 +481,10 @@ pub const ACTIONS: &[Action] = &[
         "match multiple cursors edit",
         &[("ctrl+shift+l", "fileEditorFocus && !terminalFocus")],
     ),
+    action("file.next", Files, "Last used file", HISTORY, "switch tab recent", &[("ctrl+tab", IN_FILES)]),
+    action("file.previous", Files, "Least used file", HISTORY, "switch tab recent", &[("ctrl+shift+tab", IN_FILES)]),
+    action("file.right", Files, "File to the right", ARROW_RIGHT, "switch tab next", &[("ctrl+shift+]", IN_FILES)]),
+    action("file.left", Files, "File to the left", ARROW_LEFT, "switch tab previous", &[("ctrl+shift+[", IN_FILES)]),
     action("file.save", Files, "Save the open file", SAVE, "write edit", &[("ctrl+s", HERE)]),
     action(
         "file.toggleWrap",
@@ -822,6 +828,7 @@ impl App {
             "composer.effort" | "composer.decreaseEffort" | "composer.increaseEffort" => {
                 no(!self.has_effort(), "The model has no effort to choose")
             }
+            "composer.compact" => no(!self.can_compact(), "There is nothing to compact"),
             "composer.workspace" | "composer.branch" => {
                 new_only().or_else(|| no(!self.has_git(), "The project has no Git repository"))
             }
@@ -830,6 +837,9 @@ impl App {
                 no(self.view_folder().is_empty(), "No project is open")
             }
             "file.selectNext" | "file.selectAllMatches" => no(!self.focused_editor(), "Focus a file editor"),
+            "file.next" | "file.previous" | "file.right" | "file.left" => {
+                no(self.open_files().len() < 2, "No other file is open")
+            }
             "file.save" => no(!self.has_unsaved_file(), "No changed file is open"),
             "file.toggleWrap" | "file.toggleTree" | "file.refresh" => {
                 let active = self.viewers.shown()
@@ -849,8 +859,9 @@ impl App {
                     && matches!(
                         self.viewers.tabs.get(self.viewers.active),
                         Some(View::File(path)) if crate::viewers::is_markdown(path)
+                            || (command == "file.togglePreview" && self.has_both_ways(path))
                     );
-                no(!active, "No markdown file is open")
+                no(!active, "No file with a preview is open")
             }
             "diff.toggleSplit" | "diff.toggleWhitespace" => {
                 let active =

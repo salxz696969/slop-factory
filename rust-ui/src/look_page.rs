@@ -62,9 +62,8 @@ fn layout(painter: &Painter, rect: Rect, kind: Layout, on: bool) {
             }
             for row in 0..3 {
                 let y = 10.0 + row as f32 * 24.0;
-                painter.circle_filled(rect.min + vec2(37.0, y + 7.0), 7.0, if row == 0 { accent } else { ink(0.25) });
-                one(50.0, y + 1.0, 34.0, 4.0, 2.0, ink(0.5));
-                one(50.0, y + 9.0, 48.0, 3.0, 1.5, ink(0.2));
+                one(34.0, y + 1.0, 44.0, 4.0, 2.0, if row == 0 { accent } else { ink(0.5) });
+                one(34.0, y + 9.0, 62.0, 3.0, 1.5, ink(0.2));
             }
             108.0
         }
@@ -152,8 +151,8 @@ fn options() -> Value {
         "theme": ids(look::THEMES.iter().map(|theme| theme.id).collect()),
         "mode": ["dark", "light", "system"],
         "corners": ["theme", "square", "sharp", "round", "soft"],
-        "scene": scenes, "glass": either, "mascot": either, "pets": either,
-        "pet": ids(std::iter::once(pets::EACH).chain(pets::KINDS.iter().map(|kind| kind.id)).collect()),
+        "scene": scenes, "glass": either, "mascot": either, "pets": either, "pet_place": ["chat", "sidebar"],
+        "pet": ids(pets::KINDS.iter().map(|kind| kind.id).collect()),
         "hat": ids(pets::HATS.iter().map(|(id, _)| *id).collect()),
         "typing": typing, "sound_done": either, "sound_asks": either,
     })
@@ -196,25 +195,6 @@ impl App {
             self.wear(serde_json::from_value(choice).map_err(|error| error.to_string())?);
         }
         Ok(json!({ "look": self.stored.look, "options": options }))
-    }
-
-    /// What `slop pet` says, after giving the agent another one when it names one.
-    pub fn cli_pet(&mut self, thread: &str, kind: Option<String>, name: Option<String>) -> Result<Value, String> {
-        if !self.shell.threads.contains_key(thread) {
-            return Err("The thread is unavailable in this window.".into());
-        }
-        let own = self.stored.pets.get(thread).cloned().unwrap_or_default();
-        if let Some(kind) = &kind
-            && !pets::KINDS.iter().any(|known| known.id == kind)
-        {
-            let all: Vec<_> = pets::KINDS.iter().map(|known| known.id).collect();
-            return Err(format!("There is no pet {kind}. There are {}.", all.join(", ")));
-        }
-        if kind.is_some() {
-            self.set_pet(thread, pets::Pet { kind: kind.unwrap_or_default(), name: name.unwrap_or(own.name) });
-        }
-        let pet = self.pet_of(thread);
-        Ok(json!({ "threadId": thread, "kind": pet.kind, "name": pet.name }))
     }
 
     /// From light to dark and back, whatever the computer has.
@@ -332,7 +312,7 @@ impl App {
             y = head(ui, left, y, "Background");
             let count = if small { 3 } else { 5 };
             let place = row(left, y, width, count, 84.0 + NAME);
-            let none = std::iter::once(("", "None"));
+            let none = std::iter::once(("", "No hat"));
             for (number, (id, words)) in none.chain(crate::scene::SCENES).enumerate() {
                 let rect = place(number);
                 let on = next.scene.as_deref().unwrap_or_default() == id;
@@ -383,30 +363,40 @@ impl App {
             }
             y = place(4).bottom() + 32.0;
 
-            y = head(ui, left, y, "Pets");
+            y = head(ui, left, y, "Pet");
+            let place = row(left, y, width, 3, 44.0);
+            let places = [
+                (false, next.pet_place, "Off"),
+                (true, crate::look::PetPlace::Chat, "In the chat"),
+                (true, crate::look::PetPlace::Sidebar, "In the sidebar"),
+            ];
+            for (number, (pets, walks, words)) in places.into_iter().enumerate() {
+                let rect = place(number);
+                let on = next.pets == pets && (!pets || next.pet_place == walks);
+                if tile(ui, rect, words, on).clicked() {
+                    (next.pets, next.pet_place) = (pets, walks);
+                }
+                name(&painter, rect.with_max_y(rect.center().y + NAME / 2.0), words, on);
+            }
+            y = place(2).bottom() + GAP;
             let count = if small { 4 } else { 8 };
             let place = row(left, y, width, count, 62.0 + NAME);
-            let each = std::iter::once((crate::pets::EACH, "One each"));
-            let kinds = crate::pets::KINDS.iter().map(|kind| (kind.id, kind.name));
-            for (number, (id, words)) in each.chain(kinds).enumerate() {
+            for (number, (id, words)) in crate::pets::KINDS.iter().map(|kind| (kind.id, kind.name)).enumerate() {
                 let rect = place(number);
                 let on = next.pets && next.pet == id;
                 if tile(ui, rect, words, on).clicked() {
                     (next.pets, next.pet) = (true, id.to_owned());
                 }
                 let middle = pos2(rect.center().x, rect.top() + 38.0);
-                if !ui.is_rect_visible(rect) {
-                } else if id == crate::pets::EACH {
-                    icons::SHUFFLE.draw(&painter, middle, 20.0, if on { theme::focus_line() } else { theme::muted() });
-                } else {
-                    crate::pets::paint(&painter, middle, 48.0, id, "", true, 1.0);
+                if ui.is_rect_visible(rect) {
+                    crate::pets::paint(&painter, middle, 48.0, id, "");
                 }
                 name(&painter, rect, words, on);
             }
-            y = place(crate::pets::KINDS.len()).bottom() + 32.0;
+            y = place(crate::pets::KINDS.len() - 1).bottom() + 32.0;
 
             y = head(ui, left, y, "Hat for good work");
-            let worn = if next.pet == crate::pets::EACH { "sat" } else { next.pet.as_str() }.to_owned();
+            let worn = next.pet.clone();
             let place = row(left, y, width, if small { 4 } else { 7 }, 62.0 + NAME);
             for (number, (id, words)) in crate::pets::HATS.into_iter().enumerate() {
                 let rect = place(number);
@@ -415,7 +405,7 @@ impl App {
                     next.hat = id.to_owned();
                 }
                 if ui.is_rect_visible(rect) {
-                    crate::pets::paint(&painter, pos2(rect.center().x, rect.top() + 38.0), 48.0, &worn, id, true, 1.0);
+                    crate::pets::paint(&painter, pos2(rect.center().x, rect.top() + 38.0), 48.0, &worn, id);
                 }
                 name(&painter, rect, words, on);
             }
@@ -461,18 +451,13 @@ impl App {
             y = card.bottom() + 32.0;
 
             y = head(ui, left, y, "Company");
-            let card = Rect::from_min_size(pos2(left, y), vec2(width, 128.0));
+            let card = Rect::from_min_size(pos2(left, y), vec2(width, 76.0));
             theme::fill(&painter, card, 12.0, theme::popup_card());
-            theme::rule(&painter, card.left() + 16.0, card.right() - 16.0, card.top() + 76.0, theme::border());
             let face = if next.mascot { Scene::Hello } else { Scene::Sleep };
             mascot::paint(ui, card.min + vec2(46.0, 40.0), 62.0, face);
             sm(theme::text()).weight(580.0).label(ui, pos2(left + 88.0, y + 29.0), "Sloppy");
             if switch(ui, pos2(card.right() - 46.0, card.top() + 29.0), "Sloppy", next.mascot).clicked() {
                 next.mascot ^= true;
-            }
-            sm(theme::text()).weight(580.0).label(ui, pos2(left + 16.0, y + 92.0), "Pets on agents");
-            if switch(ui, pos2(card.right() - 46.0, card.top() + 93.0), "Pets on agents", next.pets).clicked() {
-                next.pets ^= true;
             }
             let end = pos2(area.right() - 16.0, card.bottom() + 28.0);
             ui.allocate_rect(Rect::from_min_max(corner, end), Sense::hover());
@@ -499,7 +484,7 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_can_change_the_look_and_its_pet() {
+    fn an_agent_can_change_the_look() {
         let (mut app, _wire) = crate::app::fake::window();
         for (part, value) in options().as_object().unwrap() {
             for value in value.as_array().unwrap() {
@@ -514,13 +499,6 @@ mod tests {
             app.cli_look(Some("theme"), Some("nothing")).is_err() && app.cli_look(Some("made"), Some("1")).is_err()
         );
         assert_eq!(app.stored.look, before);
-        let kind = pets::KINDS[3].id;
-        let answer = app.cli_pet("a", Some(kind.into()), Some("Dot".into())).unwrap();
-        assert_eq!((answer["kind"].as_str(), answer["name"].as_str()), (Some(kind), Some("Dot")));
-        assert_eq!(app.cli_pet("a", None, None).unwrap(), answer);
-        assert!(
-            app.cli_pet("a", Some("dragon of nothing".into()), None).is_err() && app.cli_pet("?", None, None).is_err()
-        );
     }
 
     #[test]

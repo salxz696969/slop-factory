@@ -63,6 +63,9 @@ jiff = "1"
 ruzstd = { version = "0.9", default-features = false, features = ["std"] }
 indexmap = "2"
 
+[build-dependencies]
+flate2 = "1"
+
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.30", default-features = false, features = ["signal"] }
 

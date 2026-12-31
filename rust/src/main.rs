@@ -38,6 +38,7 @@ mod thread;
 mod time;
 pub mod tips;
 mod usage;
+mod viewer_page;
 mod wire;
 mod workspaces;
 
@@ -87,6 +88,7 @@ fn modules(
     rpc::register(registry);
     registry::register(registry);
     phone_page::register(registry);
+    viewer_page::register(registry);
     phone_push::register(registry);
     previews::register(registry);
     activity::register(registry);

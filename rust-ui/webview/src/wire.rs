@@ -107,6 +107,8 @@ pub enum Action {
         number: u64,
         allowed: bool,
     },
+    /// Runs a script in a page of the app itself, see `open_own`. Other pages do nothing with it.
+    Run(String),
     /// A command of the protocol for developers, with its parameters as JSON. Its answer has the same number.
     Protocol {
         number: u64,
@@ -193,6 +195,8 @@ pub enum Event {
         number: u64,
         outcome: Result<String, String>,
     },
+    /// What a page of the app itself has to say, see `open_own`.
+    Said(String),
     /// The page closed itself, as sign-in windows do.
     Closed,
     /// The page cannot be there, or is not there any more.

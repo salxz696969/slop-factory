@@ -8,18 +8,18 @@ use crate::clock;
 use crate::model::{Group, ModelSelection, Status, Thread};
 use crate::motion;
 use crate::peek::Keyed;
-use crate::pets::{Mood, Pet};
+use crate::pets::Mood;
 use crate::rows::Place;
 use crate::theme::{self, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Sense, Ui, pos2, vec2};
 use serde_json::json;
 
-const ROW: f32 = 79.0;
+const ROW: f32 = 56.0;
 /// The buttons that answer an agent from its row.
 const ANSWER: f32 = 39.0;
 const MORE: f32 = 38.0;
-/// Where the words of a row begin, right of the face.
-const WORDS: f32 = 65.0;
+/// Where the words of a row begin, right of the dot of what is new.
+const WORDS: f32 = 17.0;
 /// The search over the rows.
 const TOOLS: f32 = 42.0;
 /// The same of the short list: a row, where its words begin, the search, and the name of a group.
@@ -113,23 +113,6 @@ impl App {
         })
     }
 
-    /// The pet of an agent: the one the person gave it, or one of its own.
-    pub fn pet_of(&self, thread: &str) -> Pet {
-        let mut pet = crate::pets::of(thread);
-        if self.stored.look.pet != crate::pets::EACH {
-            pet.kind = self.stored.look.pet.clone();
-        }
-        // What the person chose for this agent alone. An empty part of it is as it would be.
-        if let Some(own) = self.stored.pets.get(thread) {
-            for (part, chosen) in [(&mut pet.kind, &own.kind), (&mut pet.name, &own.name)] {
-                if !chosen.is_empty() {
-                    part.clone_from(chosen);
-                }
-            }
-        }
-        pet
-    }
-
     pub fn mood_of(&self, thread: &Thread) -> Mood {
         if thread.is_archived() {
             return Mood::Asleep;
@@ -146,6 +129,14 @@ impl App {
         }
     }
 
+    /// How the pet below the list feels: what needs the person goes before what is done.
+    fn mood_of_all(&self) -> Mood {
+        let moods: Vec<Mood> =
+            self.shell.threads.values().filter(|it| !it.is_archived()).map(|it| self.mood_of(it)).collect();
+        let first = [Mood::Asks, Mood::Busy, Mood::Worried, Mood::Proud, Mood::Awake];
+        first.into_iter().find(|mood| moods.contains(mood)).unwrap_or(Mood::Awake)
+    }
+
     pub fn is_studio(&self) -> bool {
         self.stored.look.layout == crate::look::Layout::Studio
     }
@@ -158,6 +149,14 @@ impl App {
             (self.short_head(ui, area, &projects), self.short_foot(ui, area))
         } else {
             (self.list_head(ui, area, &projects), self.list_foot(ui, area))
+        };
+        let look = &self.stored.look;
+        let foot = if look.pets && look.pet_place == crate::look::PetPlace::Sidebar && foot - top > 200.0 {
+            let floor = Rect::from_min_max(pos2(area.left() + 8.0, foot - 4.0), pos2(area.right() - 8.0, foot));
+            crate::pets::on_floor(ui, floor, &look.pet, &look.hat, self.mood_of_all(), 0);
+            foot - crate::pets::SIDE - 4.0
+        } else {
+            foot
         };
         let list = Rect::from_min_max(pos2(area.left(), top), pos2(area.right() - 1.0, foot));
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
@@ -398,7 +397,7 @@ impl App {
             theme::fill(painter, line, 8.0, theme::hover());
         }
         crate::keyboard::ring(painter, &response, 8.0);
-        let (sign, left) = if self.is_studio() { (15.0, SHORT_WORDS) } else { (30.0, WORDS) };
+        let (sign, left) = if self.is_studio() { (15.0, SHORT_WORDS) } else { (24.5, 39.0) };
         icons::ARCHIVE.draw(painter, pos2(line.left() + sign, line.center().y), 15.0, theme::muted());
         let words = sm(theme::muted()).weight(500.0);
         let end = words.at(painter, line.min + vec2(left, 4.0), "Archive");
@@ -449,23 +448,17 @@ impl App {
         crate::keyboard::ring(&painter, &response, 10.0);
 
         let studio = self.is_studio();
-        let pet = self.pet_of(&thread.id);
-        let hat = self.stored.look.hat.clone();
         let faded = thread.is_archived();
         let before = ui.opacity();
         ui.multiply_opacity(if faded { 0.6 } else { 1.0 });
         if studio {
             self.state_sign(&painter, rect.min + vec2(15.0, 18.0), thread);
-        } else if self.stored.look.pets {
-            crate::pets::paint_in(ui, rect.min + vec2(33.0, 34.0), 44.0, &pet.kind, &hat, self.mood_of(thread));
-        } else {
-            self.project_icon(ui, square(rect.left() + 18.0, rect.top() + 18.0, 30.0), &thread.project_id);
         }
         let left = rect.left() + if studio { SHORT_WORDS } else { WORDS };
         let right = rect.right() - 10.0;
         let unread = thread.is_unread() && !open;
 
-        // The name of the agent, and what there is to say about its thread in signs.
+        // The title of the thread, and what there is to say about it in signs.
         let when = clock::ago(thread.active_at(), self.now);
         let when = xs(theme::muted()).lay(&painter, &when, 60.0);
         let archives = hovered && !faded;
@@ -510,13 +503,9 @@ impl App {
             signs.push((icons::SQUARE_PEN, theme::warning_text()));
         }
         let room = end - left - signs.len() as f32 * 17.0;
-        let (name, weight) = match (studio, self.stored.look.pets) {
-            (true, _) => (thread.title.clone(), if unread || open { 650.0 } else { 520.0 }),
-            (_, true) => (pet.name.clone(), 700.0),
-            _ => (self.project_name(&thread.project_id), 700.0),
-        };
+        let weight = if unread || open { 650.0 } else { 520.0 };
         let renames = self.renaming.as_ref().is_some_and(|it| it.thread == thread.id);
-        let name = if studio && renames { "" } else { &name };
+        let name = if renames { "" } else { &thread.title };
         let bold = sm(theme::text()).weight(weight);
         let mut x = left + bold.within(&painter, pos2(left, rect.top() + 8.0), name, room) + 6.0;
         for (icon, color) in signs {
@@ -534,21 +523,11 @@ impl App {
             x += 17.0;
         }
 
-        // The short row begins with the title.
-        let line = rect.top() + if studio { 1.0 } else { 21.0 };
+        let line = rect.top() + 1.0;
         let title = Rect::from_min_max(pos2(left - 9.0, line), pos2(rect.right() + 6.0, line + 35.0));
         let renames = self.rename_field(ui, title, &thread.id);
-        if !renames && !studio {
-            let weight = if unread { 600.0 } else { 400.0 };
-            sm(theme::text()).weight(weight).within(
-                &painter,
-                pos2(left, rect.top() + 28.0),
-                &thread.title,
-                right - left,
-            );
-        }
         if unread {
-            let at = if studio { vec2(rect.width() - 14.0, 36.0) } else { vec2(5.0, 34.0) };
+            let at = if studio { vec2(rect.width() - 14.0, 36.0) } else { vec2(8.5, 18.5) };
             painter.circle_filled(rect.min + at, 3.5, theme::focus_line());
         }
         if studio {
@@ -558,7 +537,7 @@ impl App {
             let room = right - left - if unread { 14.0 } else { 0.0 };
             xs(theme::muted()).within(&painter, pos2(left, rect.top() + 28.0), &words, room);
         } else {
-            self.row_status(&painter, pos2(left, rect.top() + 50.0), right - left, thread);
+            self.row_status(&painter, pos2(left, rect.top() + 29.0), right - left, thread);
         }
         ui.set_opacity(before);
         if self.can_answer(thread) {
@@ -715,6 +694,8 @@ impl App {
 
     fn row_status(&self, painter: &egui::Painter, at: Pos2, width: f32, thread: &Thread) {
         let (sign, words) = self.standing(thread);
+        let several = self.list_projects().len() > 1;
+        let words = if several { format!("{} · {words}", self.project_name(&thread.project_id)) } else { words };
         let mut left = at.x;
         if let Some(color) = sign {
             dot(painter, pos2(left + 4.0, at.y + 8.5), color, thread);

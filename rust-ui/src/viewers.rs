@@ -21,6 +21,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::mpsc;
 
 const CODE_LINE: f32 = 20.0;
+/// For so many milliseconds after Ctrl+Tab the next one goes further back in the files used before.
+const STEPS_FOR: i64 = 1_200;
 fn added_color() -> Color32 {
     theme::success()
 }
@@ -84,6 +86,9 @@ pub struct Viewers {
     pub parked: Vec<String>,
     /// The window has no room for both, and the person wants the main chat and not the side chat.
     pub chat_first: bool,
+    /// The open files, the last used one first, and where Ctrl+Tab is in them: its files, the place, and since when.
+    recent: Vec<String>,
+    stepping: Option<(Vec<String>, usize, i64)>,
     /// The views that were closed, the last one at the end.
     pub closed: Vec<View>,
     /// The field for looking for files gets the keyboard in the next picture.
@@ -118,6 +123,8 @@ pub struct Viewers {
     whole: HashMap<String, mpsc::Receiver<Option<Content>>>,
     /// Markdown files that are shown at one of their lines, and so not as a page.
     pub as_source: BTreeSet<String>,
+    /// Files that can be shown in both ways, and whether the person wants their text.
+    pub as_text: BTreeMap<String, bool>,
     split_markdown: BTreeSet<String>,
     pub changes: Option<Result<Vec<diff::File>, String>>,
     /// Folders that are closed in the tree of the changes.
@@ -361,6 +368,11 @@ impl App {
             return false;
         }
         let Some(View::File(path)) = self.viewers.tabs.get(self.viewers.active).cloned() else { return false };
+        if self.has_both_ways(&path) {
+            let viewed = self.is_viewed(&path);
+            self.viewers.as_text.insert(path, viewed);
+            return true;
+        }
         if !is_markdown(&path) {
             return false;
         }
@@ -527,6 +539,7 @@ impl App {
     pub fn open_view(&mut self, view: View) {
         if let View::File(path) = &view
             && crate::links::audio(path)
+            && !self.is_only_viewed(path)
         {
             let file = std::path::Path::new(&self.view_folder()).join(path);
             if !file.is_file() {
@@ -579,6 +592,62 @@ impl App {
         }
     }
 
+    pub fn open_files(&self) -> Vec<String> {
+        let file = |view: &View| if let View::File(path) = view { Some(path.clone()) } else { None };
+        if self.viewers.shown() { self.viewers.tabs.iter().filter_map(file).collect() } else { Vec::new() }
+    }
+
+    /// Whether the keys are for the files now.
+    pub fn is_in_files(&self) -> bool {
+        self.area == Area::View
+            && self.viewers.shown()
+            && matches!(self.viewers.tabs.get(self.viewers.active), Some(View::File(_) | View::Files))
+    }
+
+    /// Notes the file in front as the last used one, but not while Ctrl+Tab goes past it.
+    fn note_recent(&mut self, path: &str) {
+        self.viewers.stepping.take_if(|(.., since)| self.now - *since > STEPS_FOR);
+        if self.viewers.stepping.is_none() && self.viewers.recent.first().is_none_or(|first| first != path) {
+            self.viewers.recent.retain(|known| known != path);
+            self.viewers.recent.insert(0, path.to_owned());
+        }
+    }
+
+    /// To another open file: by its place among the tabs, or by when it was used, as in VS Code.
+    pub fn step_file(&mut self, command: &str) -> bool {
+        let tabs = self.open_files();
+        let Some(View::File(front)) = self.viewers.tabs.get(self.viewers.active).cloned() else {
+            let Some(last) = self.viewers.recent.iter().find(|path| tabs.contains(path)).or(tabs.first()) else {
+                return false;
+            };
+            self.open_view(View::File(last.clone()));
+            return true;
+        };
+        if tabs.len() < 2 {
+            return false;
+        }
+        let step = |place: usize, back: bool, count: usize| (place + if back { count - 1 } else { 1 }) % count;
+        let back = matches!(command, "file.previous" | "file.left");
+        let to = if matches!(command, "file.right" | "file.left") {
+            let place = tabs.iter().position(|path| *path == front).unwrap_or(0);
+            tabs[step(place, back, tabs.len())].clone()
+        } else {
+            self.note_recent(&front);
+            let (files, place, _) = self.viewers.stepping.take().unwrap_or_else(|| {
+                let mut files: Vec<String> =
+                    self.viewers.recent.iter().filter(|path| tabs.contains(path)).cloned().collect();
+                files.extend(tabs.iter().filter(|path| !self.viewers.recent.contains(path)).cloned());
+                (files, 0, self.now)
+            });
+            let place = step(place, back, files.len());
+            let to = files[place].clone();
+            self.viewers.stepping = Some((files, place, self.now));
+            to
+        };
+        self.open_view(View::File(to));
+        true
+    }
+
     pub fn close_view(&mut self, place: usize) {
         self.viewers.empty = false;
         if place >= self.viewers.tabs.len() {
@@ -593,6 +662,10 @@ impl App {
             self.viewers.pdfs.remove(&path);
             self.viewers.files.remove(&path);
             self.viewers.whole.remove(&path);
+            self.viewers.as_text.remove(&path);
+            self.viewers.recent.retain(|known| *known != path);
+            self.viewers.stepping = None;
+            self.files_page.drop_file(&crate::edit::place_of(&self.view_folder(), &path));
             self.viewers.documents.remove(&path);
             let picture = self.picture_key(&path);
             self.pictures.forget(&picture);
@@ -640,7 +713,10 @@ impl App {
 
     fn load_file(&mut self, path: &str) {
         if is_picture(path) || is_pdf(path) {
-            let resource = json!({ "_tag": "draft-workspace-file", "cwd": self.view_folder(), "path": path });
+            let resource = match crate::chat_files::attached(path) {
+                Some((id, name)) => crate::chat_files::resource_of_attached(id, name),
+                None => json!({ "_tag": "draft-workspace-file", "cwd": self.view_folder(), "path": path }),
+            };
             let topic = if is_pdf(path) {
                 Topic::Pdf(path.to_owned())
             } else {
@@ -653,6 +729,10 @@ impl App {
                 Topic::Picture(key)
             };
             self.ask("assets.createUrl", json!({ "resource": resource }), topic);
+            return;
+        }
+        self.link_file(path);
+        if self.is_only_viewed(path) {
             return;
         }
         self.viewers.files.entry(path.to_owned()).or_insert(Content::Loading);
@@ -985,6 +1065,7 @@ impl App {
             Some(View::Changes) => self.change_list(ui, body),
             Some(View::Repo) => self.repo_view(ui, body),
             Some(View::File(path)) => {
+                self.note_recent(&path);
                 let body = if crate::links::absolute(&path) { body } else { self.tree_beside(ui, body, Some(&path)) };
                 self.file_view(ui, body, &path);
                 self.finish_open(&path);
@@ -999,7 +1080,9 @@ impl App {
         if self.viewers.opening.as_deref() != Some(path) {
             return;
         }
-        let failed = if is_picture(path) {
+        let failed = if self.is_viewed(path) {
+            false
+        } else if is_picture(path) {
             match self.pictures.get(&self.picture_key(path)) {
                 Some(Picture::Broken(_)) => true,
                 Some(Picture::Ready(_)) => false,
@@ -1030,9 +1113,10 @@ impl App {
         self.take_whole(path);
         let has_text = matches!(self.viewers.files.get(path), Some(Content::Code { .. }));
         let markdown = is_markdown(path);
+        let viewed = self.is_viewed(path);
         let split = markdown && self.viewers.split_markdown.contains(path);
         let as_source = split || self.stored.markdown_source || self.viewers.as_source.contains(path);
-        let right = self.file_head(ui, area, path, has_text, !markdown || as_source);
+        let right = self.file_head(ui, area, path, has_text, !viewed && (!markdown || as_source));
         let body = area.with_min_y(area.top() + 32.0);
         if is_picture(path) {
             let key = self.picture_key(path);
@@ -1045,6 +1129,20 @@ impl App {
         if let Some(pdf) = self.viewers.pdfs.get_mut(path) {
             pdf.show(ui, body);
             return;
+        }
+        let both = self.has_both_ways(path);
+        if both {
+            let (icon, name) =
+                if viewed { (icons::CODE_XML, "Show the text") } else { (icons::EYE, "Show the preview") };
+            if icon_control(ui, square(right - 28.0, area.top() + 2.0, 24.0), name, icon, 14.0, theme::muted())
+                .keys(self, name, "file.togglePreview")
+                .clicked()
+            {
+                self.viewers.as_text.insert(path.to_owned(), viewed);
+            }
+        }
+        if viewed {
+            return self.show_file(ui, body, path);
         }
         if markdown {
             let preview = square(right - 56.0, area.top() + 2.0, 24.0);
@@ -1081,7 +1179,7 @@ impl App {
                 self.stored.markdown_source = !as_source;
             }
         }
-        let right = right - if markdown { 56.0 } else { 0.0 };
+        let right = right - if markdown { 56.0 } else { 0.0 } - if both { 28.0 } else { 0.0 };
         if markdown && !as_source {
             if self.markdown_edit_view(ui, area, right, path) {
                 return;
@@ -1100,6 +1198,16 @@ impl App {
         }
         if self.edit_view(ui, area, right, path) {
             return;
+        }
+        if let Some(content) = self.viewers.files.remove(path) {
+            let shown = match &content {
+                Content::Code { text, cut: false, .. } => self.show_code(ui, body, path, text, true),
+                _ => false,
+            };
+            self.viewers.files.insert(path.to_owned(), content);
+            if shown {
+                return;
+            }
         }
         let asked = |topic: &Topic| matches!(topic, Topic::Whole(asked) if asked == path);
         let loads = self.viewers.whole.contains_key(path) || self.topics.values().any(|it| asked(&it.topic));
@@ -1851,6 +1959,35 @@ mod tests {
         app.open_view(View::File(path.into()));
         app.refresh_views();
         assert!(app.viewers.opening.is_none());
+    }
+
+    #[test]
+    fn control_and_tab_go_through_the_files_by_when_they_were_used() {
+        let (mut app, _wire) = crate::app::fake::window();
+        let front = |app: &App| match &app.viewers.tabs[app.viewers.active] {
+            View::File(path) => path.clone(),
+            _ => String::new(),
+        };
+        for path in ["a.rs", "b.rs", "c.rs"] {
+            app.open_view(View::File(path.into()));
+            app.note_recent(path);
+        }
+        assert!(app.is_in_files());
+        // Twice in a row goes further back, and later once goes to the one before.
+        app.step_file("file.next");
+        assert_eq!(front(&app), "b.rs");
+        app.step_file("file.next");
+        assert_eq!(front(&app), "a.rs");
+        app.now += STEPS_FOR + 1;
+        app.note_recent("a.rs");
+        app.step_file("file.next");
+        assert_eq!(front(&app), "c.rs");
+        app.now += STEPS_FOR + 1;
+        app.step_file("file.left");
+        assert_eq!(front(&app), "b.rs");
+        app.step_file("file.right");
+        app.step_file("file.right");
+        assert_eq!(front(&app), "a.rs");
     }
 
     #[test]

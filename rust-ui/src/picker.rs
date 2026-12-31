@@ -326,17 +326,11 @@ impl App {
             }
         }
 
-        // At the end: the effort, the switches of the model, the keys and the access.
+        // At the end: the effort, the switches of the model and the access.
         self.effort_in_picker(ui, area, foot);
         painter.hline(area.x_range(), foot, stroke);
         let choice = self.chosen_model();
-        let end = self.toggles_in_picker(ui, &choice, pos2(area.left() + 12.0, foot + 9.0));
-        let keys =
-            if all { "↑↓ move   Tab favorites   Enter use" } else { "↑↓ move   1–9 slot   Tab all models" };
-        let room = area.right() - 150.0 - end;
-        if room > 120.0 {
-            xs(tint(theme::muted(), 0.85)).within(&painter, pos2(end + 6.0, foot + 15.0), keys, room);
-        }
+        self.toggles_in_picker(ui, &choice, pos2(area.left() + 12.0, foot + 9.0));
         self.mode_in_picker(ui, area, foot);
     }
 

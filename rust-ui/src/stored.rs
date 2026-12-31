@@ -152,8 +152,6 @@ pub struct Stored {
     pub tabs: Vec<ProjectTab>,
     /// The list shows the agents of the project in front only, and not those of all.
     pub one_project: bool,
-    /// The pets that the person gave their agents, by thread.
-    pub pets: BTreeMap<String, crate::pets::Pet>,
     pub active: Option<String>,
     /// When each project was opened last, for the list of them.
     pub used: BTreeMap<String, i64>,
@@ -287,7 +285,6 @@ impl Stored {
             sessions: self.sessions.clone(),
             tabs: project.iter().cloned().map(ProjectTab::of).collect(),
             one_project: project.is_some(),
-            pets: self.pets.clone(),
             active: project,
             started: true,
             used: self.used.clone(),
@@ -440,12 +437,11 @@ mod tests {
         // What could not be written is tried again, and not taken for written.
         std::fs::create_dir(folder.join("window.new")).unwrap();
         stored.one_project = true;
-        stored.pets.insert("c".into(), crate::pets::Pet { kind: "fox".into(), name: "Ada".into() });
         assert!(stored.save().is_err());
         std::fs::remove_dir(folder.join("window.new")).unwrap();
         assert!(stored.save().unwrap());
         let again = Stored::read(&folder);
-        assert!(again.one_project && again.pets["c"].name == "Ada");
+        assert!(again.one_project);
         assert_eq!(again.tab_projects(), ["a"]);
         assert_eq!(again.sessions.get("http://a").unwrap(), "t3_session=secret");
         #[cfg(windows)]

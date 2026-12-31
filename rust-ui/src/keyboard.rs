@@ -602,12 +602,14 @@ mod tests {
         assert_eq!(app.composer.worktrees.get("new:p").map(String::as_str), Some("main"));
         assert!(!eframe::egui::Popup::is_any_open(&app.ctx));
         assert!(!sent(&mut wire));
-        // The access, and the keyboard afterwards.
+        // The access, which stands there when it is not the full one, and the keyboard afterwards.
+        app.change_mode("auto-accept-edits");
+        draw(&mut app, Vec::new());
         draw(&mut app, vec![key(Key::A, CTRL_SHIFT)]);
         press(&mut app, Key::ArrowUp);
         draw(&mut app, vec![enter()]);
         draw(&mut app, Vec::new());
-        assert_eq!(app.chosen_mode(), "auto");
+        assert_eq!(app.chosen_mode(), "approval-required");
         write(&mut app, "!");
         assert_eq!(app.stored.draft("new:p"), "words!");
         assert!(!sent(&mut wire));
@@ -616,8 +618,9 @@ mod tests {
     #[test]
     fn a_letter_goes_to_the_next_line_that_begins_with_it() {
         let (mut app, _wire) = with_branches();
+        app.change_mode("approval-required");
+        draw(&mut app, Vec::new());
         draw(&mut app, vec![key(Key::A, CTRL_SHIFT)]);
-        // From "Full access" to "Auto-accept edits", which is above it, and then to "Auto".
         for (letter, mode) in [("a", "auto-accept-edits"), ("a", "auto"), ("s", "approval-required")] {
             draw(&mut app, vec![Event::Text(letter.into())]);
             draw(&mut app, Vec::new());

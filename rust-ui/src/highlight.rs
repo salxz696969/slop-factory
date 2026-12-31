@@ -37,6 +37,26 @@ shades! {
     REMOVED 0xe0808a 0xa5303f
 }
 
+/// The colors of code by what they are for, for the editor in the page of files.
+pub fn named() -> [(&'static str, Color32); 14] {
+    [
+        ("plain", PLAIN()),
+        ("comment", COMMENT()),
+        ("text", TEXT()),
+        ("number", NUMBER()),
+        ("keyword", KEYWORD()),
+        ("import", IMPORT()),
+        ("sign", SIGN()),
+        ("function", FUNCTION()),
+        ("name", NAME()),
+        ("parameter", PARAMETER()),
+        ("property", PROPERTY()),
+        ("tag", TAG()),
+        ("added", ADDED()),
+        ("removed", REMOVED()),
+    ]
+}
+
 struct Language {
     line_comments: &'static [&'static str],
     block_comment: Option<(&'static str, &'static str)>,

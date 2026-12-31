@@ -139,11 +139,6 @@ impl App {
             self.log_command("thread.copyReference", None);
             ui.copy_text(self.thread_link(&thread.id));
         }
-        if self.stored.look.pets {
-            let pet = line_of(ui, icons::PAW_PRINT, "Pet", "", false);
-            icons::CHEVRON_RIGHT.at(ui.painter(), pet.rect.right_top() + vec2(-22.0, 7.0), 14.0, theme::muted());
-            self.pet_menu(ui, &pet, &thread.id);
-        }
         let more = line_of(ui, icons::COPY, "Copy other", "", false);
         icons::CHEVRON_RIGHT.at(ui.painter(), more.rect.right_top() + vec2(-22.0, 7.0), 14.0, theme::muted());
         self.copy_menu(ui, &more, &thread);

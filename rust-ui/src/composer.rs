@@ -488,18 +488,14 @@ impl App {
         }
         let painter = ui.painter().clone();
         // The pet stands on the box when nothing else does.
-        let has_pet = self.stored.look.pets && !self.is_side && !draft_page && up < 0.01 && width >= 380.0;
+        let look = &self.stored.look;
+        let has_pet = look.pets && look.pet_place == crate::look::PetPlace::Chat;
+        let has_pet = has_pet && !self.is_side && !draft_page && up < 0.01 && width >= 380.0;
         if has_pet && strips < 1.0 {
             let mood = self.open_thread().map_or(crate::pets::Mood::Awake, |thread| self.mood_of(thread));
-            let (pet, hat) = (self.pet_here(), self.stored.look.hat.clone());
-            crate::pets::on_edge(
-                ui,
-                frame.with_min_y(self.tip_top(frame)),
-                &pet,
-                &hat,
-                mood,
-                self.conversation.items.len(),
-            );
+            // "Scroll to end" has its place at the right end.
+            let floor = frame.with_min_y(self.tip_top(frame)).with_max_x(frame.right() - 120.0);
+            crate::pets::on_floor(ui, floor, &look.pet, &look.hat, mood, self.conversation.items.len());
         }
         crate::glass::pane(&painter, frame, 16.0, theme::composer());
         if let Some(ring) = self.composer_ring {
@@ -516,7 +512,6 @@ impl App {
             Some(_) if !self.stored.editing.contains_key(&key) => "Send feedback to decline this request",
             // In the narrowest side chat the whole one would run into the buttons below.
             _ if width < 230.0 => "Ask anything",
-            _ if self.stored.look.pets && self.open.is_some() => &format!("Reply to {}", self.pet_here().name),
             _ => PLACEHOLDER,
         };
         self.attached_files(ui, frame.min + vec2(17.0, 17.0), width - 34.0, settles);
@@ -1545,7 +1540,7 @@ impl App {
         let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
         let response = ui.interact(rect, ui.scope_id().with("model"), Sense::click());
         // With full access the choice of it is only there.
-        let mode = self.composer.opens == Some("mode") && self.open.is_some();
+        let mode = self.composer.opens == Some("mode") && (self.open.is_some() || self.chosen_mode() == "full-access");
         if mode {
             self.composer.opens = None;
         }
@@ -1796,8 +1791,7 @@ impl App {
     }
 
     /// The options of the model that are on or off, at the left end of the list of models.
-    /// Gives where they end.
-    pub fn toggles_in_picker(&mut self, ui: &mut Ui, choice: &ModelSelection, corner: egui::Pos2) -> f32 {
+    pub fn toggles_in_picker(&mut self, ui: &mut Ui, choice: &ModelSelection, corner: egui::Pos2) {
         let mut left = corner.x;
         for (id, label, on) in self.toggles(choice) {
             let words = xs(theme::muted()).lay(ui.painter(), &label, 160.0);
@@ -1814,7 +1808,6 @@ impl App {
                 self.choose_option(choice, &json!({ "id": id }), !on);
             }
         }
-        left
     }
 
     /// How much the agent may do without asking.
@@ -1993,9 +1986,12 @@ impl App {
         self.around_box(ui, frame, &project);
     }
 
-    /// The access, the folder and the branch for a new thread, below the box.
+    /// The folder and the branch for a new thread, below the box, and the access when it is not the full one.
     fn around_box(&mut self, ui: &mut Ui, frame: Rect, project: &str) {
-        let right = self.mode_button(ui, frame.right() - 8.0, frame.bottom() + 6.0, xs(theme::muted()), 12.0, true);
+        let mut right = frame.right() - 8.0;
+        if self.chosen_mode() != "full-access" {
+            right = self.mode_button(ui, right, frame.bottom() + 6.0, xs(theme::muted()), 12.0, true);
+        }
         if !self.is_laptop(project) {
             self.workspace_choice(ui, frame.left() + 8.0, frame.bottom() + 8.0, right + 4.0);
         }

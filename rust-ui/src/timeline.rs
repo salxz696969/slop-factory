@@ -124,6 +124,8 @@ pub struct Timeline {
     look: u64,
     /// The pictures in replies as `pictures_of` found them, by the reply, each with the version of its text.
     shown: HashMap<String, (u64, Vec<(String, String)>)>,
+    /// The files that replies name, in the same way.
+    pub named: HashMap<String, (u64, Vec<String>)>,
     /// How high the messages and outputs were, or are thought to be until they come near the screen.
     heights: HashMap<String, f32>,
     /// Output of tools, by entry, once the server sent it.
@@ -198,6 +200,11 @@ pub struct Place {
 }
 
 impl Timeline {
+    /// Whether this reply is still being written out.
+    pub fn writes_out(&self, id: &str) -> bool {
+        self.writing.contains_key(id)
+    }
+
     /// What is at the pointer, or in the middle without one, stays there when points become `growth` times as many.
     pub fn keep_at(&mut self, pointer: Option<Pos2>, growth: f32) {
         self.pivot = Some((pointer.map(|at| at.y), growth));
@@ -1179,6 +1186,9 @@ impl App {
             if let Some((_, files)) = self.timeline.shown.get(id) {
                 kept.extend(files.iter().map(|(_, path)| shown_key(id, path)));
             }
+            if let Some((_, files)) = self.timeline.named.get(id) {
+                kept.extend(files.iter().map(|path| crate::chat_files::poster_key(id, path)));
+            }
         }
         kept.extend(self.enlarged.iter().map(|(key, _)| key.clone()));
         self.pictures.trim(MOST_PICTURES, |key| key.starts_with(ATTACHED), |key| kept.contains(key));
@@ -1520,6 +1530,7 @@ impl App {
                 let quote = if split_reference(&self.conversation.items[*item].text).0.is_some() { QUOTE } else { 0.0 };
                 let opened = self.timeline.opened.contains(&self.conversation.items[*item].id);
                 let shown = if text >= FOLDS && !opened { LONG } else { text };
+                self.ask_for_posters(*item);
                 let media = self.media(*item, width).1;
                 if media > 0.0 && self.conversation.items[*item].text.trim().is_empty() {
                     return media + 28.0;
@@ -1533,7 +1544,7 @@ impl App {
                 self.thought_text(ui, *item, *inset, width).size().y + 12.0 + done
             }
             Row::Detail(item, _) => self.detail_text(ui, *item, width).size().y + 24.0,
-            Row::Text(item) => self.document(ui, *item, width - 8.0),
+            Row::Text(item) => self.document(ui, *item, width - 8.0) + self.cards_height(*item, width - 8.0),
             Row::Foot { .. } => 24.0,
             Row::Approval => self.approval_card(ui, pos2(0.0, 0.0), width, false),
             Row::Queue => self.queue(ui, pos2(0.0, 0.0), width, false),
@@ -1547,6 +1558,14 @@ impl App {
         let files = self.conversation.items[item].more.get("attachments").and_then(Value::as_array);
         let (pictures, others) = files.into_iter().flatten().cloned().partition(|file| file["type"] == "image");
         [pictures, others]
+    }
+
+    /// The files over the words of a message, once their videos are asked for.
+    fn ask_for_posters(&mut self, item: usize) {
+        let [_, others] = self.files_of(item);
+        for file in &others {
+            self.attached_poster(file);
+        }
     }
 
     /// The size of a picture that a message has alone: its own shape, at most 192 high.
@@ -1584,6 +1603,14 @@ impl App {
         }
         for file in others {
             let wide = most.min(320.0);
+            let key = picture_key(&file);
+            if matches!(self.pictures.get(&key), Some(Picture::Loading | Picture::Ready(_))) {
+                let video = crate::chat_files::is_video(&file);
+                let size = if video { self.lone_picture(&file, most) } else { App::card_size(most) };
+                places.push((file, Rect::from_min_size(pos2(-size.x, y), size)));
+                y += size.y + 4.0;
+                continue;
+            }
             places.push((file, Rect::from_min_size(pos2(-wide, y), vec2(wide, 40.0))));
             y += 44.0;
         }
@@ -1594,7 +1621,22 @@ impl App {
         for (file, place) in places {
             let place = place.translate(corner.to_vec2());
             let name = file["name"].as_str().unwrap_or("Attachment");
+            if file["type"] != "image" && place.height() != 40.0 {
+                let key = picture_key(&file);
+                if crate::chat_files::is_video(&file) {
+                    self.show_video(ui, place, &file, &key);
+                } else {
+                    self.show_attached(ui, place, &file, &key);
+                }
+                continue;
+            }
             if file["type"] != "image" {
+                let response = ui
+                    .interact(place, ui.scope_id().with(("file", picture_key(&file))), Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                if response.clicked() {
+                    self.open_attached(&file);
+                }
                 let painter = ui.painter();
                 self.message_ground(painter, place, 12.0);
                 self.message_line(painter, place, 12.0);
@@ -1820,6 +1862,7 @@ impl App {
                 let places = document.pictures(at).into_iter().filter(|(place, _)| place.bottom() <= end);
                 let places = places.map(|(place, address)| (place, address.to_owned())).collect();
                 self.show_reply_pictures(ui, &id, places);
+                self.show_cards(ui, *item, pos2(at.x, end - 1.0), rect.width() - 8.0);
             }
             Row::Approval => {
                 self.approval_card(ui, rect.min, rect.width(), true);
