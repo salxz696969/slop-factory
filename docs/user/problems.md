@@ -11,7 +11,7 @@ address into the field below.
 
 **A limit is reached.** Choose another account or model below the message, or wait. See [Limits and cost](./usage.md).
 
-**The agent does not know a new skill or MCP server.** Choose **Restart agent** in the command menu. The chat stays.
+**The agent does not know a new skill or MCP.** Choose **Restart agent** in the command menu. The chat stays.
 
 **A project is gone after I moved its folder.** Choose **Change folder…** in its menu, or run `slop moved <old folder> <new folder>`.
 

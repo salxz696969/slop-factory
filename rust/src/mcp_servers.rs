@@ -148,7 +148,7 @@ impl Known {
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
             .and_then(|()| crate::activity::replace(&self.file, &text))
-            .map_err(|error| format!("The servers could not be saved: {error}"))?;
+            .map_err(|error| format!("The MCPs could not be saved: {error}"))?;
         *servers = next;
         Ok(())
     }
@@ -174,12 +174,12 @@ fn save(servers: &mut Servers, before: &str, name: &str, asked: &Value) -> Resul
         return Err("A name has letters, numbers, - and _ only.".into());
     }
     if name != before && servers.contains_key(name) {
-        return Err(format!("There is a server {name} already."));
+        return Err(format!("There is an MCP {name} already."));
     }
     let text = |field: &str| asked[field].as_str().unwrap_or_default().trim().to_owned();
     let (command, url) = (text("command"), text("url"));
     if command.is_empty() == url.is_empty() {
-        return Err("A server is a command or an address.".into());
+        return Err("An MCP is a command or an address.".into());
     }
     let is_web = ["http://", "https://"]
         .iter()
@@ -250,7 +250,7 @@ pub fn register(registry: &mut Registry, data_dir: &Path) {
         let known = call.app.shared::<Known>();
         let done = known.change(|all| {
             let server = all.get_mut(&call.text("name"));
-            server.ok_or("There is no such server.")?.off = call.payload["on"] != true;
+            server.ok_or("There is no such MCP.")?.off = call.payload["on"] != true;
             Ok(())
         });
         answer(&known, done)
@@ -260,14 +260,14 @@ pub fn register(registry: &mut Registry, data_dir: &Path) {
         let done = known.change(|all| {
             all.remove(&call.text("name"))
                 .map(|_| ())
-                .ok_or_else(|| "There is no such server.".to_owned())
+                .ok_or_else(|| "There is no such MCP.".to_owned())
         });
         answer(&known, done)
     });
     registry.lasting("mcp.check", "providers:manage", |call| async move {
         let server = call.app.shared::<Known>().all().remove(&call.text("name"));
         let Some(server) = server else {
-            return Ok(Err(refusal("There is no such server.")));
+            return Ok(Err(refusal("There is no such MCP.")));
         };
         let looked = tokio::time::timeout(LONGEST_LOOK, tools_of(server)).await;
         Ok(match looked {
@@ -388,7 +388,7 @@ fn tools_at(server: &Server) -> Result<Vec<String>, String> {
         return Err(error.to_owned());
     }
     if begun["result"].is_null() {
-        return Err("There is no MCP server at this address.".into());
+        return Err("There is no MCP at this address.".into());
     }
     let _ = ask(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
     Ok(names(&ask(request(2, "tools/list", &json!({})))?))

@@ -65,7 +65,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `priority.rs`      | The settings: "Account priority", an order of the accounts that is only for the eye       |
 | `warnings.rs`      | The triangle below the threads, and the note above a chat about its agent                 |
 | `machine.rs`       | The settings: version, clients, pairing links; the choice of a color                      |
-| `tool_servers.rs`  | The settings: MCP servers for all agents; `rust/src/mcp_servers.rs` keeps them            |
+| `tool_servers.rs`  | The settings: MCP for all agents; `rust/src/mcp_servers.rs` keeps them                    |
 | `advanced.rs`      | The settings: work in the background, backups, screen readers; saving one chat            |
 | `reader.rs`        | What a screen reader hears: `.hint(...)` names a button, else its painted words do        |
 | `dictation.rs`     | Writing by voice; `webview/src/ears.rs` hears on a Mac, `dictation.ps1` on Windows        |

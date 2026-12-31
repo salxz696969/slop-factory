@@ -93,7 +93,7 @@ fn servers_in(text: &str) -> Result<Vec<Value>, String> {
     let whole = serde_json::from_str::<Value>(text).or_else(|_| serde_json::from_str(&format!("{{{text}}}")));
     let whole = whole.map_err(|error| format!("This is no JSON: {error}"))?;
     let named = ["mcpServers", "servers", "mcp"].into_iter().find_map(|name| whole[name].as_object());
-    let all = named.or(whole.as_object()).ok_or("There is no server in it.")?;
+    let all = named.or(whole.as_object()).ok_or("There is no MCP in it.")?;
     let is_server = |server: &Value| server["command"].is_string() || server["url"].is_string();
     if is_server(&whole) {
         return Err("The name is missing: { \"name\": { … } }".into());
@@ -114,7 +114,7 @@ fn servers_in(text: &str) -> Result<Vec<Value>, String> {
         })
     };
     let all: Vec<_> = all.iter().filter(|(_, it)| is_server(it)).map(server).collect();
-    if all.is_empty() { Err("There is no server in it.".into()) } else { Ok(all) }
+    if all.is_empty() { Err("There is no MCP in it.".into()) } else { Ok(all) }
 }
 
 impl Form {
@@ -252,7 +252,7 @@ impl App {
         let mut opens = None;
         let line = "All agents can use these tools.";
         sm(theme::muted()).fit(ui, pos2(left, top + 4.0), line, width - 130.0);
-        if wide_button(ui, left + width, top, "Add server", "add a server", Look::Main, true).0 {
+        if wide_button(ui, left + width, top, "Add MCP", "add a server", Look::Main, true).0 {
             opens = Some(Form { fresh: true, ..Form::default() });
         }
         let top = top + 44.0;
@@ -264,7 +264,7 @@ impl App {
             }
             Some(Ok(list)) if list.is_empty() => {
                 let area = Rect::from_min_size(pos2(left, top), vec2(width, 320.0));
-                let title = "No servers yet";
+                let title = "No MCP yet";
                 crate::mascot::state(
                     ui,
                     area,
@@ -360,7 +360,7 @@ impl App {
             let body = if form.kind == 2 { 212.0 } else { 154.0 + 36.0 * form.values.len() as f32 };
             crate::room::dialog(ui, vec2(wide, 132.0 + body + 84.0), |ui, rect| {
                 let (left, right) = (rect.left() + 24.0, rect.right() - 24.0);
-                let title = if form.before.is_empty() { "Add server" } else { "Change server" };
+                let title = if form.before.is_empty() { "Add MCP" } else { "Change MCP" };
                 sm(theme::text()).size(20.0, 26.0).weight(600.0).label(ui, pos2(left, rect.top() + 22.0), title);
                 let cross = Rect::from_min_size(pos2(rect.right() - 40.0, rect.top() + 10.0), vec2(28.0, 28.0));
                 close |= icon_button(ui, cross, "Close", icons::X, 16.0, theme::muted()).clicked();
@@ -377,7 +377,7 @@ impl App {
                     line_field(ui, place, field_id(ui, label), text, usual, false)
                 };
                 let first = if form.kind == 2 {
-                    xs(theme::muted()).weight(500.0).label(ui, pos2(left, y), "From the page of the server");
+                    xs(theme::muted()).weight(500.0).label(ui, pos2(left, y), "From its page");
                     let place = Rect::from_min_size(pos2(left, y + 20.0), vec2(right - left, 180.0));
                     theme::fill(ui.painter(), place, 8.0, theme::popup_field());
                     let inner = place.shrink2(vec2(10.0, 8.0));

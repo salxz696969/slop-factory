@@ -20,7 +20,7 @@ on your computer, and your messages go straight to the company of the agent you 
 | [Messages](./messages.md)                  | Files, voice typing, models, effort, what an agent may do             |
 | [Side panel and terminal](./side-panel.md) | Changes, files, the browser, the repo, terminals                      |
 | [Look and sound](./appearance.md)          | Themes, backgrounds, pets, sounds, live talk                          |
-| [MCP servers](./tools.md)                  | Tools that all agents get                                             |
+| [MCP](./tools.md)                          | Tools that all agents get                                             |
 | [Limits and cost](./usage.md)              | What is left of your plans, and what was spent                        |
 | [Use it from a phone](./phone.md)          | The iPhone, and other computers                                       |
 | [Advanced](./advanced.md)                  | Work in the background, backups, saving a chat, screen readers        |

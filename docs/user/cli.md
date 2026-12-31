@@ -22,9 +22,9 @@ Use `slop run modelPicker.toggle` to choose a model and `slop run composer.effor
 
 `slop agents` lists all agents, and which of them are on this computer and signed in. `slop agents install <id>` installs one with the command of its maker. Signing in needs a person: `slop run settings.open` opens the settings, where **Providers** has the button. `slop run welcome.open` shows the welcome window again.
 
-## MCP servers
+## MCP
 
-`slop mcp` lists the servers that every agent gets.
+`slop mcp` lists the MCPs that every agent gets.
 
 ```sh
 slop mcp add tests npx -y @playwright/mcp@latest
@@ -35,11 +35,11 @@ slop mcp on tests
 slop mcp remove tests
 ```
 
-`check` starts the server and prints its tools. A change counts for agents that start afterwards; `slop run thread.restart` restarts the one of the open chat. See [MCP servers](./tools.md).
+`check` starts it and prints its tools. A change counts for agents that start afterwards; `slop run thread.restart` restarts the one of the open chat. See [MCP](./tools.md).
 
 ## Backup and export
 
-`slop backup <file>` writes all chats and settings into one new file, without passwords, sign-ins and MCP servers. `slop restore <file>` puts it back at the next start of the app, and keeps what was there before in a folder beside it.
+`slop backup <file>` writes all chats and settings into one new file, without passwords, sign-ins and MCPs. `slop restore <file>` puts it back at the next start of the app, and keeps what was there before in a folder beside it.
 
 `slop export <thread-id> [file]` writes one chat as Markdown, or prints it without a file.
 

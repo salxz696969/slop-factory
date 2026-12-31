@@ -50,7 +50,7 @@ own (`cloud/rust-feat-*`); all of them are merged here, and their notes stand be
 ## On every computer (January 2027)
 
 - One app for a Mac with Apple silicon or Intel, a setup for Windows, and a program for Linux. All update themselves.
-- Settings, MCP servers: tools that every agent gets, as a command or an address, with "Try" to see what they offer. Also `slop mcp`.
+- Settings, MCP: tools that every agent gets, as a command or an address, with "Try" to see what they offer. Also `slop mcp`.
 - Settings, Advanced: the computer stays awake while agents work, projects can look for new commits, worktrees of deleted chats can go. All
   chats and settings fit in one file with "Back up", and come back with "Restore...". Also `slop backup` and `slop restore`.
 - "Save as a file" in the menu of a chat, or `slop export`, writes it as Markdown.

@@ -37,7 +37,7 @@ Usage: slop [--state-dir <folder>] [--window <id>] <command>
   look [<part> <value>]    See how the app looks and what there is to choose, or change one part
   agents                   List the agents, and which of them are here and signed in
   agents install <id>      Install one with the command of its maker
-  mcp                      List the MCP servers that all agents get
+  mcp                      List the MCPs that all agents get
   mcp add <name> <command> [args...]
   mcp add <name> <address> Add one that is a program, or one at an address
   mcp <on|off|check|remove> <name>

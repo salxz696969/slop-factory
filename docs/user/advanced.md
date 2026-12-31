@@ -16,7 +16,7 @@ These are in **Settings → Advanced**.
 **Back up** writes all chats and settings into one file. **Restore…** puts such a file in place of what is there now, and the app starts
 again. What was there before is kept beside it in a folder called `before-restore-…`.
 
-A backup has no passwords, sign-ins or MCP servers, and not the files of your projects. After restoring on another computer, sign in to
+A backup has no passwords, sign-ins or MCPs, and not the files of your projects. After restoring on another computer, sign in to
 your agents again.
 
 ```sh

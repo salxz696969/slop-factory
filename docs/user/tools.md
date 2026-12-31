@@ -1,23 +1,23 @@
-# MCP servers
+# MCP
 
-An MCP server gives agents more tools, such as a database, your notes or a test browser. Add it once in **Settings → MCP servers**, and
+An MCP gives agents more tools, such as a database, your notes or a test browser. Add it once in **Settings → MCP**, and
 every agent gets it in its next chat. **Restart agent** in the command menu brings it into the open one.
 
 ## Add one
 
-Choose **Add server**. There are two kinds:
+Choose **Add MCP**. There are two kinds:
 
 - **Command**: a program on your computer, such as `npx -y @playwright/mcp@latest`
 - **Address**: a server on the internet, such as `https://example.com/mcp`
 
-Most servers show a piece of JSON on their page. Paste it under **From the page of the server** and the fields fill themselves.
+Most of them show a piece of JSON on their page. Paste it under **From its page** and the fields fill themselves.
 
 A key goes into a variable, or into a header for an address. It is stored apart from your settings and never shown again. It lies
 in a file that only your user of the computer can read.
 
-**Try** starts the server and lists its tools. The switch beside a server turns it off without removing it.
+**Try** starts it and lists its tools. The switch beside it turns it off without removing it.
 
-An agent that cannot use servers at an address gets only those that are commands. Servers that you set up in the agent itself stay as they
+An agent that cannot use an MCP at an address gets only those that are commands. MCPs that you set up in the agent itself stay as they
 are.
 
 ## From a terminal

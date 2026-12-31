@@ -56,7 +56,7 @@ const PARTS: [&[(Part, Icon, &str, &str)]; 3] = [
     &[
         (Part::Providers, icons::BOT, "Providers", ""),
         (Part::General, icons::SETTINGS, "General", ""),
-        (Part::Tools, icons::PUZZLE, "MCP servers", ""),
+        (Part::Tools, icons::PUZZLE, "MCP", ""),
         (Part::Devices, icons::MONITOR, "Devices", ""),
         (Part::Appearance, icons::PALETTE, "Appearance", ""),
         (Part::Shortcuts, icons::KEYBOARD, "Shortcuts", "shortcuts.open"),
