@@ -199,7 +199,7 @@ fn effort_slider(ui: &mut Ui, levels: &[&Value], at: usize) -> usize {
     let part = motion::toward(ui.ctx(), id.with("thumb"), next as f32 / last as f32, motion::EFFORT);
     let thumb = pos2(start + travel * part, center.y);
     theme::fill(painter, track, 13.0, rgb(0x454545));
-    theme::fill(painter, track.with_max_x(thumb.x + 13.0), 13.0, rgb(0x626262));
+    theme::fill(painter, track.with_max_x(thumb.x + 13.0), 13.0, PRIMARY);
     theme::outline(painter, track, 13.0, tint(TEXT, 0.08));
     for i in 0..=last {
         let x = start + travel * i as f32 / last as f32;
