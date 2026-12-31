@@ -701,6 +701,10 @@ img.brand {
   padding-right: 4px;
 }
 
+:root:not(.light) #list {
+  background: #000;
+  --tile-base: #0b0b0d;
+}
 #list {
   --list-margin: 16px;
   --list-radius: 11px;
@@ -947,7 +951,7 @@ img.brand {
   margin-top: 8px;
 }
 #group .swipe-face {
-  background: color-mix(in srgb, var(--rg) 24%, var(--bg));
+  background: color-mix(in srgb, var(--rg) 41%, var(--tile-base, var(--bg)));
   border-radius: inherit;
 }
 .proj-head {
