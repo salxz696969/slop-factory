@@ -7,7 +7,7 @@ use crate::peek::Keyed;
 use crate::stored::ProjectTab;
 use crate::strip::Strip;
 use crate::tab_drag::{ActiveCrossDrag, PendingDrop, WindowMetrics, to_screen_phys};
-use crate::theme::{self, CANVAS, Icon, MUTED, TEXT, icons, mix, rgb, sm, tint, xs};
+use crate::theme::{self, Icon, icons, mix, sm, tint, xs};
 use eframe::egui::{self, Color32, Rect, Response, Sense, Ui, Vec2, ViewportId, pos2, vec2};
 use std::collections::HashSet;
 use std::sync::PoisonError;
@@ -20,7 +20,7 @@ pub const HOME: &str = "Home";
 
 /// How wide plain shortcut keys are, as the menus show them.
 pub fn keys_width(p: &egui::Painter, keys: &str) -> f32 {
-    if keys.is_empty() { 0.0 } else { xs(theme::KEYS).lay(p, keys, f32::INFINITY).size().x }
+    if keys.is_empty() { 0.0 } else { xs(theme::keys()).lay(p, keys, f32::INFINITY).size().x }
 }
 
 /// Keys at the right end of what they do. Gives the room they took with the gap before them, or 0.
@@ -32,9 +32,9 @@ pub fn keys(p: &egui::Painter, right: f32, y: f32, room: f32, keys: &str, lit: b
     let color = if theme::pops(p) {
         theme::row_small(lit)
     } else if lit {
-        theme::KEYS_LIT
+        theme::keys_lit()
     } else {
-        theme::KEYS
+        theme::keys()
     };
     let words = xs(color).lay(p, keys, width);
     p.galley(pos2(right - width, y - words.size().y / 2.0), words, color);
@@ -48,10 +48,10 @@ impl App {
         let p = ui.painter();
         let near = response.hovered();
         if near {
-            theme::fill(p, rect, 6.0, theme::HOVER);
+            theme::fill(p, rect, 8.0, theme::hover());
         }
-        let icon_color = if near { TEXT } else { theme::ICON };
-        let text_color = if near { TEXT } else { tint(TEXT, 0.85) };
+        let icon_color = if near { theme::text() } else { theme::icon() };
+        let text_color = if near { theme::text() } else { tint(theme::text(), 0.85) };
         icon.draw(p, pos2(rect.left() + 18.0, rect.center().y), 16.0, icon_color);
         let label_left = rect.left() + 36.0;
         let label = sm(text_color).weight(500.0).lay(p, name, (rect.width() - 46.0).max(20.0));
@@ -64,7 +64,7 @@ impl App {
             } else {
                 let mut total = 0.0;
                 for (i, part) in parts.into_iter().enumerate() {
-                    let w = (xs(MUTED).weight(500.0).lay(p, part, 80.0).size().x + 8.0).max(20.0);
+                    let w = (xs(theme::muted()).weight(500.0).lay(p, part, 80.0).size().x + 8.0).max(20.0);
                     if i > 0 {
                         total += 4.0;
                     }
@@ -86,7 +86,7 @@ impl App {
         if caps_total > 0.0 {
             let mut right = rect.right() - 10.0;
             for (part, w) in cap_widths.into_iter().rev() {
-                crate::palette::key_cap(ui, pos2(right - w, rect.center().y - 10.0), part, MUTED);
+                crate::palette::key_cap(ui, pos2(right - w, rect.center().y - 10.0), part, theme::muted());
                 right -= w + 4.0;
             }
         }
@@ -110,9 +110,9 @@ pub fn icon_control(ui: &Ui, rect: Rect, name: &str, icon: Icon, size: f32, colo
     let response = ui.interact(rect, ui.scope_id().with(("icon", name)), Sense::click());
     let near = crate::motion::lit(ui, &response, response.hovered());
     if near > 0.0 {
-        theme::fill(ui.painter(), rect, 8.0, theme::HOVER.gamma_multiply(near));
+        theme::fill(ui.painter(), rect, 8.0, theme::hover().gamma_multiply(near));
     }
-    icon.draw(ui.painter(), rect.center(), size, crate::motion::blend(color, TEXT, near));
+    icon.draw(ui.painter(), rect.center(), size, crate::motion::blend(color, theme::text(), near));
     crate::motion::press(ui, &response, since);
     let (enabled, name) = (ui.is_enabled(), name.to_owned());
     response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
@@ -126,7 +126,7 @@ pub fn tab_cross(ui: &Ui, tab: Rect, id: impl egui::AsIdSalt, name: &str, color:
     let response = ui.interact(rect, ui.scope_id().with(("cross", id)), Sense::click());
     let near = response.hovered() || response.has_focus();
     if response.hovered() {
-        theme::fill(ui.painter(), rect, 4.0, theme::HOVER);
+        theme::fill(ui.painter(), rect, 4.0, theme::hover());
     }
     icons::X.draw(ui.painter(), rect.center(), 12.0, if near { color } else { tint(color, 0.6) });
     let (enabled, name) = (ui.is_enabled(), name.to_owned());
@@ -140,7 +140,13 @@ pub fn square(left: f32, top: f32, size: f32) -> Rect {
 
 /// The tab in front, and a button of the bar that is on: the color of the bar, only lighter.
 pub fn front_fill(color: Color32) -> Color32 {
-    mix(color, 0.45, CANVAS)
+    // The words on it, also under the mouse, and its dim cross.
+    let reads = |ground: &Color32| {
+        theme::contrast(theme::text(), ground.blend(theme::hover())) >= theme::FOR_WORDS + 0.05
+            && theme::contrast(ground.blend(tint(theme::text(), 0.6)), *ground) >= theme::FOR_ICONS + 0.05
+    };
+    let mut fills = (0..=9).rev().map(|step| mix(color, 0.05 * step as f32, theme::canvas()));
+    fills.find(reads).unwrap_or_else(theme::canvas)
 }
 
 /// The grounds of the bars, which all have the color of the project. `App::shades` gives them, so that they always agree.
@@ -159,26 +165,33 @@ pub struct Shades {
 }
 
 impl Shades {
-    /// Home and a new tab have no color. There the strip is black and the others are gray.
-    pub const GRAY: Self = Shades {
-        strip: theme::SIDEBAR,
-        strip_line: theme::BORDER,
-        strip_front: theme::CONTROL,
-        band: rgb(0x222226),
-        band_line: rgb(0x38383d),
-        front: rgb(0x45454b),
-        on: rgb(0x3a3a3f),
-    };
+    /// Home and a new tab have no color.
+    pub fn gray() -> Self {
+        Shades {
+            strip: theme::ground(),
+            strip_line: theme::ground(),
+            strip_front: theme::control_rest(),
+            band: theme::canvas(),
+            band_line: theme::border(),
+            front: theme::control_rest(),
+            on: theme::control_rest(),
+        }
+    }
 
     pub fn of(color: Color32) -> Self {
+        if !crate::look::current().project_bars {
+            let front = front_fill(color);
+            return Shades { strip_front: front, front, ..Shades::gray() };
+        }
+        let over = |part: f32, below: Color32| mix(color, part, below);
         Shades {
-            strip: mix(color, 0.24, CANVAS),
-            strip_line: front_fill(color),
+            strip: over(0.07, theme::ground()),
+            strip_line: over(0.07, theme::ground()),
             strip_front: front_fill(color),
-            band: mix(color, 0.16, CANVAS),
-            band_line: mix(color, 0.35, CANVAS),
+            band: over(0.07, theme::canvas()),
+            band_line: over(0.16, theme::canvas()),
             front: front_fill(color),
-            on: mix(color, 0.32, CANVAS),
+            on: over(0.3, theme::canvas()),
         }
     }
 
@@ -198,7 +211,7 @@ pub fn identity(project: &Project) -> (Color32, String) {
     let place = seed.chars().fold(0usize, |sum, letter| (sum * 31 + letter as usize) % colors.len());
     let chosen = project.project_icon.as_ref().and_then(|icon| icon["color"].as_str());
     let color = chosen.and_then(|name| colors.iter().find(|(known, ..)| *known == name)).unwrap_or(&colors[place]);
-    (color.1, monogram(&project.title))
+    (theme::seen(color.1), monogram(&project.title))
 }
 
 pub fn monogram(name: &str) -> String {
@@ -258,7 +271,7 @@ impl App {
     pub fn shades(&self) -> Shades {
         let shown = self.stored.active_project().filter(|_| !self.choosing);
         let project = shown.and_then(|id| self.shell.project(id));
-        project.map_or(Shades::GRAY, |project| Shades::of(self.project_color(project)))
+        project.map_or(Shades::gray(), |project| Shades::of(self.project_color(project)))
     }
 
     pub fn project_bar(&mut self, ui: &mut Ui, area: Rect) {
@@ -273,7 +286,7 @@ impl App {
         } else {
             (icons::PANEL_LEFT_CLOSE, "Hide the thread list")
         };
-        if icon_control(ui, square(10.0, 9.0, 28.0), name, icon, 16.0, MUTED)
+        if icon_control(ui, square(10.0, 9.0, 28.0), name, icon, 16.0, theme::muted())
             .keys(self, name, "sidebar.toggle")
             .clicked()
         {
@@ -389,7 +402,7 @@ impl App {
                 tab_accent,
             );
             let close = format!("Close {name}");
-            let cross = tab_cross(ui, place(at, width), &tab.id, &close, TEXT);
+            let cross = tab_cross(ui, place(at, width), &tab.id, &close, theme::text());
             let cross =
                 if shown[number] { cross.keys(self, &close, "project.close") } else { cross.on_hover_text(close) };
             if response.drag_started_by(egui::PointerButton::Primary) {
@@ -415,15 +428,15 @@ impl App {
             && id == my_viewport
         {
             let line = Rect::from_min_size(marker(slot), vec2(2.0, 28.0));
-            theme::fill(ui.painter(), line, 0.0, theme::INFO_TEXT);
+            theme::fill(ui.painter(), line, 0.0, theme::info_text());
         }
         if choosing {
-            let words = sm(TEXT).weight(600.0).lay(ui.painter(), "New tab", 100.0);
+            let words = sm(theme::text()).weight(600.0).lay(ui.painter(), "New tab", 100.0);
             let tab = place(left, words.size().x + 44.0);
-            theme::fill(ui.painter(), tab, 8.0, theme::CONTROL);
-            ui.painter().galley(tab.min + vec2(10.0, 4.0), words, TEXT);
+            crate::key::still(ui.painter(), tab.with_max_y(tab.bottom() - 1.0), 9.0, theme::control_rest());
+            ui.painter().galley(tab.min + vec2(10.0, 4.0), words, theme::text());
             let cross = square(tab.right() - 24.0, 10.5, 24.0);
-            if icon_control(ui, cross, "Close new tab", icons::X, 14.0, tint(TEXT, 0.6))
+            if icon_control(ui, cross, "Close new tab", icons::X, 14.0, tint(theme::text(), 0.6))
                 .on_hover_text("Close new tab (Esc)")
                 .clicked()
             {
@@ -433,7 +446,7 @@ impl App {
             left = tab.right() + 4.0;
         }
         let left = strip.end(ui, left, front);
-        let plus = icon_control(ui, square(left + 4.0, 8.5, 28.0), "New tab", icons::PLUS, 16.0, MUTED)
+        let plus = icon_control(ui, square(left + 4.0, 8.5, 28.0), "New tab", icons::PLUS, 16.0, theme::muted())
             .keys(self, "New tab", "tab.new");
         if plus.clicked() {
             self.log_command("tab.new", None);
@@ -506,7 +519,7 @@ impl App {
             inner_rect.map_or(pos2(mouse.x * ppp, mouse.y * ppp), |inner| to_screen_phys(inner, mouse, ppp));
         let screen_points = inner_rect.map_or(mouse, |inner| inner.min + mouse.to_vec2());
         let color =
-            self.shell.project(&tabs[number].project).map_or(theme::PRIMARY, |project| self.project_color(project));
+            self.shell.project(&tabs[number].project).map_or(theme::primary(), |project| self.project_color(project));
         let (target, prev_target) = {
             let mut cross = self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner);
             let prev = cross.active.as_ref().and_then(|a| a.target);
@@ -620,9 +633,9 @@ impl App {
     ) -> (Response, f32) {
         let active = front.is_some();
         let painter = &ui.painter().clone();
-        let text = sm(TEXT).weight(600.0).lay(painter, name, 240.0);
+        let text = sm(theme::text()).weight(600.0).lay(painter, name, 240.0);
         let (icon, before, after) = if closes { (20.0, 10.0, 6.0) } else { (16.0, 8.0, 4.0) };
-        let count = sm(theme::WARNING_TEXT).size(10.0, 10.0).weight(500.0).lay(painter, &waiting.to_string(), 40.0);
+        let count = sm(theme::warning_text()).size(10.0, 10.0).weight(500.0).lay(painter, &waiting.to_string(), 40.0);
         let badge = if waiting > 0 { (count.size().x + 8.0).max(16.0) + 6.0 } else { 0.0 };
         let end = if closes { 26.0 } else { 10.0 };
         let width = before + icon + after + text.size().x + badge + end;
@@ -631,13 +644,13 @@ impl App {
         let response = ui.interact(rect, ui.scope_id().with(("tab", tab_id)), sense);
         let near = response.hovered() || ui.rect_contains_pointer(rect);
         if let Some(color) = front {
-            theme::fill(painter, rect, 8.0, color);
+            crate::key::still(painter, rect.with_max_y(rect.bottom() - 1.0), 9.0, color);
         } else if near {
-            theme::fill(painter, rect, 8.0, theme::HOVER);
+            theme::fill(painter, rect, 8.0, theme::hover());
         } else if let Some(accent) = top_accent {
             theme::fill(painter, rect, 8.0, tint(accent, 0.16));
         } else if running {
-            theme::fill(painter, rect, 8.0, tint(theme::INFO, 0.14));
+            theme::fill(painter, rect, 8.0, tint(theme::info(), 0.14));
         }
         if let Some(accent) = top_accent {
             let bar =
@@ -652,15 +665,15 @@ impl App {
         let icon_rect = square(left + before, 22.5 - icon / 2.0, icon);
         self.project_icon(&faded, icon_rect, project);
         if running {
-            painter.circle_filled(icon_rect.right_top() + vec2(0.0, 1.0), 3.0, theme::INFO);
+            painter.circle_filled(icon_rect.right_top() + vec2(0.0, 1.0), 3.0, theme::info());
         }
         let mut x = left + before + icon + after;
-        painter.galley(pos2(x, 12.5), text.clone(), TEXT);
+        painter.galley(pos2(x, 12.5), text.clone(), theme::text());
         x += text.size().x + 6.0;
         if waiting > 0 {
             let badge = Rect::from_min_size(pos2(x, 14.5), vec2(badge - 6.0, 16.0));
-            theme::fill(painter, badge, 4.0, tint(theme::WARNING, 0.16));
-            painter.galley(badge.center() - count.size() / 2.0, count, theme::WARNING_TEXT);
+            theme::fill(painter, badge, 4.0, tint(theme::warning(), 0.16));
+            painter.galley(badge.center() - count.size() / 2.0, count, theme::warning_text());
         }
         let enabled = ui.is_enabled();
         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, enabled, active, name));
@@ -792,9 +805,10 @@ impl App {
         let Some(project) = self.project_id() else { return };
         // Without room beside the chat this brings the views back.
         let views = !self.viewers.shown() && !self.viewers.tabs.is_empty();
-        if self.is_narrow() && (views || self.has_hidden_column()) && !self.is_side {
+        let shows_views = self.is_narrow() && (views || self.has_hidden_column()) && !self.is_side;
+        if shows_views {
             let place = square(area.right() - 41.0, area.top() + 12.0, 28.0);
-            if icon_control(ui, place, "Show the views", icons::PANEL_RIGHT, 16.0, MUTED)
+            if icon_control(ui, place, "Show the views", icons::PANEL_RIGHT, 16.0, theme::muted())
                 .keys(self, "Show the views", "rightPanel.toggle")
                 .clicked()
             {
@@ -810,8 +824,13 @@ impl App {
         let line = area.top() + 16.0;
         let mut x = left + 40.0;
         let name = self.project_name(&project);
-        x += sm(MUTED).weight(500.0).within(ui.painter(), pos2(x, line), &name, (area.width() * 0.3).min(240.0)) + 12.0;
-        x += sm(MUTED).at(ui.painter(), pos2(x, line), "/") + 12.0;
+        x += sm(theme::muted()).weight(500.0).within(
+            ui.painter(),
+            pos2(x, line),
+            &name,
+            (area.width() * 0.3).min(240.0),
+        ) + 12.0;
+        x += sm(theme::muted()).at(ui.painter(), pos2(x, line), "/") + 12.0;
         // A copy names the thread it came from, and a click goes there.
         let source = self.open_thread().filter(|it| it.lineage.relationship_to_parent.as_deref() == Some("fork"));
         let source = source.filter(|it| !it.lineage.side_chat).and_then(|it| it.lineage.parent_thread_id.as_ref());
@@ -819,27 +838,31 @@ impl App {
             let room = area.right() - x - 60.0;
             // The own title is more important where there is little room.
             let shown = if room < 340.0 { "..." } else { &title };
-            let words = sm(MUTED).weight(500.0).lay(ui.painter(), shown, (room * 0.4).min(240.0));
+            let words = sm(theme::muted()).weight(500.0).lay(ui.painter(), shown, (room * 0.4).min(240.0));
             let place = Rect::from_min_size(pos2(x, line), words.size());
             let response = ui.interact(place, ui.scope_id().with("source"), Sense::click());
-            let color = if response.hovered() { TEXT } else { MUTED };
+            let color = if response.hovered() { theme::text() } else { theme::muted() };
             ui.painter().galley_with_override_text_color(place.min, words, color);
             let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
             if response.on_hover_text(format!("Forked from {title}")).clicked() {
                 self.go_to_thread(&id);
             }
             x = place.right() + 12.0;
-            x += sm(MUTED).at(ui.painter(), pos2(x, line), "/") + 12.0;
+            x += sm(theme::muted()).at(ui.painter(), pos2(x, line), "/") + 12.0;
         }
-        self.thread_title(ui, pos2(x, line), area.right() - x - 60.0);
+        let mut end = area.right() - 60.0;
+        if !self.is_side {
+            let beside = if shows_views { 36.0 } else { 0.0 };
+            self.talk_button(ui, square(area.right() - 41.0 - beside, area.top() + 12.0, 28.0));
+            end -= beside;
+        }
+        self.thread_title(ui, pos2(x, line), end - x);
     }
 
-    /// The bottom bar, right of the thread list and black in every project. The light of each button has as much room beside it as
+    /// The bottom bar, right of the thread list. The light of each button has as much room beside it as
     /// above and below.
     pub fn footer(&mut self, ui: &mut Ui, area: Rect) {
         let painter = &ui.painter().clone();
-        theme::fill(painter, area, 0.0, theme::SURFACE);
-        theme::rule(painter, area.left(), area.right(), area.top(), theme::BORDER);
         let line = area.top() + 11.5;
         let (left, right) = (area.left() + BESIDE, area.right() - BESIDE - 8.0);
         let limits = self.plan_left(painter, right, line);
@@ -850,15 +873,15 @@ impl App {
 
 /// How wide the tab of a project is with its cross.
 fn tab_width(painter: &egui::Painter, name: &str, waiting: usize) -> f32 {
-    let text = sm(TEXT).weight(600.0).lay(painter, name, 240.0).size().x;
-    let count = sm(TEXT).size(10.0, 10.0).weight(500.0).lay(painter, &waiting.to_string(), 40.0).size().x;
+    let text = sm(theme::text()).weight(600.0).lay(painter, name, 240.0).size().x;
+    let count = sm(theme::text()).size(10.0, 10.0).weight(500.0).lay(painter, &waiting.to_string(), 40.0).size().x;
     let badge = if waiting > 0 { (count + 8.0).max(16.0) + 6.0 } else { 0.0 };
     36.0 + text + badge + 26.0
 }
 
 pub fn menu_label(ui: &mut Ui, text: &str) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
-    xs(MUTED).weight(500.0).within(ui.painter(), rect.min + vec2(8.0, 6.0), text, rect.width() - 16.0);
+    xs(theme::muted()).weight(500.0).within(ui.painter(), rect.min + vec2(8.0, 6.0), text, rect.width() - 16.0);
 }
 
 /// One line of a menu. Without an icon its place stays empty for a picture.
@@ -882,7 +905,7 @@ pub fn menu_words(ui: &Ui, rect: Rect, icon: Option<Icon>, text: &str, lit: bool
     if let Some(icon) = icon {
         icon.at(ui.painter(), rect.min + vec2(8.0, 7.0), 16.0, theme::row_icon(lit));
     }
-    sm(TEXT).within(ui.painter(), rect.min + vec2(32.0, 5.0), text, rect.width() - 40.0);
+    sm(theme::text()).within(ui.painter(), rect.min + vec2(32.0, 5.0), text, rect.width() - 40.0);
 }
 
 #[cfg(test)]
@@ -943,7 +966,7 @@ mod tests {
         let mut places = Vec::new();
         ctx.run_ui(input, |ui| {
             app.window(ui);
-            let mut left = 46.0 + 38.0 + sm(TEXT).weight(600.0).lay(ui.painter(), HOME, 240.0).size().x + 4.0;
+            let mut left = 46.0 + 38.0 + sm(theme::text()).weight(600.0).lay(ui.painter(), HOME, 240.0).size().x + 4.0;
             for tab in &app.stored.tabs {
                 let width = tab_width(ui.painter(), &app.tab_label(&tab.id), 0);
                 places.push(Rect::from_min_size(pos2(left, 8.5), vec2(width, 28.0)));
@@ -1075,34 +1098,50 @@ mod tests {
 
     #[test]
     fn words_and_icons_can_be_read_on_every_bar_and_each_bar_stands_apart() {
-        use theme::{FOR_ICONS, FOR_WORDS, contrast, readable};
-        let colors = theme::PROJECT_COLORS.map(|(name, color, _)| (name, Shades::of(color)));
-        for (name, shades) in colors.into_iter().chain([("no project", Shades::GRAY)]) {
-            let near = |ground: Color32| ground.blend(theme::HOVER);
-            let mut pairs = vec![(TEXT, shades.front), (TEXT, near(shades.front)), (TEXT, shades.on)];
-            pairs.push((readable(MUTED, shades.on, FOR_WORDS), shades.on));
-            for ground in [shades.band, near(shades.band)] {
-                pairs.extend([TEXT, MUTED, theme::ERROR_TEXT].map(|color| (color, ground)));
-            }
-            for (color, ground) in pairs {
-                let found = contrast(color, ground);
-                assert!(found >= FOR_WORDS, "{name}: words {color:?} on {ground:?}: {found}");
-            }
-            let dim = |ground: Color32| ground.blend(tint(TEXT, 0.6));
-            let mut signs = vec![(dim(shades.front), shades.front), (dim(shades.band), shades.band)];
-            signs.push((shades.on.blend(tint(TEXT, 0.8)), shades.on));
-            signs.push((readable(theme::ICON, shades.on, FOR_ICONS), shades.on));
-            for ground in [shades.band, near(shades.band)] {
-                signs.extend([theme::ICON, theme::SUCCESS, theme::WARNING_TEXT].map(|color| (color, ground)));
-                signs.extend([0.0, 50.0, 100.0].map(|used| (crate::limits::color(used), ground)));
-                signs.push((readable(theme::ERROR, near(shades.band), FOR_ICONS), ground));
-            }
-            for (color, ground) in signs {
-                let found = contrast(color, ground);
-                assert!(found >= FOR_ICONS, "{name}: a sign {color:?} on {ground:?}: {found}");
-            }
-            for (one, other) in [(shades.strip, shades.band), (shades.band, CANVAS), (shades.band_line, shades.band)] {
-                assert!(contrast(one, other) > 1.14, "{name}: {one:?} beside {other:?}");
+        use crate::look::{Choice, Look, Mode, THEMES, wear};
+        use theme::{self, FOR_ICONS, FOR_WORDS, contrast, readable};
+        for (theme, mode, project_bars) in THEMES.iter().flat_map(|theme| {
+            [
+                (theme, Mode::Dark, false),
+                (theme, Mode::Dark, true),
+                (theme, Mode::Light, false),
+                (theme, Mode::Light, true),
+            ]
+        }) {
+            wear(Look::of(&Choice { theme: theme.id.into(), mode, project_bars, ..Choice::default() }, true));
+            let colors = theme::PROJECT_COLORS.map(|(name, color, _)| (name, Shades::of(color)));
+            for (name, shades) in colors.into_iter().chain([("no project", Shades::gray())]) {
+                let near = |ground: Color32| ground.blend(theme::hover());
+                let mut pairs = vec![
+                    (theme::text(), shades.front),
+                    (theme::text(), near(shades.front)),
+                    (theme::text(), shades.on),
+                ];
+                pairs.push((readable(theme::muted(), shades.on, FOR_WORDS), shades.on));
+                for ground in [shades.band, near(shades.band)] {
+                    pairs.extend([theme::text(), theme::muted(), theme::error_text()].map(|color| (color, ground)));
+                }
+                for (color, ground) in pairs {
+                    let found = contrast(color, ground);
+                    assert!(found >= FOR_WORDS, "{name}: words {color:?} on {ground:?}: {found}");
+                }
+                let dim = |ground: Color32| ground.blend(tint(theme::text(), 0.6));
+                let mut signs = vec![(dim(shades.front), shades.front), (dim(shades.band), shades.band)];
+                signs.push((shades.on.blend(tint(theme::text(), 0.8)), shades.on));
+                signs.push((readable(theme::icon(), shades.on, FOR_ICONS), shades.on));
+                for ground in [shades.band, near(shades.band)] {
+                    signs.extend([theme::icon(), theme::success(), theme::warning_text()].map(|color| (color, ground)));
+                    signs.extend([0.0, 50.0, 100.0].map(|used| (crate::limits::color(used), ground)));
+                    signs.push((readable(theme::error(), near(shades.band), FOR_ICONS), ground));
+                }
+                for (color, ground) in signs {
+                    let found = contrast(color, ground);
+                    assert!(found >= FOR_ICONS, "{name}: a sign {color:?} on {ground:?}: {found}");
+                }
+                for (one, other) in [(shades.strip, shades.band), (shades.band.blend(shades.band_line), shades.band)] {
+                    let found = contrast(one, other);
+                    assert!(found > 1.02, "{} {mode:?} {name}: {one:?} beside {other:?}: {found}", theme.id);
+                }
             }
         }
     }
@@ -1127,7 +1166,7 @@ mod tests {
     }
 
     #[test]
-    fn the_open_view_has_the_color_of_the_open_project_and_the_band_is_as_wide_as_the_window() {
+    fn the_open_view_has_the_color_of_the_open_project_and_the_band_is_as_wide_as_the_sheet() {
         let (mut app, _wire) = crate::app::fake::window();
         theme::install(&app.ctx);
         let size = vec2(1200.0, 800.0);
@@ -1141,15 +1180,16 @@ mod tests {
             }
             let shades = app.shades();
             let fills = fills(&mut app, size);
-            let band = Rect::from_min_size(pos2(0.0, crate::app::BAR), vec2(1200.0, HEADER));
+            let sheet = Rect::from_min_max(
+                pos2(crate::app::SIDEBAR, crate::app::BAR),
+                size.to_pos2() - vec2(crate::app::GUTTER, crate::app::FOOTER),
+            );
+            let band = sheet.with_max_y(sheet.top() + HEADER);
             assert!(fills.contains(&(band, shades.band)), "{project:?}");
-            let line = Rect::from_min_max(pos2(0.0, band.bottom() - 1.0), band.max);
+            let line = Rect::from_min_max(pos2(band.left(), band.bottom() - 1.0), band.max);
             assert!(fills.contains(&(line, shades.band_line)));
-            let foot = Rect::from_min_max(pos2(crate::app::SIDEBAR, 800.0 - crate::app::FOOTER), size.to_pos2());
-            assert!(fills.contains(&(foot, theme::SURFACE)), "the bottom bar has no color: {project:?}");
-            assert!(fills.contains(&(foot.with_max_y(foot.top() + 1.0), theme::BORDER)));
             let Some(project) = project else {
-                assert_eq!(shades, Shades::GRAY);
+                assert_eq!(shades, Shades::gray());
                 continue;
             };
             let color = front_fill(app.project_color(app.shell.project(project).unwrap()));

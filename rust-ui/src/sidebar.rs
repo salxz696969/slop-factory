@@ -11,7 +11,7 @@ use crate::pages::Sheet;
 use crate::peek::Keyed;
 use crate::rows::Place;
 use crate::stored::ProjectTab;
-use crate::theme::{self, ICON, Icon, MUTED, TEXT, icons, sm, tint, xs};
+use crate::theme::{self, Icon, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Sense, Ui, pos2, vec2};
 use serde_json::json;
 
@@ -47,10 +47,10 @@ pub struct ProjectDrag {
 
 fn look(group: Group) -> (Icon, Color32) {
     match group {
-        Group::Done => (icons::CHECK, theme::SUCCESS),
-        Group::Input => (icons::MESSAGE_CIRCLE_QUESTION_MARK, theme::WARNING),
-        Group::Working => (icons::LOADER, theme::INFO),
-        Group::Archive => (icons::ARCHIVE, theme::GRAY),
+        Group::Done => (icons::CHECK, theme::success()),
+        Group::Input => (icons::MESSAGE_CIRCLE_QUESTION_MARK, theme::warning()),
+        Group::Working => (icons::LOADER, theme::info()),
+        Group::Archive => (icons::ARCHIVE, theme::gray()),
     }
 }
 
@@ -271,7 +271,9 @@ impl App {
         let first =
             || self.slots().into_iter().find(|choice| self.is_usable(choice) && self.model_entry(choice).is_some());
         first().or_else(|| self.set_model()).or_else(latest).unwrap_or_else(|| {
-            let first = self.config.providers.iter().find(|provider| provider["enabled"] == true);
+            let enabled = || self.config.providers.iter().filter(|provider| provider["enabled"] == true);
+            // One that is not on this computer has no models.
+            let first = enabled().find(|provider| provider["installed"] != false).or_else(|| enabled().next());
             let models = first.and_then(|provider| provider["models"].as_array());
             let model =
                 models.and_then(|models| models.iter().find(|model| model["isDefault"] == true).or(models.first()));
@@ -288,12 +290,11 @@ impl App {
         let (band, foot) = (area.top() + HEADER, area.bottom() - FOOTER);
         let list = Rect::from_min_max(pos2(area.left(), band + NEW_THREAD_HEIGHT), pos2(area.right() - 1.0, foot));
         let shades = self.shades();
-        theme::fill(ui.painter(), area, 0.0, theme::SIDEBAR);
-        // Over the chat it covers what is below it, and beside it this is the same once more.
-        shades.paint_band(ui.painter(), area);
-        let edge = |from: f32, to: f32| Rect::from_min_max(pos2(area.right() - 1.0, from), pos2(area.right(), to));
-        theme::fill(ui.painter(), edge(area.top(), band), 0.0, shades.band_line);
-        theme::fill(ui.painter(), edge(band, area.bottom()), 0.0, theme::SIDEBAR.blend(tint(TEXT, 0.08)));
+        theme::fill(ui.painter(), area, 0.0, shades.strip);
+        if self.has_list_over() {
+            let edge = area.with_min_x(area.right() - 1.0);
+            theme::fill(ui.painter(), edge, 0.0, theme::border());
+        }
         let projects = self.sidebar_projects();
         if projects.is_empty() && self.project_id().is_none() {
             return;
@@ -313,7 +314,7 @@ impl App {
             (10.0, Sheet::Settings, icons::SETTINGS, "settings.open"),
             (46.0, Sheet::Activity, icons::ACTIVITY, "activity.open"),
         ] {
-            if icon_control(ui, square(left, foot + 5.5, 28.0), sheet.name(), icon, 16.0, ICON)
+            if icon_control(ui, square(left, foot + 5.5, 28.0), sheet.name(), icon, 16.0, theme::icon())
                 .keys(self, sheet.name(), command)
                 .clicked()
             {
@@ -322,7 +323,7 @@ impl App {
         }
         // A release of T3 Code was reviewed. The settings lead to its page.
         let news = motion::shows(ui.ctx(), ui.scope_id().with("news"), self.has_upstream_news(), motion::NOTE);
-        ui.painter().circle_filled(pos2(33.0, foot + 10.5), 3.0, tint(theme::PRIMARY, news));
+        ui.painter().circle_filled(pos2(33.0, foot + 10.5), 3.0, tint(theme::primary(), news));
 
         let mut end = area.right() - 9.0;
         if self.pressure_warning(ui, end, foot + 5.5) {
@@ -357,9 +358,9 @@ impl App {
         }
         // The last words stay until they have faded, without a click in them.
         let words = ui.data(|data| data.get_temp::<String>(last)).unwrap_or_default();
-        let words = xs(tint(TEXT, share)).weight(500.0).lay(ui.painter(), &words, place.width() - 38.0);
+        let words = xs(tint(theme::text(), share)).weight(500.0).lay(ui.painter(), &words, place.width() - 38.0);
         let keys = self.shortcuts.label("thread.undo");
-        let keys = xs(tint(MUTED, share)).size(11.0, 16.0).lay(ui.painter(), &keys, 80.0);
+        let keys = xs(tint(theme::muted(), share)).size(11.0, 16.0).lay(ui.painter(), &keys, 80.0);
         let bare = 28.0 + words.size().x + 10.0;
         let full = bare + 8.0 + keys.size().x;
         let has_keys = keys.size().x > 0.0 && full <= place.width();
@@ -369,13 +370,13 @@ impl App {
         let sense = if word.is_some() { Sense::click() } else { Sense::hover() };
         let response = ui.interact(rect, ui.scope_id().with("undo"), sense);
         let near = motion::lit(ui, &response, response.hovered());
-        theme::fill(ui.painter(), rect, 8.0, tint(TEXT, (0.07 + 0.05 * near) * share));
-        icons::UNDO_2.draw(ui.painter(), pos2(rect.left() + 15.0, rect.center().y), 14.0, tint(ICON, share));
+        theme::fill(ui.painter(), rect, 8.0, tint(theme::text(), (0.07 + 0.05 * near) * share));
+        icons::UNDO_2.draw(ui.painter(), pos2(rect.left() + 15.0, rect.center().y), 14.0, tint(theme::icon(), share));
         let top = rect.center().y - 8.0;
         let after = rect.left() + 28.0 + words.size().x + 8.0;
-        ui.painter().galley(pos2(rect.left() + 28.0, top), words, TEXT);
+        ui.painter().galley(pos2(rect.left() + 28.0, top), words, theme::text());
         if has_keys {
-            ui.painter().galley(pos2(after, top), keys, MUTED);
+            ui.painter().galley(pos2(after, top), keys, theme::muted());
         }
         motion::press(ui, &response, since);
         if let Some(word) = word {
@@ -623,23 +624,27 @@ impl App {
         let painter = ui.painter().clone();
         let accent = self.project_accent(&project);
         if is_dragged {
-            painter.add(theme::SHADOW.as_shape(card, 12.0));
-            theme::fill(&painter, card, 12.0, theme::POPUP);
+            painter.add(theme::shadow().as_shape(card, 12.0));
+            theme::fill(&painter, card, 12.0, theme::popup());
             let (fill, line) = match accent {
                 Some(color) => (tint(color, 0.16), tint(color, 0.65)),
-                None => (tint(TEXT, 0.07), tint(TEXT, 0.35)),
+                None => (tint(theme::text(), 0.07), tint(theme::text(), 0.35)),
             };
             theme::fill(&painter, card, 12.0, fill);
             theme::outline(&painter, card, 12.0, line);
         } else {
-            let (fill, line) = match (accent, block.active) {
-                (Some(color), true) => (tint(color, 0.10), tint(color, 0.45)),
-                (Some(color), false) => (tint(color, 0.045), tint(color, 0.18)),
-                (None, true) => (tint(TEXT, 0.045), tint(TEXT, 0.22)),
-                (None, false) => (tint(TEXT, 0.025), tint(TEXT, 0.10)),
-            };
-            theme::fill(&painter, card, 12.0, fill);
-            theme::outline(&painter, card, 12.0, line);
+            // The project in front stands on a card, the others lie flat on the frame.
+            if block.active {
+                theme::fill(&painter, card, 12.0, theme::canvas());
+                theme::outline(&painter, card, 12.0, theme::border());
+            } else {
+                theme::fill(
+                    &painter,
+                    card,
+                    12.0,
+                    tint(theme::text(), if crate::look::is_dark() { 0.035 } else { 0.045 }),
+                );
+            }
         }
 
         let head = card.with_max_y(card.top() + PROJECT_HEAD);
@@ -658,20 +663,20 @@ impl App {
                 !any_drag && self.switcher.is_none() && (head_resp.hovered() || ui.rect_contains_pointer(head));
             if hovered && !is_dragged {
                 let pill = Rect::from_min_size(head.min + vec2(4.0, 4.0), vec2(head.width() - 8.0, PROJECT_HEAD - 8.0));
-                let light = accent.map_or(theme::HOVER, |color| tint(color, 0.16));
+                let light = accent.map_or(theme::hover(), |color| tint(color, 0.16));
                 theme::fill(&painter, pill, 8.0, light);
             }
             crate::keyboard::ring(&painter, &head_resp, 12.0);
 
             let arrow_center = Icon::settled(&painter, pos2(head.right() - 16.0, head.center().y), 14.0);
-            motion::chevron(&painter, arrow_center, 14.0, MUTED, if is_dragged { 0.0 } else { block.open });
+            motion::chevron(&painter, arrow_center, 14.0, theme::muted(), if is_dragged { 0.0 } else { block.open });
 
             let mut right_edge = head.right() - 28.0;
             let plus_rect = square(head.right() - 50.0, head.center().y - 11.0, 22.0);
             let mut on_plus = false;
             if hovered && !is_dragged {
                 let tip = format!("New thread in {name}");
-                let plus = icon_control(ui, plus_rect, &tip, icons::PLUS, 14.0, MUTED);
+                let plus = icon_control(ui, plus_rect, &tip, icons::PLUS, 14.0, theme::muted());
                 let plus = if self.project_id().as_deref() == Some(project.as_str()) {
                     plus.keys(self, &tip, "chat.new")
                 } else {
@@ -685,11 +690,11 @@ impl App {
             }
             if waiting > 0 {
                 let count =
-                    sm(theme::WARNING_TEXT).size(10.0, 10.0).weight(500.0).lay(&painter, &waiting.to_string(), 40.0);
+                    sm(theme::warning_text()).size(10.0, 10.0).weight(500.0).lay(&painter, &waiting.to_string(), 40.0);
                 let badge_w = (count.size().x + 8.0).max(16.0);
                 let badge = Rect::from_min_size(pos2(right_edge - badge_w, head.center().y - 8.0), vec2(badge_w, 16.0));
-                theme::fill(&painter, badge, 4.0, tint(theme::WARNING, 0.16));
-                painter.galley(badge.center() - count.size() / 2.0, count, theme::WARNING_TEXT);
+                theme::fill(&painter, badge, 4.0, tint(theme::warning(), 0.16));
+                painter.galley(badge.center() - count.size() / 2.0, count, theme::warning_text());
                 right_edge = badge.left() - 6.0;
             }
 
@@ -697,13 +702,14 @@ impl App {
             if can_drag {
                 let grip_alpha = if is_dragged || hovered { 0.85 } else { 0.32 };
                 let grip_at = Icon::settled(&painter, pos2(left_x + 2.0, head.center().y), 12.0);
-                icons::GRIP_VERTICAL.draw(&painter, grip_at, 12.0, tint(MUTED, grip_alpha));
+                icons::GRIP_VERTICAL.draw(&painter, grip_at, 12.0, tint(theme::muted(), grip_alpha));
                 left_x += 12.0;
             }
             self.project_icon(ui, square(left_x, head.center().y - 8.0, 16.0), &project);
             left_x += 22.0;
-            let title_color = if block.active || hovered || is_dragged { TEXT } else { tint(TEXT, 0.85) };
-            let weight = if block.active || is_dragged { 600.0 } else { 500.0 };
+            let title_color =
+                if block.active || hovered || is_dragged { theme::text() } else { tint(theme::text(), 0.85) };
+            let weight = if block.active || is_dragged { 800.0 } else { 600.0 };
             let title_w = (right_edge - left_x).max(20.0);
             sm(title_color).weight(weight).within(&painter, pos2(left_x, head.top() + 8.0), &name, title_w);
 
@@ -794,7 +800,7 @@ impl App {
                     let place = Rect::from_min_size(pos2(card.left() + 5.0, head.bottom()), vec2(235.0, EMPTY_HEIGHT));
                     let resp = ui.interact(place, ui.scope_id().with("empty"), Sense::click());
                     let text = if block.active { format!("No threads in {name} yet") } else { "No threads yet".into() };
-                    let color = if resp.hovered() { MUTED } else { tint(MUTED, 0.6) };
+                    let color = if resp.hovered() { theme::muted() } else { tint(theme::muted(), 0.6) };
                     let galley = xs(color).lay(ui.painter(), &text, 220.0);
                     ui.painter().galley(place.center() - galley.size() / 2.0, galley, color);
                     if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
@@ -893,8 +899,6 @@ impl App {
         let (icon, color) = look(group);
         let painter = ui.painter().clone();
         let selected = part.selected.is_some();
-        let (fill, line) = if selected { (0.18, 0.65) } else { (0.09, 0.25) };
-        theme::fill(&painter, panel, 10.0, tint(color, fill));
 
         // Without rows the head is the whole panel.
         let bare = part.shown.is_empty();
@@ -903,15 +907,15 @@ impl App {
         if self.project_drag.is_none() && response.hovered() {
             // As much of the panel is around it as around the rows, on each side.
             let light = Rect::from_min_size(panel.min + vec2(4.0, 5.0), vec2(width - 8.0, HEAD - 6.0));
-            theme::fill(&painter, light, 7.0, tint(color, 0.18));
+            theme::fill(&painter, light, 8.0, theme::hover());
         }
-        theme::outline(&painter, panel, 10.0, tint(color, line));
         crate::keyboard::ring(&painter, &response, 10.0);
         icon.draw(&painter, Icon::settled(&painter, panel.min + vec2(20.0, 20.0), 14.0), 14.0, color);
         let weight = if selected { 600.0 } else { 500.0 };
-        let name = sm(TEXT).weight(weight).at(&painter, panel.min + vec2(35.0, 10.0), group.name());
+        let words = if selected { theme::text() } else { theme::muted() };
+        let name = sm(words).size(13.0, 20.0).weight(weight).at(&painter, panel.min + vec2(35.0, 10.0), group.name());
         let count = part.threads.len().to_string();
-        let count_width = xs(tint(TEXT, 0.7)).weight(weight).at(&painter, panel.min + vec2(43.0 + name, 12.0), &count);
+        let count_width = xs(theme::muted()).weight(weight).at(&painter, panel.min + vec2(43.0 + name, 12.0), &count);
         let group_keys = (!part.threads.is_empty() && self.project_id().as_deref() == Some(project.as_str()))
             .then(|| {
                 crate::commands::FIRST
@@ -934,7 +938,7 @@ impl App {
             );
         }
         let arrow = Icon::settled(&painter, pos2(panel.right() - 21.0, panel.top() + 20.0), 14.0);
-        motion::chevron(&painter, arrow, 14.0, MUTED, part.open);
+        motion::chevron(&painter, arrow, 14.0, theme::muted(), part.open);
         let (enabled, open_now) = (ui.is_enabled(), !part.closed);
         response.widget_info(|| {
             let state = if open_now { "open" } else { "closed" };
@@ -997,7 +1001,11 @@ impl App {
             }
             let all_done = self.all_done.contains(&project);
             let text = if all_done { "Show less".into() } else { format!("Show {hidden} more") };
-            xs(tint(if hovered { TEXT } else { MUTED }, share)).at(&painter, more.min + vec2(10.0, 6.0), &text);
+            xs(tint(if hovered { theme::text() } else { theme::muted() }, share)).at(
+                &painter,
+                more.min + vec2(10.0, 6.0),
+                &text,
+            );
             if response.on_hover_cursor(CursorIcon::PointingHand).clicked() && !self.all_done.remove(&project) {
                 self.all_done.insert(project);
             }
@@ -1070,16 +1078,16 @@ impl App {
         // The words of the open thread are on the screen.
         let draft = !open && self.has_draft(&thread.id);
         let painter = ui.painter().clone();
-        if focused {
-            theme::fill(&painter, rect, 6.0, tint(color, 0.35));
-            theme::outline(&painter, rect, 6.0, tint(color, 0.8));
-        } else if open {
-            theme::fill(&painter, rect, 6.0, tint(color, 0.24));
-            theme::outline(&painter, rect, 6.0, tint(color, 0.5));
+        if open {
+            // The open thread is a key that stands up from the list.
+            let cap = rect.with_max_y(rect.bottom() - 2.0);
+            crate::key::still(&painter, cap, 10.0, theme::control_rest());
+            let light = Rect::from_center_size(pos2(cap.left() + 3.5, cap.center().y), vec2(3.0, cap.height() - 18.0));
+            painter.rect_filled(light, 1.5, if focused { theme::focus_line() } else { tint(theme::text(), 0.3) });
         } else if hovered || marked {
-            theme::fill(&painter, rect, 6.0, tint(color, 0.18));
+            theme::fill(&painter, rect, 10.0, theme::hover());
         } else if draft {
-            theme::fill(&painter, rect, 6.0, tint(theme::WARNING, 0.04));
+            theme::fill(&painter, rect, 10.0, tint(theme::warning(), 0.06));
         }
         let status = thread.status();
         let unread = thread.is_unread() && !open;
@@ -1103,8 +1111,8 @@ impl App {
                 icons::CLOCK.at(&painter, rect.min + vec2(left, 12.0), 12.0, warning.color());
                 left += 18.0;
             }
-            let pinned = thread.pinned_at.map(|_| (icons::PIN, tint(MUTED, 0.65)));
-            let unsent = draft.then_some((icons::SQUARE_PEN, theme::WARNING_TEXT));
+            let pinned = thread.pinned_at.map(|_| (icons::PIN, tint(theme::muted(), 0.65)));
+            let unsent = draft.then_some((icons::SQUARE_PEN, theme::warning_text()));
             for (icon, color) in pinned.into_iter().chain(unsent) {
                 if icon == icons::PIN {
                     let spot = Rect::from_center_size(rect.min + vec2(left + 6.0, 18.0), vec2(16.0, 16.0));
@@ -1120,13 +1128,18 @@ impl App {
                 left += 18.0;
             }
             let width = if hovered && draft { width - 26.0 } else { width };
-            sm(TEXT).weight(weight).within(&painter, rect.min + vec2(left, 8.0), &thread.title, width - left + 10.0);
+            sm(theme::text()).weight(weight).within(
+                &painter,
+                rect.min + vec2(left, 8.0),
+                &thread.title,
+                width - left + 10.0,
+            );
         }
         let mut on_button = false;
         if archives && !renames {
             let place = square(rect.right() - 30.0, rect.top() + 6.0, 24.0);
             let name = "Move to Archive";
-            let button = icon_control(ui, place, name, icons::ARCHIVE, 14.0, MUTED);
+            let button = icon_control(ui, place, name, icons::ARCHIVE, 14.0, theme::muted());
             let button = if open { button.keys(self, name, "thread.settle") } else { button.on_hover_text(name) };
             on_button = button.hovered();
             if button.clicked() {
@@ -1138,7 +1151,7 @@ impl App {
         }
         if hovered && draft && !renames {
             let cross = square(rect.right() - if archives { 56.0 } else { 36.0 }, rect.top() + 6.0, 24.0);
-            if icon_button(ui, cross, "Discard draft", icons::X, 14.0, MUTED).clicked() {
+            if icon_button(ui, cross, "Discard draft", icons::X, 14.0, theme::muted()).clicked() {
                 self.discard_draft(&thread.id);
             }
         } else if unread && !archives && !renames {
@@ -1150,8 +1163,8 @@ impl App {
         // What it waits for needs the whole line.
         if thread.reason().is_none() {
             let account = self.config.account_name(&thread.provider_instance_id);
-            x += xs(MUTED).within(&painter, pos2(x, line), &account, 110.0) + 6.0;
-            x += xs(MUTED).at(&painter, pos2(x, line), "·") + 6.0;
+            x += xs(theme::muted()).within(&painter, pos2(x, line), &account, 110.0) + 6.0;
+            x += xs(theme::muted()).at(&painter, pos2(x, line), "·") + 6.0;
         }
         self.row_status(&painter, pos2(x, line), thread, status);
         if renames {
@@ -1208,104 +1221,104 @@ impl App {
             self.branches.current_of(folder)
         });
         let choice = &thread.model_selection;
-        let mut lines = vec![(None, self.project_name(&thread.project_id), tint(TEXT, 0.75))];
+        let mut lines = vec![(None, self.project_name(&thread.project_id), tint(theme::text(), 0.75))];
         if !self.config.machine.is_empty() {
-            lines.push((Some(icons::SERVER), self.config.machine.clone(), tint(TEXT, 0.75)));
+            lines.push((Some(icons::SERVER), self.config.machine.clone(), tint(theme::text(), 0.75)));
         }
-        lines.extend(branch.map(|branch| (Some(icons::GIT_BRANCH), branch, MUTED)));
-        lines.extend(thread.reason().map(|why| (Some(icons::MESSAGE_CIRCLE_QUESTION_MARK), why, theme::WARNING)));
+        lines.extend(branch.map(|branch| (Some(icons::GIT_BRANCH), branch, theme::muted())));
+        lines.extend(thread.reason().map(|why| (Some(icons::MESSAGE_CIRCLE_QUESTION_MARK), why, theme::warning())));
         let model = self.model_name(choice);
         let model = model.trim_start_matches("Claude ").to_owned();
         let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("thread card"));
         let painter = ui.ctx().layer_painter(layer);
-        let title = xs(TEXT).weight(500.0).lay(&painter, &thread.title, 312.0);
+        let title = xs(theme::text()).weight(500.0).lay(&painter, &thread.title, 312.0);
         let lay = |text: &str, color: Color32| xs(color).lay(&painter, text, 292.0);
         let lines: Vec<_> = lines.into_iter().map(|(icon, text, color)| (icon, lay(&text, color))).collect();
-        let model = lay(&model, tint(TEXT, 0.75));
+        let model = lay(&model, tint(theme::text(), 0.75));
         let words = lines.iter().map(|(_, words)| words).chain([&model]).map(|words| words.size().x + 22.0);
         let width = words.fold(title.size().x, f32::max) + 26.0;
         let height = 43.0 + (lines.len() + 1) as f32 * 22.0;
         let most = ui.ctx().content_rect().bottom() - height - 8.0;
         let card = Rect::from_min_size(pos2(row.right() + 4.0, row.top().min(most)), vec2(width, height));
         theme::float(&painter, card, 12.0);
-        painter.galley(card.min + vec2(13.0, 12.0), title, TEXT);
+        painter.galley(card.min + vec2(13.0, 12.0), title, theme::text());
         let mut line = card.top() + 36.0;
         for (icon, words) in lines {
             match icon {
-                Some(icon) => icon.at(&painter, pos2(card.left() + 15.0, line + 2.0), 12.0, MUTED),
+                Some(icon) => icon.at(&painter, pos2(card.left() + 15.0, line + 2.0), 12.0, theme::muted()),
                 None => {
                     let mut above = ui.new_child(egui::UiBuilder::new().layer_id(layer));
                     above.set_clip_rect(card);
                     self.project_icon(&above, square(card.left() + 15.0, line + 2.0, 12.0), &thread.project_id);
                 }
             }
-            painter.galley(pos2(card.left() + 35.0, line), words, TEXT);
+            painter.galley(pos2(card.left() + 35.0, line), words, theme::text());
             line += 22.0;
         }
         self.provider_mark(&painter, pos2(card.left() + 21.0, line + 8.0), 12.0, &choice.instance_id, true);
-        painter.galley(pos2(card.left() + 35.0, line), model, TEXT);
+        painter.galley(pos2(card.left() + 35.0, line), model, theme::text());
     }
 
     fn row_status(&self, painter: &egui::Painter, at: Pos2, thread: &Thread, status: Status) {
         let center = at + vec2(7.0, 8.0);
         let round = |color: Color32, sign: &str| {
             painter.circle_filled(center, 6.4, color);
-            let sign = xs(theme::SURFACE).size(10.0, 10.0).weight(800.0).lay(painter, sign, 20.0);
-            painter.galley(center - sign.size() / 2.0, sign, theme::SURFACE);
+            let sign = xs(theme::surface()).size(10.0, 10.0).weight(800.0).lay(painter, sign, 20.0);
+            painter.galley(center - sign.size() / 2.0, sign, theme::surface());
         };
         let since = thread.activity_run_started_at.or(thread.latest_run_started_at);
         let (text, color) = match status {
             Status::Ready => {
-                xs(MUTED).at(painter, at, &clock::ago(thread.active_at(), self.now));
+                xs(theme::muted()).at(painter, at, &clock::ago(thread.active_at(), self.now));
                 return;
             }
             Status::Approval => {
-                icons::SHIELD_ALERT.draw(painter, center, 14.0, theme::WARNING_TEXT);
-                ("Approval".to_owned(), theme::WARNING_TEXT)
+                icons::SHIELD_ALERT.draw(painter, center, 14.0, theme::warning_text());
+                ("Approval".to_owned(), theme::warning_text())
             }
             Status::Input | Status::Action => {
-                round(theme::WARNING, "?");
-                (if status == Status::Input { "Input" } else { "Action" }.to_owned(), theme::WARNING)
+                round(theme::warning(), "?");
+                (if status == Status::Input { "Input" } else { "Action" }.to_owned(), theme::warning())
             }
             Status::Request => {
-                round(theme::WARNING, "?");
-                ("Request".to_owned(), theme::WARNING)
+                round(theme::warning(), "?");
+                ("Request".to_owned(), theme::warning())
             }
             Status::Failed => {
-                round(theme::ERROR_TEXT, "!");
-                ("Failed".to_owned(), theme::ERROR_TEXT)
+                round(theme::error_text(), "!");
+                ("Failed".to_owned(), theme::error_text())
             }
             Status::Limited => {
-                round(theme::WARNING_TEXT, "!");
-                ("Limited".to_owned(), theme::WARNING_TEXT)
+                round(theme::warning_text(), "!");
+                ("Limited".to_owned(), theme::warning_text())
             }
             Status::Stopped => {
-                round(theme::WARNING, "!");
-                ("Stopped".to_owned(), theme::WARNING)
+                round(theme::warning(), "!");
+                ("Stopped".to_owned(), theme::warning())
             }
             Status::Asks | Status::Unfinished => {
-                round(theme::WARNING, if status == Status::Asks { "?" } else { "!" });
+                round(theme::warning(), if status == Status::Asks { "?" } else { "!" });
                 let why = thread.reason().unwrap_or_default();
-                xs(theme::WARNING).weight(500.0).within(painter, at + vec2(18.0, 0.0), &why, 193.0);
+                xs(theme::warning()).weight(500.0).within(painter, at + vec2(18.0, 0.0), &why, 193.0);
                 return;
             }
             Status::Unchecked => {
-                round(theme::WARNING, "?");
-                ("Not checked".to_owned(), theme::WARNING)
+                round(theme::warning(), "?");
+                ("Not checked".to_owned(), theme::warning())
             }
             Status::Checking => {
-                icons::CLOCK.draw(painter, center, 14.0, MUTED);
-                ("Checking".to_owned(), MUTED)
+                icons::CLOCK.draw(painter, center, 14.0, theme::muted());
+                ("Checking".to_owned(), theme::muted())
             }
             Status::Waiting => {
-                icons::CLOCK.draw(painter, center, 14.0, MUTED);
-                ("Waiting".to_owned(), MUTED)
+                icons::CLOCK.draw(painter, center, 14.0, theme::muted());
+                ("Waiting".to_owned(), theme::muted())
             }
             Status::Preparing | Status::Working => {
-                icons::CIRCLE_DASHED.draw(painter, center, 14.0, theme::INFO_TEXT);
+                icons::CIRCLE_DASHED.draw(painter, center, 14.0, theme::info_text());
                 let name = if status == Status::Working { "Working" } else { "Preparing" };
                 let since = since.map(|since| format!(" {}", clock::running(since, self.now)));
-                (format!("{name}{}", since.unwrap_or_default()), theme::INFO_TEXT)
+                (format!("{name}{}", since.unwrap_or_default()), theme::info_text())
             }
         };
         xs(color).weight(500.0).at(painter, at + vec2(18.0, 0.0), &text);

@@ -5,9 +5,9 @@ use crate::bar::icon_control;
 use crate::composer::{button, take_enter, take_shortcut};
 use crate::log::Answer;
 use crate::motion;
-use crate::palette::{SCRIM, idea_field};
+use crate::palette::{idea_field, scrim};
 use crate::spend::{Spend, TABS};
-use crate::theme::{self, MUTED, PRIMARY, TEXT, icons, sm, tint, xs};
+use crate::theme::{self, icons, sm, tint, xs};
 use eframe::egui::{self, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,6 +37,8 @@ impl Sheet {
 #[derive(Default)]
 pub struct Pages {
     ideas_shown: bool,
+    /// Of the settings the page with the themes is in front.
+    pub look_shown: bool,
     pub week: bool,
     pub all_times: bool,
     pub events: Option<Result<Vec<Value>, String>>,
@@ -72,7 +74,7 @@ pub fn segments(
     keys: &[String],
 ) -> Option<usize> {
     let painter = ui.painter();
-    let words: Vec<_> = names.iter().map(|name| sm(TEXT).weight(500.0).lay(painter, name, 200.0)).collect();
+    let words: Vec<_> = names.iter().map(|name| sm(theme::text()).weight(500.0).lay(painter, name, 200.0)).collect();
     let extra = |i: usize| {
         keys.get(i).map_or(0.0, |s| {
             let w = crate::bar::keys_width(painter, s);
@@ -84,18 +86,18 @@ pub fn segments(
         + words.iter().map(|words| words.size().x + 24.0).sum::<f32>()
         + 2.0;
     let whole = Rect::from_min_size(pos2(right - width, top), vec2(width, 28.0));
-    theme::fill(painter, whole, 8.0, theme::POPUP_CONTROL);
+    theme::fill(painter, whole, 8.0, theme::popup_control());
     let mut left = whole.left() + 2.0;
     let mut chosen = None;
     for (place, words) in words.into_iter().enumerate() {
         let w = words.size().x + 22.0 + if tabs { extra(place) } else { 0.0 };
         let rect = Rect::from_min_size(pos2(left, top + 2.0), vec2(w, 24.0));
         if place == on {
-            theme::fill(painter, rect, 6.0, theme::POPUP_ACTIVE);
+            crate::key::still(painter, rect.with_max_y(rect.bottom() - 1.0), 7.0, theme::popup_active());
         }
         let response = ui.interact(rect, ui.scope_id().with((names[place], place)), Sense::click());
         let lit = place == on || response.hovered();
-        let color = if lit { TEXT } else { MUTED };
+        let color = if lit { theme::text() } else { theme::muted() };
         painter.galley_with_override_text_color(rect.min + vec2(11.0, 2.0), words, color);
         if tabs && let Some(key) = keys.get(place) {
             crate::bar::keys(painter, rect.right() - 8.0, rect.center().y, w, key, lit);
@@ -122,14 +124,10 @@ pub fn switch(ui: &Ui, at: egui::Pos2, name: &str, on: bool) -> Response {
     let goal = f32::from(u8::from(on));
     let color = motion::toward(ui.ctx(), response.id.with("color"), goal, motion::SLOWER);
     let thumb = motion::toward(ui.ctx(), response.id.with("thumb"), goal, motion::THUMB);
-    theme::fill(
-        ui.painter(),
-        rect,
-        9.0,
-        motion::blend(theme::POPUP_ACTIVE, egui::Color32::from_rgb(32, 128, 245), color),
-    );
+    theme::fill(ui.painter(), rect, 9.0, motion::blend(theme::popup_active(), theme::primary(), color));
     let x = egui::lerp(rect.left() + 9.0..=rect.right() - 9.0, thumb);
-    ui.painter().circle_filled(pos2(x, rect.center().y), 7.0, egui::Color32::WHITE);
+    let thumb = motion::blend(egui::Color32::WHITE, theme::on_primary(), color);
+    ui.painter().circle_filled(pos2(x, rect.center().y), 6.5, thumb);
     response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name)
 }
 
@@ -155,6 +153,7 @@ impl App {
             }
             Sheet::Settings => {
                 self.shortcut_page.shown = false;
+                self.pages.look_shown = false;
                 self.ask("server.refreshProviders", json!({}), Topic::Quiet);
             }
         }
@@ -231,26 +230,33 @@ impl App {
         let window = ui.ctx().content_rect();
         let size = sheet_size(window.size());
         let modal = egui::Modal::new(egui::Id::unique("sheet")).frame(theme::frame(16));
-        let shown = modal.backdrop_color(SCRIM).show(ui.ctx(), |ui| {
+        let shown = modal.backdrop_color(scrim()).show(ui.ctx(), |ui| {
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
             let painter = ui.painter().clone();
             let title = match sheet {
                 Sheet::Activity if self.pages.ideas_shown => "Ideas",
                 Sheet::Settings if self.shortcut_page.shown => "Shortcuts",
+                Sheet::Settings if self.pages.look_shown => "Look",
                 _ => sheet.name(),
             };
-            sm(TEXT).weight(500.0).label(ui, rect.min + vec2(20.0, 13.5), title);
-            theme::rule(&painter, rect.left(), rect.right(), rect.top() + 48.0, theme::BORDER);
+            theme::title(theme::text()).label(ui, rect.min + vec2(20.0, 12.0), title);
+            theme::rule(&painter, rect.left(), rect.right(), rect.top() + 48.0, theme::border());
             let cross = Rect::from_min_size(pos2(rect.right() - 36.0, rect.top() + 9.5), vec2(28.0, 28.0));
-            if icon_control(ui, cross, "Close", icons::X, 16.0, MUTED).on_hover_text("Close (Esc)").clicked() {
+            if icon_control(ui, cross, "Close", icons::X, 16.0, theme::muted()).on_hover_text("Close (Esc)").clicked() {
                 close = true;
             }
             let body = rect.with_min_y(rect.top() + 49.0);
             match sheet {
                 Sheet::Settings => {
                     let (right, top) = (cross.left() - 8.0, rect.top() + 9.5);
-                    pair(ui, right, top, ["Settings", "Shortcuts"], &mut self.shortcut_page.shown);
-                    if self.shortcut_page.shown {
+                    let names = ["Settings", "Look", "Shortcuts"];
+                    let on = if self.shortcut_page.shown { 2 } else { usize::from(self.pages.look_shown) };
+                    if let Some(chosen) = segments(ui, right, top, &names, on, &[], &[]) {
+                        (self.pages.look_shown, self.shortcut_page.shown) = (chosen == 1, chosen == 2);
+                    }
+                    if self.pages.look_shown {
+                        self.look_page(ui, body);
+                    } else if self.shortcut_page.shown {
                         self.shortcuts_page(ui, body);
                     } else {
                         self.settings_page(ui, body);
@@ -310,7 +316,7 @@ impl App {
         let enter = !self.editing_idea() && !menu_open && ui.input_mut(take_enter).is_some();
         idea_field(ui, field, &mut self.pages.new_idea, false);
         let bar_y = field.bottom() + 12.0;
-        xs(MUTED).label(ui, pos2(field.left(), bar_y + 4.0), "Enter saves in");
+        xs(theme::muted()).label(ui, pos2(field.left(), bar_y + 4.0), "Enter saves in");
         self.idea_picker(ui, pos2(field.left() + 86.0, bar_y), (width - 90.0).clamp(80.0, 280.0));
         if enter && !self.pages.new_idea.trim().is_empty() && self.idea.saving.is_none() {
             self.save_idea(true);
@@ -375,11 +381,11 @@ impl App {
 
     pub fn idea_footer(&self, ui: &mut Ui, left: f32, width: f32, top: f32) -> Option<Value> {
         let painter = ui.painter();
-        theme::rule(painter, left, left + width, top, theme::BORDER);
+        theme::rule(painter, left, left + width, top, theme::border());
         let done = Rect::from_min_size(pos2(left + width - 128.0, top + 11.0), vec2(128.0, 28.0));
         if self.pages.idea_selected.is_empty() {
-            let words = sm(tint(MUTED, 0.6)).weight(500.0).lay(painter, "Mark as done", done.width());
-            painter.galley(done.center() - words.size() / 2.0, words, MUTED);
+            let words = sm(tint(theme::muted(), 0.6)).weight(500.0).lay(painter, "Mark as done", done.width());
+            painter.galley(done.center() - words.size() / 2.0, words, theme::muted());
         } else if button(ui, done, "Mark as done", "Mark selected ideas as done", true).clicked() {
             return Some(json!({ "op": "idea.done_many", "sources": self.pages.idea_selected }));
         }
@@ -408,9 +414,9 @@ impl App {
         let room =
             |ui: &mut Ui, height: f32| ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover()).0;
         let say = |ui: &mut Ui, words: &str| {
-            let words = sm(MUTED).wrap(ui.painter(), words, width);
+            let words = sm(theme::muted()).wrap(ui.painter(), words, width);
             let space = room(ui, words.size().y + 16.0);
-            theme::label(ui, pos2(left, space.top()), words, MUTED);
+            theme::label(ui, pos2(left, space.top()), words, theme::muted());
         };
         let ideas = match self.pages.ideas.as_ref()? {
             Ok(ideas) => ideas,
@@ -421,7 +427,13 @@ impl App {
         };
         let groups = by_project(ideas, &self.idea_place());
         if groups.is_empty() {
-            say(ui, "No ideas yet.");
+            crate::mascot::state_band(
+                ui,
+                280.0,
+                crate::mascot::Scene::Idea,
+                "No ideas yet",
+                "Write one down before it is gone.",
+            );
         }
         let (mut change, mut place) = (None, 0);
         for (number, (name, ideas)) in groups.iter().enumerate() {
@@ -431,10 +443,10 @@ impl App {
             let sign = Rect::from_min_size(pos2(left + 1.0, line + 3.0), vec2(16.0, 16.0));
             match self.project_named(name) {
                 Some(project) => self.project_icon(ui, sign, &project),
-                None => icons::LIGHTBULB.draw(ui.painter(), sign.center(), 14.0, MUTED),
+                None => icons::LIGHTBULB.draw(ui.painter(), sign.center(), 14.0, theme::muted()),
             }
             let id = ui.scope_id().with(("ideas project", name));
-            sm(TEXT).weight(500.0).selectable(ui, pos2(left + 28.0, line + 1.0), name, width - 28.0, id);
+            sm(theme::text()).weight(500.0).selectable(ui, pos2(left + 28.0, line + 1.0), name, width - 28.0, id);
             for idea in ideas {
                 let source = idea["source"].as_str().unwrap_or_default();
                 let text = idea["text"].as_str().unwrap_or_default();
@@ -457,16 +469,21 @@ impl App {
                 }
                 let finished = idea["done"] == true;
                 let selected = self.pages.idea_selected.contains(source);
-                let color = if finished { MUTED } else { TEXT };
+                let color = if finished { theme::muted() } else { theme::text() };
                 let words = sm(color).wrap(ui.painter(), text, width - 86.0);
                 let high = words.size().y.max(20.0);
                 let top = room(ui, high + if small { 12.0 } else { 36.0 }).top();
                 let tick = Rect::from_min_size(pos2(left, top + 1.0), vec2(18.0, 18.0));
                 let response = ui.interact(tick.expand(3.0), ui.scope_id().with(("tick", place)), Sense::click());
-                theme::outline(ui.painter(), tick, 4.0, if finished { PRIMARY } else { tint(TEXT, 0.5) });
+                theme::outline(
+                    ui.painter(),
+                    tick,
+                    4.0,
+                    if finished { theme::primary() } else { tint(theme::text(), 0.5) },
+                );
                 if finished || selected {
-                    theme::fill(ui.painter(), tick, 4.0, PRIMARY);
-                    icons::CHECK.draw(ui.painter(), tick.center(), 12.0, TEXT);
+                    theme::fill(ui.painter(), tick, 4.0, theme::primary());
+                    icons::CHECK.draw(ui.painter(), tick.center(), 12.0, theme::on_primary());
                 }
                 let hint = if finished { "Reopen idea" } else { "Select idea" };
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() {
@@ -482,15 +499,15 @@ impl App {
                     let written = idea["written"].as_str().unwrap_or_default();
                     let written = written.split_once(", in ").map_or(written, |(time, _)| time);
                     let at = pos2(left + 28.0, top + high + 2.0);
-                    xs(MUTED).selectable(ui, at, written, width - 28.0, id.with("date"));
+                    xs(theme::muted()).selectable(ui, at, written, width - 28.0, id.with("date"));
                 }
                 let bin = Rect::from_min_size(pos2(left + width - 24.0, top - 2.0), vec2(24.0, 24.0));
                 let edit = bin.translate(vec2(-26.0, 0.0));
-                let edit = icon_control(ui, edit, &format!("Edit idea {place}"), icons::PENCIL, 14.0, MUTED);
+                let edit = icon_control(ui, edit, &format!("Edit idea {place}"), icons::PENCIL, 14.0, theme::muted());
                 if edit.on_hover_text("Edit idea").clicked() && !self.pages.idea_edit_saving {
                     self.pages.idea_edit = Some((source.to_owned(), text.to_owned()));
                 }
-                let bin = icon_control(ui, bin, &format!("Delete idea {place}"), icons::TRASH_2, 14.0, MUTED);
+                let bin = icon_control(ui, bin, &format!("Delete idea {place}"), icons::TRASH_2, 14.0, theme::muted());
                 if bin.on_hover_text("Delete idea").clicked() {
                     change = Some(json!({ "op": "idea.delete", "source": idea["source"] }));
                 }

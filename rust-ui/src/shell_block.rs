@@ -2,7 +2,7 @@
 
 use crate::app::App;
 use crate::highlight;
-use crate::theme::{self, ERROR_TEXT, MUTED, TEXT, Type, sm, tint, xs};
+use crate::theme::{self, Type, sm, tint, xs};
 use eframe::egui::{self, Color32, Galley, Rect, Sense, Ui, pos2, text::LayoutJob, vec2};
 use std::sync::Arc;
 
@@ -69,7 +69,7 @@ impl Laid {
             Some(code) => Some(format!("Exit {code}")),
             None => Some("Timed out".to_owned()),
         };
-        let status = status.map(|words| sm(ERROR_TEXT).size(13.0, LINE).lay(painter, &words, 200.0));
+        let status = status.map(|words| sm(theme::error_text()).size(13.0, LINE).lay(painter, &words, 200.0));
         let mut job = LayoutJob::default();
         job.wrap.max_width = width - 42.0 - status.as_ref().map_or(0.0, |words| words.size().x + 8.0);
         for (range, color, slanted) in highlight::colors(shell.command, "sh") {
@@ -83,7 +83,7 @@ impl Laid {
             job.wrap.max_rows = FEW;
             command = painter.layout_job(job);
         }
-        let output = (!shell.output.is_empty()).then(|| look(TEXT).wrap(painter, shell.output, width - 26.0));
+        let output = (!shell.output.is_empty()).then(|| look(theme::text()).wrap(painter, shell.output, width - 26.0));
         Laid { command, cut, status, output }
     }
 
@@ -118,30 +118,35 @@ impl App {
         let copied = if shell.output.is_empty() { shell.command } else { shell.output }.to_owned();
         let block = rect.with_max_y(rect.top() + laid.height());
         let painter = ui.painter().clone();
-        theme::fill(&painter, block, 8.0, theme::CODE);
+        theme::fill(&painter, block, 8.0, theme::code());
         let head = block.with_max_y(block.top() + laid.head());
         let mut round = egui::CornerRadius { nw: 8, ne: 8, ..egui::CornerRadius::ZERO };
         if laid.output.is_none() {
             round = egui::CornerRadius::same(8);
         }
-        painter.rect_filled(head, round, tint(TEXT, 0.05));
-        look(MUTED).at(&painter, head.min + vec2(13.0, 6.5), "$");
+        painter.rect_filled(head, round, tint(theme::text(), 0.05));
+        look(theme::muted()).at(&painter, head.min + vec2(13.0, 6.5), "$");
         crate::markdown::text(ui, head.min + vec2(28.8, 6.5), &laid.command, &[], ui.scope_id().with(("shell", &id)));
         if let Some(status) = &laid.status {
-            painter.galley(pos2(head.right() - 13.0 - status.size().x, head.top() + 6.5), status.clone(), ERROR_TEXT);
+            painter.galley(
+                pos2(head.right() - 13.0 - status.size().x, head.top() + 6.5),
+                status.clone(),
+                theme::error_text(),
+            );
         }
         if laid.cut {
             let at = pos2(head.left() + 28.8, head.bottom() - 24.0);
-            let words = xs(MUTED).weight(500.0).lay(&painter, if opened { "Show less" } else { "Show more" }, 100.0);
+            let words =
+                xs(theme::muted()).weight(500.0).lay(&painter, if opened { "Show less" } else { "Show more" }, 100.0);
             let more =
                 ui.interact(Rect::from_min_size(at, words.size()), ui.scope_id().with(("more", &id)), Sense::click());
-            painter.galley(at, words, MUTED);
+            painter.galley(at, words, theme::muted());
             if more.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.toggle(&id);
             }
         }
         if let Some(output) = &laid.output {
-            painter.hline(block.x_range(), head.bottom(), egui::Stroke::new(1.0, theme::BORDER));
+            painter.hline(block.x_range(), head.bottom(), egui::Stroke::new(1.0, theme::border()));
             let place = Rect::from_min_size(
                 pos2(block.left() + 13.0, head.bottom() + 6.5),
                 vec2(block.width() - 26.0, laid.output_height()),

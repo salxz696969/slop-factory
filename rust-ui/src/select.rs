@@ -488,7 +488,7 @@ fn hover_cursor(ctx: &Context, output: &mut FullOutput, pointer: Option<Pos2>) {
 
 #[cfg(test)]
 mod tests {
-    use crate::theme::{self, MUTED, TEXT, sm};
+    use crate::theme::{self, sm};
     use eframe::egui::{
         self, Context, Event, Id, Modifiers, OutputCommand, PointerButton, Pos2, RawInput, Rect, Sense, pos2, vec2,
     };
@@ -542,18 +542,18 @@ mod tests {
                     if row == 1 && ui.interact(place, Id::unique("row"), Sense::click()).clicked() {
                         *clicks += 1;
                     }
-                    sm(MUTED).at(&painter, pos2(16.0, y), words);
+                    sm(theme::muted()).at(&painter, pos2(16.0, y), words);
                 }
                 for (row, words) in RIGHT.iter().enumerate() {
-                    sm(TEXT).at(&painter, pos2(250.0, 20.0 + row as f32 * 24.0), words);
+                    sm(theme::text()).at(&painter, pos2(250.0, 20.0 + row as f32 * 24.0), words);
                 }
                 document.update(&painter, "Words of a reply that egui selects itself.", 400.0);
                 document.show(ui, pos2(250.0, 120.0), Id::unique("reply"));
                 ui.put(Rect::from_min_size(pos2(250.0, 300.0), vec2(300.0, 30.0)), egui::TextEdit::singleline(field));
                 if *dialog {
                     let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("d")));
-                    painter.rect_filled(Rect::from_min_size(pos2(200.0, 0.0), vec2(500.0, 200.0)), 0.0, theme::POPUP);
-                    sm(TEXT).at(&painter, pos2(220.0, 150.0), "Words in a dialog");
+                    painter.rect_filled(Rect::from_min_size(pos2(200.0, 0.0), vec2(500.0, 200.0)), 0.0, theme::popup());
+                    sm(theme::text()).at(&painter, pos2(220.0, 150.0), "Words in a dialog");
                 }
                 crate::copied::show(ui);
             });

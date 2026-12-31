@@ -16,7 +16,10 @@ pub fn lines() -> Vec<Line> {
     let places = [(0x0a0a0d, 0xffffff), (0x0a0a0d, 0xa3a9c6), (0x282828, 0xffffff), (0x004f99, 0xffffff)];
     for (group, (below, color)) in places.into_iter().enumerate() {
         let color = rgb(color);
-        let looks = [sm(color), sm(color).weight(500.0), sm(color).weight(600.0), xs(color), xs(color).weight(500.0)];
+        // The page was drawn with these weights, and `Type::weight` makes words bolder than it is told.
+        let exact = |look: Type, weight: f32| Type { weight, ..look };
+        let (small, tiny) = (sm(color), xs(color));
+        let looks = [small, exact(small, 500.0), exact(small, 600.0), tiny, exact(tiny, 500.0)];
         for (number, look) in looks.into_iter().enumerate() {
             lines.push((10 + (group * 6 + number) * 25, look.line as usize, rgb(below), look));
         }

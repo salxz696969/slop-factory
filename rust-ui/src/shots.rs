@@ -261,4 +261,155 @@ pub mod tests {
             save(&camera.take(&ctx, size, 1.0, 12, |ui| app.window(ui)), &format!("picker-{tab}"));
         }
     }
+
+    /// A window with projects and threads that look like those of a person.
+    pub fn busy() -> (crate::app::App, fake::Wire) {
+        use serde_json::json;
+        let (mut app, wire) = fake::window();
+        let now = chrono::Utc::now();
+        let ago = |minutes: i64| (now - chrono::Duration::minutes(minutes)).to_rfc3339();
+        let project = |id: &str, title: &str, icon: &str, color: &str| {
+            json!({ "id": id, "title": title, "workspaceRoot": format!("/code/{id}"),
+                "projectIcon": { "type": "icon", "name": icon, "color": color } })
+        };
+        let model = json!({ "instanceId": "claude-work", "model": "claude-opus-4-5" });
+        let thread = |id: &str, project: &str, title: &str, minutes: i64, more: serde_json::Value| {
+            let mut thread = json!({ "id": id, "projectId": project, "title": title, "modelSelection": model,
+                "runtimeMode": "full-access", "lineage": {}, "createdAt": ago(minutes + 40), "updatedAt": ago(minutes),
+                "latestUserMessageAt": ago(minutes), "latestRunRequestedAt": ago(minutes + 9), "latestRunId": format!("{id}-r"),
+                "latestRunStartedAt": ago(minutes + 9), "latestRunCompletedAt": ago(minutes), "status": "completed",
+                "lastVisitedAt": ago(minutes - 1), "branch": "main" });
+            for (key, value) in more.as_object().into_iter().flatten() {
+                thread[key] = value.clone();
+            }
+            thread
+        };
+        let runs = json!({ "status": "running", "activeRunId": "x", "activityRunStatus": "running",
+            "activityRunStartedAt": ago(3), "latestRunCompletedAt": null });
+        let asks = json!({ "status": "waiting", "pendingRuntimeRequest": { "id": "q", "kind": "user_input" } });
+        let settled = json!({ "settledAt": ago(200) });
+        app.shell.apply(json!({ "kind": "snapshot", "snapshot": {
+            "projects": [project("bakery", "Moon Bakery", "rocket", "orange"), project("synth", "Tiny Synth", "music", "violet"),
+                project("planes", "Paper Planes", "plane", "sky")],
+            "threads": [
+                thread("a", "bakery", "Add a cart that keeps its items", 4, json!({})),
+                thread("b", "bakery", "Fix the oven timer on Safari", 1, runs),
+                thread("d", "bakery", "Which payment service should we use?", 16, asks),
+                thread("e", "bakery", "Write the opening page", 300, settled.clone()),
+                thread("f", "bakery", "Move the menu to the new table", 900, settled),
+                thread("c", "synth", "Knobs that turn with the wheel", 30, json!({})),
+            ],
+        } }));
+        app.shell.loaded = true;
+        with_accounts(&mut app);
+        app.stored.tabs = ["bakery", "synth", "planes"].map(crate::stored::ProjectTab::of).into();
+        app.stored.active = Some("bakery".into());
+        app.go_to_thread("a");
+        let items = [
+            json!({ "type": "user_message", "text": "The cart forgets everything when I reload the page. Can you make it keep its items?" }),
+            json!({ "type": "reasoning", "text": "The cart lives only in memory." }),
+            json!({ "type": "command_execution", "input": "npm test -- cart", "output": "12 passed" }),
+            json!({ "type": "assistant_message", "text": "The cart now **keeps its items** after a reload.\n\n### What changed\n\n- `cart.ts` saves each change to the storage of the browser\n- old carts are thrown away after 30 days\n- the badge counts pieces, not lines\n\n```ts\n// Keep the cart for a month.\nexport function save(cart: Cart) {\n  const until = Date.now() + 30 * DAY;\n  localStorage.setItem(\"cart\", JSON.stringify({ cart, until }));\n}\n```\n\nAll 12 tests pass. See [cart.ts](/code/bakery/src/cart.ts) for the details." }),
+            json!({ "type": "user_message", "text": "Great. Now show a small message when something is added." }),
+            json!({ "type": "assistant_message", "text": "Done. A message slides in at the lower edge and goes away after three seconds.\n\n| Where | What |\n| --- | --- |\n| Desktop | lower right |\n| Phone | above the tab bar |" }),
+        ];
+        let items: Vec<_> = items
+            .into_iter()
+            .enumerate()
+            .map(|(place, mut item)| {
+                item["id"] = format!("i{place}").into();
+                item["runId"] = (if place < 4 { "r0" } else { "r1" }).into();
+                item["ordinal"] = place.into();
+                item["status"] = "completed".into();
+                item
+            })
+            .collect();
+        let runs: Vec<_> = (0..2)
+            .map(|place| {
+                json!({ "id": format!("r{place}"), "ordinal": place + 1, "status": "completed",
+            "startedAt": ago(20 - place * 8), "completedAt": ago(18 - place * 8) })
+            })
+            .collect();
+        let projection =
+            json!({ "thread": { "id": "a", "projectId": "bakery", "lineage": {} }, "runs": runs, "turnItems": items });
+        let _ = app.conversation.apply(json!({ "kind": "snapshot", "snapshotSequence": 1, "projection": projection }));
+        app.conversation.loaded = true;
+        (app, wire)
+    }
+
+    /// The looks as the phone page gets them, for pictures of it.
+    #[test]
+    #[ignore = "writes files"]
+    fn phone_looks() {
+        let folder = std::path::PathBuf::from(std::env::var("SHOTS").unwrap());
+        for theme in crate::look::THEMES {
+            for mode in [crate::look::Mode::Dark, crate::look::Mode::Light] {
+                let choice = crate::look::Choice { theme: theme.id.into(), mode, ..Default::default() };
+                let name = format!("{}-{mode:?}.json", theme.id).to_lowercase();
+                std::fs::write(folder.join(name), crate::look::for_phone(&choice).to_string()).unwrap();
+            }
+        }
+    }
+
+    /// Each place of the window in one look: `SHOTS=folder THEME=dawn MODE=light cargo test tour_shots -- --ignored`.
+    /// `ONLY=thread,settings` makes a few of them.
+    #[test]
+    #[ignore = "makes pictures to look at"]
+    fn tour_shots() {
+        use crate::look::{Choice, Mode};
+        let var = |name: &str| std::env::var(name).ok();
+        let mode = if var("MODE").as_deref() == Some("light") { Mode::Light } else { Mode::Dark };
+        let theme = var("THEME").unwrap_or_else(|| "slime".into());
+        let only = var("ONLY");
+        let size = if var("TALL").is_some() {
+            Vec2::new(1000.0, 1500.0)
+        } else if var("SMALL").is_some() {
+            Vec2::new(860.0, 620.0)
+        } else {
+            Vec2::new(1400.0, 900.0)
+        };
+        let small = if var("SMALL").is_some() { "-small" } else { "" };
+        let scale = if var("SHARP").is_some() { 2.0 } else { 1.0 };
+        type Stop = (&'static str, fn(&mut crate::app::App));
+        let stops: [Stop; 18] = [
+            ("thread", |_| {}),
+            ("new", |app| app.show_draft()),
+            ("choose", |app| app.new_tab()),
+            ("files", |app| app.open_view(View::Files)),
+            ("changes", |app| app.open_view(View::Changes)),
+            ("repo", |app| app.open_view(View::Repo)),
+            ("settings", |app| app.open_sheet(Sheet::Settings)),
+            ("look", |app| app.open_look_page()),
+            ("usage", |app| app.open_sheet(Sheet::Usage)),
+            ("activity", |app| app.open_sheet(Sheet::Activity)),
+            ("upstream", |app| app.open_sheet(Sheet::Upstream)),
+            ("palette", |app| app.open_palette()),
+            ("models", |app| app.composer.show_models = true),
+            ("effort", |app| app.composer.opens = Some("effort")),
+            ("nothing", |app| {
+                app.shell.threads.clear();
+                app.show_draft();
+            }),
+            ("starting", |app| app.page = crate::app::Page::Starting(None)),
+            ("problem", |app| {
+                app.page = crate::app::Page::Starting(Some("The port is taken by another program.".into()))
+            }),
+            ("signin", |app| app.page = crate::app::Page::SignIn { link: String::new(), problem: None, answer: None }),
+        ];
+        for (name, go) in stops {
+            if only.as_ref().is_some_and(|only| !only.split(',').any(|it| it == name)) {
+                continue;
+            }
+            let (mut app, _wire) = busy();
+            app.stored.look = Choice { theme: theme.clone(), mode, ..Choice::default() };
+            crate::look::choose(app.stored.look.clone());
+            crate::theme::install(&app.ctx);
+            let ctx = app.ctx.clone();
+            let mut camera = Camera::default();
+            camera.take(&ctx, size, scale, 3, |ui| app.window(ui));
+            go(&mut app);
+            let picture = camera.take(&ctx, size, scale, 14, |ui| app.window(ui));
+            save(&picture, &format!("{theme}-{}-{name}{small}", if mode == Mode::Light { "light" } else { "dark" }));
+        }
+    }
 }

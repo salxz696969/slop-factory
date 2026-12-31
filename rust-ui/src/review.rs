@@ -4,7 +4,7 @@ use crate::app::App;
 use crate::bar::square;
 use crate::composer::{button, take_shortcut};
 use crate::diff::{File, Kind, Line};
-use crate::theme::{self, MUTED, PRIMARY, TEXT, icons, sm, tint, xs};
+use crate::theme::{self, icons, sm, tint, xs};
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
@@ -176,15 +176,15 @@ pub fn plus(ui: &Ui, row: Rect, id: egui::Id) -> bool {
     }
     let place = square(row.left() + 23.0, row.top(), 20.0);
     let response = ui.interact(place, id, Sense::click());
-    theme::fill(ui.painter(), place, 4.0, if response.hovered() { theme::PRIMARY_HOVER } else { PRIMARY });
-    icons::PLUS.draw(ui.painter(), place.center(), 14.0, TEXT);
+    theme::fill(ui.painter(), place, 6.0, if response.hovered() { theme::primary_hover() } else { theme::primary() });
+    icons::PLUS.draw(ui.painter(), place.center(), 14.0, theme::on_primary());
     response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Comment on this line").clicked()
 }
 
 /// Shows that a line has no counterpart on this side.
 pub fn nothing(ui: &Ui, row: Rect) {
     let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(row));
-    let line = egui::Stroke::new(1.0, tint(TEXT, 0.07));
+    let line = egui::Stroke::new(1.0, tint(theme::text(), 0.07));
     let mut x = row.left() - row.height();
     while x < row.right() {
         painter.line_segment([pos2(x, row.bottom()), pos2(x + row.height(), row.top())], line);
@@ -195,15 +195,15 @@ pub fn nothing(ui: &Ui, row: Rect) {
 /// A comment below its line. Gives whether it shall go.
 pub fn comment(ui: &Ui, place: Rect, id: &str, text: &str) -> bool {
     let painter = ui.painter();
-    painter.rect_filled(place, 0.0, theme::CODE);
-    painter.rect_filled(place.with_max_x(place.left() + 1.0), 0.0, theme::FOCUS);
-    icons::MESSAGE_CIRCLE.at(painter, place.min + vec2(12.0, 13.0), 14.0, theme::FOCUS);
+    painter.rect_filled(place, 0.0, theme::code());
+    painter.rect_filled(place.with_max_x(place.left() + 1.0), 0.0, theme::focus_line());
+    icons::MESSAGE_CIRCLE.at(painter, place.min + vec2(12.0, 13.0), 14.0, theme::focus_line());
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let (line, color) = if line.is_empty() { ("Quote", MUTED) } else { (line.as_str(), TEXT) };
+    let (line, color) = if line.is_empty() { ("Quote", theme::muted()) } else { (line.as_str(), theme::text()) };
     let text_id = ui.scope_id().with(("comment", id));
     sm(color).selectable(ui, place.min + vec2(38.0, 10.0), line, place.width() - 80.0, text_id);
     let cross = square(place.right() - 34.0, place.top() + 8.0, 24.0);
-    crate::bar::icon_button(ui, cross, &format!("Remove comment {id}"), icons::X, 14.0, MUTED).clicked()
+    crate::bar::icon_button(ui, cross, &format!("Remove comment {id}"), icons::X, 14.0, theme::muted()).clicked()
 }
 
 pub enum Written {
@@ -249,28 +249,28 @@ impl Draft {
     /// The field for a comment below its line.
     pub fn show(&mut self, ui: &mut Ui, place: Rect) -> Written {
         let painter = ui.painter().clone();
-        painter.rect_filled(place, 0.0, theme::CODE);
+        painter.rect_filled(place, 0.0, theme::code());
         let field = Rect::from_min_size(place.min + vec2(14.0, 12.0), vec2(place.width() - 28.0, 66.0));
-        theme::fill(&painter, field, 8.0, theme::FIELD);
+        theme::fill(&painter, field, 8.0, theme::field());
         let id = ui.scope_id().with("comment");
         let mut done = false;
         let mut cancelled = false;
         if ui.memory(|memory| memory.has_focus(id)) {
-            theme::outline(&painter, field, 8.0, theme::FOCUS);
+            theme::outline(&painter, field, 8.0, theme::focus_line());
             done = ui.input_mut(|input| take_shortcut(input, Modifiers::COMMAND, Key::Enter));
             cancelled = ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape));
         }
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(field.shrink2(vec2(10.0, 6.0))));
         egui::ScrollArea::vertical().id_salt("comment text").auto_shrink(false).show(&mut inside, |ui| {
             let edit = egui::TextEdit::multiline(&mut self.text).id(id).frame(egui::Frame::NONE);
-            let edit = edit.margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id).desired_rows(2);
+            let edit = edit.margin(egui::Margin::ZERO).font(sm(theme::text()).format().font_id).desired_rows(2);
             let edit = ui.add(edit.desired_width(f32::INFINITY));
             if std::mem::take(&mut self.fresh) {
                 edit.request_focus();
             }
         });
         let line = field.bottom() + 6.0;
-        xs(MUTED).size(11.0, 16.0).label(ui, pos2(field.left(), line + 4.0), "Ctrl + Enter to send");
+        xs(theme::muted()).size(11.0, 16.0).label(ui, pos2(field.left(), line + 4.0), "Ctrl + Enter to send");
         let ready = !self.text.trim().is_empty();
         let send = Rect::from_min_size(pos2(field.right() - 78.0, line), vec2(78.0, 24.0));
         done |= button(ui, send, "Comment", "Comment", ready).clicked();
@@ -291,7 +291,7 @@ impl Draft {
 /// The two buttons that choose how changes stand. Gives whether they stand side by side after it.
 pub fn layout_buttons(ui: &Ui, right: f32, top: f32, split: bool) -> bool {
     let group = Rect::from_min_size(pos2(right - 68.0, top), vec2(68.0, 28.0));
-    theme::fill(ui.painter(), group, 8.0, theme::CONTROL);
+    theme::fill(ui.painter(), group, 8.0, theme::control_rest());
     let mut chosen = split;
     for (left, name, icon, on, to) in [
         (2.0, "Stacked diff view", icons::ROWS_2, !split, false),
@@ -300,9 +300,9 @@ pub fn layout_buttons(ui: &Ui, right: f32, top: f32, split: bool) -> bool {
         let place = Rect::from_min_size(group.min + vec2(left, 2.0), vec2(32.0, 24.0));
         let response = ui.interact(place, ui.scope_id().with(name), Sense::click());
         if on || response.hovered() {
-            theme::fill(ui.painter(), place, 6.0, if on { theme::ACTIVE } else { theme::HOVER });
+            theme::fill(ui.painter(), place, 6.0, if on { theme::active() } else { theme::hover() });
         }
-        icon.draw(ui.painter(), place.center(), 14.0, if on { TEXT } else { MUTED });
+        icon.draw(ui.painter(), place.center(), 14.0, if on { theme::text() } else { theme::muted() });
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name).clicked() {
             chosen = to;
         }
@@ -314,9 +314,9 @@ pub fn layout_buttons(ui: &Ui, right: f32, top: f32, split: bool) -> bool {
 pub fn toggle(ui: &Ui, place: Rect, name: &str, icon: theme::Icon, on: bool) -> bool {
     let response = ui.interact(place, ui.scope_id().with(icon.0), Sense::click());
     if on || response.hovered() {
-        theme::fill(ui.painter(), place, 8.0, if on { theme::CONTROL } else { theme::HOVER });
+        theme::fill(ui.painter(), place, 8.0, if on { theme::control_rest() } else { theme::hover() });
     }
-    icon.draw(ui.painter(), place.center(), 14.0, if on { TEXT } else { MUTED });
+    icon.draw(ui.painter(), place.center(), 14.0, if on { theme::text() } else { theme::muted() });
     response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name).clicked()
 }
 

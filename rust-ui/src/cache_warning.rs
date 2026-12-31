@@ -2,7 +2,7 @@
 use crate::app::App;
 use crate::clock;
 use crate::model::Thread;
-use crate::theme::{MUTED, WARNING_TEXT, icons, sm, tint};
+use crate::theme::{self, icons, sm, tint};
 use eframe::egui::{Color32, Rect, Sense, Ui, pos2, vec2};
 use serde_json::Value;
 use std::time::Duration;
@@ -81,8 +81,8 @@ impl App {
 impl Warning {
     pub fn color(self) -> Color32 {
         match self {
-            Self::Soon(_) => WARNING_TEXT,
-            Self::Uncertain => MUTED,
+            Self::Soon(_) => theme::warning_text(),
+            Self::Uncertain => theme::muted(),
         }
     }
 

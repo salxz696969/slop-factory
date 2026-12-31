@@ -3,9 +3,10 @@
 use crate::app::{App, Topic};
 use crate::file_icons;
 use crate::keyboard::{field_id, list_keys};
-use crate::palette::{SCRIM, foot, sheet_frame};
+use crate::mascot::Scene;
+use crate::palette::{foot, scrim, sheet_frame};
 use crate::room;
-use crate::theme::{self, MUTED, TEXT, Type, icons, sm, xs};
+use crate::theme::{self, Type, icons, sm, xs};
 use crate::viewers::View;
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, pos2, text::LayoutJob, vec2};
 use serde_json::{Value, json};
@@ -49,9 +50,9 @@ fn marked_text(path: &str, from: usize, found: &HashSet<usize>, look: Type, widt
     for (place, letter) in path.char_indices().filter(|(place, _)| *place >= from) {
         let look = match (found.is_empty(), found.contains(&place)) {
             (true, _) => look,
-            (_, true) => Type { color: TEXT, ..look }.weight(600.0),
+            (_, true) => Type { color: theme::text(), ..look }.weight(600.0),
             // Small words are lighter in a row that is lit, and names step back behind their found letters.
-            _ => Type { color: if look.color == TEXT { MUTED } else { look.color }, ..look },
+            _ => Type { color: if look.color == theme::text() { theme::muted() } else { look.color }, ..look },
         };
         job.append(letter.encode_utf8(&mut [0; 4]), 0.0, look.format());
     }
@@ -117,16 +118,16 @@ impl App {
         let area =
             egui::Modal::default_area(egui::Id::unique("file picker")).anchor(egui::Align2::CENTER_TOP, vec2(0.0, top));
         let modal = egui::Modal::new(egui::Id::unique("file picker")).frame(sheet_frame(12)).area(area);
-        let shown = modal.backdrop_color(SCRIM).show(ui.ctx(), |ui| {
+        let shown = modal.backdrop_color(scrim()).show(ui.ctx(), |ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(sheet, list_height + 88.0), Sense::hover());
             let painter = ui.painter().clone();
-            icons::SEARCH.at(&painter, rect.min + vec2(19.0, 16.0), 16.0, MUTED);
+            icons::SEARCH.at(&painter, rect.min + vec2(19.0, 16.0), 16.0, theme::muted());
             let field = Rect::from_min_size(rect.min + vec2(41.0, 14.0), vec2(sheet - 64.0, 20.0));
             let edit = egui::TextEdit::singleline(&mut picker.text).frame(egui::Frame::NONE);
             let edit = edit.id(field_id(ui, "file to open")).margin(egui::Margin::ZERO);
-            let edit = ui.put(field, edit.font(sm(TEXT).format().font_id));
+            let edit = ui.put(field, edit.font(sm(theme::text()).format().font_id));
             if picker.text.is_empty() {
-                sm(MUTED).at(&painter, field.min, "Search files…");
+                sm(theme::muted()).at(&painter, field.min, "Search files…");
             }
             if edit.changed() {
                 (picker.marked, moved) = (0, true);
@@ -137,16 +138,21 @@ impl App {
             foot(ui, rect, "", "Open file", "Back");
             let list = Rect::from_min_max(rect.min + vec2(8.0, 48.0), pos2(rect.right() - 6.0, rect.bottom() - 40.0));
             if picker.found.is_empty() {
+                let list = list.with_max_y(list.bottom() - 8.0);
+                if picker.waits && picker.problem.is_none() && !folder.is_empty() {
+                    return crate::light::loading(ui, list, "Looking through the files…");
+                }
                 let words = match (&picker.problem, picker.waits, picker.text.trim().is_empty()) {
-                    _ if folder.is_empty() => "Open a project to search its files.",
+                    _ if folder.is_empty() => "Open a project first",
                     (Some(problem), ..) => problem,
-                    (None, true, true) => "Indexing workspace files…",
-                    (None, true, false) => "Searching workspace files…",
-                    (None, false, true) => "No files found.",
-                    (None, false, false) => "No matching files.",
+                    (None, _, true) => "No files yet",
+                    (None, _, false) => "No file has this name",
                 };
-                let words = sm(MUTED).wrap(&painter, words, list.width() - 40.0);
-                theme::label(ui, pos2(list.center().x - words.size().x / 2.0, list.top() + 40.0), words, MUTED);
+                let of = if folder.is_empty() { Scene::Folder } else { Scene::Search };
+                match picker.problem.as_deref().filter(|_| !folder.is_empty()) {
+                    Some(why) => crate::mascot::state(ui, list, Scene::Oops, "The files could not be read", why),
+                    None => crate::mascot::state(ui, list, of, words, ""),
+                };
                 return;
             }
             let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
@@ -154,7 +160,7 @@ impl App {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.add_space(8.0);
                 let (head, _) = ui.allocate_exact_size(vec2(sheet - 16.0, 28.0), Sense::hover());
-                xs(MUTED).weight(500.0).fit(ui, head.min + vec2(8.0, 6.0), &project, sheet - 74.0);
+                xs(theme::muted()).weight(500.0).fit(ui, head.min + vec2(8.0, 6.0), &project, sheet - 74.0);
                 for (place, path) in picker.found.iter().enumerate() {
                     let (row, response) = ui.allocate_exact_size(vec2(wide, ROW), Sense::click());
                     if response.hovered() && ui.input(|input| input.pointer.is_moving()) {
@@ -171,13 +177,13 @@ impl App {
                         file_icons::draw(ui.painter(), row.min + vec2(8.0, 8.0), 16.0, path);
                         let found = letters(path, &picker.matched);
                         let name = path.rfind('/').map_or(0, |place| place + 1);
-                        let name = ui.painter().layout_job(marked_text(path, name, &found, sm(TEXT), 340.0));
+                        let name = ui.painter().layout_job(marked_text(path, name, &found, sm(theme::text()), 340.0));
                         let after = row.left() + 38.0 + name.size().x;
-                        ui.painter().galley(row.min + vec2(32.0, 6.0), name, TEXT);
+                        ui.painter().galley(row.min + vec2(32.0, 6.0), name, theme::text());
                         let room = (row.right() - 8.0 - after).max(20.0);
                         let whole = marked_text(path, 0, &found, xs(theme::row_small(place == picker.marked)), room);
                         let whole = ui.painter().layout_job(whole);
-                        ui.painter().galley(pos2(after, row.top() + 8.0), whole, MUTED);
+                        ui.painter().galley(pos2(after, row.top() + 8.0), whole, theme::muted());
                     }
                     if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !picker.waits {
                         chosen = Some(path.clone());

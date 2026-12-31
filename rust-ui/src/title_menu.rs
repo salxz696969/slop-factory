@@ -3,7 +3,7 @@
 use crate::actions::Question;
 use crate::app::App;
 use crate::bar::menu_label;
-use crate::theme::{self, ERROR_TEXT, Icon, MUTED, TEXT, icons, sm, tint, xs};
+use crate::theme::{self, Icon, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::json;
 
@@ -25,15 +25,15 @@ fn line_of(ui: &mut Ui, icon: Icon, text: &str, keys: &str, danger: bool) -> Res
     let lit = response.hovered();
     theme::row(ui.painter(), rect, 8.0, lit);
     let (mark, color) = match (danger, lit) {
-        (true, _) => (ERROR_TEXT, ERROR_TEXT),
-        (_, true) => (theme::POPUP_ROW_ICON, TEXT),
-        _ => (tint(MUTED, 0.8), TEXT),
+        (true, _) => (theme::error_text(), theme::error_text()),
+        (_, true) => (theme::popup_row_icon(), theme::text()),
+        _ => (tint(theme::muted(), 0.8), theme::text()),
     };
     icon.at(ui.painter(), rect.min + vec2(8.0, 6.0), 16.0, mark);
     let hint = crate::shortcuts::key_hint(text, keys);
     let keys = xs(theme::row_small(lit)).lay(ui.painter(), keys, 120.0);
     sm(color).within(ui.painter(), rect.min + vec2(32.0, 4.0), text, rect.width() - 48.0 - keys.size().x);
-    ui.painter().galley(pos2(rect.right() - 8.0 - keys.size().x, rect.top() + 6.0), keys, MUTED);
+    ui.painter().galley(pos2(rect.right() - 8.0 - keys.size().x, rect.top() + 6.0), keys, theme::muted());
     response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint)
 }
 
@@ -45,21 +45,21 @@ pub fn option(ui: &mut Ui, text: &str, detail: &str, chosen: bool) -> Response {
     let lit = response.hovered() || chosen;
     theme::row(ui.painter(), rect, 8.0, lit);
     let detail = xs(theme::row_small(lit)).lay(ui.painter(), detail, 120.0);
-    sm(TEXT).within(ui.painter(), rect.min + vec2(8.0, 4.0), text, rect.width() - 24.0 - detail.size().x);
-    ui.painter().galley(pos2(rect.right() - 8.0 - detail.size().x, rect.top() + 6.0), detail, MUTED);
+    sm(theme::text()).within(ui.painter(), rect.min + vec2(8.0, 4.0), text, rect.width() - 24.0 - detail.size().x);
+    ui.painter().galley(pos2(rect.right() - 8.0 - detail.size().x, rect.top() + 6.0), detail, theme::muted());
     response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(text)
 }
 
 /// A line that opens another menu beside this one.
 pub fn more(ui: &mut Ui, text: &str, inside: impl FnOnce(&mut Ui)) {
     let line = option(ui, text, "", false);
-    icons::CHEVRON_RIGHT.at(ui.painter(), line.rect.right_top() + vec2(-22.0, 7.0), 14.0, MUTED);
+    icons::CHEVRON_RIGHT.at(ui.painter(), line.rect.right_top() + vec2(-22.0, 7.0), 14.0, theme::muted());
     egui::containers::menu::SubMenu::new().show(ui, &line, inside);
 }
 
 fn divider(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
-    theme::rule(ui.painter(), rect.left() + 8.0, rect.right() - 8.0, rect.top() + 4.0, theme::BORDER);
+    theme::rule(ui.painter(), rect.left() + 8.0, rect.right() - 8.0, rect.top() + 4.0, theme::border());
 }
 
 impl App {
@@ -70,28 +70,28 @@ impl App {
                 .then_some(self.conversation.thread.title.as_str())
                 .filter(|title| !title.is_empty())
                 .unwrap_or("New thread");
-            sm(TEXT).weight(500.0).within(ui.painter(), at, title, width);
+            sm(theme::text()).weight(500.0).within(ui.painter(), at, title, width);
             return;
         };
-        let words = sm(TEXT).weight(500.0).lay(ui.painter(), &thread.title, width);
+        let words = sm(theme::text()).weight(500.0).lay(ui.painter(), &thread.title, width);
         let place = Rect::from_min_size(at - vec2(8.0, 4.0), words.size() + vec2(16.0, 8.0));
         let response = ui.interact(place, ui.scope_id().with(("title", &thread.id)), Sense::click_and_drag());
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
         let near = response.hovered() || open;
         let end = pos2(place.right() - 4.0, at.y + 3.0);
         if near {
-            theme::fill(ui.painter(), place.with_max_x(end.x + 20.0), 6.0, theme::HOVER);
+            theme::fill(ui.painter(), place.with_max_x(end.x + 20.0), 6.0, theme::hover());
         }
         let shown = crate::motion::lit(ui, &response, near);
         if shown > 0.0 {
-            icons::CHEVRON_DOWN.at(ui.painter(), end, 14.0, tint(MUTED, shown));
+            icons::CHEVRON_DOWN.at(ui.painter(), end, 14.0, tint(theme::muted(), shown));
         }
         egui::text_selection::LabelSelectionState::label_text_selection(
             ui,
             &response,
             at,
             words,
-            TEXT,
+            theme::text(),
             egui::Stroke::NONE,
         );
         egui::Popup::menu(&response).frame(frame()).gap(4.0).show(|ui| self.title_menu(ui));
@@ -139,7 +139,7 @@ impl App {
             ui.copy_text(self.thread_link(&thread.id));
         }
         let more = line_of(ui, icons::COPY, "Copy other", "", false);
-        icons::CHEVRON_RIGHT.at(ui.painter(), more.rect.right_top() + vec2(-22.0, 7.0), 14.0, MUTED);
+        icons::CHEVRON_RIGHT.at(ui.painter(), more.rect.right_top() + vec2(-22.0, 7.0), 14.0, theme::muted());
         self.copy_menu(ui, &more, &thread);
         divider(ui);
         if line(ui, icons::TRASH_2, "Delete", "", true) {

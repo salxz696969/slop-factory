@@ -6,7 +6,7 @@ use crate::bar::{icon_control, square};
 use crate::log::Area;
 use crate::palette::key_cap;
 use crate::peek::Keyed;
-use crate::theme::{self, Icon, MUTED, TEXT, icons, sm, tint};
+use crate::theme::{self, Icon, icons, sm, tint};
 use crate::viewers::View;
 use eframe::egui::{self, Color32, Event, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 
@@ -131,7 +131,7 @@ impl App {
         }
         let begin = area.right() - 6.0 - BUTTONS.len() as f32 * 32.0;
         let shortcuts = square(begin - 64.0, 8.5, 28.0);
-        if icon_control(ui, shortcuts, "Keyboard shortcuts", icons::MESSAGE_CIRCLE_QUESTION_MARK, 16.0, MUTED)
+        if icon_control(ui, shortcuts, "Keyboard shortcuts", icons::MESSAGE_CIRCLE_QUESTION_MARK, 16.0, theme::muted())
             .keys(self, "Keyboard shortcuts", "shortcuts.open")
             .clicked()
         {
@@ -142,7 +142,7 @@ impl App {
         if self.idea.open {
             theme::fill(ui.painter(), ideas, 8.0, lit);
         }
-        let color = if self.idea.open { TEXT } else { MUTED };
+        let color = if self.idea.open { theme::text() } else { theme::muted() };
         if icon_control(ui, ideas, "Ideas", icons::LIGHTBULB, 16.0, color).keys(self, "Ideas", "idea.write").clicked() {
             self.log_command("idea.write", None);
             self.open_ideas();
@@ -156,13 +156,13 @@ impl App {
             }
             if let Some(why) = missing.filter(|_| !on) {
                 // It does not light up below the mouse, because a click does nothing.
-                icon.draw(ui.painter(), place.center(), 16.0, tint(MUTED, 0.5));
+                icon.draw(ui.painter(), place.center(), 16.0, tint(theme::muted(), 0.5));
                 let response = ui.interact(place, ui.scope_id().with(("missing", name)), Sense::hover());
                 response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, false, name));
                 response.on_hover_text(format!("{name}\n{why}"));
                 continue;
             }
-            let color = if on { TEXT } else { MUTED };
+            let color = if on { theme::text() } else { theme::muted() };
             if icon_control(ui, place, name, icon, 16.0, color).keys(self, name, command).clicked() {
                 pressed = Some((what, command));
             }
@@ -209,14 +209,14 @@ impl App {
         let height = 32.0 + ALL.len() as f32 * 34.0;
         let corner = pos2(area.center().x - width / 2.0, area.center().y - height / 2.0 - 26.0);
         let painter = ui.painter().clone();
-        let title = sm(TEXT).weight(500.0).lay(&painter, "Open a surface", width);
-        painter.galley(pos2(area.center().x - title.size().x / 2.0, corner.y), title, TEXT);
+        let title = sm(theme::text()).weight(500.0).lay(&painter, "Open a surface", width);
+        painter.galley(pos2(area.center().x - title.size().x / 2.0, corner.y), title, theme::text());
         if area.height() > height + 64.0 && width >= 220.0 {
             let at = corner + vec2(10.0, height + 12.0);
-            let x = key_cap(ui, at, "↑ ↓", MUTED);
-            crate::theme::xs(MUTED).at(&painter, pos2(x + 6.0, at.y + 2.0), "Move");
-            let x = key_cap(ui, pos2(x + 60.0, at.y), "Enter", MUTED);
-            crate::theme::xs(MUTED).at(&painter, pos2(x + 6.0, at.y + 2.0), "Open");
+            let x = key_cap(ui, at, "↑ ↓", theme::muted());
+            crate::theme::xs(theme::muted()).at(&painter, pos2(x + 6.0, at.y + 2.0), "Move");
+            let x = key_cap(ui, pos2(x + 60.0, at.y), "Enter", theme::muted());
+            crate::theme::xs(theme::muted()).at(&painter, pos2(x + 6.0, at.y + 2.0), "Open");
         }
         let mut number = 0;
         let mut chosen = None;
@@ -224,14 +224,14 @@ impl App {
             let row = Rect::from_min_size(corner + vec2(0.0, 32.0 + place as f32 * 34.0), vec2(width, 32.0));
             let missing = self.is_missing(what);
             let response = ui.interact(row, ui.scope_id().with(("surface", name)), Sense::click());
-            let color = if missing.is_some() { tint(MUTED, 0.5) } else { MUTED };
-            let look = if missing.is_some() { tint(TEXT, 0.5) } else { TEXT };
+            let color = if missing.is_some() { tint(theme::muted(), 0.5) } else { theme::muted() };
+            let look = if missing.is_some() { tint(theme::text(), 0.5) } else { theme::text() };
             if missing.is_none() {
                 if response.hovered() && ui.input(|input| input.pointer.is_moving()) {
                     self.viewers.marked = Some(number);
                 }
                 if self.viewers.marked == Some(number) {
-                    theme::fill(&painter, row, 8.0, theme::HOVER);
+                    theme::fill(&painter, row, 8.0, theme::hover());
                 }
                 number += 1;
             }

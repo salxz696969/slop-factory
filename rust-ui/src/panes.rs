@@ -5,7 +5,7 @@ use crate::app::App;
 use crate::bar::{icon_control, tab_cross};
 use crate::peek::Keyed;
 use crate::terminal::name_of;
-use crate::theme::{self, Icon, MUTED, TEXT, icons, tint, xs};
+use crate::theme::{self, Icon, icons, tint, xs};
 use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
 use serde::{Deserialize, Serialize};
 
@@ -88,13 +88,13 @@ fn buttons(app: &App, ui: &Ui, right: f32, top: f32, lines: bool) -> Option<Wish
     for (place, (name, icon, it, command)) in BUTTONS.into_iter().enumerate() {
         let left = right - (BUTTONS.len() - place) as f32 * 22.0;
         let rect = Rect::from_min_size(pos2(left, top), vec2(21.0, 21.0));
-        let response = icon_control(ui, rect, name, icon, 13.0, TEXT).keys(app, name, command);
+        let response = icon_control(ui, rect, name, icon, 13.0, theme::text()).keys(app, name, command);
         if response.clicked() {
             wish = Some(it);
         }
         if lines && place > 0 {
             let line = Rect::from_min_size(pos2(left - 1.0, top + 2.5), vec2(1.0, 16.0));
-            theme::fill(ui.painter(), line, 0.0, tint(theme::BORDER, 0.8));
+            theme::fill(ui.painter(), line, 0.0, tint(theme::border(), 0.8));
         }
     }
     wish
@@ -104,8 +104,8 @@ fn buttons(app: &App, ui: &Ui, right: f32, top: f32, lines: bool) -> Option<Wish
 pub fn toolbar(app: &App, ui: &Ui, area: Rect) -> Option<Wish> {
     let bar = Rect::from_min_size(pos2(area.right() - 119.0, area.top() + 9.0), vec2(111.0, 23.0));
     // The gray of the terminal is behind them, so that no words of it run through.
-    theme::fill(ui.painter(), bar, 6.0, theme::SURFACE);
-    theme::outline(ui.painter(), bar, 6.0, theme::EDGE);
+    theme::fill(ui.painter(), bar, 6.0, theme::surface());
+    theme::outline(ui.painter(), bar, 6.0, theme::edge());
     buttons(app, ui, bar.right(), bar.top() + 1.0, true)
 }
 
@@ -122,7 +122,7 @@ impl App {
     /// The groups with their terminals. Gives what was asked for, and the terminal that was clicked or
     /// whose cross was.
     pub fn terminal_list(&self, ui: &mut Ui, area: Rect, groups: &[Group], active: &str) -> (Option<Wish>, Click) {
-        theme::fill(ui.painter(), area.with_max_x(area.left() + 1.0), 0.0, theme::EDGE);
+        theme::fill(ui.painter(), area.with_max_x(area.left() + 1.0), 0.0, theme::edge());
         // The list has the tabs of the terminals, so its head and its open one look like those of the second bar.
         let shades = self.shades();
         let head = Rect::from_min_max(area.min + vec2(1.0, 0.0), pos2(area.right(), area.top() + 24.0));
@@ -144,15 +144,16 @@ impl App {
                     };
                     let (row, response) = ui.allocate_exact_size(vec2(inner.width(), 22.0), Sense::click());
                     let on = group.ids.iter().any(|id| id == active);
-                    let color = if on || response.hovered() { TEXT } else { MUTED };
+                    let color = if on || response.hovered() { theme::text() } else { theme::muted() };
                     if on || response.hovered() {
-                        theme::fill(ui.painter(), row, 4.0, tint(theme::HOVER, if on { 0.5 } else { 0.4 }));
+                        theme::fill(ui.painter(), row, 4.0, tint(theme::hover(), if on { 0.5 } else { 0.4 }));
                     }
                     icon.at(ui.painter(), row.min + vec2(6.0, 5.0), 12.0, color);
                     xs(color).size(11.0, 16.0).at(ui.painter(), row.min + vec2(22.0, 3.0), name);
-                    let count = xs(MUTED).size(10.0, 14.0).lay(ui.painter(), &group.ids.len().to_string(), 20.0);
+                    let count =
+                        xs(theme::muted()).size(10.0, 14.0).lay(ui.painter(), &group.ids.len().to_string(), 20.0);
                     let at = pos2(row.right() - 6.0 - count.size().x, row.top() + 4.0);
-                    ui.painter().galley(at, count, MUTED);
+                    ui.painter().galley(at, count, theme::muted());
                     if !on && response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                         click = Click::Show(group.ids[0].clone());
                     }
@@ -162,10 +163,10 @@ impl App {
                     let row = space.with_max_y(space.bottom() - 2.0);
                     let (on, near) = (id == active, ui.rect_contains_pointer(row));
                     if on || near {
-                        let color = if on { shades.front } else { tint(theme::HOVER, 0.6) };
+                        let color = if on { shades.front } else { tint(theme::hover(), 0.6) };
                         theme::fill(ui.painter(), row, 8.0, color);
                     }
-                    let color = if on || near { TEXT } else { MUTED };
+                    let color = if on || near { theme::text() } else { theme::muted() };
                     let label = name_of(&self.terminals, id);
                     icons::SQUARE_TERMINAL.at(ui.painter(), row.min + vec2(6.0, 6.0), 12.0, color);
                     xs(color).within(ui.painter(), row.min + vec2(22.0, 4.0), &label, row.width() - 52.0);

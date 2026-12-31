@@ -1,6 +1,6 @@
-//! Windows synthesizes each reply into a seekable in-memory stream. Only the pipes carry text.
+//! The system synthesizes each reply into a seekable in-memory stream. Only the pipes carry text.
 use crate::motion;
-use crate::theme::{self, Icon, MUTED, PRIMARY, TEXT, icons, xs};
+use crate::theme::{self, Icon, icons, xs};
 use eframe::egui::{self, Painter, Pos2, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, Command, Stdio};
@@ -41,6 +41,26 @@ impl Player {
     }
 }
 
+/// The program that makes the sound.
+#[cfg(target_os = "macos")]
+fn player() -> Command {
+    let mut command = Command::new("/usr/bin/osascript");
+    command.args(["-l", "JavaScript", "-e", include_str!("speech.js")]);
+    command
+}
+
+#[cfg(not(target_os = "macos"))]
+fn player() -> Command {
+    let mut command = Command::new("powershell.exe");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    command.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", include_str!("speech.ps1")]);
+    command
+}
+
 #[derive(Default)]
 pub struct Speech {
     player: Option<Player>,
@@ -51,6 +71,25 @@ pub struct Speech {
 impl Speech {
     pub fn playing(&self, id: &str) -> bool {
         self.player.as_ref().is_some_and(|player| player.id == id)
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.player.is_some()
+    }
+
+    /// How many milliseconds of the audio are still to come. Nothing when none plays.
+    pub fn left(&self) -> Option<i64> {
+        let player = self.player.as_ref()?;
+        Some(if player.duration == 0 { i64::MAX } else { player.duration - player.position })
+    }
+
+    pub fn stop(&mut self) {
+        self.player = None;
+    }
+
+    /// Says a line at once, in place of what was being said.
+    pub fn say(&mut self, line: &str) -> std::io::Result<()> {
+        self.start("line", line)
     }
 
     pub fn toggle(&mut self, id: &str, text: &str) -> std::io::Result<()> {
@@ -72,18 +111,7 @@ impl Speech {
 
     fn launch(&mut self, id: &str, kind: &'static str, value: &str) -> std::io::Result<()> {
         self.player = None;
-        let mut command = Command::new("powershell.exe");
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000);
-        }
-        let mut child = command
-            .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", include_str!("speech.ps1")])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
+        let mut child = player().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
         let mut pipe = child.stdin.take().expect("piped input");
         let lines = BufReader::new(child.stdout.take().expect("piped output"));
         let words = serde_json::to_string(value)?;
@@ -168,7 +196,7 @@ fn symbol(painter: &Painter, center: Pos2, size: f32, svg: &'static str) {
 
 pub fn stop_button(ui: &Ui, rect: Rect) -> Response {
     control(ui, rect, "Stop reading", 8.0, |painter, near| {
-        theme::fill(painter, rect, 8.0, theme::HOVER.gamma_multiply(near));
+        theme::fill(painter, rect, 8.0, theme::hover().gamma_multiply(near));
         symbol(painter, rect.center(), 16.0, include_str!("../assets/stop_circle.svg"));
     })
 }
@@ -180,8 +208,8 @@ fn skip(ui: &Ui, rect: Rect, forward: bool) -> bool {
         false => ("Back 5 seconds", icons::ROTATE_CCW),
     };
     let response = control(ui, rect, name, 8.0, |painter, near| {
-        theme::fill(painter, rect, 8.0, theme::HOVER.gamma_multiply(near));
-        let color = motion::blend(MUTED, TEXT, near);
+        theme::fill(painter, rect, 8.0, theme::hover().gamma_multiply(near));
+        let color = motion::blend(theme::muted(), theme::text(), near);
         icon.draw(painter, Icon::settled(painter, rect.center(), 22.0), 22.0, color);
         let seconds = xs(color).size(9.0, 10.0).weight(700.0).lay(painter, "5", 12.0);
         painter.galley(rect.center() - seconds.mesh_bounds.center().to_vec2(), seconds, color);
@@ -241,7 +269,7 @@ impl Speech {
         let now = self.speed.unwrap_or(100);
         let speed = Rect::from_min_size(pos2(panel.left() + 16.0, middle.y - 14.0), vec2(chip, 28.0));
         let response = control(ui, speed, "Playback speed", 8.0, |painter, near| {
-            let color = motion::blend(MUTED, TEXT, near);
+            let color = motion::blend(theme::muted(), theme::text(), near);
             let words = xs(color).weight(500.0).lay(painter, &rate(now), chip);
             painter.galley(pos2(speed.left(), speed.center().y - words.size().y / 2.0), words, color);
         });
@@ -262,9 +290,9 @@ impl Speech {
         let play = Rect::from_center_size(middle, Vec2::splat(36.0));
         let paused = player.paused;
         let response = control(ui, play, if paused { "Play" } else { "Pause" }, 18.0, |painter, near| {
-            painter.circle_filled(middle, 18.0, motion::blend(PRIMARY, theme::PRIMARY_HOVER, near));
+            painter.circle_filled(middle, 18.0, motion::blend(theme::primary(), theme::primary_hover(), near));
             if paused {
-                crate::composer::soft_triangle(painter, middle, TEXT);
+                crate::composer::soft_triangle(painter, middle, theme::on_primary());
             } else {
                 symbol(painter, middle, 22.0, include_str!("../assets/pause.svg"));
             }
@@ -287,8 +315,8 @@ impl Speech {
         // The cross ends about where the time above it ends.
         let close = Rect::from_min_size(pos2(panel.right() - 36.0, middle.y - 14.0), Vec2::splat(28.0));
         let response = control(ui, close, "Close player", 8.0, |painter, near| {
-            theme::fill(painter, close, 8.0, theme::HOVER.gamma_multiply(near));
-            let color = motion::blend(MUTED, TEXT, near);
+            theme::fill(painter, close, 8.0, theme::hover().gamma_multiply(near));
+            let color = motion::blend(theme::muted(), theme::text(), near);
             icons::X.draw(painter, Icon::settled(painter, close.center(), 16.0), 16.0, color);
         });
         if response.clicked() {
@@ -302,11 +330,11 @@ impl Player {
     fn line(&mut self, ui: &Ui, row: Rect) {
         let painter = ui.painter();
         if self.duration == 0 {
-            let words = xs(MUTED).lay(painter, "Preparing audio\u{2026}", row.width());
-            painter.galley(row.center() - words.size() / 2.0, words, MUTED);
+            let words = xs(theme::muted()).lay(painter, "Preparing audio\u{2026}", row.width());
+            painter.galley(row.center() - words.size() / 2.0, words, theme::muted());
             return;
         }
-        let whole = xs(MUTED).lay(painter, &stamp(self.duration), 60.0);
+        let whole = xs(theme::muted()).lay(painter, &stamp(self.duration), 60.0);
         let track = Rect::from_center_size(row.center(), vec2(row.width() - 2.0 * (whole.size().x + 12.0), 4.0));
         let hit = ui.interact(track.expand2(vec2(6.0, 8.0)), ui.scope_id().with("seek"), Sense::click_and_drag());
         let pointed = hit.interact_pointer_pos().map(|point| {
@@ -326,10 +354,10 @@ impl Player {
         let at = self.held.unwrap_or(self.position);
         let end = track.left() + at as f32 / self.duration as f32 * track.width();
         let bar = track.expand2(vec2(0.0, near));
-        theme::fill(painter, bar, 3.0, theme::POPUP_ACTIVE);
-        theme::fill(painter, bar.with_max_x(end), 3.0, PRIMARY);
-        painter.circle_filled(pos2(end, track.center().y), 5.0 + 1.5 * near, PRIMARY);
-        xs(MUTED).at(painter, row.min, &stamp(at));
-        painter.galley(pos2(row.right() - whole.size().x, row.top()), whole, MUTED);
+        theme::fill(painter, bar, 3.0, theme::popup_active());
+        theme::fill(painter, bar.with_max_x(end), 3.0, theme::primary());
+        painter.circle_filled(pos2(end, track.center().y), 5.0 + 1.5 * near, theme::primary());
+        xs(theme::muted()).at(painter, row.min, &stamp(at));
+        painter.galley(pos2(row.right() - whole.size().x, row.top()), whole, theme::muted());
     }
 }

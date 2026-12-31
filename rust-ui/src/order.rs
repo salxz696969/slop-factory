@@ -8,7 +8,7 @@ use crate::app::{App, Topic};
 use crate::composer::brand;
 use crate::model::ModelSelection;
 use crate::motion::{self, COLORS, FOLD};
-use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
+use crate::theme::{self, icons, sm, tint, xs};
 use eframe::egui::{self, CursorIcon, Id, Key, Modifiers, Pos2, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -350,25 +350,25 @@ impl Picture<'_> {
     fn ground(&self, ui: &Ui, response: &Response, item: &Item, place: Rect) {
         let held = self.is_held(item);
         let is_box = matches!(item, Item::Group(_));
-        let (round, color) = if is_box { (12.0, theme::POPUP_CARD) } else { (8.0, theme::POPUP_CONTROL) };
+        let (round, color) = if is_box { (12.0, theme::popup_card()) } else { (8.0, theme::popup_control()) };
         let lifted = motion::shows(ui.ctx(), response.id.with("lifted"), held, COLORS);
         if lifted > 0.0 {
-            let shadow = theme::SHADOW.as_shape(place, round);
+            let shadow = theme::shadow().as_shape(place, round);
             let mut shadow = egui::Shape::from(shadow);
             motion::fade(&mut shadow, lifted);
             ui.painter().add(shadow);
         }
         let is_dark = !is_box && self.page == Page::Usage;
         if is_dark {
-            theme::fill(ui.painter(), place, round, theme::POPUP);
+            theme::fill(ui.painter(), place, round, theme::popup());
         }
         let shown = if is_box { 1.0 } else { lifted };
         theme::fill(ui.painter(), place, round, tint(color, shown));
-        theme::outline(ui.painter(), place, round, tint(theme::POPUP_LINE, lifted));
+        theme::outline(ui.painter(), place, round, tint(theme::popup_line(), lifted));
         let lit = motion::lit(ui, response, response.hovered() || held);
         // With less a dark one would get the color of the box.
         let light = if is_dark { 0.09 - 0.05 * lifted } else { 0.04 };
-        theme::fill(ui.painter(), place, round, tint(TEXT, light * lit));
+        theme::fill(ui.painter(), place, round, tint(theme::text(), light * lit));
         crate::keyboard::ring(ui.painter(), &response.clone().with_new_rect(place.shrink(2.0)), round - 2.0);
     }
 }
@@ -382,7 +382,7 @@ fn height(heights: &HashMap<String, f32>, row: &Row) -> f32 {
 
 fn mark_of_grip(ui: &Ui, center: Pos2, response: &Response) {
     let lit = motion::lit(ui, response, response.hovered() || response.has_focus());
-    icons::GRIP_VERTICAL.draw(ui.painter(), center, 14.0, tint(MUTED, 0.45 + 0.55 * lit));
+    icons::GRIP_VERTICAL.draw(ui.painter(), center, 14.0, tint(theme::muted(), 0.45 + 0.55 * lit));
 }
 
 /// The name of a provider.
@@ -627,12 +627,12 @@ impl App {
         let painter = ui.painter().clone();
         let mut x = left + SIDE + 28.0;
         if shelf.is_ranked() {
-            sm(MUTED).at(&painter, pos2(x, line - 10.0), &(number + 1).to_string());
+            sm(theme::muted()).at(&painter, pos2(x, line - 10.0), &(number + 1).to_string());
         }
         x += 18.0;
-        let (icon, color) = brand(&shelf.driver).unwrap_or((icons::BOT, MUTED));
+        let (icon, color) = brand(&shelf.driver).unwrap_or((icons::BOT, theme::muted()));
         icon.brand_or_icon(&painter, pos2(x + 8.0, line), 16.0, color);
-        sm(TEXT).weight(600.0).fit(ui, pos2(x + 26.0, line - 10.0), name, width - 92.0);
+        sm(theme::text()).weight(600.0).fit(ui, pos2(x + 26.0, line - 10.0), name, width - 92.0);
         let place = if shelf.is_ranked() { format!("provider {}", number + 1) } else { "not in the order".to_owned() };
         let (enabled, words) = (ui.is_enabled(), format!("{name}, {place}"));
         response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::ListItem, enabled, &words));
@@ -654,16 +654,16 @@ impl App {
         let id = picture.id(&item).with("line");
         let shows = motion::shows(ui.ctx(), id, line_at.is_some(), COLORS);
         if shows > 0.0 {
-            let words = xs(tint(MUTED, 0.8 * shows)).lay(&painter, "Not in the order", width);
+            let words = xs(tint(theme::muted(), 0.8 * shows)).lay(&painter, "Not in the order", width);
             let at = pos2(left + SIDE + 46.0, line_at.unwrap_or(start + goal) + 6.0);
             theme::rule(
                 &painter,
                 at.x + words.size().x + 10.0,
                 left + width - SIDE - 8.0,
                 at.y + 8.0,
-                tint(TEXT, 0.09 * shows),
+                tint(theme::text(), 0.09 * shows),
             );
-            theme::label(ui, at, words, MUTED);
+            theme::label(ui, at, words, theme::muted());
         }
         if let Some((place, at)) = last
             && let Row::One(one) = &shelf.rows[place]

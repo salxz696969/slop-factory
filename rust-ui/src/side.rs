@@ -8,7 +8,7 @@ use crate::composer::{Held, Kind};
 use crate::drafts::Unsent;
 use crate::model::ModelSelection;
 use crate::peek::Keyed;
-use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
+use crate::theme::{self, icons, sm, tint, xs};
 use crate::viewers::View;
 use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -171,13 +171,13 @@ impl App {
     pub fn side_origin(&self, painter: &egui::Painter, head: Rect, side: &App) -> f32 {
         let parent = side.conversation.thread.lineage.parent_thread_id.as_ref();
         let Some(parent) = parent.and_then(|parent| self.shell.threads.get(parent)) else { return head.bottom() };
-        let words = xs(MUTED).lay(painter, &format!("Context from {}", parent.title), head.width() - 100.0);
+        let words = xs(theme::muted()).lay(painter, &format!("Context from {}", parent.title), head.width() - 100.0);
         let left = head.center().x - words.size().x / 2.0 + 10.0;
         let middle = head.bottom() + 16.0;
-        icons::MESSAGES_SQUARE.at(painter, pos2(left - 20.0, middle - 7.0), 14.0, MUTED);
-        theme::rule(painter, head.left() + 12.0, left - 28.0, middle, theme::BORDER);
-        theme::rule(painter, left + words.size().x + 8.0, head.right() - 12.0, middle, theme::BORDER);
-        painter.galley(pos2(left, middle - words.size().y / 2.0), words, MUTED);
+        icons::MESSAGES_SQUARE.at(painter, pos2(left - 20.0, middle - 7.0), 14.0, theme::muted());
+        theme::rule(painter, head.left() + 12.0, left - 28.0, middle, theme::border());
+        theme::rule(painter, left + words.size().x + 8.0, head.right() - 12.0, middle, theme::border());
+        painter.galley(pos2(left, middle - words.size().y / 2.0), words, theme::muted());
         head.bottom() + 32.0
     }
 
@@ -187,11 +187,11 @@ impl App {
         let mut side = self.take_side(ui, id);
         self.drawn_side = Some(id.to_owned());
         let painter = ui.painter().clone();
-        side.ground = theme::CANVAS;
+        side.ground = theme::canvas;
         let head = area.with_max_y(area.top() + if in_band { HEADER } else { 36.0 });
-        theme::fill(&painter, area.with_min_y(head.bottom()), 0.0, side.ground);
+        theme::fill(&painter, area.with_min_y(head.bottom()), 0.0, (side.ground)());
         if !in_band {
-            theme::rule(&painter, head.left(), head.right(), head.bottom() - 1.0, theme::BORDER);
+            theme::rule(&painter, head.left(), head.right(), head.bottom() - 1.0, theme::border());
         }
         let title = side.side_title();
         let top = head.center().y - 12.0;
@@ -200,20 +200,20 @@ impl App {
         let taken = if narrow { 226.0 } else { 198.0 };
         self.side_name(ui, pos2(head.left() + 12.0, line), id, &title, head.width() - taken);
         let place = |right: f32| square(head.right() - right, top, 24.0);
-        let done = icon_control(ui, place(28.0), "Close side chat", icons::X, 14.0, MUTED);
+        let done = icon_control(ui, place(28.0), "Close side chat", icons::X, 14.0, theme::muted());
         let done = done.keys(self, &self.closed_hint(), "rightPanel.close").clicked();
-        let delete = icon_button(ui, place(56.0), "Delete side chat", icons::TRASH_2, 14.0, MUTED);
+        let delete = icon_button(ui, place(56.0), "Delete side chat", icons::TRASH_2, 14.0, theme::muted());
         let delete = delete.clicked();
-        let floats = icon_control(ui, place(84.0), "Let it float", icons::PICTURE_IN_PICTURE_2, 14.0, MUTED);
+        let floats = icon_control(ui, place(84.0), "Let it float", icons::PICTURE_IN_PICTURE_2, 14.0, theme::muted());
         let floats = floats.keys(self, "Let it float over the window", crate::floating::COMMAND).clicked();
         // Without room for both, this is the way back with the mouse.
         let main = narrow
-            && icon_control(ui, place(112.0), "Show the main chat", icons::MESSAGE_SQUARE, 14.0, MUTED)
+            && icon_control(ui, place(112.0), "Show the main chat", icons::MESSAGE_SQUARE, 14.0, theme::muted())
                 .keys(self, "Show the main chat", crate::to_box::COMMAND)
                 .clicked();
         let add_end = if narrow { 120.0 } else { 92.0 };
         let ready = !side.conversation.runs.is_empty();
-        let words = sm(tint(TEXT, if ready { 1.0 } else { 0.64 })).size(12.0, 16.0).weight(500.0);
+        let words = sm(tint(theme::text(), if ready { 1.0 } else { 0.64 })).size(12.0, 16.0).weight(500.0);
         let words = words.lay(&painter, "Add to chat", 90.0);
         let add = Rect::from_min_size(
             pos2(head.right() - add_end - words.size().x - 16.0, top),
@@ -221,8 +221,8 @@ impl App {
         );
         let response = ui.interact(add, ui.scope_id().with("add to chat"), Sense::click());
         let near = crate::motion::lit(ui, &response, response.hovered() && ready);
-        theme::fill(&painter, add, 8.0, theme::HOVER.gamma_multiply(near));
-        painter.galley(add.min + vec2(8.0, 4.0), words, TEXT);
+        theme::fill(&painter, add, 8.0, theme::hover().gamma_multiply(near));
+        painter.galley(add.min + vec2(8.0, 4.0), words, theme::text());
         let hint = if ready {
             "Adds this side chat to the main thread's next message."
         } else {

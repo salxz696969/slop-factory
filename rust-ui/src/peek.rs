@@ -5,7 +5,7 @@ use crate::app::App;
 use crate::commands::{FOCUS_PAGE, find};
 use crate::keys::{Chord, as_typed, names, read};
 use crate::shortcuts::{Clash, is_held, usual_chords};
-use crate::theme::{self, ERROR_TEXT, Icon, MUTED, TEXT, WARNING_TEXT, icons, sm, xs};
+use crate::theme::{self, Icon, icons, sm, xs};
 use eframe::egui::{self, Color32, Event, Id, Key, Order, PointerButton, Rect, Response, Sense, Ui, pos2, vec2};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -235,22 +235,22 @@ impl App {
         let mut out = Vec::new();
         for chord in chords {
             if let Some(problem) = chord.problem(alone) {
-                out.push((problem, ERROR_TEXT));
+                out.push((problem, theme::error_text()));
             }
         }
         let clash_words = |clash: &Clash| {
             let who = if clash.wins { "This action gets it." } else { "That one gets it." };
-            (format!("{} is also for \"{}\". {who}", clash.keys, clash.other), WARNING_TEXT)
+            (format!("{} is also for \"{}\". {who}", clash.keys, clash.other), theme::warning_text())
         };
         out.extend(self.shortcuts.clashes_for(id, chords).iter().map(clash_words));
         for chord in chords {
             if self.peek.is_held_elsewhere(chord) {
                 let label = chord.label();
                 let words = format!("{label} is held by Windows or another program, so it may not reach this window.");
-                out.push((words, WARNING_TEXT));
+                out.push((words, theme::warning_text()));
             }
             if let Some(note) = chord.laptop_note() {
-                out.push((note, WARNING_TEXT));
+                out.push((note, theme::warning_text()));
             }
         }
         out
@@ -308,10 +308,10 @@ impl App {
                 .items
                 .into_iter()
                 .map(|entry| {
-                    let keys_w = xs(theme::KEYS_LIT).weight(500.0).lay(&measure, &entry.label, 140.0).size().x;
+                    let keys_w = xs(theme::keys_lit()).weight(500.0).lay(&measure, &entry.label, 140.0).size().x;
                     let badge_w = match entry.badge {
                         Badge::Icon(_) => 13.0,
-                        Badge::Word(word) => xs(MUTED).lay(&measure, word, 90.0).size().x,
+                        Badge::Word(word) => xs(theme::muted()).lay(&measure, word, 90.0).size().x,
                     };
                     let cell_w = CELL_PAD + badge_w + 5.0 + keys_w + CELL_PAD;
                     (entry, cell_w)
@@ -331,7 +331,7 @@ impl App {
                 .interactable(true)
                 .show(ui.ctx(), |ui| {
                     let (strip_rect, _) = ui.allocate_exact_size(rect.size(), Sense::hover());
-                    theme::float_in(ui.painter(), strip_rect, 7.0, theme::POPUP, theme::POPUP_LINE);
+                    theme::float_in(ui.painter(), strip_rect, 7.0, theme::popup(), theme::popup_line());
                     let mut x = strip_rect.left() + STRIP_PAD;
                     for (i, (entry, cell_w)) in measured.into_iter().enumerate() {
                         if x + cell_w > strip_rect.right() - STRIP_PAD + 0.5 {
@@ -342,33 +342,37 @@ impl App {
                                 pos2(x - DIVIDER_GAP * 0.5 - 0.5, strip_rect.top() + 6.0),
                                 vec2(1.0, 14.0),
                             );
-                            theme::fill(ui.painter(), sep, 0.0, theme::BORDER);
+                            theme::fill(ui.painter(), sep, 0.0, theme::border());
                         }
                         let cell =
                             Rect::from_min_size(pos2(x, strip_rect.top() + 3.0), vec2(cell_w, STRIP_HEIGHT - 6.0));
                         let id = ui.scope_id().with(("peek item", entry.command));
                         let response = ui.interact(cell, id, Sense::click());
                         if response.hovered() {
-                            theme::fill(ui.painter(), cell, 4.0, theme::POPUP_CONTROL_HOVER);
+                            theme::fill(ui.painter(), cell, 4.0, theme::popup_control_hover());
                         }
                         let mut cx = cell.left() + CELL_PAD;
                         match entry.badge {
                             Badge::Icon(icon) => {
-                                icon.draw(ui.painter(), pos2(cx + 6.5, strip_rect.center().y), 13.0, MUTED);
+                                icon.draw(ui.painter(), pos2(cx + 6.5, strip_rect.center().y), 13.0, theme::muted());
                                 cx += 18.0;
                             }
                             Badge::Word(word) => {
-                                let g = xs(MUTED).lay(ui.painter(), word, 90.0);
+                                let g = xs(theme::muted()).lay(ui.painter(), word, 90.0);
                                 let w = g.size().x;
-                                ui.painter().galley(pos2(cx, strip_rect.center().y - g.size().y * 0.5), g, MUTED);
+                                ui.painter().galley(
+                                    pos2(cx, strip_rect.center().y - g.size().y * 0.5),
+                                    g,
+                                    theme::muted(),
+                                );
                                 cx += w + 5.0;
                             }
                         }
-                        let galley = xs(theme::KEYS_LIT).weight(500.0).lay(ui.painter(), &entry.label, 140.0);
+                        let galley = xs(theme::keys_lit()).weight(500.0).lay(ui.painter(), &entry.label, 140.0);
                         ui.painter().galley(
                             pos2(cx, strip_rect.center().y - galley.size().y * 0.5),
                             galley,
-                            theme::KEYS_LIT,
+                            theme::keys_lit(),
                         );
                         let tip = self.action_label(entry.command);
                         response
@@ -450,13 +454,13 @@ impl App {
         let Some(editor) = self.peek.editor.as_ref() else { return };
         let (anchor, text, saved_problem) = (editor.anchor, editor.text.clone(), editor.problem.clone());
         let warnings = match &saved_problem {
-            Some(problem) => vec![(problem.clone(), ERROR_TEXT)],
+            Some(problem) => vec![(problem.clone(), theme::error_text())],
             None => match read(&text) {
                 Ok(chords) => self.shortcut_warnings(command, &chords),
-                Err(problem) => vec![(problem, ERROR_TEXT)],
+                Err(problem) => vec![(problem, theme::error_text())],
             },
         };
-        let has_error = warnings.iter().any(|(_, color)| *color == ERROR_TEXT);
+        let has_error = warnings.iter().any(|(_, color)| *color == theme::error_text());
         let painter = ui.painter().clone();
         let pad = 12.0;
         let inner_w = EDITOR_WIDTH - pad * 2.0;
@@ -489,18 +493,18 @@ impl App {
             .interactable(true)
             .show(ui.ctx(), |ui| {
                 let (card, _) = ui.allocate_exact_size(rect.size(), Sense::click());
-                theme::float_in(ui.painter(), card, 10.0, theme::POPUP, theme::POPUP_LINE);
+                theme::float_in(ui.painter(), card, 10.0, theme::popup(), theme::popup_line());
                 let mut y = card.top() + pad;
                 let left = card.left() + pad;
                 let mut title_room = inner_w;
                 if changed {
-                    let words = xs(TEXT).weight(500.0).lay(ui.painter(), "Put back", 80.0);
+                    let words = xs(theme::text()).weight(500.0).lay(ui.painter(), "Put back", 80.0);
                     let size = words.size() + vec2(12.0, 6.0);
                     let back = Rect::from_min_size(pos2(card.right() - pad - size.x, y - 1.0), size);
                     let response = ui.interact(back, ui.scope_id().with("peek put back"), Sense::click());
-                    let fill = if response.hovered() { theme::POPUP_CONTROL_HOVER } else { theme::POPUP_CONTROL };
+                    let fill = if response.hovered() { theme::popup_control_hover() } else { theme::popup_control() };
                     theme::fill(ui.painter(), back, 5.0, fill);
-                    ui.painter().galley(back.min + vec2(6.0, 3.0), words, TEXT);
+                    ui.painter().galley(back.min + vec2(6.0, 3.0), words, theme::text());
                     let usual = usual_chords(command);
                     let usual = if usual.is_empty() { "No keys".to_owned() } else { as_typed(&usual) };
                     if response
@@ -512,15 +516,26 @@ impl App {
                     }
                     title_room -= size.x + 8.0;
                 }
-                let used = sm(TEXT).weight(600.0).within(ui.painter(), pos2(left, y), &title, title_room);
+                let used = sm(theme::text()).weight(600.0).within(ui.painter(), pos2(left, y), &title, title_room);
                 if !place.is_empty() && used + 50.0 < title_room {
-                    xs(MUTED).within(ui.painter(), pos2(left + used + 6.0, y + 2.0), place, title_room - used - 6.0);
+                    xs(theme::muted()).within(
+                        ui.painter(),
+                        pos2(left + used + 6.0, y + 2.0),
+                        place,
+                        title_room - used - 6.0,
+                    );
                 }
                 y += 24.0;
                 let field = Rect::from_min_size(pos2(left, y), vec2(inner_w, 28.0));
-                theme::fill(ui.painter(), field, 7.0, theme::POPUP_FIELD);
-                theme::outline(ui.painter(), field, 7.0, if has_error { ERROR_TEXT } else { theme::FOCUS });
-                let (shown_text, color) = if text.is_empty() { ("No keys", MUTED) } else { (&*text, TEXT) };
+                theme::fill(ui.painter(), field, 7.0, theme::popup_field());
+                theme::outline(
+                    ui.painter(),
+                    field,
+                    7.0,
+                    if has_error { theme::error_text() } else { theme::focus_line() },
+                );
+                let (shown_text, color) =
+                    if text.is_empty() { ("No keys", theme::muted()) } else { (&*text, theme::text()) };
                 let g = sm(color).weight(500.0).lay(ui.painter(), shown_text, inner_w - 16.0);
                 ui.painter().galley(pos2(field.left() + 8.0, field.center().y - g.size().y * 0.5), g, color);
                 y += 34.0;
@@ -529,7 +544,7 @@ impl App {
                     ui.painter().galley(pos2(left, y), galley, color);
                     y += h;
                 }
-                xs(MUTED).within(
+                xs(theme::muted()).within(
                     ui.painter(),
                     pos2(left, y + 2.0),
                     "Press keys \u{00b7} Enter saves \u{00b7} Backspace clears \u{00b7} Esc cancels",
@@ -656,13 +671,13 @@ mod tests {
         draw_at(&mut app, 1.3, Modifiers::CTRL, vec![press]);
         // Ctrl+N clashes with New thread.
         let clash = app.shortcut_warnings("sidebar.toggle", &read("ctrl+n").unwrap());
-        assert!(clash.iter().any(|(w, c)| *c == WARNING_TEXT && w.contains("New thread")));
+        assert!(clash.iter().any(|(w, c)| *c == theme::warning_text() && w.contains("New thread")));
         // Ctrl+Space gives a laptop note.
         let laptop = app.shortcut_warnings("sidebar.toggle", &read("ctrl+space").unwrap());
-        assert!(laptop.iter().any(|(w, c)| *c == WARNING_TEXT && w.contains("input language")));
+        assert!(laptop.iter().any(|(w, c)| *c == theme::warning_text() && w.contains("input language")));
         // Ctrl+Alt+Tab is a red Windows problem.
         let win = app.shortcut_warnings("sidebar.toggle", &read("ctrl+alt+tab").unwrap());
-        assert!(win.iter().any(|(_, c)| *c == ERROR_TEXT));
+        assert!(win.iter().any(|(_, c)| *c == theme::error_text()));
         // Backspace clears, Escape cancels without saving.
         draw_at(&mut app, 1.4, Modifiers::NONE, vec![key(Key::Backspace, Modifiers::NONE)]);
         assert_eq!(app.peek.editor.as_ref().unwrap().text, "");

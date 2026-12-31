@@ -4,7 +4,7 @@
 use crate::app::App;
 use crate::bar::square;
 use crate::motion::COLORS;
-use crate::theme::{self, MUTED, TEXT, icons, sm, tint};
+use crate::theme::{self, icons, sm, tint};
 use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
 
 /// The space between two strips, and the least that keeps them apart.
@@ -97,8 +97,8 @@ impl App {
                 arrows |= near;
                 let shown = crate::motion::lit(ui, &button, near);
                 if shown > 0.0 {
-                    theme::fill(ui.painter(), place, 4.0, tint(theme::HOVER, shown));
-                    icon.draw(ui.painter(), place.center(), 14.0, tint(TEXT, shown));
+                    theme::fill(ui.painter(), place, 4.0, tint(theme::hover(), shown));
+                    icon.draw(ui.painter(), place.center(), 14.0, tint(theme::text(), shown));
                 }
                 if button.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     wanted = target.or(wanted);
@@ -127,9 +127,9 @@ impl App {
                 let y = rail.top() + strip as f32 / (strips - 1) as f32 * height - 1.0;
                 let shape = Rect::from_min_size(pos2(rail.left(), y), vec2(long, 2.0));
                 let share = if away == Some(0) { 0.6 } else { 0.25 };
-                ui.painter().rect_filled(shape, 1.0, tint(MUTED, share * shown));
+                ui.painter().rect_filled(shape, 1.0, tint(theme::muted(), share * shown));
                 if lit > 0.0 {
-                    ui.painter().rect_filled(shape, 1.0, tint(TEXT, 0.55 * lit * shown));
+                    ui.painter().rect_filled(shape, 1.0, tint(theme::text(), 0.55 * lit * shown));
                 }
             }
         }
@@ -155,18 +155,18 @@ impl App {
         let answer = answer.map(|item| plain(&item.text, PREVIEW)).filter(|text| !text.is_empty());
         let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("turn preview"));
         let painter = ui.ctx().layer_painter(layer);
-        let asked = sm(TEXT).weight(500.0).lay(&painter, &asked, 294.0);
+        let asked = sm(theme::text()).weight(500.0).lay(&painter, &asked, 294.0);
         let answer = answer.map(|text| {
-            let mut job = egui::text::LayoutJob::single_section(text, sm(MUTED).format());
+            let mut job = egui::text::LayoutJob::single_section(text, sm(theme::muted()).format());
             job.wrap = egui::text::TextWrapping { max_width: 294.0, max_rows: 3, ..Default::default() };
             painter.layout_job(job)
         });
         let height = 46.0 + answer.as_ref().map_or(0.0, |text| 4.0 + text.size().y);
         let card = Rect::from_min_size(at - vec2(0.0, height / 2.0), vec2(320.0, height));
         theme::float(&painter, card, 12.0);
-        painter.galley(card.min + vec2(13.0, 13.0), asked, TEXT);
+        painter.galley(card.min + vec2(13.0, 13.0), asked, theme::text());
         if let Some(answer) = answer {
-            painter.galley(card.min + vec2(13.0, 37.0), answer, MUTED);
+            painter.galley(card.min + vec2(13.0, 37.0), answer, theme::muted());
         }
     }
 }

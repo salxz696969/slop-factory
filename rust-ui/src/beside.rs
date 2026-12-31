@@ -14,7 +14,7 @@ use crate::floating::{Lent, Spot};
 use crate::log::Area;
 use crate::motion::{self, SLOWER};
 use crate::room::VIEWS;
-use crate::theme::{self, MUTED, TEXT, icons, xs};
+use crate::theme::{self, icons, xs};
 use crate::viewers::View;
 use eframe::egui::{self, Id, LayerId, Order, Rect, Sense, Ui, epaint::ClippedShape, pos2, vec2};
 use serde_json::json;
@@ -342,7 +342,7 @@ impl App {
         let is_moving = part > 0.0 && (part < 1.0 || shown.is_none()) && !at_once;
         if is_moving {
             // The main chat is still below it.
-            theme::fill(ui.painter(), area, 0.0, theme::CANVAS);
+            theme::fill(ui.painter(), area, 0.0, theme::canvas());
             self.shades().paint_band(ui.painter(), area);
         }
         if let Some((area, side)) = &shown {
@@ -403,7 +403,7 @@ impl App {
     /// The name of a side chat in its head. With several of the same thread it opens a list of them.
     pub fn side_name(&mut self, ui: &Ui, at: egui::Pos2, id: &str, title: &str, room: f32) {
         let mine = self.viewers.beside.iter().any(|it| it == id);
-        let look = xs(TEXT).weight(500.0);
+        let look = xs(theme::text()).weight(500.0);
         if !mine || self.viewers.beside.len() < 2 {
             look.within(ui.painter(), at, title, room);
             return;
@@ -413,11 +413,11 @@ impl App {
         let response = ui.interact(place, ui.scope_id().with("side chats"), Sense::click());
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
         if response.hovered() || open {
-            theme::fill(ui.painter(), place, 6.0, theme::HOVER);
+            theme::fill(ui.painter(), place, 6.0, theme::hover());
         }
         let arrow = pos2(at.x + words.size().x + 5.0, at.y + 1.0);
-        ui.painter().galley(at, words, TEXT);
-        icons::CHEVRON_DOWN.at(ui.painter(), arrow, 14.0, MUTED);
+        ui.painter().galley(at, words, theme::text());
+        icons::CHEVRON_DOWN.at(ui.painter(), arrow, 14.0, theme::muted());
         crate::keyboard::named(ui, &response, "The side chats of this thread");
         let mut chosen = None;
         egui::Popup::menu(&response).frame(crate::title_menu::frame()).gap(4.0).show(|ui| {
@@ -667,7 +667,7 @@ mod tests {
 
     #[test]
     fn a_message_of_the_person_is_filled_in_the_main_chat_and_outlined_in_a_side_chat() {
-        let line = (1.5, theme::tint(theme::PRIMARY, 0.7));
+        let line = (1.5, theme::tint(theme::primary(), 0.7));
         for text in ["short".to_owned(), "a long line of a message\n\n".repeat(60)] {
             for is_side in [false, true] {
                 let (mut app, _wire) = fake::window();
@@ -677,7 +677,7 @@ mod tests {
                 app.conversation.items = vec![serde_json::from_value(item).unwrap()];
                 app.conversation.loaded = true;
                 let (fills, lines) = painted(&mut app);
-                assert_eq!(fills.contains(&theme::MESSAGE), !is_side, "filled, side: {is_side}");
+                assert_eq!(fills.contains(&theme::message()), !is_side, "filled, side: {is_side}");
                 assert_eq!(lines.contains(&line), is_side, "outlined, side: {is_side}");
             }
         }

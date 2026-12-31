@@ -8,7 +8,7 @@ use crate::app::App;
 use crate::clock;
 use crate::composer::{button, take_shortcut};
 use crate::model::Status;
-use crate::theme::{self, MUTED, PRIMARY, TEXT, icons, sm, tint, xs};
+use crate::theme::{self, icons, sm, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Sense, Ui, ViewportCommand, ViewportId, pos2, vec2};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -552,7 +552,7 @@ impl App {
         }
     }
 
-    /// The button at the foot of the thread list: a quiet arrow, on blue once there is a new version. The words are in its tip.
+    /// The button at the foot of the thread list: a quiet arrow, on a key once there is a new version. The words are in its tip.
     pub fn update_button(&mut self, ui: &Ui, left: f32, top: f32) {
         let state = self.update.state();
         if !state.able {
@@ -564,12 +564,15 @@ impl App {
         let rect = crate::bar::square(left, top, 28.0);
         let response = ui.interact(rect, ui.scope_id().with("update"), Sense::click());
         let (fill, color) = match (state.offer.is_some(), response.hovered()) {
-            (true, true) => (theme::PRIMARY_HOVER, TEXT),
-            (true, false) => (PRIMARY, TEXT),
-            (false, true) => (theme::HOVER, TEXT),
-            (false, false) => (Color32::TRANSPARENT, MUTED),
+            (true, _) => (theme::primary(), theme::on_primary()),
+            (false, true) => (theme::hover(), theme::text()),
+            (false, false) => (Color32::TRANSPARENT, theme::muted()),
         };
-        theme::fill(ui.painter(), rect, 8.0, fill);
+        if state.offer.is_some() {
+            crate::key::key(ui, &response, rect, 9.0, fill);
+        } else {
+            theme::fill(ui.painter(), rect, 8.0, fill);
+        }
         let looks = state.quick && state.looking;
         let about = match (&state.offer, state.stage) {
             _ if looks => "Looking for a new version…".to_owned(),
@@ -583,7 +586,7 @@ impl App {
         match (&state.offer, state.stage) {
             (Some(offer), Stage::Loading(done)) if state.wanted => {
                 let share = done as f32 / offer.size.max(1) as f32 * 100.0;
-                crate::limits::ring_in(ui.painter(), rect.center(), share, TEXT);
+                crate::limits::ring_in(ui.painter(), rect.center(), share, theme::on_primary());
             }
             _ if looks => icons::REFRESH_CW.draw(ui.painter(), rect.center(), 16.0, color),
             _ => icons::DOWNLOAD.draw(ui.painter(), rect.center(), 16.0, color),
@@ -613,17 +616,17 @@ impl App {
         let painter = ui.painter();
         let place = Rect::from_min_size(pos2(left, top), vec2(width, 0.0));
         let frame = painter.add(egui::Shape::Noop);
-        sm(TEXT).weight(500.0).label(ui, pos2(left + 17.0, top + 12.0), &format!("Slop Factory {RELEASE}"));
+        sm(theme::text()).weight(500.0).label(ui, pos2(left + 17.0, top + 12.0), &format!("Slop Factory {RELEASE}"));
         let words = match (&state.offer, state.said) {
             _ if state.looking => "Looking for a new version…".to_owned(),
             (_, Some(said)) => said,
             (Some(offer), None) => format!("Version {} is out.", offer.number),
             (None, None) => "New versions come from GitHub, and are looked for by themselves.".to_owned(),
         };
-        let words = xs(MUTED).size(12.0, 18.0).wrap(painter, &words, width - 130.0);
+        let words = xs(theme::muted()).size(12.0, 18.0).wrap(painter, &words, width - 130.0);
         let bottom = top + 48.0 + words.size().y;
-        theme::label(ui, pos2(left + 17.0, top + 35.0), words, MUTED);
-        painter.set(frame, egui::epaint::RectShape::filled(place.with_max_y(bottom), 12.0, theme::POPUP_CARD));
+        theme::label(ui, pos2(left + 17.0, top + 35.0), words, theme::muted());
+        painter.set(frame, egui::epaint::RectShape::filled(place.with_max_y(bottom), 12.0, theme::popup_card()));
         let rect = Rect::from_min_size(pos2(left + width - 90.0, (top + bottom) / 2.0 - 14.0), vec2(74.0, 28.0));
         if state.offer.is_some() {
             if button(ui, rect, "Update", "update the app", true).clicked() {
@@ -681,19 +684,19 @@ impl App {
         }
         let modal = egui::Modal::new(egui::Id::unique("update")).frame(theme::frame(16));
         let wide = crate::room::width(ui.ctx(), 512.0);
-        let shown = modal.backdrop_color(tint(Color32::BLACK, 0.5)).show(ui.ctx(), |ui| {
+        let shown = modal.backdrop_color(crate::palette::scrim()).show(ui.ctx(), |ui| {
             let painter = ui.painter().clone();
             let title = format!("Update to Slop Factory {}", offer.number);
-            let title = sm(TEXT).size(18.0, 26.0).weight(600.0).wrap(&painter, &title, wide - 48.0);
-            let about = sm(MUTED).wrap(&painter, &about, wide - 48.0);
+            let title = sm(theme::text()).size(18.0, 26.0).weight(600.0).wrap(&painter, &title, wide - 48.0);
+            let about = sm(theme::muted()).wrap(&painter, &about, wide - 48.0);
             let height = 24.0 + title.size().y + 8.0 + about.size().y + 24.0 + 32.0 + 20.0;
             let (rect, _) = ui.allocate_exact_size(vec2(wide, height), Sense::hover());
             let after = rect.top() + 32.0 + title.size().y;
-            theme::label(ui, rect.min + vec2(24.0, 24.0), title, TEXT);
-            theme::label(ui, pos2(rect.left() + 24.0, after), about, MUTED);
+            theme::label(ui, rect.min + vec2(24.0, 24.0), title, theme::text());
+            theme::label(ui, pos2(rect.left() + 24.0, after), about, theme::muted());
             let mut right = rect.right() - 24.0;
             for (place, name) in buttons.iter().enumerate() {
-                let words = sm(TEXT).weight(500.0).lay(&painter, name, 200.0);
+                let words = sm(theme::text()).weight(500.0).lay(&painter, name, 200.0);
                 let size = vec2(words.size().x + 24.0, 32.0);
                 let place_of = Rect::from_min_size(pos2(right - size.x, rect.bottom() - 52.0), size);
                 let response = button(ui, place_of, name, name, place == 0);

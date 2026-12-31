@@ -4,7 +4,7 @@
 use crate::app::{App, Topic};
 use crate::composer::{button, take_shortcut};
 use crate::drafts::Unsent;
-use crate::theme::{self, MUTED, TEXT, icons, tint, xs};
+use crate::theme::{self, icons, tint, xs};
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -386,8 +386,8 @@ impl App {
         let mut ui = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(panel));
         ui.set_clip_rect(panel);
         let painter = ui.painter().clone();
-        theme::fill(&painter, panel.with_max_y(panel.bottom() + 16.0), 16.0, theme::POPUP);
-        theme::outline(&painter, panel.with_max_y(panel.bottom() + 16.0), 16.0, theme::POPUP_LINE);
+        theme::fill(&painter, panel.with_max_y(panel.bottom() + 16.0), 16.0, theme::popup());
+        theme::outline(&painter, panel.with_max_y(panel.bottom() + 16.0), 16.0, theme::popup_line());
         ui.interact(panel, ui.scope_id().with("menu panel"), Sense::click());
         if shown == 0 {
             let words = match (self.menu.loading, word.kind) {
@@ -396,7 +396,7 @@ impl App {
                 (_, Kind::Skill) => "No skills found. Try / to browse provider commands.",
                 (_, Kind::Command) => "No matching command.",
             };
-            xs(MUTED).at(&painter, panel.min + vec2(20.0, 14.0), words);
+            xs(theme::muted()).at(&painter, panel.min + vec2(20.0, 14.0), words);
             return None;
         }
         let first = (self.menu.place + 1).saturating_sub(rows);
@@ -423,7 +423,7 @@ impl App {
             }
             let left = if word.kind == Kind::Command { 8.0 } else { 32.0 };
             let faint = if line == shown { 0.5 } else { 1.0 };
-            let look = xs(tint(TEXT, faint)).weight(500.0);
+            let look = xs(tint(theme::text(), faint)).weight(500.0);
             let name = look.within(&painter, row.min + vec2(left, 6.0), &choice.name, row.width() * 0.45);
             let after = left + 8.0 + name;
             let about = xs(tint(theme::row_small(lit), faint));
@@ -485,10 +485,10 @@ impl App {
         let Some(run) = self.runs.0.get_mut(&key) else { return };
         let bar = Rect::from_min_max(frame.left_top() + vec2(16.0, -36.0), frame.right_top() - vec2(16.0, 0.0));
         let painter = ui.painter().clone();
-        theme::fill(&painter, bar, 10.0, theme::PANEL);
-        icons::TERMINAL.at(&painter, bar.min + vec2(12.0, 11.0), 14.0, MUTED);
+        theme::fill(&painter, bar, 10.0, theme::panel());
+        icons::TERMINAL.at(&painter, bar.min + vec2(12.0, 11.0), 14.0, theme::muted());
         let line = format!("$ {}", run.command);
-        xs(TEXT).mono().within(&painter, bar.min + vec2(34.0, 9.0), &line, bar.width() - 110.0);
+        xs(theme::text()).mono().within(&painter, bar.min + vec2(34.0, 9.0), &line, bar.width() - 110.0);
         let stop = Rect::from_min_size(pos2(bar.right() - 56.0, bar.top() + 6.0), vec2(48.0, 24.0));
         if button(ui, stop, "Stop", "Stop the command", false).clicked()
             // The server ends the command when nobody waits for it any more.

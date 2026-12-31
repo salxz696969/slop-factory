@@ -26,6 +26,8 @@ Usage: slop [--state-dir <folder>] [--window <id>] <command>
                           Pass - as JSON to read the payload from standard input
   screen <png-path>        Capture the app window and print its scale
   desktop status|stop      See which thread controls the laptop's screen, or take it back
+  voice [off|matters|live]
+                          See or choose what the app says aloud while agents work
   input <json>             Send click, move, button, scroll, key, or text to the app
   --version               Print the release number";
 
@@ -70,6 +72,13 @@ fn action(args: &[String]) -> Result<Action, String> {
         [command, _] if command == "screen" => Action::Screen,
         [command, which] if command == "desktop" && (which == "status" || which == "stop") => {
             Action::Rpc { method: "slop.screen".into(), payload: json!({ "command": which }), first: false }
+        }
+        [command] if command == "voice" => {
+            Action::Rpc { method: "slop.liveTalk".into(), payload: json!({}), first: false }
+        }
+        [command, mode] if command == "voice" && ["off", "matters", "live"].contains(&&**mode) => {
+            let patch = json!({ "patch": { "liveTalk": mode } });
+            Action::Rpc { method: "server.updateSettings".into(), payload: patch, first: false }
         }
         [command, input] if command == "input" => Action::Input { input: parse::<Input>(input)? },
         [command] if command == "methods" => {

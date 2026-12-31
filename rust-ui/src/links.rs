@@ -55,15 +55,19 @@ pub fn video(path: &str) -> bool {
 /// The sign and the color of a link, by what a click on it does. A link that opens nothing is gray.
 pub fn look_of(link: &str) -> (Icon, Color32) {
     if thread_of(link).is_some() {
-        (icons::MESSAGES_SQUARE, theme::LINK_THREAD)
+        (icons::MESSAGES_SQUARE, theme::link_thread())
     } else if crate::markdown::is_web(link) {
-        if crate::addresses::is_own(link) { (icons::LAPTOP, theme::LINK_HERE) } else { (icons::GLOBE, theme::LINK_WEB) }
+        if crate::addresses::is_own(link) {
+            (icons::LAPTOP, theme::link_here())
+        } else {
+            (icons::GLOBE, theme::link_web())
+        }
     } else if link.starts_with("mailto:") {
-        (icons::MAIL_OPEN, theme::LINK_MAIL)
+        (icons::MAIL_OPEN, theme::link_mail())
     } else if file_of(link).is_some() {
-        if audio(link) || video(link) { (icons::PLAY, theme::PRIMARY) } else { (icons::FILE, theme::LINK_FILE) }
+        if audio(link) || video(link) { (icons::PLAY, theme::primary()) } else { (icons::FILE, theme::link_file()) }
     } else {
-        (icons::LINK, theme::MUTED)
+        (icons::LINK, theme::muted())
     }
 }
 
@@ -200,12 +204,12 @@ mod tests {
     #[test]
     fn each_kind_of_link_has_its_own_color() {
         let kinds = [
-            (theme::LINK_WEB, vec!["https://a.b/c", "http://localhost.example.com", "https://github.com/a/b/pull/1"]),
-            (theme::LINK_HERE, vec!["http://localhost:5733/x", "http://127.0.0.1:80", "http://[::1]:3000"]),
-            (theme::LINK_FILE, vec!["src/main.rs:7", "D:\\a\\b.ts", "/D:/a/b.ts#L69", "My%20file.md"]),
-            (theme::LINK_MAIL, vec!["mailto:a@b.example"]),
-            (theme::LINK_THREAD, vec!["https://app.t3.codes/threads/x/y", "t3-thread://v1/x"]),
-            (theme::MUTED, vec!["#part", "javascript:alert(1)", ""]),
+            (theme::link_web(), vec!["https://a.b/c", "http://localhost.example.com", "https://github.com/a/b/pull/1"]),
+            (theme::link_here(), vec!["http://localhost:5733/x", "http://127.0.0.1:80", "http://[::1]:3000"]),
+            (theme::link_file(), vec!["src/main.rs:7", "D:\\a\\b.ts", "/D:/a/b.ts#L69", "My%20file.md"]),
+            (theme::link_mail(), vec!["mailto:a@b.example"]),
+            (theme::link_thread(), vec!["https://app.t3.codes/threads/x/y", "t3-thread://v1/x"]),
+            (theme::muted(), vec!["#part", "javascript:alert(1)", ""]),
         ];
         for (color, links) in &kinds {
             for link in links {

@@ -8,19 +8,22 @@ use crate::file_icons;
 use crate::highlight;
 use crate::log::Area;
 use crate::markdown::{Document, Known};
+use crate::mascot::Scene;
 use crate::pdf::Pdf;
 use crate::peek::Keyed;
 use crate::pictures::Picture;
 use crate::review::{self, Written};
 use crate::strip::Strip;
-use crate::theme::{self, BORDER, ERROR_TEXT, Icon, MUTED, SUCCESS, TEXT, Type, icons, rgb, sm, tint, xs};
+use crate::theme::{self, Icon, Type, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, CornerRadius, Rect, Sense, Ui, pos2, text::LayoutJob, vec2};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::mpsc;
 
 const CODE_LINE: f32 = 20.0;
-const ADDED: Color32 = rgb(0x00d492);
+fn added_color() -> Color32 {
+    theme::success()
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum View {
@@ -108,6 +111,8 @@ pub struct Viewers {
     /// The folder that all of this was read from.
     pub folder: String,
     documents: HashMap<String, Document>,
+    /// The look that these have the colors of.
+    look: u64,
     pdfs: HashMap<String, Pdf>,
     /// Files over a megabyte that are being read as a whole.
     whole: HashMap<String, mpsc::Receiver<Option<Content>>>,
@@ -273,8 +278,11 @@ fn code(text: String, path: &str, cut: bool) -> Content {
     let text = text.replace("\r\n", "\n").replace('\t', "    ");
     let name = path.rsplit(['.', '/']).next().unwrap_or_default().to_owned();
     // Coloring a very large file would take longer than anybody reads it.
-    let colors =
-        if text.len() < 2_000_000 { highlight::colors(&text, &name) } else { vec![(0..text.len(), TEXT, false)] };
+    let colors = if text.len() < 2_000_000 {
+        highlight::colors(&text, &name)
+    } else {
+        vec![(0..text.len(), theme::text(), false)]
+    };
     let mut start = 0;
     let lines = text
         .split_inclusive('\n')
@@ -833,8 +841,12 @@ impl App {
     /// The views in `area`, with their tabs on top.
     pub fn view_panel(&mut self, ui: &mut Ui, area: Rect) {
         self.settle_folder();
+        let look = crate::look::changes();
+        if std::mem::replace(&mut self.viewers.look, look) != look {
+            self.viewers.documents.clear();
+        }
         let painter = ui.painter().clone();
-        theme::fill(&painter, area.with_min_y(area.top() + HEADER), 0.0, theme::CANVAS);
+        theme::fill(&painter, area.with_min_y(area.top() + HEADER), 0.0, theme::canvas());
         let shades = self.shades();
         let top = area.top() + 14.0;
         let room = Rect::from_min_max(pos2(area.left() + 8.0, top), pos2(area.right() - 141.0, top + 24.0));
@@ -847,18 +859,19 @@ impl App {
             let name = self.view_name(&view).unwrap_or(name);
             let glance = matches!(&view, View::File(path) if self.viewers.glance.as_ref() == Some(path));
             let most = 144.0 - 22.0 - 22.0;
-            let words = if glance { slanted(&painter, &name, most) } else { xs(TEXT).lay(&painter, &name, most) };
+            let words =
+                if glance { slanted(&painter, &name, most) } else { xs(theme::text()).lay(&painter, &name, most) };
             let on = place == self.viewers.active;
             let tab = Rect::from_min_size(pos2(left, top), vec2(22.0 + words.size().x + 22.0, 24.0));
             let response = ui.interact(tab, ui.scope_id().with(("view", place)), Sense::click());
             let near = ui.rect_contains_pointer(tab);
             if on || near {
-                theme::fill(&painter, tab, 8.0, if on { shades.front } else { theme::HOVER });
+                theme::fill(&painter, tab, 8.0, if on { shades.front } else { theme::hover() });
             }
             if on {
                 front = Some((place, tab));
             }
-            let color = if on || near { TEXT } else { MUTED };
+            let color = if on || near { theme::text() } else { theme::muted() };
             if let View::File(path) = &view {
                 file_icons::draw(&painter, tab.min + vec2(6.0, 6.0), 12.0, path);
             } else {
@@ -895,7 +908,7 @@ impl App {
         if !self.viewers.shown() {
             return;
         }
-        let plus = icon_control(ui, square(left, top, 24.0), "Open a view", icons::PLUS, 14.0, MUTED).keys(
+        let plus = icon_control(ui, square(left, top, 24.0), "Open a view", icons::PLUS, 14.0, theme::muted()).keys(
             self,
             "Open a view",
             "rightPanel.toggle",
@@ -939,7 +952,7 @@ impl App {
             if on {
                 theme::fill(&painter, place, 8.0, shades.on);
             }
-            if icon_control(ui, place, name, icon, 16.0, tint(TEXT, 0.8)).keys(self, name, command).clicked() {
+            if icon_control(ui, place, name, icon, 16.0, tint(theme::text(), 0.8)).keys(self, name, command).clicked() {
                 if icon == icons::PANEL_RIGHT {
                     self.log_command("rightPanel.toggle", None);
                     self.close_views();
@@ -957,7 +970,11 @@ impl App {
                 let rest = self.tree_beside(ui, body, None);
                 if rest.width() >= 200.0 {
                     let width = 260.0_f32.min(rest.width() - 48.0);
-                    let at = pos2(rest.center().x - width / 2.0, rest.center().y - 33.0);
+                    let mut at = pos2(rest.center().x - width / 2.0, rest.center().y - 33.0);
+                    if crate::look::current().mascot && rest.height() > 340.0 {
+                        crate::mascot::paint(ui, at + vec2(width / 2.0, -44.0), 156.0, Scene::Folder);
+                        at.y += 48.0;
+                    }
                     let caps = width >= 220.0;
                     self.action_row(
                         ui,
@@ -976,7 +993,7 @@ impl App {
                         caps,
                     );
                 } else {
-                    middle_words(ui, rest, "Choose a file from the list.");
+                    crate::mascot::state(ui, rest, Scene::Folder, "Choose a file", "");
                 }
             }
             Some(View::Files) => self.file_tree(ui, body, None),
@@ -1047,9 +1064,16 @@ impl App {
         if markdown {
             let preview = square(right - 56.0, area.top() + 2.0, 24.0);
             let label = if split { "Close live preview" } else { "Edit with live preview" };
-            if icon_control(ui, preview, label, icons::COLUMNS_2, 14.0, if split { TEXT } else { MUTED })
-                .keys(self, label, "file.toggleSplitPreview")
-                .clicked()
+            if icon_control(
+                ui,
+                preview,
+                label,
+                icons::COLUMNS_2,
+                14.0,
+                if split { theme::text() } else { theme::muted() },
+            )
+            .keys(self, label, "file.toggleSplitPreview")
+            .clicked()
             {
                 if split {
                     self.viewers.split_markdown.remove(path);
@@ -1063,7 +1087,7 @@ impl App {
             } else {
                 (icons::CODE_XML, "Show markdown source")
             };
-            if icon_control(ui, square(right - 28.0, area.top() + 2.0, 24.0), name, icon, 14.0, MUTED)
+            if icon_control(ui, square(right - 28.0, area.top() + 2.0, 24.0), name, icon, 14.0, theme::muted())
                 .keys(self, name, "file.togglePreview")
                 .clicked()
             {
@@ -1096,7 +1120,7 @@ impl App {
         let loads = self.viewers.whole.contains_key(path) || self.topics.values().any(|it| asked(&it.topic));
         match self.viewers.files.get(path) {
             Some(Content::Code { text, lines, colors, cut }) => {
-                let base = sm(TEXT).size(13.0, CODE_LINE).mono();
+                let base = sm(theme::text()).size(13.0, CODE_LINE).mono();
                 let digits = lines.len().to_string().len().max(2) as f32 * 7.8;
                 let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(body));
                 let mut scroll = egui::ScrollArea::both().id_salt(("code", path)).auto_shrink(false);
@@ -1113,24 +1137,31 @@ impl App {
                             };
                             let (row, _) = ui.allocate_exact_size(vec2(320.0, CODE_LINE), Sense::hover());
                             if loads && *cut {
-                                crate::light::loading_at(ui, row.min + vec2(16.0, 2.0), xs(MUTED), words);
+                                crate::light::loading_at(ui, row.min + vec2(16.0, 2.0), xs(theme::muted()), words);
                             } else {
-                                xs(MUTED).at(ui.painter(), row.min + vec2(16.0, 2.0), words);
+                                xs(theme::muted()).at(ui.painter(), row.min + vec2(16.0, 2.0), words);
                             }
                             continue;
                         };
                         let galley = ui.painter().layout_job(code_line(text, line, colors, base));
                         let width = digits + 40.0 + galley.size().x;
                         let (row, _) = ui.allocate_exact_size(vec2(width, CODE_LINE), Sense::hover());
-                        let label =
-                            Type { color: tint(MUTED, 0.6), ..base }.lay(ui.painter(), &(number + 1).to_string(), 90.0);
-                        ui.painter().galley(pos2(row.left() + 12.0 + digits - label.size().x, row.top()), label, MUTED);
+                        let label = Type { color: tint(theme::muted(), 0.6), ..base }.lay(
+                            ui.painter(),
+                            &(number + 1).to_string(),
+                            90.0,
+                        );
+                        ui.painter().galley(
+                            pos2(row.left() + 12.0 + digits - label.size().x, row.top()),
+                            label,
+                            theme::muted(),
+                        );
                         let at = pos2(row.left() + digits + 28.0, row.top());
                         crate::markdown::text(ui, at, &galley, &[], ui.scope_id().with(("line", number)));
                     }
                 });
             }
-            Some(Content::Problem(problem)) => middle_words(ui, body, problem),
+            Some(Content::Problem(why)) => problem(ui, body, why),
             Some(Content::Loading) | None => crate::light::loading(ui, body, "Loading…"),
         }
     }
@@ -1173,7 +1204,7 @@ impl App {
         let text = match (typed, self.viewers.files.get(path)) {
             (Some(typed), _) => typed,
             (None, Some(Content::Code { text, .. })) => text.clone(),
-            (None, Some(Content::Problem(problem))) => return middle_words(ui, body, problem),
+            (None, Some(Content::Problem(why))) => return problem(ui, body, why),
             _ => return crate::light::loading(ui, body, "Loading…"),
         };
         let (keys, sizes) = self.markdown_pictures(path, &text);
@@ -1194,7 +1225,7 @@ impl App {
                 let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
                 let image = egui::epaint::RectShape::filled(rect, 8.0, Color32::WHITE);
                 ui.painter().add(image.with_texture(texture.id(), whole));
-                theme::outline(ui.painter(), rect, 8.0, tint(BORDER, 0.4));
+                theme::outline(ui.painter(), rect, 8.0, tint(theme::border(), 0.4));
                 let response = ui.interact(rect, ui.scope_id().with(("picture", address)), Sense::click());
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     self.enlarged = Some((key, false));
@@ -1241,20 +1272,37 @@ impl App {
             self.viewers.whitespace = hides;
             self.load_changes();
         }
-        if icon_control(ui, square(right - 144.0, row - 0.5, 28.0), "Look again", icons::REFRESH_CW, 14.0, MUTED)
-            .keys(self, "Look again", "file.refresh")
-            .clicked()
+        if icon_control(
+            ui,
+            square(right - 144.0, row - 0.5, 28.0),
+            "Look again",
+            icons::REFRESH_CW,
+            14.0,
+            theme::muted(),
+        )
+        .keys(self, "Look again", "file.refresh")
+        .clicked()
         {
             self.load_changes();
         }
         let body = area.with_min_y(row + 40.0);
         let files = match &self.viewers.changes {
             Some(Ok(files)) if files.is_empty() && matches!(self.viewers.compare, Compare::Turn(_)) => {
-                return middle_words(ui, body, "No net changes in this selection.");
+                crate::mascot::state(
+                    ui,
+                    body,
+                    Scene::Sleep,
+                    "Nothing changed",
+                    "These steps left the files as they were.",
+                );
+                return;
             }
-            Some(Ok(files)) if files.is_empty() => return middle_words(ui, body, "No changes"),
+            Some(Ok(files)) if files.is_empty() => {
+                crate::mascot::state(ui, body, Scene::Sleep, "No changes", "What the agent edits shows up here.");
+                return;
+            }
             Some(Ok(files)) => files,
-            Some(Err(problem)) => return middle_words(ui, body, problem),
+            Some(Err(why)) => return problem(ui, body, why),
             None => return crate::light::loading(ui, body, "Loading…"),
         };
         // In a narrow panel the changes need the room.
@@ -1276,20 +1324,20 @@ impl App {
         let all_open = files.iter().all(|file| self.viewers.open_changes.contains(&file.path));
         let fold = square(right - 112.0, row - 0.5, 28.0);
         let name = if all_open { "Close all files" } else { "Open all files" };
-        let fold = icon_control(ui, fold, name, icons::CHEVRONS_UP_DOWN, 14.0, MUTED)
+        let fold = icon_control(ui, fold, name, icons::CHEVRONS_UP_DOWN, 14.0, theme::muted())
             .keys(self, name, "diff.toggleFoldAll")
             .clicked();
         let added: usize = files.iter().map(|file| file.added).sum();
         let removed: usize = files.iter().map(|file| file.removed).sum();
         let small = |color| xs(color).size(11.0, 16.0).mono();
-        let minus = small(ERROR_TEXT).lay(&painter, &format!("-{removed}"), 80.0);
-        let plus = small(ADDED).lay(&painter, &format!("+{added}"), 80.0);
+        let minus = small(theme::error_text()).lay(&painter, &format!("-{removed}"), 80.0);
+        let plus = small(added_color()).lay(&painter, &format!("+{added}"), 80.0);
         let mut x = right - 152.0 - minus.size().x;
-        painter.galley(pos2(x, row + 5.5), minus, ERROR_TEXT);
+        painter.galley(pos2(x, row + 5.5), minus, theme::error_text());
         x -= 4.0 + plus.size().x;
-        painter.galley(pos2(x, row + 5.5), plus, ADDED);
+        painter.galley(pos2(x, row + 5.5), plus, added_color());
 
-        let base = sm(TEXT).size(13.0, CODE_LINE).mono();
+        let base = sm(theme::text()).size(13.0, CODE_LINE).mono();
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(body));
         let shown = files.iter().filter(|file| self.viewers.open_changes.contains(&file.path));
         let letter =
@@ -1323,7 +1371,7 @@ impl App {
                     if near {
                         let name = format!("Copy path of {}", file.path);
                         let place = square(head.right() - 128.0, head.top() + 4.0, 24.0);
-                        let copy = icon_control(ui, place, &name, icons::COPY, 12.0, MUTED);
+                        let copy = icon_control(ui, place, &name, icons::COPY, 12.0, theme::muted());
                         if copy.on_hover_text("Copy path").clicked() {
                             ui.copy_text(file.path.clone());
                         }
@@ -1334,7 +1382,7 @@ impl App {
                     continue;
                 }
                 if file.binary {
-                    xs(MUTED).label(ui, pos2(corner.x + 42.0, y + 2.0), "This file is not text.");
+                    xs(theme::muted()).label(ui, pos2(corner.x + 42.0, y + 2.0), "This file is not text.");
                     y += CODE_LINE;
                 }
                 let kind = file.path.rsplit(['.', '/']).next().unwrap_or_default();
@@ -1450,15 +1498,15 @@ fn change_head(ui: &Ui, head: Rect, file: &diff::File, open: bool, hovered: bool
     let painter = ui.painter();
     let arrow = square(head.left() + 6.0, head.top() + 6.0, 20.0);
     if hovered {
-        theme::fill(painter, head, 0.0, theme::HOVER);
+        theme::fill(painter, head, 0.0, theme::hover());
     }
     let icon = if open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT };
-    icon.draw(painter, arrow.center(), 16.0, tint(MUTED, 0.8));
+    icon.draw(painter, arrow.center(), 16.0, tint(theme::muted(), 0.8));
     let (sign, color) = match file.change {
-        Change::Changed => ("", rgb(0x3b82f6)),
-        Change::New => ("+", SUCCESS),
-        Change::Deleted => ("−", ERROR_TEXT),
-        Change::Renamed => ("»", rgb(0x3b82f6)),
+        Change::Changed => ("", theme::info_text()),
+        Change::New => ("+", theme::success()),
+        Change::Deleted => ("−", theme::error_text()),
+        Change::Renamed => ("»", theme::info_text()),
     };
     let tile = Rect::from_center_size(pos2(head.left() + 42.0, head.center().y), vec2(16.0, 16.0));
     painter.rect_stroke(tile, CornerRadius::same(4), egui::Stroke::new(1.3, color), egui::StrokeKind::Inside);
@@ -1474,17 +1522,17 @@ fn change_head(ui: &Ui, head: Rect, file: &diff::File, open: bool, hovered: bool
     let mut at = head.min + vec2(58.0, 6.0);
     let mut clicked = false;
     if let Some(before) = &file.before {
-        let old = look(MUTED).fit(ui, at, before, room / 2.0);
+        let old = look(theme::muted()).fit(ui, at, before, room / 2.0);
         clicked |= old.clicked();
         at.x += old.rect.width() + 10.0;
-        icons::ARROW_RIGHT.at(painter, at + vec2(0.0, 4.0), 13.0, TEXT);
+        icons::ARROW_RIGHT.at(painter, at + vec2(0.0, 4.0), 13.0, theme::text());
         at.x += 22.0;
     }
-    clicked |= look(TEXT).fit(ui, at, &file.path, room - (at.x - head.left() - 58.0)).clicked();
+    clicked |= look(theme::text()).fit(ui, at, &file.path, room - (at.x - head.left() - 58.0)).clicked();
     let look = |color| xs(color).size(12.0, 16.0).mono();
     let at = pos2(head.right() - 64.0, head.top() + 8.0);
-    clicked |= look(ADDED).label(ui, at, &format!("+{}", file.added)).clicked();
-    clicked |= look(ERROR_TEXT).label(ui, at + vec2(38.0, 0.0), &format!("-{}", file.removed)).clicked();
+    clicked |= look(added_color()).label(ui, at, &format!("+{}", file.added)).clicked();
+    clicked |= look(theme::error_text()).label(ui, at + vec2(38.0, 0.0), &format!("-{}", file.removed)).clicked();
     clicked
 }
 
@@ -1513,22 +1561,23 @@ fn change_line(
     let (what, old, new, text, marks) = match line {
         Line::Text { kind, old, new, text, marks } => (*kind, *old, *new, text, marks),
         Line::Gap(words) => {
-            theme::fill(&painter, row.shrink2(vec2(6.0, 1.0)), 4.0, theme::PANEL);
-            xs(MUTED).size(11.0, 16.0).at(&painter, row.min + vec2(48.0, 2.0), words);
+            theme::fill(&painter, row.shrink2(vec2(6.0, 1.0)), 4.0, theme::panel());
+            xs(theme::muted()).size(11.0, 16.0).at(&painter, row.min + vec2(48.0, 2.0), words);
             return;
         }
     };
     let (fill, mark, number) = match what {
-        Kind::Added => (rgb(0x0d1715), Some(rgb(0x07c480)), new),
-        Kind::Removed => (rgb(0x1a1012), Some(rgb(0xff2e3f)), old),
+        Kind::Added => (theme::mix(theme::success(), 0.1, theme::canvas()), Some(theme::success()), new),
+        Kind::Removed => (theme::mix(theme::error(), 0.1, theme::canvas()), Some(theme::error()), old),
         Kind::Same => (Color32::TRANSPARENT, None, if before { old } else { new }),
     };
     painter.rect_filled(row, 0.0, fill);
     if let Some(mark) = mark {
         painter.rect_filled(row.with_max_x(row.left() + 4.0), 0.0, mark);
     }
-    let label = Type { color: mark.unwrap_or(tint(MUTED, 0.9)), ..base }.lay(&painter, &number.to_string(), 80.0);
-    painter.galley(pos2(row.left() + 23.0 - label.size().x.min(20.0), row.top()), label, MUTED);
+    let label =
+        Type { color: mark.unwrap_or(tint(theme::muted(), 0.9)), ..base }.lay(&painter, &number.to_string(), 80.0);
+    painter.galley(pos2(row.left() + 23.0 - label.size().x.min(20.0), row.top()), label, theme::muted());
     let galley = painter.layout_job(change_job(text, kind, base, room));
     let clip = ui.clip_rect();
     let clip_text = clip.intersect(row.with_min_x(row.left() + 32.0));
@@ -1545,7 +1594,7 @@ fn change_line(
             let x = |letter: usize| start.x + line.pos.x + line.x_offset((letter - first).into());
             let top = start.y + line.pos.y;
             let place = Rect::from_min_max(pos2(x(part.start), top + 1.0), pos2(x(part.end), top + CODE_LINE - 1.0));
-            theme::fill(ui.painter(), place, 3.0, tint(mark.unwrap_or(TEXT), 0.25));
+            theme::fill(ui.painter(), place, 3.0, tint(mark.unwrap_or(theme::text()), 0.25));
         }
         first += letters;
     }
@@ -1556,7 +1605,7 @@ fn change_line(
 /// How far down a file is scrolled so that a line stands in the upper part.
 /// The name of a file that is only looked at.
 fn slanted(painter: &egui::Painter, name: &str, width: f32) -> std::sync::Arc<egui::Galley> {
-    let format = egui::TextFormat { italics: true, ..xs(TEXT).format() };
+    let format = egui::TextFormat { italics: true, ..xs(theme::text()).format() };
     let mut job = LayoutJob::single_section(name.to_owned(), format);
     job.wrap = egui::text::TextWrapping::truncate_at_width(width);
     painter.layout_job(job)
@@ -1566,9 +1615,13 @@ pub fn offset_of(line: usize, high: f32, room: f32) -> f32 {
     (line.saturating_sub(1) as f32 * high - room / 3.0).max(0.0)
 }
 
-fn middle_words(ui: &Ui, area: Rect, words: &str) {
-    let text = sm(MUTED).wrap(ui.painter(), words, (area.width() - 40.0).clamp(80.0, 420.0));
-    theme::selectable(ui, area.center() - text.size() / 2.0, text, MUTED, ui.scope_id().with(("file status", words)));
+/// Something of a file or of the changes could not be shown.
+fn problem(ui: &Ui, area: Rect, words: &str) {
+    if words == crate::client::BINARY_FILE {
+        crate::mascot::state(ui, area, Scene::Search, "No preview", "This is a binary file.");
+    } else {
+        crate::mascot::state(ui, area, Scene::Oops, "This did not open", words);
+    }
 }
 
 /// Where a picture sits inside `area`, never larger than it is.
@@ -1609,7 +1662,7 @@ fn draw_picture_in(ui: &Ui, area: Rect, picture: Option<&Picture>, fit: fn(Rect,
                 ui.painter().image(texture.id(), place, whole, Color32::WHITE);
             }
         }
-        Some(Picture::Broken(why)) => middle_words(ui, area, why),
+        Some(Picture::Broken(why)) => problem(ui, area, why),
         _ => crate::light::loading(ui, area, "Loading…"),
     }
 }
@@ -1621,7 +1674,7 @@ pub const BELOW_BAR: f32 = 4.0;
 pub fn border(ui: &Ui, area: Rect, in_band: Color32) {
     let (band, rest) = area.with_max_x(area.left() + 1.0).split_top_bottom_at_y(area.top() + HEADER);
     theme::fill(ui.painter(), band, 0.0, in_band);
-    theme::fill(ui.painter(), rest, 0.0, BORDER);
+    theme::fill(ui.painter(), rest, 0.0, theme::border());
 }
 
 #[cfg(test)]
@@ -1675,7 +1728,7 @@ mod tests {
             let (ctx, mut widths) = (app.ctx.clone(), Vec::new());
             let screen_rect = Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 600.0)));
             let mut picture = ctx.run_ui(egui::RawInput { screen_rect, events, ..Default::default() }, |ui| {
-                let wide = |name: &str| 44.0 + xs(TEXT).lay(ui.painter(), name, 100.0).size().x;
+                let wide = |name: &str| 44.0 + xs(theme::text()).lay(ui.painter(), name, 100.0).size().x;
                 widths = vec![wide(&long), wide("b.txt")];
                 app.view_panel(ui, Rect::from_min_size(egui::Pos2::ZERO, vec2(700.0, 500.0)));
             });
@@ -1762,7 +1815,7 @@ mod tests {
             panic!()
         };
         assert_eq!(lines.len(), 3);
-        let base = sm(TEXT).mono();
+        let base = sm(theme::text()).mono();
         assert_eq!(code_line(&text, &lines[0], &colors, base).text, "let a = 1;");
         assert_eq!(code_line(&text, &lines[1], &colors, base).text, "    b");
         assert_eq!(code_line(&text, &lines[2], &colors, base).text, "");

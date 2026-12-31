@@ -6,7 +6,7 @@ use crate::chips::{self, Chip};
 use crate::composer::take_shortcut;
 use crate::file_icons;
 use crate::highlight;
-use crate::theme::{self, MUTED, TEXT, Type, body, icons, sm, tint};
+use crate::theme::{self, Type, body, icons, sm, tint};
 use eframe::egui::{
     self, Color32, Event, FontFamily, FontId, Galley, Key, Modifiers, Rect, Shape, Ui, pos2,
     text::{CCursor, CCursorRange, LayoutJob, TextFormat},
@@ -240,7 +240,7 @@ pub struct Laid {
 }
 
 fn hidden(line: f32) -> TextFormat {
-    TextFormat { color: Color32::TRANSPARENT, ..body(TEXT).size(0.1, line).format() }
+    TextFormat { color: Color32::TRANSPARENT, ..body(theme::text()).size(0.1, line).format() }
 }
 
 struct Pen<'a> {
@@ -272,7 +272,7 @@ impl Pen<'_> {
 
     /// The part of a chip in this range, which is all of it where its words have one look.
     fn chip(&mut self, chip: &Chip, range: Range<usize>, base: Type) {
-        let shown = TextFormat { background: tint(theme::PRIMARY, 0.3), expand_bg: 3.0, ..base.format() };
+        let shown = TextFormat { background: tint(theme::primary(), 0.3), expand_bg: 3.0, ..base.format() };
         let parts = [
             (chip.all.start..chip.label.start, hidden(base.line)),
             (chip.label.clone(), shown),
@@ -297,7 +297,7 @@ impl Pen<'_> {
         }
         let format = match look.sign {
             Some(false) => hidden(base.line),
-            Some(true) => Type { color: tint(MUTED, 0.75), ..base }.format(),
+            Some(true) => Type { color: tint(theme::muted(), 0.75), ..base }.format(),
             None => {
                 let mut base = base;
                 if look.bold {
@@ -311,7 +311,7 @@ impl Pen<'_> {
                     format.strikethrough = egui::Stroke::new(1.0, base.color);
                 }
                 if look.code {
-                    format.background = tint(MUTED, 0.12);
+                    format.background = tint(theme::muted(), 0.12);
                     format.expand_bg = 2.0;
                     // The background is as high as the words around it, and code is smaller.
                     format.background_margin = egui::Margin { top: -3, bottom: -2, ..egui::Margin::ZERO };
@@ -324,7 +324,7 @@ impl Pen<'_> {
 
     /// A line in which the letters of its sign are drawn as something else.
     fn sign(&mut self, line: &Line, extras: &mut Vec<Extra>) {
-        let look = body(TEXT);
+        let look = body(theme::text());
         let sign = line.sign.clone();
         let source = &self.text[sign.clone()];
         let space = source.len() - source.trim_start_matches(' ').len();
@@ -357,10 +357,10 @@ impl Pen<'_> {
         let named = !caret.is_some_and(|caret| fence.open.start <= caret && caret <= fence.open.end);
         extras.push(Extra::Code { fence: fence.clone(), named });
         // Its name is drawn over it, unless it is just being changed.
-        let color = if named { Color32::TRANSPARENT } else { MUTED };
-        let head = Type { color, ..sm(MUTED).size(12.0, 38.0) }.mono().format();
+        let color = if named { Color32::TRANSPARENT } else { theme::muted() };
+        let head = Type { color, ..sm(theme::muted()).size(12.0, 38.0) }.mono().format();
         self.add(fence.open.start..fence.code.start.min(self.text.len()), 13.0, head);
-        let base = sm(TEXT).size(13.0, 17.875).mono();
+        let base = sm(theme::text()).size(13.0, 17.875).mono();
         let code = &self.text[fence.code.clone()];
         let mut fresh = true;
         for (range, color, slanted) in highlight::colors(code, &fence.language) {
@@ -385,7 +385,7 @@ fn lay(ui: &Ui, text: &str, width: f32, caret: Option<usize>) -> Laid {
     let mut pen = Pen { text, job: LayoutJob::default(), chips: chips::chips(text), icons: Vec::new() };
     let mut extras = Vec::new();
     if is_plain(text) {
-        pen.job.append(text, 0.0, body(TEXT).format());
+        pen.job.append(text, 0.0, body(theme::text()).format());
     } else {
         for (place, block) in blocks(text).iter().enumerate() {
             let start = match block {
@@ -393,17 +393,17 @@ fn lay(ui: &Ui, text: &str, width: f32, caret: Option<usize>) -> Laid {
                 Block::Fence(fence) => fence.open.start,
             };
             if place > 0 {
-                pen.add(start - 1..start, 0.0, body(TEXT).format());
+                pen.add(start - 1..start, 0.0, body(theme::text()).format());
             }
             match block {
                 Block::Line(line) => {
                     pen.sign(line, &mut extras);
                     let base = match line.kind {
-                        Kind::Heading(1) => body(TEXT).size(20.0, 32.0).weight(600.0),
-                        Kind::Heading(2) => body(TEXT).size(18.0, 29.0).weight(600.0),
-                        Kind::Heading(3) => body(TEXT).size(16.0, 26.0).weight(600.0),
-                        Kind::Heading(_) => body(TEXT).weight(600.0),
-                        _ => body(TEXT),
+                        Kind::Heading(1) => body(theme::text()).size(20.0, 32.0).weight(600.0),
+                        Kind::Heading(2) => body(theme::text()).size(18.0, 29.0).weight(600.0),
+                        Kind::Heading(3) => body(theme::text()).size(16.0, 26.0).weight(600.0),
+                        Kind::Heading(_) => body(theme::text()).weight(600.0),
+                        _ => body(theme::text()),
                     };
                     pen.words(line.sign.end..line.all.end, base, caret);
                 }
@@ -463,28 +463,28 @@ impl Laid {
                     // The words have their own color behind them, which begins 3 points before them.
                     let place = place.with_max_x(words.left() - 3.0);
                     let round = egui::CornerRadius { nw: 3, sw: 3, ..egui::CornerRadius::ZERO };
-                    shapes.push(Shape::rect_filled(place, round, tint(theme::PRIMARY, 0.3)));
+                    shapes.push(Shape::rect_filled(place, round, tint(theme::primary(), 0.3)));
                 }
                 Extra::Quote(line) => {
                     let (first, last) = (row(line.start), row(line.end));
                     let bar = Rect::from_min_max(pos2(at.x, first.top()), pos2(at.x + 2.0, last.bottom()));
-                    shapes.push(Shape::rect_filled(bar, 0.0, tint(TEXT, 0.35)));
+                    shapes.push(Shape::rect_filled(bar, 0.0, tint(theme::text(), 0.35)));
                 }
                 Extra::Dot(words) => {
                     let words = row(*words);
-                    shapes.push(Shape::circle_filled(pos2(words.left() - 13.5, words.center().y), 2.6, TEXT));
+                    shapes.push(Shape::circle_filled(pos2(words.left() - 13.5, words.center().y), 2.6, theme::text()));
                 }
                 Extra::Task { at: end, done } => {
                     let words = row(*end);
                     let square = Rect::from_center_size(pos2(words.left() - 15.0, words.center().y), vec2(15.0, 15.0));
-                    let fill = if *done { theme::PRIMARY } else { theme::rgb(0x3b3b3b) };
+                    let fill = if *done { theme::primary() } else { theme::control_rest() };
                     shapes.push(Shape::rect_filled(square, 3.0, fill));
-                    let line = egui::Stroke::new(1.0, if *done { fill } else { theme::rgb(0x858585) });
+                    let line = egui::Stroke::new(1.0, if *done { fill } else { theme::icon() });
                     shapes.push(Shape::rect_stroke(square, 3.0, line, egui::StrokeKind::Inside));
                     if *done {
                         let look = FontId::new(12.0, FontFamily::Name("icons".into()));
-                        let sign = ui.painter().layout_no_wrap(icons::CHECK.0.to_string(), look, TEXT);
-                        shapes.push(Shape::galley(square.center() - sign.size() / 2.0, sign, TEXT));
+                        let sign = ui.painter().layout_no_wrap(icons::CHECK.0.to_string(), look, theme::text());
+                        shapes.push(Shape::galley(square.center() - sign.size() / 2.0, sign, theme::text()));
                     }
                 }
                 Extra::Code { fence, named } => {
@@ -494,11 +494,11 @@ impl Laid {
                         None => row(fence.code.end).bottom() + 8.0,
                     };
                     let place = Rect::from_min_max(pos2(at.x, top), pos2(at.x + self.width, bottom));
-                    shapes.push(Shape::rect_filled(place, 8.0, theme::CODE_IN_BOX));
+                    shapes.push(Shape::rect_filled(place, 8.0, theme::code_in_box()));
                     if *named {
                         let name = language_name(&fence.language);
-                        let words = sm(MUTED).size(12.0, 16.0).lay(ui.painter(), name, self.width - 60.0);
-                        shapes.push(Shape::galley(place.min + vec2(32.0, 10.0), words, MUTED));
+                        let words = sm(theme::muted()).size(12.0, 16.0).lay(ui.painter(), name, self.width - 60.0);
+                        shapes.push(Shape::galley(place.min + vec2(32.0, 10.0), words, theme::muted()));
                     }
                 }
             }

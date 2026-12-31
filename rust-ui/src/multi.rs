@@ -9,7 +9,7 @@ use crate::app::{App, Page};
 use crate::bar::{Shades, icon_control, square};
 use crate::log::Area;
 use crate::model::Group;
-use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
+use crate::theme::{self, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, CursorIcon, Id, LayerId, Order, Pos2, Rect, Sense, Ui, pos2, vec2};
 use std::collections::HashSet;
 
@@ -169,7 +169,7 @@ fn slot_words(layout: &GridLayout, index: usize) -> &'static str {
 fn cover_below_box(ui: &Ui, body: Rect, frame: Option<Rect>) {
     let Some(frame) = frame.filter(|it| body.contains(it.center()) && it.bottom() < body.bottom()) else { return };
     let strip = Rect::from_min_max(pos2(body.left(), frame.bottom()), body.max);
-    theme::fill(ui.painter(), strip, 0.0, theme::CANVAS);
+    theme::fill(ui.painter(), strip, 0.0, theme::canvas());
 }
 
 /// Where a pane that is just coming in starts: folded flat against the outer edge of its slot.
@@ -261,9 +261,9 @@ impl App {
     /// Accent color for a project (gray for Home, otherwise the project's chosen or derived color).
     pub fn project_accent_color(&self, project_id: &str) -> Color32 {
         if self.is_laptop(project_id) {
-            return theme::GRAY;
+            return theme::gray();
         }
-        self.shell.project(project_id).map_or(theme::GRAY, |project| self.project_color(project))
+        self.shell.project(project_id).map_or(theme::gray(), |project| self.project_color(project))
     }
 
     /// True when `project` has a running/working thread open in the main chat or as `tab_thread`.
@@ -802,9 +802,9 @@ impl App {
 
     fn draw_drop_slot(&mut self, ui: &Ui, rect: Rect, drag: &ThreadDrag, label: &str) {
         let painter = ui.painter().clone();
-        theme::fill(&painter, rect, 0.0, theme::CANVAS);
+        theme::fill(&painter, rect, 0.0, theme::canvas());
         let inset = rect.shrink(6.0);
-        theme::outline(&painter, rect, 0.0, theme::BORDER);
+        theme::outline(&painter, rect, 0.0, theme::border());
         let accent = self.project_accent_color(&drag.project_id);
         if inset.width() > 12.0 && inset.height() > 12.0 {
             theme::fill(&painter, inset, 8.0, tint(accent, 0.08));
@@ -815,8 +815,8 @@ impl App {
         }
 
         let max_text = (inset.width() - 56.0).max(40.0);
-        let action = sm(TEXT).weight(600.0).lay(&painter, label, max_text);
-        let title = xs(MUTED).weight(500.0).lay(&painter, &drag.title, max_text);
+        let action = sm(theme::text()).weight(600.0).lay(&painter, label, max_text);
+        let title = xs(theme::muted()).weight(500.0).lay(&painter, &drag.title, max_text);
         let action_h = action.size().y;
         let card_w = (action.size().x.max(title.size().x) + 46.0).min((inset.width() - 16.0).max(80.0));
         let card_h = action_h + title.size().y + 22.0;
@@ -824,8 +824,8 @@ impl App {
         theme::float(&painter, card, 10.0);
         self.project_icon(ui, square(card.left() + 12.0, card.center().y - 8.0, 16.0), &drag.project_id);
         let text_x = card.left() + 36.0;
-        painter.galley(pos2(text_x, card.top() + 9.0), action, TEXT);
-        painter.galley(pos2(text_x, card.top() + 13.0 + action_h), title, MUTED);
+        painter.galley(pos2(text_x, card.top() + 9.0), action, theme::text());
+        painter.galley(pos2(text_x, card.top() + 13.0 + action_h), title, theme::muted());
     }
 
     /// Draws one pane inside the multi-thread grid. Returns whether the close button was clicked.
@@ -849,10 +849,10 @@ impl App {
         let is_running = thread.as_ref().is_some_and(|t| t.group() == Group::Working);
         let accent = self.project_accent_color(&project_id);
 
-        theme::fill(&painter, rect, 0.0, theme::CANVAS);
+        theme::fill(&painter, rect, 0.0, theme::canvas());
 
         let (head, body) = rect.split_top_bottom_at_y(rect.top() + PANE_HEADER);
-        let shades = if self.is_laptop(&project_id) { Shades::GRAY } else { Shades::of(accent) };
+        let shades = if self.is_laptop(&project_id) { Shades::gray() } else { Shades::of(accent) };
         theme::fill(&painter, head, 0.0, shades.band);
         theme::rule(&painter, head.left(), head.right(), head.bottom() - 1.0, shades.band_line);
 
@@ -862,7 +862,7 @@ impl App {
         self.project_icon(ui, square(x, top_y - 7.0, 14.0), &project_id);
         x += 20.0;
         if is_running {
-            painter.circle_filled(pos2(x + 3.0, top_y), 3.5, theme::INFO);
+            painter.circle_filled(pos2(x + 3.0, top_y), 3.5, theme::info());
             x += 12.0;
         }
         let close_rect = square(head.right() - 28.0, top_y - 11.0, 22.0);
@@ -870,24 +870,30 @@ impl App {
         let title_width = (side_rect.left() - x - 8.0).max(20.0);
         if multi_project {
             let proj_name = self.project_name(&project_id);
-            let proj_w = xs(MUTED).weight(500.0).within(
+            let proj_w = xs(theme::muted()).weight(500.0).within(
                 &painter,
                 pos2(x, top_y - 7.0),
                 &proj_name,
                 (title_width * 0.35).min(110.0),
             );
             x += proj_w + 6.0;
-            x += xs(MUTED).at(&painter, pos2(x, top_y - 7.0), "/") + 6.0;
+            x += xs(theme::muted()).at(&painter, pos2(x, top_y - 7.0), "/") + 6.0;
         }
         let rem = (side_rect.left() - x - 6.0).max(20.0);
-        sm(TEXT).weight(500.0).within(&painter, pos2(x, top_y - 8.0), &title, rem);
+        sm(theme::text()).weight(500.0).within(&painter, pos2(x, top_y - 8.0), &title, rem);
 
-        let toggle_side =
-            icon_control(ui, side_rect, &format!("Toggle side chat for {title}"), icons::MESSAGES_SQUARE, 13.0, MUTED)
-                .on_hover_text("Side chat")
-                .clicked();
+        let toggle_side = icon_control(
+            ui,
+            side_rect,
+            &format!("Toggle side chat for {title}"),
+            icons::MESSAGES_SQUARE,
+            13.0,
+            theme::muted(),
+        )
+        .on_hover_text("Side chat")
+        .clicked();
 
-        let closed = icon_control(ui, close_rect, &format!("Close pane {title}"), icons::X, 13.0, MUTED)
+        let closed = icon_control(ui, close_rect, &format!("Close pane {title}"), icons::X, 13.0, theme::muted())
             .on_hover_text("Remove from main chat")
             .clicked();
 
@@ -940,7 +946,7 @@ impl App {
             self.pane_apps.insert(thread_id.to_owned(), pane);
         }
 
-        theme::outline(&painter, rect, 0.0, theme::BORDER);
+        theme::outline(&painter, rect, 0.0, theme::border());
         closed
     }
 
@@ -1046,7 +1052,7 @@ impl App {
 
         let layer = LayerId::new(Order::Tooltip, Id::unique("thread drag ghost"));
         let painter = ui.ctx().layer_painter(layer);
-        let title = sm(TEXT).weight(500.0).lay(&painter, &drag.title, 220.0);
+        let title = sm(theme::text()).weight(500.0).lay(&painter, &drag.title, 220.0);
         let size = vec2(title.size().x + 42.0, 32.0);
         let screen = ui.ctx().content_rect();
         // Near the right or bottom edge the chip goes to the other side of the mouse, so it is never cut off.
@@ -1056,7 +1062,7 @@ impl App {
         theme::float(&painter, chip, 8.0);
         let child = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(chip));
         self.project_icon(&child, square(chip.left() + 10.0, chip.center().y - 7.0, 14.0), &drag.project_id);
-        painter.galley(pos2(chip.left() + 30.0, chip.center().y - title.size().y / 2.0), title, TEXT);
+        painter.galley(pos2(chip.left() + 30.0, chip.center().y - title.size().y / 2.0), title, theme::text());
     }
 
     /// Cancels an active thread drag on Escape.

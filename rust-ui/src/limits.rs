@@ -5,7 +5,7 @@ use crate::bar::{icon_button, square};
 use crate::clock;
 use crate::motion;
 use crate::order::{Drawn, One, Page};
-use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
+use crate::theme::{self, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, Id, Painter, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 use serde_json::{Value, json};
 
@@ -133,15 +133,15 @@ pub fn color(used: f32) -> Color32 {
     const RED: [f32; 3] = [255.0, 100.0, 103.0];
     let (from, to, share) = if used <= 50.0 { (GREEN, YELLOW, used / 50.0) } else { (YELLOW, RED, used / 50.0 - 1.0) };
     let part = |place: usize| (from[place] + (to[place] - from[place]) * share).round() as u8;
-    Color32::from_rgb(part(0), part(1), part(2))
+    theme::readable(Color32::from_rgb(part(0), part(1), part(2)), theme::hardest(), theme::FOR_ICONS)
 }
 
 /// The same in a popup, which is blue until it is a warning and then an error.
 pub fn color_in_popup(used: f32) -> Color32 {
     match used {
-        used if used >= 100.0 => theme::ERROR_TEXT,
-        used if used >= 80.0 => theme::WARNING_TEXT,
-        _ => theme::PRIMARY,
+        used if used >= 100.0 => theme::meter_error(),
+        used if used >= 80.0 => theme::meter_warning(),
+        _ => theme::primary(),
     }
 }
 
@@ -151,7 +151,7 @@ pub fn ring(painter: &Painter, center: Pos2, used: f32) {
 
 /// A ring of which so many percent have this color.
 pub fn ring_in(painter: &Painter, center: Pos2, used: f32, color: Color32) {
-    painter.circle_stroke(center, 7.0, egui::Stroke::new(2.0, tint(TEXT, 0.15)));
+    painter.circle_stroke(center, 7.0, egui::Stroke::new(2.0, tint(theme::text(), 0.15)));
     if used >= 0.5 {
         let steps = 32;
         let arc: Vec<Pos2> = (0..=steps)
@@ -172,7 +172,7 @@ impl App {
         let button = Rect::from_min_max(pos2(left - 8.0, line - 5.0), pos2(right + 8.0, line + 21.0));
         let response = ui.interact(button, ui.scope_id().with("usage"), Sense::click());
         let near = crate::motion::lit(ui, &response, response.hovered());
-        painter.set(behind, egui::Shape::rect_filled(button, 8.0, tint(theme::HOVER, near)));
+        painter.set(behind, egui::Shape::rect_filled(button, 8.0, tint(theme::hover(), near)));
         crate::keyboard::ring(painter, &response, 8.0);
         let enabled = ui.is_enabled();
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, "Usage"));
@@ -201,9 +201,9 @@ impl App {
         if left - most_left > 60.0
             && self.config.provider(&self.chosen_model().instance_id).is_some_and(|p| !p["usageLimits"].is_null())
         {
-            let label = xs(MUTED).weight(500.0).lay(painter, "Usage", 58.0);
+            let label = xs(theme::muted()).weight(500.0).lay(painter, "Usage", 58.0);
             let x = left - label.size().x - 8.0;
-            painter.galley(pos2(x, line), label, MUTED);
+            painter.galley(pos2(x, line), label, theme::muted());
             (x, about)
         } else {
             (left, about)
@@ -216,9 +216,9 @@ impl App {
         let room = |right: f32| (right - most_left).max(0.0);
         let provider = self.config.provider(&instance).filter(|provider| !provider["usageLimits"].is_null());
         let Some(provider) = provider else {
-            let text = xs(MUTED).weight(500.0).lay(painter, "Usage", room(right));
+            let text = xs(theme::muted()).weight(500.0).lay(painter, "Usage", room(right));
             let left = right - text.size().x;
-            painter.galley(pos2(left, line), text, MUTED);
+            painter.galley(pos2(left, line), text, theme::muted());
             return (left, "Open usage".into());
         };
         let limits = &provider["usageLimits"];
@@ -226,18 +226,19 @@ impl App {
         let groups = groups(limits, self.now);
         // The logo says which agent it is, and the email which account. Without one its name does.
         let email = provider["auth"]["email"].as_str().map(str::trim).filter(|email| !email.is_empty());
-        let (account, color) = email.map_or((name.as_str(), TEXT), |email| (email, MUTED));
+        let (account, color) = email.map_or((name.as_str(), theme::text()), |email| (email, theme::muted()));
         let mut x = right;
         let mut about = Vec::new();
         if groups.is_empty() {
-            let text = xs(MUTED).lay(painter, notice(limits), (room(right) - 30.0).max(0.0));
+            let text = xs(theme::muted()).lay(painter, notice(limits), (room(right) - 30.0).max(0.0));
             x -= text.size().x;
-            painter.galley(pos2(x, line), text, MUTED);
+            painter.galley(pos2(x, line), text, theme::muted());
             x -= 10.0;
             about.push(notice(limits).to_owned());
         }
-        let number = |reading: &Reading| xs(TEXT).lay(painter, &format!("{:.0}%", reading.used), 60.0);
-        let resets_in = |reading: &Reading| reading.left.as_ref().map(|left| xs(MUTED).lay(painter, left, 80.0));
+        let number = |reading: &Reading| xs(theme::text()).lay(painter, &format!("{:.0}%", reading.used), 60.0);
+        let resets_in =
+            |reading: &Reading| reading.left.as_ref().map(|left| xs(theme::muted()).lay(painter, left, 80.0));
         // In the bottom bar, show only the primary group (Gemini for Google Antigravity) just like single-pool
         // accounts, with reset times and no extra group prefix. Clicking still opens all groups on the Usage page.
         let bar_group = if groups.len() > 1 {
@@ -262,11 +263,11 @@ impl App {
             }
             if let Some(words) = resets_in(reading).filter(|_| has_times) {
                 x -= words.size().x;
-                painter.galley(pos2(x, line), words, MUTED);
+                painter.galley(pos2(x, line), words, theme::muted());
                 x -= 6.0;
             }
             x -= words.size().x;
-            painter.galley(pos2(x, line), words, TEXT);
+            painter.galley(pos2(x, line), words, theme::text());
             x -= 14.0;
             ring(painter, pos2(x, line + 8.0), reading.used);
             x -= 8.0;
@@ -375,7 +376,7 @@ impl App {
         let (title, rest) = self.title_of(&one.id);
         let groups = self.groups_of(&one.id);
         if let Some(number) = number {
-            sm(MUTED).at(&painter, pos2(card.left() + 28.0, card.top() + 20.0), &number.to_string());
+            sm(theme::muted()).at(&painter, pos2(card.left() + 28.0, card.top() + 20.0), &number.to_string());
         }
         // In one line with the icon of the provider, also without a number.
         let left = card.left() + 46.0;
@@ -383,14 +384,14 @@ impl App {
         let end = end - self.order_button(ui, pos2(end, card.top() + 18.0), one, &mut drawn);
         // Give the account email as much room as possible.
         let room = (end - left - 8.0).max(40.0);
-        let wide = sm(TEXT).weight(500.0).fit(ui, pos2(left, card.top() + 20.0), &title, room).rect.width();
+        let wide = sm(theme::text()).weight(500.0).fit(ui, pos2(left, card.top() + 20.0), &title, room).rect.width();
         let rest_at = left + wide + 8.0;
         if end - rest_at > 30.0 {
-            sm(MUTED).fit(ui, pos2(rest_at, card.top() + 20.0), &rest, end - rest_at - 8.0);
+            sm(theme::muted()).fit(ui, pos2(rest_at, card.top() + 20.0), &rest, end - rest_at - 8.0);
         }
         if groups.is_empty() {
             let at = pos2(left, card.top() + 48.0);
-            xs(MUTED).fit(ui, at, &self.no_limits(&one.id), card.width() - 66.0);
+            xs(theme::muted()).fit(ui, at, &self.no_limits(&one.id), card.width() - 66.0);
         }
         let half = (card.width() - 80.0) / 2.0;
         let named = groups.len() > 1 || groups.first().is_some_and(|group| group.name.is_some());
@@ -403,12 +404,12 @@ impl App {
                         card.left() + 20.0,
                         card.right() - 20.0,
                         card.top() + heading_top - 12.0,
-                        tint(TEXT, 0.08),
+                        tint(theme::text(), 0.08),
                     );
                 }
                 if let Some(group_name) = &group.name {
                     let at = card.min + vec2(20.0, heading_top);
-                    xs(MUTED).weight(500.0).fit(ui, at, group_name, card.width() - 40.0);
+                    xs(theme::muted()).weight(500.0).fit(ui, at, group_name, card.width() - 40.0);
                 }
                 heading_top + 20.0
             } else {
@@ -416,21 +417,21 @@ impl App {
             };
             for (place, reading) in group.readings.iter().enumerate() {
                 let at = card.min + vec2(20.0 + place as f32 * (half + 40.0), bars_top);
-                let used = sm(MUTED).lay(&painter, "used", 60.0);
+                let used = sm(theme::muted()).lay(&painter, "used", 60.0);
                 let percent = format!("{:.0}%", reading.used);
-                let number = sm(TEXT).size(24.0, 32.0).weight(600.0).lay(&painter, &percent, 90.0);
+                let number = sm(theme::text()).size(24.0, 32.0).weight(600.0).lay(&painter, &percent, 90.0);
                 let x = at.x + half - used.size().x;
                 let room = x - 15.0 - number.size().x - at.x;
-                sm(MUTED).fit(ui, at + vec2(0.0, 9.0), reading.name(), room);
-                theme::label(ui, pos2(x - 5.0 - number.size().x, at.y - 1.0), number, TEXT);
-                theme::label(ui, pos2(x, at.y + 9.0), used, MUTED);
+                sm(theme::muted()).fit(ui, at + vec2(0.0, 9.0), reading.name(), room);
+                theme::label(ui, pos2(x - 5.0 - number.size().x, at.y - 1.0), number, theme::text());
+                theme::label(ui, pos2(x, at.y + 9.0), used, theme::muted());
                 let track = Rect::from_min_size(at + vec2(0.0, 40.0), vec2(half, 8.0));
-                theme::fill(&painter, track, 4.0, tint(TEXT, 0.1));
+                theme::fill(&painter, track, 4.0, tint(theme::text(), 0.1));
                 let id = Id::unique(("used", &one.id, group_index, place));
                 let part = motion::toward(ui.ctx(), id, reading.used, motion::SLOWER);
                 theme::fill(&painter, track.with_max_x(track.left() + half * part / 100.0), 4.0, color_in_popup(part));
                 if let Some(left) = &reading.left {
-                    xs(MUTED).label(ui, at + vec2(0.0, 56.0), &format!("Resets in {left}"));
+                    xs(theme::muted()).label(ui, at + vec2(0.0, 56.0), &format!("Resets in {left}"));
                 }
             }
         }
@@ -473,23 +474,23 @@ impl App {
             if newest > 0 {
                 let ago = clock::ago(newest, self.now);
                 let words = if ago == "now" { "Checked just now".into() } else { format!("Checked {ago} ago") };
-                xs(MUTED).label(ui, pos2(left, y + 6.0), &words);
+                xs(theme::muted()).label(ui, pos2(left, y + 6.0), &words);
             }
             let button = square(left + width - 28.0, y, 28.0);
-            again = icon_button(ui, button, "Refresh limits", icons::REFRESH_CW, 14.0, MUTED).clicked();
+            again = icon_button(ui, button, "Refresh limits", icons::REFRESH_CW, 14.0, theme::muted()).clicked();
             y += 36.0;
             if any {
-                let words = xs(MUTED).wrap(&painter, self.about_order(), width);
+                let words = xs(theme::muted()).wrap(&painter, self.about_order(), width);
                 let tall = words.size().y;
-                theme::label(ui, pos2(left, y), words, MUTED);
+                theme::label(ui, pos2(left, y), words, theme::muted());
                 y = self.order_list(ui, Page::Usage, left, width, y + tall + 10.0);
             } else if notices.is_empty() {
-                let words = sm(MUTED).lay(&painter, "None of your agents reports a plan limit.", width);
-                theme::label(ui, pos2(left + (width - words.size().x) / 2.0, y + 48.0), words, MUTED);
+                let words = sm(theme::muted()).lay(&painter, "None of your agents reports a plan limit.", width);
+                theme::label(ui, pos2(left + (width - words.size().x) / 2.0, y + 48.0), words, theme::muted());
                 y += 116.0;
             }
             for notice in &notices {
-                xs(MUTED).fit(ui, pos2(left, y), notice, width);
+                xs(theme::muted()).fit(ui, pos2(left, y), notice, width);
                 y += 24.0;
             }
             ui.allocate_rect(Rect::from_min_max(pos2(left, top), pos2(left + width, y + 48.0)), Sense::hover());

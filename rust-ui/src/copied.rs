@@ -1,7 +1,7 @@
 //! Copying selected text and link addresses.
 //! The card at a link shows the whole address, because the words of a link can say anything.
 
-use crate::theme::{self, MUTED, TEXT, icons, sm, xs};
+use crate::theme::{self, icons, sm, xs};
 use eframe::egui::{
     self, Color32, Context, FullOutput, Id, LayerId, Order, OutputCommand, Plugin, Pos2, Rect, Sense, Ui, ViewportId,
     pos2, vec2,
@@ -304,8 +304,8 @@ fn draw_card(ui: &mut Ui) {
     let mut ui = above(ui, CARD);
     let ui = &mut ui;
     let painter = ui.painter().clone();
-    let copy = xs(TEXT).weight(500.0).lay(&painter, "Copy", 60.0);
-    let done = xs(TEXT).weight(500.0).lay(&painter, "Copied", 60.0);
+    let copy = xs(theme::text()).weight(500.0).lay(&painter, "Copy", 60.0);
+    let done = xs(theme::text()).weight(500.0).lay(&painter, "Copied", 60.0);
     let button_width = copy.size().x.max(done.size().x) + 34.0;
     let mut job = egui::text::LayoutJob::single_section(over.address.clone(), sm(over.color).size(13.0, 18.0).format());
     job.wrap = egui::text::TextWrapping {
@@ -336,11 +336,11 @@ fn draw_card(ui: &mut Ui) {
         &painter,
         part,
         7.0,
-        crate::motion::near(ui, &response, theme::POPUP_CONTROL, theme::POPUP_CONTROL_HOVER),
+        crate::motion::near(ui, &response, theme::popup_control(), theme::popup_control_hover()),
     );
     let icon = if copied { icons::CHECK } else { icons::COPY };
-    icon.at(&painter, part.min + vec2(8.0, 6.0), 14.0, MUTED);
-    painter.galley(part.min + vec2(26.0, 5.0), label, TEXT);
+    icon.at(&painter, part.min + vec2(8.0, 6.0), 14.0, theme::muted());
+    painter.galley(part.min + vec2(26.0, 5.0), label, theme::text());
     crate::keyboard::named(ui, &response, if copied { "Copied" } else { "Copy the address" });
     of(&ctx, |window| {
         if let Some(card) = &mut window.card {
@@ -363,12 +363,12 @@ fn draw_note(ui: &mut Ui, time: f64) {
     let screen = ui.ctx().content_rect().shrink(4.0);
     let ui = above(ui, NOTE);
     let painter = ui.painter();
-    let words = xs(TEXT).weight(500.0).lay(painter, "Copied", 100.0);
+    let words = xs(theme::text()).weight(500.0).lay(painter, "Copied", 100.0);
     let size = words.size() + vec2(18.0, 10.0);
     let goal = at + vec2(12.0, 14.0);
     let place = Rect::from_min_size(goal.min(screen.max - size).max(screen.min).round(), size);
     theme::float(painter, place, 8.0);
-    painter.galley(place.min + vec2(9.0, 5.0), words, TEXT);
+    painter.galley(place.min + vec2(9.0, 5.0), words, theme::text());
     of(ui.ctx(), |window| window.note = Some(place));
     ui.ctx().request_repaint_after_secs(left as f32);
 }
@@ -533,11 +533,11 @@ mod tests {
     #[test]
     fn the_card_has_the_color_of_its_link() {
         for (source, words, address, color) in [
-            ("see [words](https://a.b/c) x", "words", "https://a.b/c", theme::LINK_WEB),
-            ("see [words](src/a.rs) x", "words", "src/a.rs", theme::LINK_FILE),
-            ("see `src/a.rs:3` x", "src/a.rs:3", "src/a.rs:3", theme::LINK_FILE),
-            ("see ![words](a.png) x", "words", "a.png", theme::LINK_PICTURE),
-            ("ä see ![words](https://a.b/c.png) x", "words", "https://a.b/c.png", theme::LINK_PICTURE),
+            ("see [words](https://a.b/c) x", "words", "https://a.b/c", theme::link_web()),
+            ("see [words](src/a.rs) x", "words", "src/a.rs", theme::link_file()),
+            ("see `src/a.rs:3` x", "src/a.rs:3", "src/a.rs:3", theme::link_file()),
+            ("see ![words](a.png) x", "words", "a.png", theme::link_picture()),
+            ("ä see ![words](https://a.b/c.png) x", "words", "https://a.b/c.png", theme::link_picture()),
         ] {
             let mut page = Page::new(1.0);
             page.source = source;

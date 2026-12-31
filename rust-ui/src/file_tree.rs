@@ -5,7 +5,7 @@ use crate::bar::{icon_control, square};
 use crate::file_icons;
 use crate::keyboard::field_id;
 use crate::peek::Keyed;
-use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
+use crate::theme::{self, icons, sm, tint, xs};
 use crate::viewers::View;
 use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
 use serde_json::json;
@@ -106,7 +106,7 @@ impl App {
         let (tree, file) = area.split_left_right_at_x(area.left() + width);
         self.file_tree(ui, tree, path);
         let line = egui::Rangef::new(tree.top() - crate::viewers::BELOW_BAR, tree.bottom());
-        ui.painter().vline(tree.right(), line, egui::Stroke::new(1.0, theme::BORDER));
+        ui.painter().vline(tree.right(), line, egui::Stroke::new(1.0, theme::border()));
         let edge = Rect::from_center_size(pos2(tree.right(), tree.center().y), vec2(6.0, tree.height()));
         let edge = ui.interact(edge, ui.scope_id().with("tree edge"), Sense::drag());
         if edge.dragged() {
@@ -124,9 +124,11 @@ impl App {
             *right -= 28.0;
             let place = square(*right, area.top() + 2.0, 24.0);
             if on {
-                theme::fill(ui.painter(), place, 6.0, theme::CONTROL);
+                theme::fill(ui.painter(), place, 6.0, theme::control_rest());
             }
-            icon_control(ui, place, name, icon, 14.0, if on { TEXT } else { MUTED }).keys(app, name, command).clicked()
+            icon_control(ui, place, name, icon, 14.0, if on { theme::text() } else { theme::muted() })
+                .keys(app, name, command)
+                .clicked()
         };
         let shown = !self.stored.tree_hidden;
         let name = if shown { "Hide file explorer" } else { "Show file explorer" };
@@ -167,7 +169,7 @@ impl App {
         if external {
             let name = path.rsplit('/').next().unwrap_or(path);
             let at = area.min + vec2(16.0, 6.0);
-            xs(TEXT).weight(500.0).selectable(ui, at, name, right - area.left() - 48.0, id);
+            xs(theme::text()).weight(500.0).selectable(ui, at, name, right - area.left() - 48.0, id);
             ui.set_clip_rect(clip);
             return right;
         }
@@ -175,13 +177,13 @@ impl App {
         let mut left = area.left() + 16.0;
         for (place, part) in parts.iter().enumerate() {
             let last = place + 1 == parts.len();
-            let look = if last { xs(TEXT).weight(500.0) } else { xs(MUTED) };
+            let look = if last { xs(theme::text()).weight(500.0) } else { xs(theme::muted()) };
             let words = look.lay(&painter, part, 160.0);
             let width = words.size().x;
             theme::selectable(ui, pos2(left, area.top() + 6.0), words, look.color, id.with(place));
             left += width + 4.0;
             if !last {
-                icons::CHEVRON_RIGHT.at(&painter, pos2(left, area.top() + 7.0), 14.0, tint(MUTED, 0.6));
+                icons::CHEVRON_RIGHT.at(&painter, pos2(left, area.top() + 7.0), 14.0, tint(theme::muted(), 0.6));
                 left += 18.0;
             }
         }
@@ -203,7 +205,10 @@ impl App {
                 false => (icons::CHEVRONS_UP_DOWN, "Expand all folders"),
             };
             let place = square(end - 24.0, area.top() + 2.0, 24.0);
-            if icon_control(ui, place, name, icon, 14.0, MUTED).keys(self, name, "diff.toggleFoldAll").clicked() {
+            if icon_control(ui, place, name, icon, 14.0, theme::muted())
+                .keys(self, name, "diff.toggleFoldAll")
+                .clicked()
+            {
                 self.viewers.expand_all = !open;
                 match open {
                     true => self.viewers.open_folders.clear(),
@@ -214,20 +219,23 @@ impl App {
         }
         let refresh = square(end - 24.0, area.top() + 2.0, 24.0);
         let name = "Read the files again";
-        if icon_control(ui, refresh, name, icons::REFRESH_CW, 14.0, MUTED).keys(self, name, "file.refresh").clicked() {
+        if icon_control(ui, refresh, name, icons::REFRESH_CW, 14.0, theme::muted())
+            .keys(self, name, "file.refresh")
+            .clicked()
+        {
             self.refresh_views();
         }
         let folder = self.view_folder();
         let title = folder.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default().to_uppercase();
-        let look = xs(TEXT).size(11.0, 16.0).weight(700.0);
+        let look = xs(theme::text()).size(11.0, 16.0).weight(700.0);
         look.within(&painter, area.min + vec2(16.0, 6.0), &title, refresh.left() - area.left() - 24.0);
         let field = Rect::from_min_max(area.min + vec2(8.0, 32.0), pos2(area.right() - 8.0, area.top() + 60.0));
         let edit = egui::TextEdit::singleline(&mut self.viewers.search)
             .id(field_id(ui, "files"))
             .frame(egui::Frame::NONE)
             .margin(egui::Margin::ZERO)
-            .font(sm(TEXT).size(13.0, 20.0).format().font_id);
-        theme::fill(&painter, field, 8.0, theme::CONTROL);
+            .font(sm(theme::text()).size(13.0, 20.0).format().font_id);
+        theme::fill(&painter, field, 8.0, theme::typing());
         let edit = ui.put(field.shrink2(vec2(9.0, 5.0)), edit);
         if std::mem::take(&mut self.viewers.find_file) {
             edit.request_focus();
@@ -244,10 +252,10 @@ impl App {
             return self.glance_at(path);
         }
         if edit.has_focus() {
-            theme::outline(&painter, field, 8.0, theme::FOCUS);
+            theme::outline(&painter, field, 8.0, theme::focus_line());
         }
         if self.viewers.search.is_empty() {
-            sm(MUTED).size(13.0, 20.0).at(&painter, field.min + vec2(9.0, 4.0), "Search files");
+            sm(theme::muted()).size(13.0, 20.0).at(&painter, field.min + vec2(9.0, 4.0), "Search files");
         }
         let query = self.viewers.search.trim().to_owned();
         if query != self.viewers.searched {
@@ -279,24 +287,29 @@ impl App {
                 let is_shown = shown == Some(path.as_str());
                 if response.hovered() || is_shown {
                     let place = Rect::from_min_max(row.min + vec2(8.0, 0.0), row.max - vec2(8.0, 0.0));
-                    theme::fill(ui.painter(), place, 6.0, if is_shown { theme::CONTROL } else { theme::HOVER });
+                    theme::fill(
+                        ui.painter(),
+                        place,
+                        6.0,
+                        if is_shown { theme::control_rest() } else { theme::hover() },
+                    );
                 }
                 let left = row.left() + 25.0 + *depth as f32 * STEP;
                 // A thin line below each open folder says how far its files go.
                 for step in 0..*depth {
                     let x = row.left() + 18.0 + step as f32 * STEP;
-                    ui.painter().vline(x, row.y_range(), egui::Stroke::new(1.0, theme::BORDER));
+                    ui.painter().vline(x, row.y_range(), egui::Stroke::new(1.0, theme::border()));
                 }
                 if *folder {
                     let open = self.viewers.open_folders.contains(path);
                     let icon = if open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT };
-                    icon.at(ui.painter(), pos2(left - 13.0, row.top() + 5.0), 12.0, MUTED);
+                    icon.at(ui.painter(), pos2(left - 13.0, row.top() + 5.0), 12.0, theme::muted());
                     file_icons::draw_folder(ui.painter(), pos2(left - 1.0, row.top() + 3.0), 16.0, path, open);
                 } else {
                     file_icons::draw(ui.painter(), pos2(left - 1.0, row.top() + 3.0), 16.0, path);
                 }
                 // What Git leaves out is dimmer.
-                sm(if *ignored { tint(TEXT, 0.5) } else { TEXT }).size(13.0, 20.0).within(
+                sm(if *ignored { tint(theme::text(), 0.5) } else { theme::text() }).size(13.0, 20.0).within(
                     ui.painter(),
                     pos2(left + 20.0, row.top() + 1.0),
                     name,

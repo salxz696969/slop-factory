@@ -460,12 +460,19 @@ pub fn painted(ui: &Ui, since: usize) -> Vec<ClippedShape> {
     })
 }
 
+pub fn is_held(response: &Response) -> bool {
+    response.is_pointer_button_down_on() && response.enabled()
+}
+
 /// A button gets a little smaller while it is held down. `since` is the `mark` from before it was painted.
 pub fn press(ui: &Ui, response: &Response, since: usize) {
-    let held = response.is_pointer_button_down_on() && response.enabled();
-    let part = shows(ui.ctx(), response.id.with("held"), held, COLORS);
+    let part = shows(ui.ctx(), response.id.with("held"), is_held(response), COLORS);
     if part > 0.0 {
-        let change = about(response.rect.center(), 1.0 - 0.03 * part);
+        // A key goes down in its case.
+        let change = match crate::key::travel(ui, response) {
+            Some(height) => TSTransform::from_translation(vec2(0.0, height * part)),
+            None => about(response.rect.center(), 1.0 - 0.03 * part),
+        };
         ui.ctx().graphics_mut(|graphics| {
             if let Some(list) = graphics.get_mut(ui.layer_id()) {
                 let end = list.next_idx();

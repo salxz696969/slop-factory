@@ -2,7 +2,7 @@
 //! a word that changes, a light over that word, and lines in a color for each kind of work.
 
 use crate::motion;
-use crate::theme::{INFO_TEXT, Icon, TEXT, Type, WARNING_TEXT, icons, rgb};
+use crate::theme::{self, Icon, Type, icons, rgb};
 use eframe::egui::{Color32, Painter, Pos2, Stroke, Ui, vec2};
 use std::f32::consts::TAU;
 use std::time::Duration;
@@ -10,23 +10,29 @@ use std::time::Duration;
 /// The orange of Claude. Only the star and the word of its work have it, never a line of a tool.
 pub const CLAUDE: Color32 = rgb(0xd97757);
 /// The other agents have no color of their own.
-pub const OTHER: Color32 = INFO_TEXT;
+pub fn other() -> Color32 {
+    theme::info_text()
+}
 /// Code among the words of a reply.
-pub const CODE: Color32 = rgb(0xb1b9f9);
-const FAILED: Color32 = rgb(0xff6b80);
+pub fn code() -> Color32 {
+    theme::seen(rgb(0xb1b9f9))
+}
+fn failed() -> Color32 {
+    theme::error_text()
+}
 
 /// The color of a kind of work, by the icon of its line. Red and amber are left to what failed or stopped.
 pub fn color_of(icon: Icon) -> Color32 {
     match icon {
-        icons::TERMINAL => rgb(0xc4a7f5),
-        icons::SQUARE_PEN => rgb(0x9ddb9f),
-        icons::EYE => rgb(0x8fbdf5),
-        icons::SEARCH => rgb(0x7fd6d6),
-        icons::GLOBE => rgb(0xf2a7d3),
-        icons::BOT => rgb(0xc9dc8a),
-        icons::WRENCH => rgb(0xe6d595),
+        icons::TERMINAL => theme::seen(rgb(0xc4a7f5)),
+        icons::SQUARE_PEN => theme::seen(rgb(0x9ddb9f)),
+        icons::EYE => theme::seen(rgb(0x8fbdf5)),
+        icons::SEARCH => theme::seen(rgb(0x7fd6d6)),
+        icons::GLOBE => theme::seen(rgb(0xf2a7d3)),
+        icons::BOT => theme::seen(rgb(0xc9dc8a)),
+        icons::WRENCH => theme::seen(rgb(0xe6d595)),
         // Thoughts, replies and several kinds at once.
-        _ => rgb(0xb4b9d6),
+        _ => theme::seen(rgb(0xb4b9d6)),
     }
 }
 
@@ -81,7 +87,7 @@ const STEP: f64 = 0.12;
 
 /// The color of the star and the word. It stays the same whatever the agent does.
 pub fn accent(driver: &str) -> Color32 {
-    if driver == "claudeAgent" { CLAUDE } else { OTHER }
+    if driver == "claudeAgent" { CLAUDE } else { other() }
 }
 
 /// The word of a run after so many seconds. Each run begins with another one.
@@ -136,7 +142,7 @@ pub fn moving_word(ui: &Ui, at: Pos2, look: Type, words: &str) -> f32 {
     let galley = look.lay(ui.painter(), words, f32::INFINITY);
     ui.painter().galley(at, galley.clone(), look.color);
     if !motion::still(ui.ctx()) {
-        crate::light::over(ui, at, &galley, TEXT);
+        crate::light::over(ui, at, &galley, theme::text());
     }
     galley.size().x
 }
@@ -163,8 +169,8 @@ impl End {
     pub fn color(self, accent: Color32) -> Color32 {
         match self {
             End::Runs | End::Done => accent,
-            End::Failed => FAILED,
-            End::Stopped => WARNING_TEXT,
+            End::Failed => failed(),
+            End::Stopped => theme::warning_text(),
         }
     }
 }
@@ -213,7 +219,7 @@ mod tests {
         ];
         let colors: std::collections::HashSet<_> = kinds.into_iter().map(color_of).collect();
         assert_eq!(colors.len(), kinds.len());
-        assert!(!colors.contains(&FAILED) && !colors.contains(&WARNING_TEXT) && !colors.contains(&CLAUDE));
+        assert!(!colors.contains(&failed()) && !colors.contains(&theme::warning_text()) && !colors.contains(&CLAUDE));
     }
 
     #[test]

@@ -4,7 +4,7 @@
 use crate::app::{App, Topic};
 use crate::bar::{icon_button, square};
 use crate::pages::Sheet;
-use crate::theme::{self, Icon, MUTED, TEXT, icons, sm, tint, xs};
+use crate::theme::{self, Icon, icons, sm, tint, xs};
 use chrono::{Days, Local, TimeZone};
 use eframe::egui::{self, Color32, Rect, Sense, Ui, pos2, vec2};
 use serde::{Deserialize, Serialize};
@@ -205,8 +205,8 @@ impl App {
         let machine = self.machine_name().to_owned();
         let words = title(first, &machine);
         let place = square(right - 28.0, top, 28.0);
-        let response = icon_button(ui, place, &words, icons::TRIANGLE_ALERT, 16.0, theme::WARNING_TEXT);
-        icons::TRIANGLE_ALERT.draw(ui.painter(), place.center(), 16.0, theme::WARNING_TEXT);
+        let response = icon_button(ui, place, &words, icons::TRIANGLE_ALERT, 16.0, theme::warning_text());
+        icons::TRIANGLE_ALERT.draw(ui.painter(), place.center(), 16.0, theme::warning_text());
         let menu = egui::Popup::menu(&response).align(egui::RectAlign::TOP_END).frame(crate::title_menu::frame());
         let menu = menu.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
         let mut chosen = None;
@@ -215,19 +215,20 @@ impl App {
             ui.set_width(PANEL);
             ui.spacing_mut().item_spacing.y = 0.0;
             for (place, kind) in kinds.iter().enumerate() {
-                let title = sm(TEXT).weight(600.0).wrap(ui.painter(), &title(kind, &machine), PANEL - 16.0);
-                let about = xs(MUTED).size(11.0, 16.0).wrap(ui.painter(), &explanation(kind, &pressure), PANEL - 16.0);
+                let title = sm(theme::text()).weight(600.0).wrap(ui.painter(), &title(kind, &machine), PANEL - 16.0);
+                let about =
+                    xs(theme::muted()).size(11.0, 16.0).wrap(ui.painter(), &explanation(kind, &pressure), PANEL - 16.0);
                 let gap = if place == 0 { 8.0 } else { 12.0 };
                 let height = gap + title.size().y + 4.0 + about.size().y;
                 let (rect, _) = ui.allocate_exact_size(vec2(PANEL, height), Sense::hover());
                 let below = rect.min + vec2(8.0, gap + title.size().y + 4.0);
-                theme::label(ui, rect.min + vec2(8.0, gap), title, TEXT);
-                theme::label(ui, below, about, MUTED);
+                theme::label(ui, rect.min + vec2(8.0, gap), title, theme::text());
+                theme::label(ui, below, about, theme::muted());
             }
             self.heaviest_agents(ui, &pressure);
             let (rect, _) = ui.allocate_exact_size(vec2(PANEL, 41.0), Sense::hover());
-            theme::rule(ui.painter(), rect.left() + 8.0, rect.right() - 8.0, rect.top() + 12.0, theme::BORDER);
-            xs(MUTED).at(ui.painter(), rect.min + vec2(8.0, 21.0), "Dismiss notice");
+            theme::rule(ui.painter(), rect.left() + 8.0, rect.right() - 8.0, rect.top() + 12.0, theme::border());
+            xs(theme::muted()).at(ui.painter(), rect.min + vec2(8.0, 21.0), "Dismiss notice");
             let ends = pressure["severeSince"].is_object();
             let choices: [(Icon, &str, Hide); 3] = [
                 (icons::CIRCLE_CHECK, "Until it clears", Hide::UntilClear),
@@ -266,11 +267,11 @@ impl App {
             };
             let mut right = rect.right() - 8.0;
             if let Some(id) = id {
-                let stop = xs(MUTED).lay(ui.painter(), "Force stop", 80.0);
+                let stop = xs(theme::muted()).lay(ui.painter(), "Force stop", 80.0);
                 right -= stop.size().x;
                 let place = Rect::from_min_size(pos2(right, line), stop.size());
                 let response = ui.interact(place, ui.scope_id().with(("force stop", id)), Sense::click());
-                let color = if response.hovered() { TEXT } else { MUTED };
+                let color = if response.hovered() { theme::text() } else { theme::muted() };
                 ui.painter().galley_with_override_text_color(place.min, stop, color);
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     self.ask(
@@ -281,11 +282,11 @@ impl App {
                 }
                 right -= 8.0;
             }
-            let used = xs(MUTED).lay(ui.painter(), &used, 80.0);
+            let used = xs(theme::muted()).lay(ui.painter(), &used, 80.0);
             right -= used.size().x;
-            theme::label(ui, pos2(right, line), used, MUTED);
+            theme::label(ui, pos2(right, line), used, theme::muted());
             let room = right - rect.left() - 16.0;
-            let wide = xs(TEXT).fit(ui, pos2(rect.left() + 8.0, line), &name, room).rect.width();
+            let wide = xs(theme::text()).fit(ui, pos2(rect.left() + 8.0, line), &name, room).rect.width();
             let place = Rect::from_min_size(pos2(rect.left() + 8.0, line), vec2(wide, 16.0));
             if let Some(id) = id
                 && ui.interact(place, ui.scope_id().with(("heavy", id)), Sense::click()).clicked()
@@ -316,16 +317,19 @@ impl App {
     fn note_card(&mut self, ui: &mut Ui, area: Rect, id: &str, key: &str, note: &Note, can_sign_in: bool) {
         let painter = ui.painter().clone();
         let (color, below, sign, edge) = match note.look {
-            Look::Plain => (TEXT, MUTED, MUTED, theme::POPUP_LINE),
-            Look::Warning => {
-                (theme::WARNING_TEXT, tint(theme::WARNING_TEXT, 0.8), theme::WARNING, tint(theme::WARNING, 0.32))
-            }
-            Look::Error => (theme::ERROR_TEXT, theme::ERROR_TEXT, theme::ERROR, tint(theme::ERROR, 0.32)),
+            Look::Plain => (theme::text(), theme::muted(), theme::muted(), theme::popup_line()),
+            Look::Warning => (
+                theme::warning_text(),
+                tint(theme::warning_text(), 0.8),
+                theme::warning(),
+                tint(theme::warning(), 0.32),
+            ),
+            Look::Error => (theme::error_text(), theme::error_text(), theme::error(), tint(theme::error(), 0.32)),
         };
         let most = area.width() - 32.0 - 86.0;
         let title = sm(color).weight(500.0).lay(&painter, &note.title, most);
         let action = note.sets_up.as_deref();
-        let words_of_action = xs(TEXT).weight(500.0).lay(&painter, action.unwrap_or("Refresh"), 220.0);
+        let words_of_action = xs(theme::text()).weight(500.0).lay(&painter, action.unwrap_or("Refresh"), 220.0);
         let button = words_of_action.size().x + if action.is_some() { 16.0 } else { 34.0 };
         let mut job = egui::text::LayoutJob::single_section(note.words.clone(), sm(below).format());
         job.wrap = egui::text::TextWrapping {
@@ -343,7 +347,7 @@ impl App {
         // Clicks on the note must not reach what is below it.
         let note_id = ui.scope_id().with("agent note");
         ui.interact(card, note_id, Sense::click());
-        theme::float_in(&painter, card, 12.0, theme::POPUP, edge);
+        theme::float_in(&painter, card, 12.0, theme::popup(), edge);
         icons::INFO.at(&painter, card.min + vec2(15.0, 17.0), 16.0, sign);
         let left = card.left() + 39.0;
         theme::selectable(ui, pos2(left, card.top() + 15.0), title, color, note_id.with("title"));
@@ -356,17 +360,15 @@ impl App {
             Rect::from_min_size(pos2(left + wide - button, after + 8.0), vec2(button, 24.0))
         };
         let response = ui.interact(place, ui.scope_id().with("what to do about the agent"), Sense::click());
-        let fill = match action {
-            Some(_) => crate::motion::near(ui, &response, theme::PRIMARY, theme::PRIMARY_HOVER),
-            None => crate::motion::near(ui, &response, theme::POPUP_CONTROL, theme::POPUP_CONTROL_HOVER),
-        };
-        theme::fill(&painter, place, 8.0, fill);
+        let since = crate::motion::mark(ui);
+        let fill = if action.is_some() { theme::primary() } else { theme::popup_control() };
+        crate::key::key(ui, &response, place, 8.0, fill);
         if action.is_none() {
-            icons::REFRESH_CW.at(&painter, place.min + vec2(6.0, 5.0), 14.0, MUTED);
+            icons::REFRESH_CW.at(&painter, place.min + vec2(6.0, 5.0), 14.0, theme::muted());
         }
-        crate::keyboard::ring(&painter, &response, 8.0);
         let words = place.right_top() - vec2(8.0 + words_of_action.size().x, -4.0);
-        painter.galley(words, words_of_action, TEXT);
+        painter.galley(words, words_of_action, theme::text());
+        crate::motion::press(ui, &response, since);
         let clicked = response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
         let mut opens = clicked && action.is_some();
         if clicked && action.is_none() {
@@ -381,7 +383,7 @@ impl App {
             self.open_sheet(Sheet::Settings);
         }
         let cross = square(left + wide + 8.0, card.top() + 13.0, 24.0);
-        if icon_button(ui, cross, "Dismiss the note about the agent", icons::X, 14.0, MUTED).clicked() {
+        if icon_button(ui, cross, "Dismiss the note about the agent", icons::X, 14.0, theme::muted()).clicked() {
             self.seen_notes.insert(key.to_owned());
         }
     }
@@ -391,10 +393,10 @@ const PANEL: f32 = 312.0;
 
 /// Words that do something, ending at `right`.
 fn word_button(ui: &Ui, right: f32, middle: f32, words: &str) -> bool {
-    let text = sm(TEXT).weight(500.0).lay(ui.painter(), words, 220.0);
+    let text = sm(theme::text()).weight(500.0).lay(ui.painter(), words, 220.0);
     let place = Rect::from_min_size(pos2(right - text.size().x, middle - text.size().y / 2.0), text.size());
     let response = ui.interact(place, ui.scope_id().with(words), Sense::click());
-    let color = crate::motion::near(ui, &response, TEXT, MUTED);
+    let color = crate::motion::near(ui, &response, theme::text(), theme::muted());
     ui.painter().galley_with_override_text_color(place.min, text, color);
     response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
@@ -405,27 +407,27 @@ pub fn advice_sign(ui: &Ui, center: egui::Pos2, id: &str, provider: &Value) {
     let place = Rect::from_center_size(center, vec2(20.0, 20.0));
     let response = ui.interact(place, ui.scope_id().with(("advice", id)), Sense::click());
     if response.hovered() {
-        theme::fill(ui.painter(), place, 6.0, theme::HOVER);
+        theme::fill(ui.painter(), place, 6.0, theme::hover());
     }
-    icons::TRIANGLE_ALERT.draw(ui.painter(), center, 14.0, theme::WARNING);
+    icons::TRIANGLE_ALERT.draw(ui.painter(), center, 14.0, theme::warning());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(title);
     egui::Popup::menu(&response).align(egui::RectAlign::BOTTOM_END).frame(crate::title_menu::frame()).show(|ui| {
-        let about = xs(theme::WARNING_TEXT).size(12.0, 16.0).wrap(ui.painter(), &words, PANEL - 24.0);
+        let about = xs(theme::warning_text()).size(12.0, 16.0).wrap(ui.painter(), &words, PANEL - 24.0);
         let (rect, _) = ui.allocate_exact_size(vec2(PANEL, 44.0 + about.size().y), Sense::hover());
-        sm(TEXT).weight(600.0).label(ui, rect.min + vec2(12.0, 10.0), title);
+        sm(theme::text()).weight(600.0).label(ui, rect.min + vec2(12.0, 10.0), title);
         let id = ui.scope_id().with(("account advice", id));
-        theme::selectable(ui, rect.min + vec2(12.0, 30.0), about, theme::WARNING_TEXT, id);
+        theme::selectable(ui, rect.min + vec2(12.0, 30.0), about, theme::warning_text(), id);
     });
 }
 
 /// The color of the dot of an account.
 pub fn state_color(provider: &Value) -> Color32 {
     match provider["status"].as_str() {
-        _ if provider["enabled"] != true => tint(MUTED, 0.5),
-        Some("ready") => theme::INFO_TEXT,
-        Some("error") => theme::ERROR,
-        Some("disabled") => tint(MUTED, 0.5),
-        _ => theme::WARNING,
+        _ if provider["enabled"] != true => tint(theme::muted(), 0.5),
+        Some("ready") => theme::info_text(),
+        Some("error") => theme::error(),
+        Some("disabled") => tint(theme::muted(), 0.5),
+        _ => theme::warning(),
     }
 }
 

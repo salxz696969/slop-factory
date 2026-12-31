@@ -6,7 +6,7 @@ use crate::drafts::{Editing, Unsent, answer_key};
 use crate::keyboard::line as menu_line;
 use crate::model::{Conversation, ModelSelection, Request, Thread};
 use crate::peek::Keyed;
-use crate::theme::{self, ICON, Icon, MUTED, PRIMARY, TEXT, Type, body, icons, rgb, sm, tint, xs};
+use crate::theme::{self, Icon, Type, body, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -194,19 +194,23 @@ fn effort_slider(ui: &mut Ui, levels: &[&Value], at: usize) -> usize {
     response.on_hover_cursor(egui::CursorIcon::PointingHand);
     let painter = ui.painter();
     let label = levels[next]["label"].as_str().or_else(|| levels[next]["id"].as_str()).unwrap_or_default();
-    let words = sm(TEXT).size(15.0, 20.0).weight(600.0).lay(painter, label, track.width());
-    painter.galley(card.center() - vec2(0.0, 21.0) - words.size() / 2.0, words, TEXT);
+    let words = sm(theme::text()).size(15.0, 20.0).weight(600.0).lay(painter, label, track.width());
+    painter.galley(card.center() - vec2(0.0, 21.0) - words.size() / 2.0, words, theme::text());
     let part = motion::toward(ui.ctx(), id.with("thumb"), next as f32 / last as f32, motion::EFFORT);
     let thumb = pos2(start + travel * part, center.y);
-    theme::fill(painter, track, 13.0, rgb(0x454545));
-    theme::fill(painter, track.with_max_x(thumb.x + 13.0), 13.0, PRIMARY);
-    theme::outline(painter, track, 13.0, tint(TEXT, 0.08));
+    theme::fill(painter, track, 13.0, theme::popup_control());
+    theme::fill(painter, track.with_max_x(thumb.x + 13.0), 13.0, theme::primary());
+    theme::outline(painter, track, 13.0, tint(theme::text(), 0.08));
     for i in 0..=last {
         let x = start + travel * i as f32 / last as f32;
-        painter.circle_filled(pos2(x, center.y), 2.0, tint(TEXT, if x < thumb.x { 0.55 } else { 0.3 }));
+        painter.circle_filled(
+            pos2(x, center.y),
+            2.0,
+            if x < thumb.x { tint(theme::on_primary(), 0.55) } else { tint(theme::text(), 0.3) },
+        );
     }
     painter.circle_filled(thumb + vec2(0.0, 1.0), 10.5, tint(Color32::BLACK, 0.18));
-    painter.circle_filled(thumb, 10.0, TEXT);
+    painter.circle_filled(thumb, 10.0, theme::on_primary());
     next
 }
 
@@ -241,17 +245,17 @@ fn split_trailing_effort(name: &str) -> (&str, Option<&str>) {
 pub fn brand(driver: &str) -> Option<(Icon, Color32)> {
     match driver {
         "claudeAgent" => Some((Icon('\u{e001}'), rgb(0xd97757))),
-        "codex" => Some((Icon('\u{e000}'), TEXT)),
+        "codex" => Some((Icon('\u{e000}'), theme::text())),
         "antigravity" => Some((Icon('\u{e003}'), rgb(0x78a9ff))),
-        "cursor" => Some((Icon('\u{e002}'), TEXT)),
+        "cursor" => Some((Icon('\u{e002}'), theme::text())),
         _ => None,
     }
 }
 
 /// The logo of a provider beside the name of a model, without the color of an account.
 pub fn provider_logo(painter: &egui::Painter, center: egui::Pos2, driver: &str) {
-    let (icon, color) = brand(driver).unwrap_or((icons::BOT, MUTED));
-    icon.brand_or_icon(painter, center, 16.0, if driver == "cursor" { ICON } else { color });
+    let (icon, color) = brand(driver).unwrap_or((icons::BOT, theme::muted()));
+    icon.brand_or_icon(painter, center, 16.0, if driver == "cursor" { theme::icon() } else { color });
 }
 
 impl App {
@@ -402,7 +406,8 @@ impl App {
         let height = 17.0 + files + edit_height + 53.0;
         // It stands below a thread, and in the middle of the page for a new one. Between them it glides.
         let below = area.bottom() - 20.0 - height;
-        let middle = (area.center().y - 79.0).min(area.bottom() - 60.0 - height);
+        // In a low window it stands lower, so that the first words and the mascot have room over it.
+        let middle = (area.center().y - 79.0).max(area.top() + 262.0).min(area.bottom() - 60.0 - height);
         let draft_page = self.open.is_none() && !self.is_launching();
         let up = f32::from(u8::from(draft_page));
         let up = ahead(ui, "place", up, crate::motion::LAUNCH, settles && !self.composer.moves);
@@ -468,11 +473,11 @@ impl App {
             crate::motion::passing(ui, page, (false, false), (crate::motion::PAGE, -10.0), |_, _| {});
         }
         let painter = ui.painter().clone();
-        theme::fill(&painter, frame, 16.0, theme::COMPOSER);
+        theme::fill(&painter, frame, 16.0, theme::composer());
         if let Some(ring) = self.composer_ring {
             theme::outline_of(&painter, frame, 16.0, 2.0, ring);
         } else {
-            theme::outline(&painter, frame, 16.0, rgb(0x14141b));
+            theme::outline(&painter, frame, 16.0, theme::border());
         }
 
         let hint = match &request {
@@ -497,7 +502,7 @@ impl App {
         }
         let bottom = frame.bottom();
         let clip = square(left + 9.0, bottom - if question.is_some() { 37.0 } else { 41.0 }, 28.0);
-        if icon_control(ui, clip, "Attach files", icons::PAPERCLIP, 16.0, MUTED)
+        if icon_control(ui, clip, "Attach files", icons::PAPERCLIP, 16.0, theme::muted())
             .keys(self, "Attach files", "composer.attach")
             .clicked()
         {
@@ -533,9 +538,12 @@ impl App {
             crate::motion::passing(ui, id.with("submit"), (true, settles), (crate::motion::COLORS, 0.0), |ui, _| {
                 let goal = if ready { 1.0 } else { 0.64 };
                 let shown = crate::motion::toward(ui.ctx(), response.id.with("on"), goal, crate::motion::COLORS);
-                theme::fill(ui.painter(), submit, 14.0, tint(PRIMARY, shown));
-                let words = sm(tint(TEXT, shown)).weight(500.0).lay(ui.painter(), "Submit", 80.0);
-                ui.painter().galley(submit.center() - words.size() / 2.0, words, TEXT);
+                let since = crate::motion::mark(ui);
+                let fill = theme::mix(theme::primary(), shown, theme::composer());
+                crate::key::key(ui, &response, submit, 10.0, fill);
+                let words = sm(theme::on_primary()).weight(600.0).lay(ui.painter(), "Submit", 80.0);
+                ui.painter().galley(submit.center() - words.size() / 2.0, words, theme::on_primary());
+                crate::motion::press(ui, &response, since);
             });
             if ready
                 && response
@@ -584,7 +592,7 @@ impl App {
         let room = right - left - 45.0;
         let rings = self.context_widths(ui);
         if self.open.is_some() && self.chosen_mode() != "full-access" {
-            let look = sm(TEXT).weight(500.0);
+            let look = sm(theme::text()).weight(500.0);
             let whole = rings[0] + self.model_width(ui) + self.mode_width(ui, look, 16.0) + 8.0;
             right = self.mode_button(ui, right, line, look, 16.0, whole <= room);
         }
@@ -715,8 +723,8 @@ impl App {
             None => {}
         }
         if text.is_empty() {
-            let words = body(MUTED).wrap(ui.painter(), hint, area.width());
-            ui.painter().galley(area.min - vec2(0.0, 0.4), words, MUTED);
+            let words = body(theme::muted()).wrap(ui.painter(), hint, area.width());
+            ui.painter().galley(area.min - vec2(0.0, 0.4), words, theme::muted());
         }
         if self.composer.focus && !self.is_covered(ui.ctx()) {
             self.composer.focus = false;
@@ -900,7 +908,7 @@ impl App {
     /// Says that the box holds a message that waits, with a cross to leave it as it was.
     fn edit_strip(&mut self, ui: &mut Ui, frame: Rect, key: &str) {
         let (strip, cross) = crate::replies::strip(ui, frame, icons::PENCIL, "Cancel editing queued message");
-        xs(TEXT).weight(500.0).label(ui, strip.min + vec2(32.0, 8.0), "Editing a queued message");
+        xs(theme::text()).weight(500.0).label(ui, strip.min + vec2(32.0, 8.0), "Editing a queued message");
         if cross {
             self.end_edit(key);
             self.composer.focus = true;
@@ -1246,7 +1254,7 @@ impl App {
         let options = question["options"].as_array().cloned().unwrap_or_default();
         let painter = ui.painter().clone();
         let width = frame.width() - 46.0;
-        let words = body(TEXT).wrap(&painter, question["question"].as_str().unwrap_or_default(), width - 44.0);
+        let words = body(theme::text()).wrap(&painter, question["question"].as_str().unwrap_or_default(), width - 44.0);
         let lines = words.rows.len() as f32 * 22.75;
         let whole = 41.5 + lines + 12.0 + options.len() as f32 * 50.0 + 2.0;
         // What does not fit over the box scrolls.
@@ -1259,8 +1267,8 @@ impl App {
         let id = ui.scope_id().with(("question panel", &request.id));
         let height = crate::motion::ahead_from(ui.ctx(), id, 0.0, height, crate::motion::FOLD, settles);
         let panel = Rect::from_min_size(pos2(frame.left() + 23.0, frame.top() - height), vec2(width, height + 20.0));
-        theme::fill(&painter, panel, 16.0, rgb(0x232323));
-        theme::outline(&painter, panel, 16.0, tint(TEXT, 0.06));
+        theme::fill(&painter, panel, 16.0, theme::panel());
+        theme::outline(&painter, panel, 16.0, tint(theme::text(), 0.06));
         let left = panel.left() + 25.0;
         // The whole line opens and closes the question.
         let line = panel.with_max_y(panel.top() + SMALL_QUESTION);
@@ -1268,7 +1276,7 @@ impl App {
         let mut right = panel.right() - 19.0;
         if self.can_dismiss(request) {
             let cross = square(right - 24.0, panel.top() + 9.0, 24.0);
-            let cross = icon_control(ui, cross, "Dismiss the question", icons::X, 14.0, MUTED);
+            let cross = icon_control(ui, cross, "Dismiss the question", icons::X, 14.0, theme::muted());
             if cross.on_hover_text("Dismiss question without answering").clicked() {
                 let dismiss =
                     json!({ "type": "thread.user-input.dismiss", "threadId": self.open, "requestId": request.id });
@@ -1276,24 +1284,29 @@ impl App {
             }
             right -= 24.0;
         }
-        let color = crate::motion::near(ui, &line, MUTED, TEXT);
+        let color = crate::motion::near(ui, &line, theme::muted(), theme::text());
         let turned = if is_small { 3.0 } else { 1.0 };
         let turned = crate::motion::toward(ui.ctx(), line.id.with("arrow"), turned, crate::motion::FOLD);
         crate::motion::chevron(&painter, pos2(right - 12.0, panel.top() + 21.0), 14.0, color, turned);
         right -= 24.0;
         if questions.len() > 1 {
-            let count = xs(MUTED).lay(&painter, &format!("{}/{}", place + 1, questions.len()), 60.0);
+            let count = xs(theme::muted()).lay(&painter, &format!("{}/{}", place + 1, questions.len()), 60.0);
             right -= count.size().x + 4.0;
-            painter.galley(pos2(right, panel.top() + 13.0), count, MUTED);
+            painter.galley(pos2(right, panel.top() + 13.0), count, theme::muted());
         }
         let head = question["header"].as_str().unwrap_or("Question");
-        let after = left + xs(MUTED).within(&painter, pos2(left, panel.top() + 13.0), head, width / 2.0);
+        let after = left + xs(theme::muted()).within(&painter, pos2(left, panel.top() + 13.0), head, width / 2.0);
         let few = id.with(("in few words", place));
         crate::motion::passing(ui, few, (is_small, settles), (crate::motion::FOLD, 0.0), |ui, _| {
             let painter = ui.painter().clone();
-            let dot = after + 6.0 + xs(MUTED).at(&painter, pos2(after + 6.0, panel.top() + 13.0), "·") + 6.0;
+            let dot = after + 6.0 + xs(theme::muted()).at(&painter, pos2(after + 6.0, panel.top() + 13.0), "·") + 6.0;
             let words = question["question"].as_str().unwrap_or_default();
-            xs(tint(TEXT, 0.7)).within(&painter, pos2(dot, panel.top() + 13.0), words, (right - dot - 8.0).max(20.0));
+            xs(tint(theme::text(), 0.7)).within(
+                &painter,
+                pos2(dot, panel.top() + 13.0),
+                words,
+                (right - dot - 8.0).max(20.0),
+            );
         });
         let about = if is_small { "Show the question and its options" } else { "Hide the question and its options" };
         if line.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(about).clicked() {
@@ -1317,7 +1330,7 @@ impl App {
                 let up = corner.y - 40.0;
                 ui.allocate_rect(Rect::from_min_size(corner, vec2(width - 12.0, whole - 42.0)), Sense::hover());
                 let painter = ui.painter().clone();
-                theme::label(ui, pos2(left, up + 41.0), words, TEXT);
+                theme::label(ui, pos2(left, up + 41.0), words, theme::text());
                 let id = text_of(&question["id"]);
                 let many = question["multiSelect"] == true;
                 // In a narrow side chat the names of the options need the place of their keys.
@@ -1329,22 +1342,22 @@ impl App {
                     let row = Rect::from_min_size(pos2(left - 8.0, top - 5.0), vec2(width - 34.0, 46.0));
                     let response = ui.interact(row, ui.scope_id().with(("option", place)), Sense::click());
                     let near = crate::motion::lit(ui, &response, response.hovered());
-                    theme::fill(&painter, row, 8.0, tint(TEXT, 0.05 * near));
+                    theme::fill(&painter, row, 8.0, tint(theme::text(), 0.05 * near));
                     let answers = self.stored.answers.get(&key);
                     let chosen =
                         answers.and_then(|it| it.picked.get(&id)).is_some_and(|picked| picked.contains(&label));
                     // Own words count instead of an option.
                     let chosen = chosen && self.stored.draft(&key).trim().is_empty();
                     let dot = pos2(left + 8.0, top + 10.0);
-                    painter.circle(dot, 7.5, theme::CONTROL, egui::Stroke::new(1.0, tint(TEXT, 0.55)));
+                    painter.circle(dot, 7.5, theme::control_rest(), egui::Stroke::new(1.0, tint(theme::text(), 0.55)));
                     if chosen {
-                        painter.circle_filled(dot, 7.5, PRIMARY);
-                        painter.circle_filled(dot, 3.0, TEXT);
+                        painter.circle_filled(dot, 7.5, theme::primary());
+                        painter.circle_filled(dot, 3.0, theme::text());
                     }
-                    let color = tint(TEXT, if chosen { 1.0 } else { 0.7 + 0.3 * near });
+                    let color = tint(theme::text(), if chosen { 1.0 } else { 0.7 + 0.3 * near });
                     let title = sm(color).weight(500.0).fit(ui, pos2(left + 26.0, top), &label, room);
                     let about = option["description"].as_str().unwrap_or_default();
-                    let text = xs(MUTED).size(11.0, 16.0);
+                    let text = xs(theme::muted()).size(11.0, 16.0);
                     let response = response | title | text.fit(ui, pos2(left + 26.0, top + 22.0), about, room);
                     if place < 9 && has_keys {
                         crate::bar::keys(
@@ -1405,15 +1418,15 @@ impl App {
         let painter = ui.painter().clone();
         let entry = self.conversation.items.iter().rev().find(|item| item.request_id.as_ref() == Some(&request.id));
         let prompt = entry.map(|item| item.field("prompt").to_owned()).unwrap_or_default();
-        let words = sm(TEXT).size(12.0, 20.0).mono().wrap(&painter, &prompt, width - 48.0);
+        let words = sm(theme::text()).size(12.0, 20.0).mono().wrap(&painter, &prompt, width - 48.0);
         let box_height = words.rows.len().max(1) as f32 * 20.0 + 18.0;
         let height = 43.0 + box_height + 51.0;
         if !draw {
             return height;
         }
         let card = Rect::from_min_size(corner, vec2(width, height));
-        theme::fill(&painter, card, 12.0, theme::PANEL);
-        icons::SHIELD.at(&painter, corner + vec2(13.0, 15.0), 16.0, theme::WARNING);
+        theme::fill(&painter, card, 12.0, theme::panel());
+        icons::SHIELD.at(&painter, corner + vec2(13.0, 15.0), 16.0, theme::warning());
         let title = match request.kind.as_str() {
             "command" => "Command approval",
             "file-read" => "File read approval",
@@ -1421,14 +1434,14 @@ impl App {
             "mcp-elicitation" => "App access approval",
             _ => "App permission approval",
         };
-        sm(TEXT).weight(500.0).label(ui, corner + vec2(37.0, 13.0), title);
+        sm(theme::text()).weight(500.0).label(ui, corner + vec2(37.0, 13.0), title);
         let inner = Rect::from_min_size(corner + vec2(13.0, 43.0), vec2(width - 26.0, box_height));
-        theme::fill(&painter, inner, 8.0, theme::CONTROL);
+        theme::fill(&painter, inner, 8.0, theme::control_rest());
         crate::markdown::text(ui, inner.min + vec2(11.0, 9.0), &words, &[], ui.scope_id().with("prompt"));
         let line = card.bottom() - 41.0;
         let more = Rect::from_min_size(pos2(card.right() - 41.0, line), vec2(28.0, 28.0));
         let menu = button(ui, more, "", "More approval options", false);
-        icons::ELLIPSIS.draw(&painter, more.center(), 16.0, MUTED);
+        icons::ELLIPSIS.draw(&painter, more.center(), 16.0, theme::muted());
         let accept = Rect::from_min_size(pos2(more.left() - 84.58, line), vec2(76.58, 28.0));
         let decline = Rect::from_min_size(pos2(accept.left() - 78.11, line), vec2(70.11, 28.0));
         if button(ui, accept, "Approve", "Approve", true).keys(self, "Approve", "thread.approve").clicked() {
@@ -1463,7 +1476,7 @@ impl App {
     fn model_width(&self, ui: &Ui) -> f32 {
         let choice = self.chosen_model();
         let (name, effort) = self.model_button_parts(&choice);
-        let wide = |words: &str| sm(TEXT).weight(500.0).lay(ui.painter(), words, 260.0).size().x;
+        let wide = |words: &str| sm(theme::text()).weight(500.0).lay(ui.painter(), words, 260.0).size().x;
         let extra = if effort.is_empty() { 0.0 } else { 30.0 + wide(&effort) };
         40.0 + wide(&name) + extra + self.toggles(&choice).iter().filter(|(.., on)| *on).count() as f32 * 18.0
     }
@@ -1492,7 +1505,7 @@ impl App {
         let more = if ultracode { 18.0 } else { 0.0 };
         let space = (room - 40.0 - more).clamp(0.0, 260.0);
         let label = if choice.model.is_empty() { "No agent found" } else { &name };
-        let name = sm(TEXT).weight(500.0).lay(&painter, label, space);
+        let name = sm(theme::text()).weight(500.0).lay(&painter, label, space);
         let width = 40.0 + name.size().x + more;
         let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
         let response = ui.interact(rect, ui.scope_id().with("model"), Sense::click());
@@ -1513,12 +1526,12 @@ impl App {
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
         self.composer.picks_mode &= open;
         let near = crate::motion::lit(ui, &response, response.hovered() || open);
-        theme::fill(&painter, rect, 8.0, tint(theme::COMPOSER_HOVER, near));
+        theme::fill(&painter, rect, 8.0, tint(theme::composer_hover(), near));
         let driver = self.driver_of(&choice.instance_id).unwrap_or_default();
         provider_logo(&painter, pos2(rect.left() + 17.0, line + 14.0), &driver);
-        painter.galley(rect.min + vec2(31.0, 4.0), name, TEXT);
+        painter.galley(rect.min + vec2(31.0, 4.0), name, theme::text());
         if ultracode {
-            icons::WORKFLOW.draw(&painter, pos2(rect.right() - 15.0, line + 14.0), 12.0, MUTED);
+            icons::WORKFLOW.draw(&painter, pos2(rect.right() - 15.0, line + 14.0), 12.0, theme::muted());
         }
         egui::Popup::menu(&response)
             .align(egui::RectAlign::TOP_END)
@@ -1535,7 +1548,7 @@ impl App {
 
     pub fn provider_mark(&self, painter: &egui::Painter, center: egui::Pos2, size: f32, instance: &str, dim: bool) {
         let driver = self.config.provider(instance).and_then(|provider| provider["driver"].as_str()).unwrap_or("");
-        let (icon, color) = brand(driver).unwrap_or((icons::BOT, MUTED));
+        let (icon, color) = brand(driver).unwrap_or((icons::BOT, theme::muted()));
         icon.brand_or_icon(painter, center, size, if dim { tint(color, 0.6) } else { color });
         if let Some(color) = self.account_color(instance) {
             crate::accounts::account_dot(painter, center, size, color);
@@ -1546,7 +1559,7 @@ impl App {
     pub fn quiet_mark(&self, painter: &egui::Painter, center: egui::Pos2, size: f32, instance: &str) {
         let driver = self.config.provider(instance).and_then(|provider| provider["driver"].as_str()).unwrap_or("");
         match brand(driver) {
-            Some((icon, _)) if driver == "cursor" => icon.brand_or_icon(painter, center, size, ICON),
+            Some((icon, _)) if driver == "cursor" => icon.brand_or_icon(painter, center, size, theme::icon()),
             _ => return self.provider_mark(painter, center, size, instance, false),
         }
         if let Some(color) = self.account_color(instance) {
@@ -1613,7 +1626,7 @@ impl App {
         }
         let label = if label.is_empty() { "Effort" } else { label };
         let painter = ui.painter();
-        let words = sm(TEXT).weight(500.0).lay(painter, label, 120.0);
+        let words = sm(theme::text()).weight(500.0).lay(painter, label, 120.0);
         let compact = room < 140.0 + words.size().x;
         let width = if compact { 28.0 } else { words.size().x + 30.0 };
         let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
@@ -1621,16 +1634,16 @@ impl App {
         self.open_menu(&response, "effort");
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
         let near = motion::lit(ui, &response, response.hovered() || open);
-        theme::fill(painter, rect, 14.0, tint(theme::COMPOSER_HOVER, near));
+        theme::fill(painter, rect, 14.0, tint(theme::composer_hover(), near));
         if compact {
-            icons::GAUGE.draw(painter, rect.center(), 16.0, TEXT);
+            icons::GAUGE.draw(painter, rect.center(), 16.0, theme::text());
         } else {
-            painter.galley(rect.min + vec2(8.0, 4.0), words, TEXT);
+            painter.galley(rect.min + vec2(8.0, 4.0), words, theme::text());
             let turn = motion::shows(ui.ctx(), response.id.with("turn"), open, motion::CHEVRON);
             let center = pos2(rect.right() - 12.0, rect.center().y);
             let rotate = egui::emath::Rot2::from_angle(turn * std::f32::consts::PI);
             let points = [vec2(-3.2, -1.6), vec2(0.0, 1.6), vec2(3.2, -1.6)].map(|p| center + rotate * p);
-            painter.line(points.to_vec(), egui::Stroke::new(1.5, TEXT));
+            painter.line(points.to_vec(), egui::Stroke::new(1.5, theme::text()));
         }
         let hint = format!("Choose effort ({label})");
         crate::keyboard::named(ui, &response, &hint);
@@ -1638,7 +1651,7 @@ impl App {
         egui::Popup::menu(&response)
             .align(egui::RectAlign::TOP_END)
             .gap(6.0)
-            .frame(theme::frame(18).fill(rgb(0x333333)))
+            .frame(theme::frame(18))
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
                 let Some((option, levels, at)) = self.effort_levels(choice) else { return };
@@ -1693,18 +1706,18 @@ impl App {
         for notice in notices {
             let mut job = egui::text::LayoutJob::default();
             job.wrap.max_width = right - left;
-            job.append(&format!("{notice} "), 0.0, xs(MUTED).size(12.0, 17.0).format());
-            job.append("Provider settings", 0.0, xs(TEXT).size(12.0, 17.0).weight(500.0).format());
+            job.append(&format!("{notice} "), 0.0, xs(theme::muted()).size(12.0, 17.0).format());
+            job.append("Provider settings", 0.0, xs(theme::text()).size(12.0, 17.0).weight(500.0).format());
             let words = ui.painter().layout_job(job);
             top -= words.size().y + 15.0;
-            ui.painter().hline(left..=right, top, egui::Stroke::new(1.0, theme::BORDER));
+            ui.painter().hline(left..=right, top, egui::Stroke::new(1.0, theme::border()));
             let at = pos2(left, top + 8.0);
             let spot = Rect::from_min_size(at, words.size());
             let response = ui.interact(spot, ui.scope_id().with(("newer", &notice)), Sense::click());
             let letters = notice.chars().count();
             let on_link =
                 response.hover_pos().is_some_and(|to| usize::from(words.cursor_from_pos(to - at).index) > letters);
-            ui.painter().galley(at, words, MUTED);
+            ui.painter().galley(at, words, theme::muted());
             if on_link {
                 ui.set_cursor_icon(egui::CursorIcon::PointingHand);
                 if response.clicked() {
@@ -1721,8 +1734,8 @@ impl App {
     pub fn mode_in_picker(&mut self, ui: &mut Ui, area: Rect, foot: f32) {
         // The arrow says that the choice opens above.
         let arrow = pos2(area.right() - 27.0, foot + 23.0);
-        let response = self.mode_face(ui, area.right() - 34.0, foot + 9.0, xs(MUTED), 14.0, true);
-        icons::CHEVRON_UP.draw(ui.painter(), arrow, 12.0, tint(MUTED, 0.7));
+        let response = self.mode_face(ui, area.right() - 34.0, foot + 9.0, xs(theme::muted()), 14.0, true);
+        icons::CHEVRON_UP.draw(ui.painter(), arrow, 12.0, tint(theme::muted(), 0.7));
         let on_arrow =
             ui.interact(square(arrow.x - 10.0, foot + 9.0, 28.0), ui.scope_id().with("arrow"), Sense::click());
         if response.clicked() || on_arrow.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -1735,9 +1748,9 @@ impl App {
         theme::float(ui.painter(), panel, 12.0);
         // What lies below takes no clicks here.
         ui.interact(panel, ui.scope_id().with("modes"), Sense::click());
-        xs(MUTED).weight(500.0).at(ui.painter(), panel.min + vec2(13.0, 11.0), "Permissions");
+        xs(theme::muted()).weight(500.0).at(ui.painter(), panel.min + vec2(13.0, 11.0), "Permissions");
         let row = Rect::from_min_size(panel.min + vec2(13.0, 33.0), vec2(272.0, 28.0));
-        theme::fill(ui.painter(), row, 8.0, theme::POPUP_CONTROL);
+        theme::fill(ui.painter(), row, 8.0, theme::popup_control());
         let mode = self.chosen_mode();
         let mut shown = MODES.iter().find(|(id, ..)| *id == mode).unwrap_or(&MODES[3]);
         for (place, kind) in MODES.iter().enumerate() {
@@ -1749,12 +1762,12 @@ impl App {
             let chosen = *id == mode;
             self.mark_chosen(&response, chosen);
             if chosen {
-                theme::fill(ui.painter(), part, 6.0, theme::POPUP_ACTIVE);
+                theme::fill(ui.painter(), part, 6.0, theme::popup_active());
             }
             if response.has_focus() {
-                theme::outline(ui.painter(), part, 6.0, PRIMARY);
+                theme::outline(ui.painter(), part, 6.0, theme::primary());
             }
-            let color = if chosen || response.hovered() { TEXT } else { MUTED };
+            let color = if chosen || response.hovered() { theme::text() } else { theme::muted() };
             icon.draw(ui.painter(), part.center(), 14.0, color);
             if response.hovered() {
                 shown = kind;
@@ -1764,9 +1777,9 @@ impl App {
                 self.composer.picks_mode = false;
             }
         }
-        sm(TEXT).at(ui.painter(), panel.min + vec2(13.0, 67.0), shown.1);
-        let about = xs(MUTED).wrap(ui.painter(), shown.2, 272.0);
-        ui.painter().galley(panel.min + vec2(13.0, 89.0), about, MUTED);
+        sm(theme::text()).at(ui.painter(), panel.min + vec2(13.0, 67.0), shown.1);
+        let about = xs(theme::muted()).wrap(ui.painter(), shown.2, 272.0);
+        ui.painter().galley(panel.min + vec2(13.0, 89.0), about, theme::muted());
     }
 
     /// The options of the model that are on or off, at the left end of the list of models.
@@ -1774,14 +1787,14 @@ impl App {
     pub fn toggles_in_picker(&mut self, ui: &mut Ui, choice: &ModelSelection, corner: egui::Pos2) -> f32 {
         let mut left = corner.x;
         for (id, label, on) in self.toggles(choice) {
-            let words = xs(MUTED).lay(ui.painter(), &label, 160.0);
+            let words = xs(theme::muted()).lay(ui.painter(), &label, 160.0);
             let rect = Rect::from_min_size(pos2(left, corner.y), vec2(words.size().x + 36.0, 28.0));
             let response = ui.interact(rect, ui.scope_id().with(("toggle", &id)), Sense::click());
-            theme::fill(ui.painter(), rect, 8.0, theme::POPUP_CONTROL);
+            theme::fill(ui.painter(), rect, 8.0, theme::popup_control());
             theme::row(ui.painter(), rect.shrink(2.0), 6.0, on);
-            let color = if on || response.hovered() { TEXT } else { MUTED };
+            let color = if on || response.hovered() { theme::text() } else { theme::muted() };
             let icon = if id == "ultracode" { icons::WORKFLOW } else { icons::ZAP };
-            icon.at(ui.painter(), rect.min + vec2(10.0, 8.0), 12.0, if on { theme::POPUP_ROW_ICON } else { color });
+            icon.at(ui.painter(), rect.min + vec2(10.0, 8.0), 12.0, if on { theme::popup_row_icon() } else { color });
             xs(color).at(ui.painter(), rect.min + vec2(26.0, 6.0), &label);
             left = rect.right() + 6.0;
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -1821,7 +1834,7 @@ impl App {
         let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
         let response = ui.interact(rect, ui.scope_id().with("mode"), Sense::click());
         let near = crate::motion::lit(ui, &response, response.hovered());
-        theme::fill(&painter, rect, 8.0, tint(theme::COMPOSER_HOVER, near));
+        theme::fill(&painter, rect, 8.0, tint(theme::composer_hover(), near));
         icon.draw(&painter, pos2(rect.left() + 8.0 + icon_size / 2.0, line + 14.0), icon_size, look.color);
         let at = pos2(rect.left() + 14.0 + icon_size, line + 14.0 - words.size().y / 2.0);
         painter.galley(at, words, look.color);
@@ -1840,10 +1853,10 @@ impl App {
             let lit = id == mode || response.hovered();
             theme::row(ui.painter(), row, 8.0, lit);
             icon.at(ui.painter(), row.min + vec2(8.0, 8.0), 16.0, theme::row_icon(lit));
-            sm(TEXT).at(ui.painter(), row.min + vec2(32.0, 5.0), name);
+            sm(theme::text()).at(ui.painter(), row.min + vec2(32.0, 5.0), name);
             xs(theme::row_small(lit)).within(ui.painter(), row.min + vec2(32.0, 26.0), about, 270.0);
             if id == mode {
-                icons::CHECK.at(ui.painter(), pos2(row.right() - 22.0, row.top() + 9.0), 14.0, theme::POPUP_ROW_ICON);
+                icons::CHECK.at(ui.painter(), pos2(row.right() - 22.0, row.top() + 9.0), 14.0, theme::popup_row_icon());
             }
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.change_mode(id);
@@ -1902,7 +1915,12 @@ impl App {
     fn draft_page(&mut self, ui: &mut Ui, area: Rect, frame: Rect) {
         let Some(project) = self.project_id() else { return };
         let painter = ui.painter().clone();
-        let big = if area.width() < 560.0 { sm(TEXT).size(22.0, 28.0) } else { sm(TEXT).size(30.0, 36.0) };
+        let big = match area.width() {
+            wide if wide < 480.0 => sm(theme::text()).size(23.0, 29.0),
+            wide if wide < 720.0 => sm(theme::text()).size(27.0, 34.0),
+            _ => sm(theme::text()).size(34.0, 41.0),
+        };
+        let big = big.weight(850.0);
         let center = area.center().x;
         // Where the window is too low, there is only the box with what stands below it.
         let fits = |height: f32| frame.top() - height >= area.top() + 4.0;
@@ -1916,13 +1934,18 @@ impl App {
                 return self.around_box(ui, frame, &project);
             }
             let line = frame.top() - 85.0;
-            painter.galley(pos2(center - words.size().x / 2.0, line), words, TEXT);
-            let below = sm(TEXT).weight(500.0).lay(&painter, crate::bar::HOME, 200.0);
-            painter.galley(pos2(center - below.size().x / 2.0, line + 46.0), below, TEXT);
+            crate::mascot::greet(ui, pos2(center, line), area.top());
+            painter.galley(pos2(center - words.size().x / 2.0, line), words, theme::text());
+            let below = sm(theme::text()).weight(500.0).lay(&painter, crate::bar::HOME, 200.0);
+            painter.galley(pos2(center - below.size().x / 2.0, line + 46.0), below, theme::text());
         } else {
             let mut job = egui::text::LayoutJob::default();
             job.append("What should we build in ", 0.0, tight(big));
-            job.append(&self.project_name(&project), 0.0, tight(big.weight(500.0)));
+            job.append(
+                &self.project_name(&project),
+                0.0,
+                egui::TextFormat { color: theme::focus_line(), ..tight(big) },
+            );
             job.append("?", 0.0, tight(big));
             job.wrap.max_width = area.width() - 40.0;
             job.halign = egui::Align::Center;
@@ -1931,17 +1954,18 @@ impl App {
                 return self.around_box(ui, frame, &project);
             }
             let line = frame.top() - 49.0 - words.size().y;
+            crate::mascot::greet(ui, pos2(center, line), area.top());
             let height = words.size().y;
-            painter.galley(pos2(center, line), words, TEXT);
-            let below = sm(MUTED).weight(500.0).lay(&painter, "or use Home", 200.0);
+            painter.galley(pos2(center, line), words, theme::text());
+            let below = sm(theme::muted()).weight(500.0).lay(&painter, "or use Home", 200.0);
             let at = pos2(center - below.size().x / 2.0, line + height + 10.0);
             let hit = Rect::from_min_size(at, below.size()).expand2(vec2(8.0, 3.0));
             let response = ui.interact(hit, ui.scope_id().with("laptop"), Sense::click());
             if response.hovered() {
-                theme::fill(&painter, hit, 6.0, theme::CONTROL);
-                painter.galley_with_override_text_color(at, below, TEXT);
+                theme::fill(&painter, hit, 6.0, theme::control_rest());
+                painter.galley_with_override_text_color(at, below, theme::text());
             } else {
-                painter.galley(at, below, MUTED);
+                painter.galley(at, below, theme::muted());
             }
             crate::keyboard::named(ui, &response, "or use Home");
             crate::keyboard::ring(&painter, &response, 6.0);
@@ -1958,7 +1982,7 @@ impl App {
 
     /// The access, the folder and the branch for a new thread, below the box.
     fn around_box(&mut self, ui: &mut Ui, frame: Rect, project: &str) {
-        let right = self.mode_button(ui, frame.right() - 8.0, frame.bottom() + 6.0, xs(MUTED), 12.0, true);
+        let right = self.mode_button(ui, frame.right() - 8.0, frame.bottom() + 6.0, xs(theme::muted()), 12.0, true);
         if !self.is_laptop(project) {
             self.workspace_choice(ui, frame.left() + 8.0, frame.bottom() + 8.0, right + 4.0);
         }
@@ -1985,16 +2009,22 @@ impl App {
                 let painter = ui.painter().clone();
                 let top = top + down;
                 let right = corner.x + width;
-                let words = sm(MUTED).lay(&painter, &text, width * 0.8 - 26.0);
+                let words = sm(theme::muted()).lay(&painter, &text, width * 0.8 - 26.0);
                 let size = vec2(words.size().x + 26.0, 38.0);
                 let bubble = Rect::from_min_size(pos2(right - size.x, top), size);
-                theme::dashed(&painter, bubble, 16.0, tint(MUTED, 0.4));
-                painter.galley(bubble.min + vec2(13.0, 9.0), words, MUTED);
+                theme::dashed(&painter, bubble, 16.0, tint(theme::muted(), 0.4));
+                painter.galley(bubble.min + vec2(13.0, 9.0), words, theme::muted());
                 let line = top + 45.0;
                 let thread = self.open.clone();
                 let is_last = place + 1 == queued.len();
-                let remove =
-                    icon_control(ui, square(right - 28.0, line, 24.0), &format!("Remove {run}"), icons::X, 14.0, MUTED);
+                let remove = icon_control(
+                    ui,
+                    square(right - 28.0, line, 24.0),
+                    &format!("Remove {run}"),
+                    icons::X,
+                    14.0,
+                    theme::muted(),
+                );
                 let remove = if is_last {
                     remove.keys(self, "Remove waiting message", "thread.cancelQueuedMessage")
                 } else {
@@ -2013,7 +2043,7 @@ impl App {
                     &format!("Edit {run}"),
                     icons::PENCIL,
                     14.0,
-                    MUTED,
+                    theme::muted(),
                 );
                 let edit = if is_last {
                     edit.keys(self, "Edit waiting message with an empty message box", "thread.editQueuedMessage")
@@ -2036,10 +2066,14 @@ impl App {
                     &painter,
                     send,
                     8.0,
-                    crate::motion::near(ui, &response, Color32::TRANSPARENT, theme::HOVER),
+                    crate::motion::near(ui, &response, Color32::TRANSPARENT, theme::hover()),
                 );
-                icons::ARROW_UP.at(&painter, pos2(send.left() + 6.0, send.center().y - 7.0), 14.0, MUTED);
-                xs(MUTED).weight(500.0).at(&painter, pos2(send.left() + 24.0, send.center().y - 8.0), "Send now");
+                icons::ARROW_UP.at(&painter, pos2(send.left() + 6.0, send.center().y - 7.0), 14.0, theme::muted());
+                xs(theme::muted()).weight(500.0).at(
+                    &painter,
+                    pos2(send.left() + 24.0, send.center().y - 8.0),
+                    "Send now",
+                );
                 let hint = if place == 0 {
                     let keys = self.shortcuts.label("thread.steerQueuedMessage");
                     let hint = crate::shortcuts::key_hint("Send waiting message now", &keys);
@@ -2063,7 +2097,7 @@ impl App {
                 {
                     let last = if up { place == 0 } else { place + 1 == queued.len() };
                     let name = format!("{} {run}", if up { "Move up" } else { "Move down" });
-                    let color = if last { tint(MUTED, 0.4) } else { MUTED };
+                    let color = if last { tint(theme::muted(), 0.4) } else { theme::muted() };
                     if icon_button(ui, square(x, line, 24.0), &name, icon, 14.0, color).clicked() && !last {
                         let before = if up { ids.get(place - 1) } else { ids.get(place + 2) };
                         let command = json!({ "type": "queued-run.reorder", "threadId": thread, "runId": run, "beforeRunId": before });
@@ -2188,7 +2222,7 @@ pub fn soft_triangle(painter: &egui::Painter, center: egui::Pos2, color: Color32
     painter.add(egui::Shape::convex_polygon(points.collect(), color, egui::Stroke::NONE));
 }
 
-/// The circle stays while its sign goes over into another one. Gives whether it was clicked.
+/// The key stays while its sign goes over into another one. Gives whether it was clicked.
 fn round_button(ui: &Ui, rect: Rect, what: Round, on: bool, settles: bool, stop_hint: &str) -> bool {
     use crate::motion;
     let (name, about) = match what {
@@ -2198,22 +2232,24 @@ fn round_button(ui: &Ui, rect: Rect, what: Round, on: bool, settles: bool, stop_
     };
     let response = ui.interact(rect, ui.scope_id().with(name), Sense::click());
     let id = ui.scope_id().with("round button");
-    let near = motion::shows(ui.ctx(), id.with("lit"), on && response.hovered(), motion::COLORS);
-    let shown = motion::ahead(ui.ctx(), id.with("on"), if on { 1.0 } else { 0.5 }, motion::COLORS, settles);
-    let fill = motion::blend(PRIMARY, theme::PRIMARY_HOVER, near);
+    let shown = motion::ahead(ui.ctx(), id.with("on"), if on { 1.0 } else { 0.0 }, motion::COLORS, settles);
+    let fill = motion::blend(theme::control_rest(), theme::primary(), shown);
+    let since = motion::mark(ui);
+    crate::key::key(ui, &response, rect, 12.0, fill);
     let (painter, at) = (ui.painter(), rect.center());
-    painter.circle_filled(at, rect.width() / 2.0, tint(fill, shown));
     for (sign, name) in [(Round::Send, "arrow"), (Round::Stop, "square"), (Round::GoOn, "triangle")] {
         let goal = f32::from(u8::from(what == sign));
         let part = motion::ahead(ui.ctx(), id.with(name), goal, motion::COLORS, settles);
-        // The sign is as see-through as the circle, so the box shows through it and not the blue.
-        let color = tint(theme::mix(TEXT, shown, theme::COMPOSER), part);
+        let color = tint(motion::blend(theme::icon(), theme::on_primary(), shown), part);
         match sign {
             _ if part == 0.0 => {}
             Round::Send => soft_arrow(painter, at, color),
             Round::Stop => theme::fill(painter, Rect::from_center_size(at, vec2(11.0, 11.0)), 2.0, color),
             Round::GoOn => soft_triangle(painter, at, color),
         }
+    }
+    if on {
+        motion::press(ui, &response, since);
     }
     if !on {
         return false;
@@ -2224,24 +2260,27 @@ fn round_button(ui: &Ui, rect: Rect, what: Round, on: bool, settles: bool, stop_
 
 fn stop_button(ui: &Ui, rect: Rect, hint: &str) -> bool {
     let response = ui.interact(rect, ui.scope_id().with("stop"), Sense::click());
-    let near = crate::motion::lit(ui, &response, response.hovered());
-    let fill = crate::motion::blend(PRIMARY, theme::PRIMARY_HOVER, near);
-    ui.painter().circle_filled(rect.center(), rect.width() / 2.0, fill);
-    theme::fill(ui.painter(), Rect::from_center_size(rect.center(), vec2(11.0, 11.0)), 2.0, TEXT);
+    let since = crate::motion::mark(ui);
+    crate::key::main(ui, &response, rect, 9.0);
+    theme::fill(ui.painter(), Rect::from_center_size(rect.center(), vec2(11.0, 11.0)), 2.0, theme::on_primary());
+    crate::motion::press(ui, &response, since);
     response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked()
 }
 
-/// A button with words: blue for the main one, gray for the others.
+/// A button with words: in the color of the theme for the main one, gray for the others.
 pub fn button(ui: &Ui, rect: Rect, text: &str, name: &str, main: bool) -> Response {
     let since = crate::motion::mark(ui);
     let response = ui.interact(rect, ui.scope_id().with(("button", name)), Sense::click());
     let painter = ui.painter();
-    let (fill, over) = if main { (PRIMARY, theme::PRIMARY_HOVER) } else { theme::controls(painter) };
-    let fill = crate::motion::near(ui, &response, fill, over);
-    theme::fill(painter, rect, 8.0, fill);
-    let words = sm(TEXT).weight(500.0).lay(painter, text, rect.width());
-    painter.galley(rect.center() - words.size() / 2.0, words, TEXT);
-    crate::keyboard::ring(painter, &response, 8.0);
+    let color = if main {
+        crate::key::main(ui, &response, rect, 9.0);
+        theme::on_primary()
+    } else {
+        crate::key::plain(ui, &response, rect, 9.0);
+        theme::text()
+    };
+    let words = sm(color).weight(600.0).lay(painter, text, rect.width());
+    painter.galley(rect.center() - words.size() / 2.0, words, color);
     crate::motion::press(ui, &response, since);
     let hint = if text.is_empty() { name } else { text };
     response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint)

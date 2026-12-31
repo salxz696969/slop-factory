@@ -6,7 +6,7 @@ use crate::bar::{icon_button, icon_control, square};
 use crate::client;
 use crate::motion;
 use crate::pictures::{Picture, Pictures, decode};
-use crate::theme::{self, MUTED, TEXT, icons, rgb, sm, tint, xs};
+use crate::theme::{self, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Rect, Sense, Ui, pos2, vec2};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -370,22 +370,22 @@ pub fn cover(picture: egui::Vec2, place: egui::Vec2) -> Rect {
 /// The cross that takes a file away: a solid circle, so that it shows on every photo.
 fn round_cross(ui: &Ui, place: Rect, name: &str) -> egui::Response {
     let spot = ui.painter().add(egui::Shape::Noop);
-    let response = icon_button(ui, place, name, icons::X, 12.0, TEXT);
-    let color = crate::motion::near(ui, &response, theme::CROSS, theme::CROSS_HOVER);
+    let response = icon_button(ui, place, name, icons::X, 12.0, theme::text());
+    let color = crate::motion::near(ui, &response, theme::cross(), theme::cross_hover());
     ui.painter().set(spot, egui::Shape::circle_filled(place.center(), 10.0, color));
     response
 }
 
 pub fn thumbnail(ui: &Ui, place: Rect, radius: f32, picture: Option<&Picture>) {
-    theme::fill(ui.painter(), place, radius, theme::CONTROL);
+    theme::fill(ui.painter(), place, radius, theme::control_rest());
     match picture {
         Some(Picture::Ready(texture)) => {
             let part = cover(texture.resolution_vec2(), place.size());
             let shape = egui::epaint::RectShape::filled(place, radius, Color32::WHITE).with_texture(texture.id(), part);
             ui.painter().add(shape);
         }
-        Some(Picture::Broken(_)) => icons::CIRCLE_ALERT.draw(ui.painter(), place.center(), 16.0, theme::WARNING),
-        _ => icons::IMAGE.draw(ui.painter(), place.center(), 16.0, MUTED),
+        Some(Picture::Broken(_)) => icons::CIRCLE_ALERT.draw(ui.painter(), place.center(), 16.0, theme::warning()),
+        _ => icons::IMAGE.draw(ui.painter(), place.center(), 16.0, theme::muted()),
     }
 }
 
@@ -709,8 +709,9 @@ impl App {
             let painter = ui.ctx().layer_painter(layer);
             let all = ui.ctx().content_rect();
             painter.rect_filled(all, 0.0, tint(rgb(0x09090d), 0.7));
-            let words = sm(TEXT).size(18.0, 26.0).weight(600.0).lay(&painter, "Drop files to attach them", 400.0);
-            painter.galley(all.center() - words.size() / 2.0, words, TEXT);
+            let words =
+                sm(theme::text()).size(18.0, 26.0).weight(600.0).lay(&painter, "Drop files to attach them", 400.0);
+            painter.galley(all.center() - words.size() / 2.0, words, theme::text());
         }
     }
 
@@ -759,13 +760,13 @@ impl App {
                 match &file.state {
                     State::Sending => {
                         theme::fill(&painter, tile, 8.0, tint(Color32::BLACK, 0.45));
-                        let words = xs(TEXT).lay(&painter, "Sending", TILE);
-                        painter.galley(tile.center() - words.size() / 2.0, words, TEXT);
+                        let words = xs(theme::text()).lay(&painter, "Sending", TILE);
+                        painter.galley(tile.center() - words.size() / 2.0, words, theme::text());
                     }
                     State::Broken(why) => {
                         theme::fill(&painter, tile, 8.0, tint(Color32::BLACK, 0.6));
                         let retry = square(x + 20.0, y + 20.0, 24.0);
-                        let retry = icon_control(ui, retry, "Send again", icons::REFRESH_CW, 14.0, theme::WARNING);
+                        let retry = icon_control(ui, retry, "Send again", icons::REFRESH_CW, 14.0, theme::warning());
                         if retry.on_hover_text(why).clicked() {
                             again = Some(file.key.clone());
                         }
@@ -790,13 +791,13 @@ impl App {
                 let painter = ui.painter().clone();
                 crate::file_icons::draw(&painter, pos2(at.x, y + 6.0), 16.0, &file.name);
                 let (about, color) = match &file.state {
-                    State::Sending => ("Sending…".to_owned(), MUTED),
-                    State::Ready(_) => (size_name(file.size), MUTED),
-                    State::Broken(why) => (format!("Not sent: {why}"), theme::ERROR_TEXT),
+                    State::Sending => ("Sending…".to_owned(), theme::muted()),
+                    State::Ready(_) => (size_name(file.size), theme::muted()),
+                    State::Broken(why) => (format!("Not sent: {why}"), theme::error_text()),
                 };
                 let about = xs(color).lay(&painter, &about, width / 2.0);
                 let left = at.x + width - 28.0 - about.size().x;
-                sm(TEXT).fit(ui, pos2(at.x + 24.0, y + 4.0), &file.name, left - at.x - 36.0);
+                sm(theme::text()).fit(ui, pos2(at.x + 24.0, y + 4.0), &file.name, left - at.x - 36.0);
                 theme::label(ui, pos2(left, y + 6.0), about, color);
                 let cross = square(at.x + width - 22.0, y + 3.0, 22.0);
                 if round_cross(ui, cross, &format!("Remove {}", file.key)).clicked() {
@@ -811,17 +812,18 @@ impl App {
             crate::file_icons::draw(&painter, pos2(at.x, y + 6.0), 16.0, &name);
             let why = self.attachments.lost.get(&wanted(&draft, file));
             let (about, color) = match why {
-                None => ("Coming back…".to_owned(), MUTED),
-                Some(why) => (format!("Did not come back: {why}"), theme::ERROR_TEXT),
+                None => ("Coming back…".to_owned(), theme::muted()),
+                Some(why) => (format!("Did not come back: {why}"), theme::error_text()),
             };
             let about = xs(color).lay(&painter, &about, width / 2.0);
             let left = at.x + width - 54.0 - about.size().x;
-            sm(TEXT).fit(ui, pos2(at.x + 24.0, y + 4.0), &name, left - at.x - 36.0);
+            sm(theme::text()).fit(ui, pos2(at.x + 24.0, y + 4.0), &name, left - at.x - 36.0);
             theme::label(ui, pos2(left, y + 6.0), about, color);
             let id = file["id"].as_str().unwrap_or_default();
             let place = |right: f32| square(at.x + width - right, y + 3.0, 22.0);
             let retry = format!("Try again {id}");
-            if why.is_some() && icon_button(ui, place(48.0), &retry, icons::REFRESH_CW, 12.0, theme::WARNING).clicked()
+            if why.is_some()
+                && icon_button(ui, place(48.0), &retry, icons::REFRESH_CW, 12.0, theme::warning()).clicked()
             {
                 wanted_again = Some(file);
             }
@@ -1079,7 +1081,7 @@ impl App {
                 let bar_w = 248.0;
                 let bar = Rect::from_min_size(pos2(rect.center().x - bar_w * 0.5, rect.top() + 2.0), vec2(bar_w, 30.0));
                 toolbar_rect = Some(bar);
-                theme::float_in(ui.painter(), bar, 8.0, theme::POPUP, theme::POPUP_LINE);
+                theme::float_in(ui.painter(), bar, 8.0, theme::popup(), theme::popup_line());
                 for (i, color) in MARK_COLORS.iter().enumerate() {
                     let dot = square(bar.left() + 10.0 + i as f32 * 24.0, bar.top() + 5.0, 20.0);
                     let r = ui
@@ -1095,14 +1097,15 @@ impl App {
                 }
                 let sep_x = bar.left() + 110.0;
                 let sep = Rect::from_min_size(pos2(sep_x, bar.top() + 7.0), vec2(1.0, 16.0));
-                theme::fill(ui.painter(), sep, 0.0, theme::BORDER);
+                theme::fill(ui.painter(), sep, 0.0, theme::border());
                 let undo_rect = Rect::from_min_size(pos2(sep_x + 8.0, bar.top() + 3.0), vec2(58.0, 24.0));
                 let clear_rect = Rect::from_min_size(pos2(undo_rect.right() + 6.0, bar.top() + 3.0), vec2(58.0, 24.0));
                 let pill = |ui: &Ui, r: Rect, label: &str, enabled: bool| -> bool {
                     let resp = ui.interact(r, ui.scope_id().with(("mark btn", label)), Sense::click());
-                    let bg = if enabled && resp.hovered() { theme::POPUP_CONTROL_HOVER } else { theme::POPUP_CONTROL };
-                    theme::fill(ui.painter(), r, 6.0, if enabled { bg } else { tint(theme::POPUP_CONTROL, 0.45) });
-                    let fg = if enabled { TEXT } else { tint(MUTED, 0.5) };
+                    let bg =
+                        if enabled && resp.hovered() { theme::popup_control_hover() } else { theme::popup_control() };
+                    theme::fill(ui.painter(), r, 6.0, if enabled { bg } else { tint(theme::popup_control(), 0.45) });
+                    let fg = if enabled { theme::text() } else { tint(theme::muted(), 0.5) };
                     let g = xs(fg).weight(500.0).lay(ui.painter(), label, r.width());
                     ui.painter().galley(r.center() - g.size() * 0.5, g, fg);
                     if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() } else { false }
@@ -1116,12 +1119,12 @@ impl App {
                     clear = true;
                 }
                 if !has_marks && drawing_now.is_none() {
-                    let hint = xs(TEXT).lay(ui.painter(), "Drag on photo to circle or highlight", 240.0);
+                    let hint = xs(theme::text()).lay(ui.painter(), "Drag on photo to circle or highlight", 240.0);
                     let pill_size = hint.size() + vec2(16.0, 8.0);
                     let pill_top = (place.bottom() + 8.0).min(rect.bottom() - pill_size.y - 4.0);
                     let pill = Rect::from_min_size(pos2(place.center().x - pill_size.x * 0.5, pill_top), pill_size);
                     theme::fill(ui.painter(), pill, 8.0, tint(Color32::BLACK, 0.65));
-                    ui.painter().galley(pill.min + vec2(8.0, 4.0), hint, TEXT);
+                    ui.painter().galley(pill.min + vec2(8.0, 4.0), hint, theme::text());
                 }
             }
             egui::Popup::context_menu(&response).frame(crate::title_menu::frame()).show(|ui| {
@@ -1132,8 +1135,12 @@ impl App {
             });
             if let Some(i) = index {
                 let label = format!("{} / {}", i + 1, gallery.len());
-                let words = xs(MUTED).weight(500.0).lay(ui.painter(), &label, 90.0);
-                ui.painter().galley(pos2(rect.right() - 48.0 - words.size().x, rect.top() + 8.0), words, MUTED);
+                let words = xs(theme::muted()).weight(500.0).lay(ui.painter(), &label, 90.0);
+                ui.painter().galley(
+                    pos2(rect.right() - 48.0 - words.size().x, rect.top() + 8.0),
+                    words,
+                    theme::muted(),
+                );
                 for (target, x, icon, key, hint) in [
                     (i.checked_sub(1), frame.left() + 20.0, icons::ARROW_LEFT, egui::Key::ArrowLeft, "Previous photo"),
                     (
@@ -1146,9 +1153,9 @@ impl App {
                 ] {
                     let Some(target) = target else { continue };
                     let button = square(x - 18.0, frame.center().y - 18.0, 36.0);
-                    theme::fill(ui.painter(), button, 10.0, tint(theme::CONTROL, 0.94));
-                    theme::outline(ui.painter(), button, 10.0, tint(TEXT, 0.14));
-                    if icon_button(ui, button, hint, icon, 20.0, TEXT).clicked()
+                    theme::fill(ui.painter(), button, 10.0, tint(theme::control_rest(), 0.94));
+                    theme::outline(ui.painter(), button, 10.0, tint(theme::text(), 0.14));
+                    if icon_button(ui, button, hint, icon, 20.0, theme::text()).clicked()
                         || ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key))
                     {
                         next = Some(target);
@@ -1169,7 +1176,7 @@ impl App {
                     || response.interact_pointer_pos().is_none_or(|at| {
                         place.is_none_or(|p| !p.contains(at)) && toolbar_rect.is_none_or(|b| !b.contains(at))
                     }));
-            icon_button(ui, close, "Close picture", icons::X, 18.0, TEXT).clicked() || outside_click
+            icon_button(ui, close, "Close picture", icons::X, 18.0, theme::text()).clicked() || outside_click
         });
         if let Some(i) = pick_color {
             self.attachments.mark_color = i;

@@ -14,7 +14,7 @@ use crate::pictures::Picture;
 use crate::replies::{small_button, split_reference};
 use crate::safe;
 use crate::spark::End;
-use crate::theme::{self, Icon, MUTED, TEXT, body, icons, rgb, sm, tint, xs};
+use crate::theme::{self, Icon, body, icons, sm, tint, xs};
 use crate::writing::{Writing, settled};
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Ui, Vec2, epaint::ClippedShape, pos2, vec2};
 use serde_json::{Value, json};
@@ -120,6 +120,8 @@ pub struct Timeline {
     pub opened: HashSet<String>,
     /// The texts near the screen, each with its version and its width.
     documents: HashMap<String, (u64, f32, Document)>,
+    /// The look that these have the colors of.
+    look: u64,
     /// The pictures in replies as `pictures_of` found them, by the reply, each with the version of its text.
     shown: HashMap<String, (u64, Vec<(String, String)>)>,
     /// How high the messages and outputs were, or are thought to be until they come near the screen.
@@ -825,8 +827,10 @@ impl App {
         };
         self.stop_travel(ui, area);
         let dots = ui.pixels_per_point();
-        if std::mem::replace(&mut self.timeline.dots, dots) != dots {
-            // Texts are sharp only at the size for which they were laid out.
+        let look = crate::look::changes();
+        let worn = std::mem::replace(&mut self.timeline.look, look) != look;
+        if std::mem::replace(&mut self.timeline.dots, dots) != dots || worn {
+            // Texts are sharp only at the size for which they were laid out, and they keep their colors.
             self.timeline.documents.clear();
         }
         if let Some((_, below)) = self.timeline.place.as_mut().and_then(|place| place.at.as_mut()) {
@@ -946,7 +950,7 @@ impl App {
         });
         self.timeline.offset = shown.state.clamped_offset().y;
         self.timeline.flow.scrolled(self.timeline.offset - offset);
-        fade_below_heading(ui.painter(), area, self.ground);
+        fade_below_heading(ui.painter(), area, (self.ground)());
         if self.conversation.loaded {
             self.timeline.placed = true;
             self.keep_place(&rows, &sizes, area);
@@ -958,7 +962,7 @@ impl App {
         let rest = self.composer.place.filter(|it| it.top() > area.top() + 80.0 && it.top() <= whole.bottom());
         let end_area = rest.map_or(area, |it| area.with_max_y(it.top() - 4.0));
         motion::passing(&mut inside, button, (far, false), (motion::COLORS, 4.0), |ui, down| {
-            fade_above_end(ui.painter(), end_area, self.ground);
+            fade_above_end(ui.painter(), end_area, (self.ground)());
             self.scroll_to_end(ui, end_area.translate(vec2(0.0, down)));
         });
         // It may be further up, in a part that is still to be loaded.
@@ -969,8 +973,13 @@ impl App {
         }
         if self.timeline.older.is_some() && self.timeline.offset < 60.0 {
             let words = "Loading older messages…";
-            let wide = xs(MUTED).lay(ui.painter(), words, 200.0).size().x;
-            crate::light::loading_at(ui, pos2(area.center().x - wide / 2.0, area.top() + 4.0), xs(MUTED), words);
+            let wide = xs(theme::muted()).lay(ui.painter(), words, 200.0).size().x;
+            crate::light::loading_at(
+                ui,
+                pos2(area.center().x - wide / 2.0, area.top() + 4.0),
+                xs(theme::muted()),
+                words,
+            );
         }
         let empty = !self.conversation.loaded && self.conversation.items.is_empty();
         let waits = empty && self.open.is_some() && !left_over;
@@ -1219,14 +1228,14 @@ impl App {
     }
 
     fn scroll_to_end(&mut self, ui: &mut Ui, area: Rect) {
-        let words = xs(TEXT).weight(500.0).lay(ui.painter(), "Scroll to end", 120.0);
+        let words = xs(theme::text()).weight(500.0).lay(ui.painter(), "Scroll to end", 120.0);
         let size = vec2(words.size().x + 32.0, 24.0);
         let place = Rect::from_min_size(pos2(area.center().x - size.x / 2.0, area.bottom() - 42.0), size);
         let response = ui.interact(place, ui.scope_id().with("to the end"), Sense::click());
-        let fill = motion::near(ui, &response, theme::POPUP, theme::POPUP_CONTROL);
-        theme::float_in(ui.painter(), place, 12.0, fill, theme::POPUP_LINE);
-        icons::CHEVRON_DOWN.at(ui.painter(), place.min + vec2(6.0, 5.0), 14.0, MUTED);
-        ui.painter().galley(place.min + vec2(24.0, 4.0), words, TEXT);
+        let fill = motion::near(ui, &response, theme::popup(), theme::popup_control());
+        theme::float_in(ui.painter(), place, 12.0, fill, theme::popup_line());
+        icons::CHEVRON_DOWN.at(ui.painter(), place.min + vec2(6.0, 5.0), 14.0, theme::muted());
+        ui.painter().galley(place.min + vec2(24.0, 4.0), words, theme::text());
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.timeline.to_end = true;
             ui.ctx().request_repaint();
@@ -1306,7 +1315,7 @@ impl App {
             let Some((_, path)) = files.iter().find(|(known, _)| *known == address) else { continue };
             let key = shown_key(id, path);
             crate::attach::thumbnail(ui, place, 8.0, self.pictures.get(&key));
-            theme::outline(ui.painter(), place, 8.0, tint(TEXT, 0.08));
+            theme::outline(ui.painter(), place, 8.0, tint(theme::text(), 0.08));
             let response = ui
                 .interact(place, ui.scope_id().with(("picture", id, number)), Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1416,7 +1425,7 @@ impl App {
     fn plain_text(&self, ui: &Ui, row: &Row, width: f32) -> std::sync::Arc<egui::Galley> {
         let text = row.varies().map_or("", |item| self.conversation.items[item].text.as_str());
         let text = if text.trim().is_empty() { "This part could not be shown." } else { text };
-        body(TEXT).wrap(ui.painter(), text, width - 8.0)
+        body(theme::text()).wrap(ui.painter(), text, width - 8.0)
     }
 
     /// The height of a row. No text may end the program, so one that fails counts as plain text.
@@ -1463,11 +1472,11 @@ impl App {
         let mut right = rect.right() - 4.0;
         if crate::folds::is_unread(&self.conversation.items[item]) && self.can_read_now().is_some() {
             let name = "Send now";
-            let text = xs(TEXT).weight(600.0).lay(painter, name, 100.0);
+            let text = xs(theme::text()).weight(600.0).lay(painter, name, 100.0);
             right -= text.size().x;
             let place = Rect::from_min_size(pos2(right, rect.top() - 2.5), text.size());
             let response = ui.interact(place.expand(4.0), ui.scope_id().with("read now"), Sense::click());
-            let color = motion::near(ui, &response, theme::INFO_TEXT, TEXT);
+            let color = motion::near(ui, &response, theme::info_text(), theme::text());
             painter.galley_with_override_text_color(place.min, text, color);
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
             let hint = "Claude reads it now. A running command goes on in the background.";
@@ -1479,20 +1488,20 @@ impl App {
                 self.log_command("thread.steerQueuedMessage", None);
                 self.read_now();
             }
-            right -= 4.0 + xs(MUTED).lay(painter, "·", 20.0).size().x;
-            xs(MUTED).at(painter, pos2(right, rect.top() - 2.5), "·");
+            right -= 4.0 + xs(theme::muted()).lay(painter, "·", 20.0).size().x;
+            xs(theme::muted()).at(painter, pos2(right, rect.top() - 2.5), "·");
             right -= 4.0;
         }
-        let problem = problem.map(|problem| (problem, theme::ERROR_TEXT));
-        let dot = problem.filter(|_| !words.is_empty()).map(|_| ("·", MUTED));
-        for (text, color) in [problem, dot, Some((words, MUTED))].into_iter().flatten() {
+        let problem = problem.map(|problem| (problem, theme::error_text()));
+        let dot = problem.filter(|_| !words.is_empty()).map(|_| ("·", theme::muted()));
+        for (text, color) in [problem, dot, Some((words, theme::muted()))].into_iter().flatten() {
             let text = xs(color).lay(painter, text, 200.0);
             right -= text.size().x;
             painter.galley(pos2(right, rect.top() - 2.5), text, color);
             right -= 4.0;
         }
         if !words.is_empty() {
-            icons::REDO_2.at(painter, pos2(right - 12.0, rect.top()), 12.0, MUTED);
+            icons::REDO_2.at(painter, pos2(right - 12.0, rect.top()), 12.0, theme::muted());
         }
         DELIVERY
     }
@@ -1587,10 +1596,10 @@ impl App {
                 self.message_line(painter, place, 12.0);
                 crate::file_icons::draw(painter, place.min + vec2(12.0, 12.0), 16.0, name);
                 let size = file["fullSizeBytes"].as_u64().or(file["sizeBytes"].as_u64()).unwrap_or(0);
-                let size = xs(rgb(0xb3cae0)).lay(painter, &crate::attach::size_name(size), 90.0);
+                let size = xs(theme::muted()).lay(painter, &crate::attach::size_name(size), 90.0);
                 let room = place.width() - 60.0 - size.size().x;
-                painter.galley(pos2(place.right() - 12.0 - size.size().x, place.top() + 12.0), size, TEXT);
-                sm(TEXT).within(painter, place.min + vec2(36.0, 10.0), name, room);
+                painter.galley(pos2(place.right() - 12.0 - size.size().x, place.top() + 12.0), size, theme::text());
+                sm(theme::text()).within(painter, place.min + vec2(36.0, 10.0), name, room);
                 continue;
             }
             let key = picture_key(&file);
@@ -1599,7 +1608,7 @@ impl App {
                 self.load_picture(key.clone(), resource);
             }
             crate::attach::thumbnail(ui, place, 16.0, self.pictures.get(&key));
-            theme::outline(ui.painter(), place, 16.0, tint(TEXT, 0.08));
+            theme::outline(ui.painter(), place, 16.0, tint(theme::text(), 0.08));
             let response = ui
                 .interact(place, ui.scope_id().with(&key), Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1614,7 +1623,7 @@ impl App {
     fn failure_text(&self, ui: &Ui, item: usize, width: f32) -> std::sync::Arc<egui::Galley> {
         let failure = self.conversation.items[item].more.get("failure");
         let text = failure.and_then(|failure| failure["message"].as_str()).unwrap_or("The agent gave no reason.");
-        body(TEXT).wrap(ui.painter(), text, width - 48.0)
+        body(theme::text()).wrap(ui.painter(), text, width - 48.0)
     }
 
     /// A thought with its bold words, in the quiet color of the work around it.
@@ -1625,13 +1634,13 @@ impl App {
         let paragraphs = text.split("\n\n").map(str::trim).filter(|part| !part.is_empty());
         for (place, paragraph) in paragraphs.enumerate() {
             if place > 0 {
-                job.append("\n", 0.0, sm(MUTED).format());
-                job.append("\n", 0.0, sm(MUTED).size(8.0, 10.4).format());
+                job.append("\n", 0.0, sm(theme::muted()).format());
+                job.append("\n", 0.0, sm(theme::muted()).size(8.0, 10.4).format());
             }
             let title = paragraph.starts_with('#');
             for (place, words) in paragraph.trim_start_matches(['#', ' ']).split("**").enumerate() {
                 let weight = if title || place % 2 == 1 { 600.0 } else { 400.0 };
-                job.append(words, 0.0, sm(MUTED).weight(weight).format());
+                job.append(words, 0.0, sm(theme::muted()).weight(weight).format());
             }
         }
         ui.painter().layout_job(job)
@@ -1681,7 +1690,7 @@ impl App {
             Some(None) if has_more => text.push_str("\n\nLoading…"),
             _ => {}
         }
-        sm(TEXT).size(12.0, 18.0).mono().wrap(ui.painter(), text.trim_end(), width - 60.0)
+        sm(theme::text()).size(12.0, 18.0).mono().wrap(ui.painter(), text.trim_end(), width - 60.0)
     }
 
     /// The color of the agent of this conversation.
@@ -1700,8 +1709,8 @@ impl App {
         let took = if seconds == 0 { "0s".to_owned() } else { clock::took(seconds * 1000) };
         let look = |color| body(color).weight(600.0);
         let (end, about) = if self.conversation.open_request().is_some() {
-            crate::spark::star(ui.painter(), star, theme::WARNING_TEXT);
-            let end = look(theme::WARNING_TEXT).label(ui, line, "Waiting for you").rect.width();
+            crate::spark::star(ui.painter(), star, theme::warning_text());
+            let end = look(theme::warning_text()).label(ui, line, "Waiting for you").rect.width();
             (end, format!("({took})"))
         } else if run.is_empty() {
             crate::spark::moving_star(ui, star, self.accent());
@@ -1719,7 +1728,7 @@ impl App {
             (end, about)
         };
         let room = (rect.width() - 32.0 - end - 8.0).max(20.0);
-        body(MUTED).fit(ui, line + vec2(end + 8.0, 0.0), &about, room);
+        body(theme::muted()).fit(ui, line + vec2(end + 8.0, 0.0), &about, room);
     }
 
     fn draw(&mut self, ui: &mut Ui, row: &Row, rect: Rect) {
@@ -1729,7 +1738,7 @@ impl App {
             Row::Fold { run, label, open, at } => {
                 let response = ui.interact(rect, ui.scope_id().with(("fold", run)), Sense::click());
                 let near = motion::lit(ui, &response, response.hovered());
-                let color = motion::blend(MUTED, TEXT, near);
+                let color = motion::blend(theme::muted(), theme::text(), near);
                 crate::spark::star(&painter, rect.min + vec2(14.0, 15.4), self.accent());
                 let name = body(color).label(ui, rect.min + vec2(32.0, 4.0), label);
                 let end = name.rect.width();
@@ -1738,7 +1747,7 @@ impl App {
                 let turned = motion::toward(ui.ctx(), response.id.with("arrow"), turned, motion::FOLD);
                 motion::chevron(&painter, rect.min + vec2(43.0 + end, 15.4), 14.0, color, turned);
                 self.time_at_end(&painter, rect, *at, 7.4, near);
-                theme::rule(&painter, rect.left(), rect.right(), rect.bottom() - 1.0, theme::BORDER);
+                theme::rule(&painter, rect.left(), rect.right(), rect.bottom() - 1.0, theme::border());
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     self.toggle(run);
                 }
@@ -1776,18 +1785,18 @@ impl App {
                 let galley = self.thought_text(ui, *item, *inset, rect.width());
                 let bottom = rect.top() + 12.0 + galley.size().y;
                 let line = Rect::from_min_max(pos2(left, rect.top() + 2.0), pos2(left + 1.0, bottom));
-                theme::fill(&painter, line, 0.0, theme::ACTIVE);
+                theme::fill(&painter, line, 0.0, theme::active());
                 let id = ui.scope_id().with(("detail", *item));
                 markdown::text(ui, pos2(left + 17.0, rect.top() + 4.0), &galley, &[], id);
                 if !self.conversation.items[*item].is_running() {
-                    icons::CIRCLE_CHECK.at(&painter, pos2(left - 8.0, bottom + 2.0), 16.0, MUTED);
-                    sm(MUTED).label(ui, pos2(left + 18.0, bottom), "Done");
+                    icons::CIRCLE_CHECK.at(&painter, pos2(left - 8.0, bottom + 2.0), 16.0, theme::muted());
+                    sm(theme::muted()).label(ui, pos2(left + 18.0, bottom), "Done");
                 }
             }
             Row::Detail(item, _) => {
                 let galley = self.detail_text(ui, *item, rect.width());
                 let place = Rect::from_min_max(rect.min + vec2(28.0, 0.0), rect.max - vec2(6.0, 6.0));
-                theme::fill(&painter, place, 8.0, theme::CODE);
+                theme::fill(&painter, place, 8.0, theme::code());
                 let id = ui.scope_id().with(("detail", *item));
                 markdown::text(ui, place.min + vec2(12.0, 9.0), &galley, &[], id);
             }
@@ -1818,8 +1827,8 @@ impl App {
             Row::Failure(item) => {
                 let is_limit = crate::limited::is_limit(&self.conversation.items[*item]);
                 let (color, name) = match is_limit {
-                    true => (theme::WARNING_TEXT, "Usage limit reached."),
-                    false => (theme::ERROR_TEXT, "Provider error"),
+                    true => (theme::warning_text(), "Usage limit reached."),
+                    false => (theme::error_text(), "Provider error"),
                 };
                 icons::CIRCLE_ALERT.at(&painter, rect.min + vec2(6.0, 3.0), 16.0, color);
                 body(color).weight(500.0).at(&painter, rect.min + vec2(32.0, 0.0), name);
@@ -1844,8 +1853,8 @@ impl App {
 
     fn time_at_end(&self, painter: &egui::Painter, rect: Rect, at: Option<i64>, down: f32, shown: f32) {
         let Some(at) = at.filter(|_| shown > 0.0) else { return };
-        let text = xs(tint(MUTED, shown)).lay(painter, &clock::stamp(at, self.now), 200.0);
-        painter.galley(pos2(rect.right() - 6.0 - text.size().x, rect.top() + down), text, MUTED);
+        let text = xs(tint(theme::muted(), shown)).lay(painter, &clock::stamp(at, self.now), 200.0);
+        painter.galley(pos2(rect.right() - 6.0 - text.size().x, rect.top() + down), text, theme::muted());
     }
 
     /// One line of work. A call of a tool also says how it ended. Gives whether the person clicked it.
@@ -1869,10 +1878,10 @@ impl App {
         let accent = crate::spark::color_of(icon);
         let color = match (end, icon) {
             // A call has one color from its sign to its last word, a little brighter under the mouse.
-            (Some(end), _) => motion::blend(end.color(accent), TEXT, 0.4 * near),
-            (None, icons::CIRCLE_ALERT) => theme::WARNING_TEXT,
-            (None, icons::FACTORY) => TEXT,
-            (None, _) => motion::blend(MUTED, TEXT, near),
+            (Some(end), _) => motion::blend(end.color(accent), theme::text(), 0.4 * near),
+            (None, icons::CIRCLE_ALERT) => theme::warning_text(),
+            (None, icons::FACTORY) => theme::text(),
+            (None, _) => motion::blend(theme::muted(), theme::text(), near),
         };
         let open = arrow && self.timeline.opened.contains(key);
         let turned = f32::from(u8::from(open));
@@ -1912,11 +1921,11 @@ impl App {
             motion::chevron(painter, line + vec2(end + 14.0, 12.0), 14.0, color, turned);
         }
         if live && ui.is_rect_visible(rect) {
-            crate::light::over(ui, line, &words, TEXT);
+            crate::light::over(ui, line, &words, theme::text());
         }
         if let Some(answer) = answer {
             let room = rect.width() - 140.0 - end;
-            let color = if icon == icons::CIRCLE_STOP { tint(MUTED, 0.7) } else { TEXT };
+            let color = if icon == icons::CIRCLE_STOP { tint(theme::muted(), 0.7) } else { theme::text() };
             response |= body(color).fit(ui, line + vec2(end + 6.0, 0.0), answer, room.max(20.0));
         }
         let end = if arrow { rect.with_max_x(rect.right() - 20.0) } else { rect };
@@ -1925,7 +1934,7 @@ impl App {
         let shown = if open { 1.0 } else { near };
         if arrow && icon != icons::CLOCK && shown > 0.0 {
             let center = pos2(rect.right() - 10.0, rect.top() + 13.6);
-            motion::chevron(painter, center, 12.0, tint(MUTED, 0.7 * shown), turned);
+            motion::chevron(painter, center, 12.0, tint(theme::muted(), 0.7 * shown), turned);
         }
         response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
     }
@@ -1933,13 +1942,13 @@ impl App {
     /// A message of the person is blue in the main chat. In a side chat it is only a blue line, which tells the two apart.
     fn message_ground(&self, painter: &egui::Painter, place: Rect, radius: f32) {
         if !self.is_side {
-            theme::fill(painter, place, radius, theme::MESSAGE);
+            theme::fill(painter, place, radius, theme::message());
         }
     }
 
     fn message_line(&self, painter: &egui::Painter, place: Rect, radius: f32) {
         if self.is_side {
-            theme::outline_of(painter, place, radius, 1.5, tint(theme::PRIMARY, 0.7));
+            theme::outline_of(painter, place, radius, 1.5, tint(theme::primary(), 0.7));
         }
     }
 
@@ -1958,7 +1967,8 @@ impl App {
         let long = document.height >= FOLDS;
         let height = if long && !opened { LONG } else { document.height };
         let quote = split_reference(&entry.text).0.map(str::to_owned);
-        let words = quote.as_ref().map(|label| (sm(MUTED).lay(&painter, label, most - 20.0).size().x + 20.0).ceil());
+        let words =
+            quote.as_ref().map(|label| (sm(theme::muted()).lay(&painter, label, most - 20.0).size().x + 20.0).ceil());
         let width = document.natural_width().max(words.unwrap_or(0.0)).min(most) + 24.0;
         let width = if long { most + 24.0 } else { width };
         let quoted = if quote.is_some() { QUOTE } else { 0.0 };
@@ -1982,7 +1992,7 @@ impl App {
         }
         if long && !opened {
             // The last lines go over into the color of the bubble, so that the cut is no surprise.
-            let ground = if self.is_side { self.ground } else { theme::MESSAGE };
+            let ground = if self.is_side { (self.ground)() } else { theme::message() };
             let end = bubble.top() + text + quoted + 14.0;
             let fade = Rect::from_min_max(pos2(bubble.left(), end - 28.0), pos2(bubble.right(), end));
             let mut mesh = egui::Mesh::default();
@@ -2001,10 +2011,10 @@ impl App {
         }
         if long {
             let words = if opened { "Show less" } else { "Show full message" };
-            let words = xs(rgb(0xb3cae0)).weight(500.0).lay(&painter, words, 200.0);
+            let words = xs(theme::muted()).weight(500.0).lay(&painter, words, 200.0);
             let place = pos2(bubble.right() - 20.0 - words.size().x, bubble.top() + height + quoted - 2.0);
             let hit = Rect::from_min_size(place, words.size()).expand(4.0);
-            painter.galley(place, words, TEXT);
+            painter.galley(place, words, theme::text());
             let response = ui.interact(hit, ui.scope_id().with(("long", &id)), Sense::click());
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.toggle(&id);
@@ -2025,7 +2035,7 @@ impl App {
         let at = self.conversation.items[item].started_at;
         let top = bottom + 4.0;
         let copy = square(rect.right() - 28.0, top, 24.0);
-        if icon_button(ui, copy, "Copy message", icons::COPY, 12.0, MUTED).clicked() {
+        if icon_button(ui, copy, "Copy message", icons::COPY, 12.0, theme::muted()).clicked() {
             let whole = || split_reference(&self.conversation.items[item].text).1.to_owned();
             ui.copy_text(copied.unwrap_or_else(whole));
         }
@@ -2036,8 +2046,9 @@ impl App {
             }
             end -= 26.0;
         }
-        let text = xs(MUTED).lay(ui.painter(), &at.map(|at| clock::stamp(at, self.now)).unwrap_or_default(), 200.0);
-        theme::label(ui, pos2(end - text.size().x, top + 4.0), text, MUTED);
+        let text =
+            xs(theme::muted()).lay(ui.painter(), &at.map(|at| clock::stamp(at, self.now)).unwrap_or_default(), 200.0);
+        theme::label(ui, pos2(end - text.size().x, top + 4.0), text, theme::muted());
     }
 
     /// A new thread that begins as a copy of this one up to that turn.
@@ -2067,13 +2078,13 @@ impl App {
         let painter = ui.painter().clone();
         let mut x = rect.left() + 4.0;
         if stopped {
-            let text = sm(MUTED).size(10.0, 14.0).mono().lay(&painter, "interrupted", 100.0);
+            let text = sm(theme::muted()).size(10.0, 14.0).mono().lay(&painter, "interrupted", 100.0);
             let pill = Rect::from_min_size(pos2(x, rect.top() + 2.0), vec2(text.size().x + 14.0, 20.0));
-            theme::fill(&painter, pill, 10.0, theme::PANEL);
-            theme::label(ui, pill.center() - text.mesh_bounds.center().to_vec2(), text, MUTED);
+            theme::fill(&painter, pill, 10.0, theme::panel());
+            theme::label(ui, pill.center() - text.mesh_bounds.center().to_vec2(), text, theme::muted());
             x += pill.width() + 8.0;
         }
-        if icon_button(ui, square(x, rect.top(), 24.0), "Copy reply", icons::COPY, 12.0, MUTED).clicked() {
+        if icon_button(ui, square(x, rect.top(), 24.0), "Copy reply", icons::COPY, 12.0, theme::muted()).clicked() {
             ui.copy_text(self.conversation.items[item].text.clone());
         }
         x += 32.0;
@@ -2082,16 +2093,16 @@ impl App {
         let read = if self.speech.playing(&reply.id) {
             crate::speech::stop_button(ui, button)
         } else {
-            icon_button(ui, button, "Read aloud", icons::VOLUME_2, 14.0, MUTED)
+            icon_button(ui, button, "Read aloud", icons::VOLUME_2, 14.0, theme::muted())
         };
         if read.clicked() && self.speech.toggle(&reply.id, &reply.text).is_err() {
-            self.say("Could not start Windows speech.");
+            self.say("Could not read this aloud.");
         }
         x += 32.0;
         let run = self.conversation.items[item].run_id.clone();
         let ended = |run: &String| self.conversation.runs.get(run).is_none_or(|run| run.completed_at.is_some());
         if let Some(run) = run.filter(|run| !stopped && ended(run)) {
-            let fork = icon_control(ui, square(x, rect.top(), 24.0), "Fork", icons::GIT_FORK, 12.0, MUTED);
+            let fork = icon_control(ui, square(x, rect.top(), 24.0), "Fork", icons::GIT_FORK, 12.0, theme::muted());
             if fork.on_hover_text("Fork from this response").clicked() {
                 self.fork_from(&run);
             }
@@ -2105,7 +2116,11 @@ impl App {
             x += 32.0;
         }
         let at = self.conversation.items[item].completed_at;
-        xs(MUTED).label(ui, pos2(x, rect.top() + 4.0), &at.map(|at| clock::stamp(at, self.now)).unwrap_or_default());
+        xs(theme::muted()).label(
+            ui,
+            pos2(x, rect.top() + 4.0),
+            &at.map(|at| clock::stamp(at, self.now)).unwrap_or_default(),
+        );
     }
 }
 

@@ -21,6 +21,13 @@ type Update = Box<dyn Fn(bool) -> serde_json::Value + Send + Sync>;
 static UPDATE: std::sync::OnceLock<Update> = std::sync::OnceLock::new();
 static BAR_COLORS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 
+static LOOK: Mutex<serde_json::Value> = Mutex::new(serde_json::Value::Null);
+
+/// The phone wears what is chosen in the window.
+pub fn provide_look(look: serde_json::Value) {
+    *LOOK.lock().unwrap() = look;
+}
+
 /// Picture and emoji bar colors are window preferences, absent from the project snapshot.
 pub fn provide_bar_colors(colors: &BTreeMap<String, String>) {
     BAR_COLORS.lock().unwrap().clone_from(colors);
@@ -33,6 +40,9 @@ pub fn provide_update(update: impl Fn(bool) -> serde_json::Value + Send + Sync +
 pub fn register(registry: &mut Registry) {
     registry.method("slop.barColors", "orchestration:read", |_| async move {
         Ok(Ok(serde_json::to_string(&*BAR_COLORS.lock().unwrap())?))
+    });
+    registry.method("slop.look", "orchestration:read", |_| async move {
+        Ok(Ok(LOOK.lock().unwrap().to_string()))
     });
     registry.method("slop.update", "orchestration:operate", |call| async move {
         let Some(update) = UPDATE.get() else {
@@ -55,6 +65,8 @@ async fn serve(http: Http) -> Response {
         "/phone/gestures.js" => ("text/javascript", include_bytes!("../phone/gestures.js")),
         "/phone/icons.js" => ("text/javascript", include_bytes!("../phone/icons.js")),
         "/phone/model.js" => ("text/javascript", include_bytes!("../phone/model.js")),
+        "/phone/look.js" => ("text/javascript", include_bytes!("../phone/look.js")),
+        "/phone/sloppy.js" => ("text/javascript", include_bytes!("../phone/sloppy.js")),
         "/phone/net.js" => ("text/javascript", include_bytes!("../phone/net.js")),
         "/phone/writing.js" => ("text/javascript", include_bytes!("../phone/writing.js")),
         "/phone/words.js" => ("text/javascript", include_bytes!("../phone/words.js")),

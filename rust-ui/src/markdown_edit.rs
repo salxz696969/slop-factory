@@ -6,7 +6,7 @@ use crate::composer::take_shortcut;
 use crate::file_icons;
 use crate::highlight;
 use crate::rich::language_name;
-use crate::theme::{self, BORDER, EDGE, MUTED, TEXT, Type, body, icons, rgb, sm, tint};
+use crate::theme::{self, Type, body, icons, sm, tint};
 use eframe::egui::{
     self, Color32, CornerRadius, Event, FontFamily, FontId, Galley, Key, Modifiers, Pos2, Rect, Shape, Stroke, Ui,
     Vec2, pos2,
@@ -20,8 +20,12 @@ use std::sync::Arc;
 
 /// Files larger than this open as a read-only page or plain source so typing stays instant.
 pub const MOST: usize = 128 * 1024;
-const PROSE: Color32 = rgb(0xdfe2eb);
-const QUOTE_TEXT: Color32 = rgb(0xc6cbd9);
+fn prose_color() -> Color32 {
+    theme::mix(theme::text(), 0.92, theme::canvas())
+}
+fn quote_text() -> Color32 {
+    theme::mix(theme::text(), 0.78, theme::canvas())
+}
 
 #[derive(Clone, Debug, PartialEq)]
 struct Frontmatter {
@@ -376,10 +380,10 @@ fn pieces(words: &str, start: usize, caret: Option<usize>) -> (Vec<(Range<usize>
                 if let Some(open) = link_stack.pop() {
                     let slice = &words[open.range.clone()];
                     let color = if open.is_image {
-                        theme::LINK_PICTURE
+                        theme::link_picture()
                     } else {
                         let (_, c) = crate::links::look_of(&open.url);
-                        if c == MUTED { theme::LINK } else { c }
+                        if c == theme::muted() { theme::link() } else { c }
                     };
                     match open.link_type {
                         LinkType::Inline => {
@@ -531,11 +535,11 @@ pub struct Laid {
 }
 
 fn hidden(line: f32) -> TextFormat {
-    TextFormat { color: Color32::TRANSPARENT, ..body(TEXT).size(0.1, line).format() }
+    TextFormat { color: Color32::TRANSPARENT, ..body(theme::text()).size(0.1, line).format() }
 }
 
 fn prose() -> Type {
-    body(PROSE).size(15.5, 24.0)
+    body(prose_color()).size(15.5, 24.0)
 }
 
 struct Pen<'a> {
@@ -564,7 +568,7 @@ impl Pen<'_> {
         }
         let format = match look.sign {
             Some(false) => hidden(base.line),
-            Some(true) => Type { color: tint(MUTED, 0.65), ..base }.format(),
+            Some(true) => Type { color: tint(theme::muted(), 0.65), ..base }.format(),
             None => {
                 let mut base = base;
                 if look.bold {
@@ -584,7 +588,7 @@ impl Pen<'_> {
                     format.underline = Stroke::new(1.0, tint(color, 0.55));
                 }
                 if look.code {
-                    format.background = tint(TEXT, 0.09);
+                    format.background = tint(theme::text(), 0.09);
                     format.expand_bg = 0.0;
                     format.background_margin = egui::Margin { left: 4, right: 4, top: 0, bottom: 1 };
                     format.background_corner_radius = CornerRadius::same(4);
@@ -615,7 +619,7 @@ impl Pen<'_> {
                 self.add(sign.start..sign.start + space, 0.0, hidden(base.line));
                 let digits = sign.len().saturating_sub(space + 2);
                 let pad = left + (20.0 - digits as f32 * 8.5).max(0.0);
-                let num = Type { color: MUTED, ..base }.weight(500.0).format();
+                let num = Type { color: theme::muted(), ..base }.weight(500.0).format();
                 self.add(sign.start + space..sign.end, pad, num);
             }
             Kind::Task { done, mark } => {
@@ -627,8 +631,8 @@ impl Pen<'_> {
 
     fn frontmatter(&mut self, fm: &Frontmatter, extras: &mut Vec<Extra>) {
         extras.push(Extra::Frontmatter { open: fm.open.start, close: fm.close.start });
-        let dim = sm(tint(MUTED, 0.65)).size(12.5, 20.0).mono().format();
-        let body_fmt = sm(MUTED).size(12.5, 20.0).mono().format();
+        let dim = sm(tint(theme::muted(), 0.65)).size(12.5, 20.0).mono().format();
+        let body_fmt = sm(theme::muted()).size(12.5, 20.0).mono().format();
         self.add(fm.open.clone(), 12.0, dim.clone());
         let middle = &self.text[fm.open.end..fm.close.start];
         let mut at = fm.open.end;
@@ -644,10 +648,10 @@ impl Pen<'_> {
     fn fence(&mut self, fence: &Fence, caret: Option<usize>, extras: &mut Vec<Extra>) {
         let named = !caret.is_some_and(|c| fence.open.start <= c && c <= fence.open.end);
         extras.push(Extra::Code { fence: fence.clone(), named });
-        let color = if named { Color32::TRANSPARENT } else { MUTED };
-        let head = Type { color, ..sm(MUTED).size(12.0, 36.0) }.mono().format();
+        let color = if named { Color32::TRANSPARENT } else { theme::muted() };
+        let head = Type { color, ..sm(theme::muted()).size(12.0, 36.0) }.mono().format();
         self.add(fence.open.start..fence.code.start.min(self.text.len()), 14.0, head);
-        let base = sm(TEXT).size(13.0, 19.0).mono();
+        let base = sm(theme::text()).size(13.0, 19.0).mono();
         let code = &self.text[fence.code.clone()];
         let mut fresh = true;
         for (range, color, slanted) in highlight::colors(code, &fence.language) {
@@ -663,7 +667,8 @@ impl Pen<'_> {
                 self.add(fence.code.end..close.start, if fresh { 14.0 } else { 0.0 }, base.format());
             }
             let editing_close = caret.is_some_and(|c| close.start <= c && c <= close.end);
-            let close_fmt = if editing_close { sm(MUTED).size(12.0, 19.0).mono().format() } else { hidden(18.0) };
+            let close_fmt =
+                if editing_close { sm(theme::muted()).size(12.0, 19.0).mono().format() } else { hidden(18.0) };
             self.add(close.clone(), 14.0, close_fmt);
         }
     }
@@ -672,12 +677,12 @@ impl Pen<'_> {
         let mut rule_row = None;
         for (idx, row) in table.rows.iter().enumerate() {
             if idx > 0 {
-                self.add(row.start - 1..row.start, 0.0, sm(PROSE).size(13.0, 22.0).mono().format());
+                self.add(row.start - 1..row.start, 0.0, sm(prose_color()).size(13.0, 22.0).mono().format());
             }
             if idx == 1 {
                 let editing = caret.is_some_and(|c| row.start <= c && c <= row.end);
                 if editing {
-                    self.add(row.clone(), 10.0, sm(tint(MUTED, 0.65)).size(13.0, 22.0).mono().format());
+                    self.add(row.clone(), 10.0, sm(tint(theme::muted(), 0.65)).size(13.0, 22.0).mono().format());
                 } else {
                     self.add(row.clone(), 10.0, hidden(8.0));
                     rule_row = Some(row.start);
@@ -685,11 +690,11 @@ impl Pen<'_> {
                 continue;
             }
             let base = if idx == 0 {
-                sm(TEXT).size(13.0, 24.0).weight(600.0).mono()
+                sm(theme::text()).size(13.0, 24.0).weight(600.0).mono()
             } else {
-                sm(PROSE).size(13.0, 23.0).mono()
+                sm(prose_color()).size(13.0, 23.0).mono()
             };
-            let pipe = Type { color: tint(MUTED, 0.35), ..base }.format();
+            let pipe = Type { color: tint(theme::muted(), 0.35), ..base }.format();
             let line = &self.text[row.clone()];
             let mut in_code = false;
             let mut seg_start = 0;
@@ -762,7 +767,7 @@ fn lay(ui: &Ui, text: &str, width: f32, caret: Option<usize>, pictures: &HashMap
                 Kind::Rule => {
                     let editing = caret.is_some_and(|c| line.all.start <= c && c <= line.all.end);
                     if editing {
-                        pen.add(line.all.clone(), 0.0, sm(tint(MUTED, 0.65)).size(14.0, 24.0).mono().format());
+                        pen.add(line.all.clone(), 0.0, sm(tint(theme::muted(), 0.65)).size(14.0, 24.0).mono().format());
                     } else {
                         pen.add(line.all.clone(), 0.0, hidden(24.0));
                         extras.push(Extra::Rule(line.all.start));
@@ -782,14 +787,14 @@ fn lay(ui: &Ui, text: &str, width: f32, caret: Option<usize>, pictures: &HashMap
                 }
                 _ => {
                     let base = match line.kind {
-                        Kind::Heading(1) => body(TEXT).size(30.0, 42.0).weight(600.0),
-                        Kind::Heading(2) => body(TEXT).size(23.0, 34.0).weight(600.0),
-                        Kind::Heading(3) => body(TEXT).size(19.0, 28.0).weight(600.0),
-                        Kind::Heading(4) => body(TEXT).size(16.0, 24.0).weight(600.0),
-                        Kind::Heading(5) => body(MUTED).size(15.0, 23.0).weight(600.0),
-                        Kind::Heading(_) => body(MUTED).size(14.0, 22.0).weight(600.0),
-                        Kind::Quote { .. } => body(QUOTE_TEXT).size(15.5, 24.0),
-                        Kind::Task { done: true, .. } => body(tint(PROSE, 0.65)).size(15.5, 24.0),
+                        Kind::Heading(1) => body(theme::text()).size(30.0, 42.0).weight(600.0),
+                        Kind::Heading(2) => body(theme::text()).size(23.0, 34.0).weight(600.0),
+                        Kind::Heading(3) => body(theme::text()).size(19.0, 28.0).weight(600.0),
+                        Kind::Heading(4) => body(theme::text()).size(16.0, 24.0).weight(600.0),
+                        Kind::Heading(5) => body(theme::muted()).size(15.0, 23.0).weight(600.0),
+                        Kind::Heading(_) => body(theme::muted()).size(14.0, 22.0).weight(600.0),
+                        Kind::Quote { .. } => body(quote_text()).size(15.5, 24.0),
+                        Kind::Task { done: true, .. } => body(tint(prose_color(), 0.65)).size(15.5, 24.0),
                         _ => prose(),
                     };
                     if matches!(line.kind, Kind::Heading(1 | 2)) {
@@ -893,46 +898,51 @@ impl Laid {
                     let top = self.row_at(at, *open).top() - 2.0;
                     let bottom = self.row_at(at, *close).bottom() + 4.0;
                     let rect = Rect::from_min_max(pos2(at.x, top), pos2(at.x + self.width, bottom));
-                    shapes.push(Shape::rect_filled(rect, 8.0, theme::CODE));
-                    shapes.push(Shape::rect_stroke(rect, 8.0, Stroke::new(1.0, BORDER), egui::StrokeKind::Inside));
+                    shapes.push(Shape::rect_filled(rect, 8.0, theme::code()));
+                    shapes.push(Shape::rect_stroke(
+                        rect,
+                        8.0,
+                        Stroke::new(1.0, theme::border()),
+                        egui::StrokeKind::Inside,
+                    ));
                 }
                 Extra::HeadingRule(end) => {
                     let y = self.row_at(at, *end).bottom() - 2.0;
                     let rect = Rect::from_min_size(pos2(at.x, y), vec2(self.width, 1.0));
-                    shapes.push(Shape::rect_filled(rect, 0.0, EDGE));
+                    shapes.push(Shape::rect_filled(rect, 0.0, theme::edge()));
                 }
                 Extra::Rule(start) => {
                     let y = self.row_at(at, *start).center().y;
                     let rect = Rect::from_min_size(pos2(at.x, y), vec2(self.width, 1.0));
-                    shapes.push(Shape::rect_filled(rect, 0.0, tint(TEXT, 0.22)));
+                    shapes.push(Shape::rect_filled(rect, 0.0, tint(theme::text(), 0.22)));
                 }
                 Extra::Quote { range, depth } => {
                     let (first, last) = (self.row_at(at, range.start), self.row_at(at, range.end));
                     for level in 0..*depth {
                         let x = at.x + level as f32 * 14.8;
                         let bar = Rect::from_min_max(pos2(x, first.top() + 2.0), pos2(x + 2.5, last.bottom() - 2.0));
-                        shapes.push(Shape::rect_filled(bar, 1.0, tint(TEXT, 0.35)));
+                        shapes.push(Shape::rect_filled(bar, 1.0, tint(theme::text(), 0.35)));
                     }
                 }
                 Extra::Dot { at: words, level } => {
                     let row = self.row_at(at, *words);
                     let center = pos2(row.left() - 12.5, row.center().y);
                     if *level == 0 {
-                        shapes.push(Shape::circle_filled(center, 2.7, PROSE));
+                        shapes.push(Shape::circle_filled(center, 2.7, prose_color()));
                     } else {
-                        shapes.push(Shape::circle_stroke(center, 2.7, Stroke::new(1.2, MUTED)));
+                        shapes.push(Shape::circle_stroke(center, 2.7, Stroke::new(1.2, theme::muted())));
                     }
                 }
                 Extra::Task { at: end, done, .. } => {
                     let square = self.task_rect(at, *end);
-                    let fill = if *done { theme::PRIMARY } else { rgb(0x2a2a30) };
+                    let fill = if *done { theme::primary() } else { theme::control_rest() };
                     shapes.push(Shape::rect_filled(square, 3.5, fill));
-                    let line = Stroke::new(1.0, if *done { fill } else { rgb(0x7c8299) });
+                    let line = Stroke::new(1.0, if *done { fill } else { theme::muted() });
                     shapes.push(Shape::rect_stroke(square, 3.5, line, egui::StrokeKind::Inside));
                     if *done {
                         let look = FontId::new(12.0, FontFamily::Name("icons".into()));
-                        let sign = ui.painter().layout_no_wrap(icons::CHECK.0.to_string(), look, TEXT);
-                        shapes.push(Shape::galley(square.center() - sign.size() / 2.0, sign, TEXT));
+                        let sign = ui.painter().layout_no_wrap(icons::CHECK.0.to_string(), look, theme::text());
+                        shapes.push(Shape::galley(square.center() - sign.size() / 2.0, sign, theme::text()));
                     }
                 }
                 Extra::Code { fence, named } => {
@@ -942,12 +952,17 @@ impl Laid {
                         None => self.row_at(at, fence.code.end).bottom() + 8.0,
                     };
                     let place = Rect::from_min_max(pos2(at.x, top), pos2(at.x + self.width, bottom));
-                    shapes.push(Shape::rect_filled(place, 8.0, theme::CODE));
-                    shapes.push(Shape::rect_stroke(place, 8.0, Stroke::new(1.0, BORDER), egui::StrokeKind::Inside));
+                    shapes.push(Shape::rect_filled(place, 8.0, theme::code()));
+                    shapes.push(Shape::rect_stroke(
+                        place,
+                        8.0,
+                        Stroke::new(1.0, theme::border()),
+                        egui::StrokeKind::Inside,
+                    ));
                     if *named {
                         let name = language_name(&fence.language);
-                        let words = sm(MUTED).size(12.0, 16.0).lay(ui.painter(), name, self.width - 60.0);
-                        shapes.push(Shape::galley(place.min + vec2(32.0, 9.0), words, MUTED));
+                        let words = sm(theme::muted()).size(12.0, 16.0).lay(ui.painter(), name, self.width - 60.0);
+                        shapes.push(Shape::galley(place.min + vec2(32.0, 9.0), words, theme::muted()));
                     }
                 }
                 Extra::Table { rows, rule_row } => {
@@ -955,15 +970,15 @@ impl Laid {
                         let top = self.row_at(at, first.start).top() - 2.0;
                         let bottom = self.row_at(at, last.end).bottom() + 4.0;
                         let card = Rect::from_min_max(pos2(at.x, top), pos2(at.x + self.width, bottom));
-                        shapes.push(Shape::rect_filled(card, 8.0, theme::CODE));
+                        shapes.push(Shape::rect_filled(card, 8.0, theme::code()));
                         let head_bottom = self.row_at(at, first.end).bottom() + 2.0;
                         let head = Rect::from_min_max(card.min, pos2(card.right(), head_bottom));
                         let round = CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 };
-                        shapes.push(Shape::rect_filled(head, round, tint(TEXT, 0.04)));
+                        shapes.push(Shape::rect_filled(head, round, tint(theme::text(), 0.04)));
                         if let Some(rule_at) = rule_row {
                             let y = self.row_at(at, *rule_at).center().y;
                             let rule = Rect::from_min_size(pos2(at.x + 1.0, y), vec2(self.width - 2.0, 1.0));
-                            shapes.push(Shape::rect_filled(rule, 0.0, EDGE));
+                            shapes.push(Shape::rect_filled(rule, 0.0, theme::edge()));
                         }
                         for (idx, row) in rows.iter().enumerate().skip(2) {
                             if idx % 2 == 1 {
@@ -971,10 +986,15 @@ impl Laid {
                                 let r_bot = self.row_at(at, row.end).bottom();
                                 let stripe =
                                     Rect::from_min_max(pos2(at.x + 1.0, r_top), pos2(at.x + self.width - 1.0, r_bot));
-                                shapes.push(Shape::rect_filled(stripe, 0.0, tint(TEXT, 0.015)));
+                                shapes.push(Shape::rect_filled(stripe, 0.0, tint(theme::text(), 0.015)));
                             }
                         }
-                        shapes.push(Shape::rect_stroke(card, 8.0, Stroke::new(1.0, BORDER), egui::StrokeKind::Inside));
+                        shapes.push(Shape::rect_stroke(
+                            card,
+                            8.0,
+                            Stroke::new(1.0, theme::border()),
+                            egui::StrokeKind::Inside,
+                        ));
                     }
                 }
                 Extra::Picture { .. } | Extra::Link(_) => {}

@@ -6,7 +6,7 @@ use crate::composer::take_shortcut;
 use crate::notices::Notices;
 use crate::stored::Stored;
 use crate::tab_drag::{ActiveCrossDrag, PendingDrop, TabTransfer};
-use crate::theme::{self, MUTED, TEXT, icons, sm};
+use crate::theme::{self, icons, sm};
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -25,7 +25,7 @@ pub fn waker(ctx: &egui::Context) -> impl Fn() + Send + 'static {
 }
 
 /// The same after a dialog of Windows. Its window comes to the front, also when another one was used meanwhile.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn answered(ctx: &egui::Context) -> impl Fn() + Send + 'static {
     let (ctx, window) = (ctx.clone(), ctx.viewport_id());
     move || ctx.send_viewport_cmd_to(window, ViewportCommand::Focus)
@@ -53,6 +53,7 @@ pub struct Windows {
     quitting: bool,
     noted: i64,
     notices: Notices,
+    talk: crate::talk::Talk,
 }
 
 impl Windows {
@@ -71,6 +72,7 @@ impl Windows {
             quitting: false,
             noted: 0,
             notices,
+            talk: Default::default(),
         }
     }
 
@@ -163,10 +165,24 @@ impl Windows {
             in_app |= app.is_in_front(extra.id);
             seen.extend(app.thread_in_front(extra.id));
         }
-        self.notices.follow(&self.main.shell, in_app, &seen, ctx);
+        let news = self.notices.follow(&self.main.shell, in_app, &seen, ctx);
+        self.talk(&news, ctx);
         while let Some(thread) = self.notices.clicked() {
             self.show_clicked(ctx, &thread);
         }
+    }
+
+    /// Follows the chat of the window that is in front, and that of the first one while none is.
+    fn talk(&mut self, news: &[(String, &'static str)], ctx: &egui::Context) {
+        let front = self
+            .extras
+            .iter()
+            .find(|extra| extra.app.lock().unwrap_or_else(PoisonError::into_inner).is_in_front(extra.id));
+        match front {
+            Some(extra) => self.talk.follow(&mut extra.app.lock().unwrap_or_else(PoisonError::into_inner), ctx),
+            None => self.talk.follow(&mut self.main, ctx),
+        }
+        self.talk.tell_news(news, &self.main.shell, &self.main.config.settings);
     }
 
     /// Handles clicks on the Windows tray icon, also while the window is minimized.
@@ -331,14 +347,14 @@ fn paint_drag_tab(p: &egui::Painter, area: Rect, drag: &ActiveCrossDrag) {
     // form a single crisp edge without dark corner gaps or a competing inner outline.
     theme::fill(p, area.expand(2.0), 0.0, shades.strip_front);
     #[cfg(not(windows))]
-    theme::outline(p, area, 0.0, theme::tint(TEXT, 0.22));
+    theme::outline(p, area, 0.0, theme::tint(theme::text(), 0.22));
     p.circle_filled(pos2(area.left() + 18.0, area.center().y), 6.0, drag.color);
     let right_pad = if drag.copy { 28.0 } else { 14.0 };
     let max_w = (area.width() - 32.0 - right_pad).max(0.0);
-    let label = sm(TEXT).weight(600.0).lay(p, &drag.label, max_w);
-    p.galley(pos2(area.left() + 32.0, area.center().y - label.size().y / 2.0), label, TEXT);
+    let label = sm(theme::text()).weight(600.0).lay(p, &drag.label, max_w);
+    p.galley(pos2(area.left() + 32.0, area.center().y - label.size().y / 2.0), label, theme::text());
     if drag.copy {
-        icons::PLUS.draw(p, pos2(area.right() - 14.0, area.center().y), 12.0, theme::INFO_TEXT);
+        icons::PLUS.draw(p, pos2(area.right() - 14.0, area.center().y), 12.0, theme::info_text());
     }
 }
 
@@ -349,6 +365,9 @@ impl eframe::App for Windows {
                 .chain(self.extras.iter().map(|extra| (extra.number, extra.id)))
                 .collect()
         });
+        if cfg!(target_os = "macos") {
+            crate::keys::command_as_ctrl(raw);
+        }
     }
 
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
@@ -503,20 +522,25 @@ impl App {
         } else {
             &["Press Esc to go back."]
         };
-        let height = 100.0 + hint.len() as f32 * 20.0 + choices.len() as f32 * 42.0 + 36.0;
+        let art = if choices.len() < 6 && crate::look::current().mascot && area.height() > 560.0 { 150.0 } else { 0.0 };
+        let height = art + 100.0 + hint.len() as f32 * 20.0 + choices.len() as f32 * 42.0 + 36.0;
         let wide = (area.width() - 40.0).min(384.0);
         let left = area.center().x - wide / 2.0;
         let mut top = (area.center().y - height / 2.0).max(area.top() + 24.0);
+        if art > 0.0 {
+            crate::mascot::paint(ui, pos2(area.center().x, top + art / 2.0), art, crate::mascot::Scene::Folder);
+            top += art + 6.0;
+        }
         let mut middle = |look: theme::Type, words: &str, down: f32| {
             let words = look.lay(&painter, words, area.width() - 40.0);
             painter.galley(pos2(area.center().x - words.size().x / 2.0, top), words, look.color);
             top += down;
         };
-        let title = sm(TEXT).size(30.0, 36.0).weight(600.0);
+        let title = sm(theme::text()).size(30.0, 36.0).weight(850.0);
         middle(title, "Which project", 36.0);
         middle(title, "is this tab for?", 40.0);
         for words in hint {
-            middle(sm(MUTED), words, 20.0);
+            middle(sm(theme::muted()), words, 20.0);
         }
         top += 24.0;
         let list = Rect::from_min_max(pos2(left, top), pos2(left + wide, area.bottom() - 16.0));
@@ -531,10 +555,11 @@ impl App {
             for (id, title) in &choices {
                 let (space, response) = ui.allocate_exact_size(vec2(wide, 42.0), Sense::click());
                 let row = space.with_max_y(space.bottom() - 6.0);
-                theme::fill(ui.painter(), row, 8.0, theme::control(ui.painter(), response.hovered()));
-                crate::keyboard::ring(ui.painter(), &response, 8.0);
+                let since = crate::motion::mark(ui);
+                crate::key::plain(ui, &response, row, 10.0);
                 self.project_icon(ui, crate::bar::square(row.left() + 12.0, row.top() + 8.0, 20.0), id);
-                sm(TEXT).weight(500.0).within(ui.painter(), row.min + vec2(40.0, 8.0), title, wide - 54.0);
+                sm(theme::text()).weight(500.0).within(ui.painter(), row.min + vec2(40.0, 8.0), title, wide - 54.0);
+                crate::motion::press(ui, &response, since);
                 first.get_or_insert(response.id);
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     chosen = Some(id.clone());
@@ -543,11 +568,11 @@ impl App {
             let (space, response) = ui.allocate_exact_size(vec2(131.5, 36.0), Sense::click());
             let row = space.with_min_y(space.top() + 8.0);
             if response.hovered() {
-                theme::fill(ui.painter(), row, 8.0, theme::HOVER);
+                theme::fill(ui.painter(), row, 8.0, theme::hover());
             }
             crate::keyboard::ring(ui.painter(), &response, 8.0);
-            icons::FOLDER_PLUS.at(ui.painter(), row.min + vec2(8.0, 6.0), 16.0, TEXT);
-            sm(TEXT).weight(500.0).at(ui.painter(), row.min + vec2(28.0, 4.0), "New project…");
+            icons::FOLDER_PLUS.at(ui.painter(), row.min + vec2(8.0, 6.0), 16.0, theme::text());
+            sm(theme::text()).weight(500.0).at(ui.painter(), row.min + vec2(28.0, 4.0), "New project…");
             // The keyboard begins at the first line, and the arrows go on from there.
             if ui.memory(|memory| memory.focused()).is_none() {
                 ui.memory_mut(|memory| memory.request_focus(first.unwrap_or(response.id)));

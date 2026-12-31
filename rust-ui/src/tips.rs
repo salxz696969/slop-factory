@@ -4,7 +4,7 @@
 use crate::app::App;
 use crate::composer::PLACE_FOR_TIP;
 use crate::log::Answer;
-use crate::theme::{self, INFO_TEXT, MUTED, TEXT, icons, tint, xs};
+use crate::theme::{self, icons, tint, xs};
 use eframe::egui::{self, Rect, Sense, Ui, Vec2, pos2, vec2};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -284,42 +284,49 @@ impl App {
         // Where the words end at the latest, because the cross stands behind them.
         let most = cross.left() - GAP;
         let caps = crate::keys::caps(&keys).into_iter();
-        let caps: Vec<_> = caps.map(|key| xs(color(MUTED, 1.0)).weight(500.0).lay(&painter, key, 80.0)).collect();
+        let caps: Vec<_> =
+            caps.map(|key| xs(color(theme::muted(), 1.0)).weight(500.0).lay(&painter, key, 80.0)).collect();
         let wide = |cap: &egui::Galley| (cap.size().x + 8.0).max(CAP);
         let all_caps: f32 = caps.iter().map(|cap| wide(cap) + BETWEEN_CAPS).sum();
         let chip = if caps.is_empty() { 0.0 } else { AROUND_KEYS + all_caps - BETWEEN_CAPS };
         // The keys say more than the end of a long name.
-        let name = xs(color(TEXT, 1.0)).weight(500.0).lay(&painter, known.name, (most - left - chip).max(20.0));
+        let name =
+            xs(color(theme::text(), 1.0)).weight(500.0).lay(&painter, known.name, (most - left - chip).max(20.0));
         let after = left + name.size().x + chip;
         // Without room for the reason there is none.
-        let reason = xs(color(MUTED, 1.0)).lay(&painter, &tip.reason, 600.0);
+        let reason = xs(color(theme::muted(), 1.0)).lay(&painter, &tip.reason, 600.0);
         let reason =
             Some(reason).filter(|words| !tip.reason.is_empty() && after + AROUND_KEYS + words.size().x <= most);
         // It never takes the keyboard, not even with Tab.
         let response = ui.interact(card, id.with(&tip.command), Sense::CLICK);
         let near = crate::motion::lit(ui, &response, same && response.hovered());
-        theme::fill(&painter, card, CORNER, color(theme::POPUP, 1.0));
-        theme::fill(&painter, card, CORNER, color(theme::HOVER, near * 0.6));
-        theme::outline(&painter, card, CORNER, color(theme::POPUP_LINE, 1.0));
+        theme::fill(&painter, card, CORNER, color(theme::popup(), 1.0));
+        theme::fill(&painter, card, CORNER, color(theme::hover(), near * 0.6));
+        theme::outline(&painter, card, CORNER, color(theme::popup_line(), 1.0));
 
         let bulb = pos2(card.left() + CORNER + BULB / 2.0, middle);
-        icons::LIGHTBULB.draw(&painter, bulb, BULB, color(INFO_TEXT, 1.0));
+        icons::LIGHTBULB.draw(&painter, bulb, BULB, color(theme::info_text(), 1.0));
         let at = |left: f32, words: &egui::Galley| pos2(left, middle - words.size().y / 2.0);
         let mut cap_left = left + name.size().x + AROUND_KEYS;
         for cap in caps {
             let place = Rect::from_min_size(pos2(cap_left, middle - CAP / 2.0), vec2(wide(&cap), CAP));
-            theme::fill(&painter, place, 4.0, color(TEXT, 0.07));
-            painter.galley(place.center() - cap.size() / 2.0, cap, MUTED);
+            theme::fill(&painter, place, 4.0, color(theme::text(), 0.07));
+            painter.galley(place.center() - cap.size() / 2.0, cap, theme::muted());
             cap_left = place.right() + BETWEEN_CAPS;
         }
-        painter.galley(at(left, &name), name, TEXT);
+        painter.galley(at(left, &name), name, theme::text());
         if let Some(reason) = reason {
-            painter.galley(at(after + AROUND_KEYS, &reason), reason, MUTED);
+            painter.galley(at(after + AROUND_KEYS, &reason), reason, theme::muted());
         }
         let away = ui.interact(cross, id.with(("away", &tip.command)), Sense::CLICK);
         let over = crate::motion::lit(ui, &away, same && away.hovered());
-        theme::fill(&painter, cross, 6.0, color(theme::HOVER, over));
-        icons::X.draw(&painter, cross.center(), 14.0, color(crate::motion::blend(MUTED, TEXT, over), 1.0));
+        theme::fill(&painter, cross, 6.0, color(theme::hover(), over));
+        icons::X.draw(
+            &painter,
+            cross.center(),
+            14.0,
+            color(crate::motion::blend(theme::muted(), theme::text(), over), 1.0),
+        );
         crate::keyboard::named(ui, &response, &format!("Tip: {}", known.name));
         crate::keyboard::named(ui, &away, "Do not show this tip again");
         if !same {
@@ -433,7 +440,7 @@ mod tests {
             (0..12).for_each(|_| drop(draw_in(&mut app, size, Vec::new())));
             let shapes = draw_in(&mut app, size, Vec::new());
             let cards = shapes.iter().filter_map(|shape| match shape {
-                Shape::Rect(it) if it.fill == theme::POPUP => Some(it.rect),
+                Shape::Rect(it) if it.fill == theme::popup() => Some(it.rect),
                 _ => None,
             });
             let cards: Vec<Rect> = cards.collect();

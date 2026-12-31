@@ -14,13 +14,13 @@ use crate::log::Answer;
 use crate::model::{Status, Thread};
 use crate::room;
 use crate::search::Hit;
-use crate::theme::{self, Icon, MUTED, TEXT, icons, rgb, sm, tint, xs};
+use crate::theme::{self, Icon, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
 /// How high the list of entries can get, and the first screen, which shows all it has in a window of 1000 points.
 pub const LIST: f32 = 330.0;
-const FIRST_SCREEN: f32 = 632.0;
+const FIRST_SCREEN: f32 = 664.0;
 /// What stands over and below the entries.
 const AROUND: f32 = 88.0;
 /// So many of the threads used last stand below the actions.
@@ -227,7 +227,7 @@ impl App {
         if self.open_thread().is_some() {
             here.insert(0, self.list_entry(Inside::Thread));
         }
-        let mut app = self.actions(&["idea.write", "usage.open", "settings.open"]);
+        let mut app = self.actions(&["idea.write", "usage.open", "look.open", "settings.open"]);
         app.push(self.list_entry(Inside::All));
         vec![("Start", self.actions(&start)), ("Here", here), ("App", app)]
     }
@@ -601,20 +601,21 @@ impl App {
         let high =
             egui::Modal::default_area(egui::Id::unique("palette")).anchor(egui::Align2::CENTER_TOP, vec2(0.0, top));
         let modal = egui::Modal::new(egui::Id::unique("palette")).frame(sheet_frame(12)).area(high);
-        let shown = modal.backdrop_color(tint(rgb(0x09090d), 0.64)).show(ui.ctx(), |ui| {
+        let shown = modal.backdrop_color(crate::palette::scrim()).show(ui.ctx(), |ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(sheet, 88.0 + height), Sense::hover());
             let painter = ui.painter().clone();
             if inside.is_some() && !alone {
                 let arrow = Rect::from_min_size(rect.min + vec2(11.0, 8.0), vec2(32.0, 32.0));
-                step_out = crate::bar::icon_button(ui, arrow, "Back", icons::ARROW_LEFT, 16.0, MUTED).clicked();
+                step_out =
+                    crate::bar::icon_button(ui, arrow, "Back", icons::ARROW_LEFT, 16.0, theme::muted()).clicked();
             } else {
-                icons::SEARCH.at(&painter, rect.min + vec2(19.0, 16.0), 16.0, MUTED);
+                icons::SEARCH.at(&painter, rect.min + vec2(19.0, 16.0), 16.0, theme::muted());
             }
             let field = Rect::from_min_size(rect.min + vec2(41.0, 14.0), vec2(sheet - 64.0, 20.0));
             let edit = egui::TextEdit::singleline(&mut self.palette.text).frame(egui::Frame::NONE);
             // Two lists with different texts, so what can be undone in one is nothing for the other.
             let edit = edit.id(field_id(ui, if inside.is_some() { "commands inside" } else { "commands" }));
-            let edit = ui.put(field, edit.margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id));
+            let edit = ui.put(field, edit.margin(egui::Margin::ZERO).font(sm(theme::text()).format().font_id));
             if self.palette.text.is_empty() {
                 let words = if alone {
                     "Search projects..."
@@ -625,7 +626,7 @@ impl App {
                 } else {
                     "Search actions, projects, and threads..."
                 };
-                sm(MUTED).at(&painter, field.min, words);
+                sm(theme::muted()).at(&painter, field.min, words);
             }
             if edit.changed() {
                 self.palette.place = 0;
@@ -637,9 +638,9 @@ impl App {
             let close = if steps { "Back" } else { "Close" };
             foot(ui, rect, if steps { "Backspace" } else { "" }, "Select", close);
             if count == 0 {
-                let words = sm(MUTED).lay(&painter, "Nothing fits these words.", sheet - 34.0);
-                let at = pos2(rect.center().x - words.size().x / 2.0, rect.top() + 88.0);
-                theme::label(ui, at, words, MUTED);
+                let place =
+                    Rect::from_min_max(rect.min + vec2(8.0, 52.0), pos2(rect.right() - 8.0, rect.bottom() - 44.0));
+                crate::mascot::state(ui, place, crate::mascot::Scene::Search, "Nothing fits these words", "");
                 return;
             }
             let list = Rect::from_min_max(rect.min + vec2(8.0, 48.0), pos2(rect.right() - 6.0, rect.bottom() - 40.0));
@@ -656,7 +657,7 @@ impl App {
                             ui.add_space(6.0);
                         }
                         let (head, _) = ui.allocate_exact_size(vec2(sheet - 16.0, 28.0), Sense::hover());
-                        xs(MUTED).weight(500.0).label(ui, head.min + vec2(8.0, 6.0), name);
+                        xs(theme::muted()).weight(500.0).label(ui, head.min + vec2(8.0, 6.0), name);
                         for command in commands {
                             if command.gap() > 0.0 {
                                 let (line, _) = ui.allocate_exact_size(vec2(wide, command.gap()), Sense::hover());
@@ -665,7 +666,7 @@ impl App {
                                     line.left() + 8.0,
                                     line.right() - 8.0,
                                     line.center().y,
-                                    theme::BORDER,
+                                    theme::border(),
                                 );
                             }
                             let (row, response) = ui.allocate_exact_size(vec2(wide, command.height()), Sense::click());
@@ -725,8 +726,8 @@ impl App {
         // Red is for deleting, and gray for what cannot be done now.
         let (color, mark) = match command {
             Command { why: Some(_), .. } => (dim, dim),
-            Command { danger: true, .. } => (theme::ERROR_TEXT, theme::ERROR_TEXT),
-            _ => (TEXT, theme::row_icon(lit)),
+            Command { danger: true, .. } => (theme::error_text(), theme::error_text()),
+            _ => (theme::text(), theme::row_icon(lit)),
         };
         match &command.sign {
             Sign::Icon(icon) => icon.at(painter, sign.min, 16.0, mark),
@@ -769,7 +770,7 @@ impl App {
         let labels = command.keys.iter().filter(|_| command.run != Run::Nothing).take(most);
         for (number, label) in labels.enumerate().collect::<Vec<_>>().into_iter().rev() {
             for key in caps(label).into_iter().rev() {
-                let width = (xs(MUTED).weight(500.0).lay(painter, key, 160.0).size().x + 8.0).max(20.0);
+                let width = (xs(theme::muted()).weight(500.0).lay(painter, key, 160.0).size().x + 8.0).max(20.0);
                 key_cap(ui, pos2(right - width, row.top() + 6.0), key, dim);
                 right -= width + 4.0;
             }
@@ -796,7 +797,7 @@ impl App {
             Below::Words(words) => drop(xs(dim).within(painter, below, words, right - below.x)),
             Below::ProjectName(name) => {
                 let end = xs(dim).at(painter, below, "Project: ");
-                xs(TEXT).weight(600.0).within(painter, below + vec2(end, 0.0), name, right - below.x - end);
+                xs(theme::text()).weight(600.0).within(painter, below + vec2(end, 0.0), name, right - below.x - end);
             }
             Below::Hit(hit) => self.hit_line(ui, below, right - below.x, hit),
             Below::Thread => drop(thread.map(|thread| self.about_thread(ui, below, right, thread, lit))),
@@ -924,7 +925,7 @@ impl App {
         projects.sort_unstable_by_key(|p| p.to_lowercase());
         projects.dedup();
         let label = if current.is_empty() { "Choose project" } else { &current };
-        let color = if current.is_empty() { MUTED } else { TEXT };
+        let color = if current.is_empty() { theme::muted() } else { theme::text() };
         let text_max = (max_width - 44.0).max(24.0);
         let words = xs(color).weight(500.0).lay(ui.painter(), label, text_max);
         let width = (words.size().x + 44.0).clamp(72.0, max_width);
@@ -932,19 +933,19 @@ impl App {
         let response = ui.interact(rect, ui.scope_id().with("idea destination"), Sense::click());
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
         let fill = if open {
-            theme::POPUP_CONTROL_HOVER
+            theme::popup_control_hover()
         } else {
-            crate::motion::near(ui, &response, theme::POPUP_CONTROL, theme::POPUP_CONTROL_HOVER)
+            crate::motion::near(ui, &response, theme::popup_control(), theme::popup_control_hover())
         };
         theme::fill(ui.painter(), rect, 6.0, fill);
-        theme::outline(ui.painter(), rect, 6.0, theme::POPUP_LINE);
+        theme::outline(ui.painter(), rect, 6.0, theme::popup_line());
         let sign = Rect::from_min_size(pos2(rect.left() + 6.0, rect.top() + 5.0), vec2(14.0, 14.0));
         match self.project_named(&current) {
             Some(project) => self.project_icon(ui, sign, &project),
-            None => icons::LIGHTBULB.draw(ui.painter(), sign.center(), 12.0, MUTED),
+            None => icons::LIGHTBULB.draw(ui.painter(), sign.center(), 12.0, theme::muted()),
         }
         ui.painter().galley(pos2(rect.left() + 24.0, rect.center().y - words.size().y / 2.0), words, color);
-        icons::CHEVRON_DOWN.draw(ui.painter(), pos2(rect.right() - 11.0, rect.center().y), 12.0, MUTED);
+        icons::CHEVRON_DOWN.draw(ui.painter(), pos2(rect.right() - 11.0, rect.center().y), 12.0, theme::muted());
         let response =
             response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Choose project for new ideas");
         egui::Popup::menu(&response)
@@ -962,15 +963,15 @@ impl App {
                         let icon_rect = Rect::from_min_size(row.min + vec2(8.0, 6.0), vec2(16.0, 16.0));
                         match self.project_named(&name) {
                             Some(project) => self.project_icon(ui, icon_rect, &project),
-                            None => icons::LIGHTBULB.draw(ui.painter(), icon_rect.center(), 14.0, MUTED),
+                            None => icons::LIGHTBULB.draw(ui.painter(), icon_rect.center(), 14.0, theme::muted()),
                         }
-                        sm(TEXT).within(ui.painter(), row.min + vec2(30.0, 4.0), &name, row.width() - 56.0);
+                        sm(theme::text()).within(ui.painter(), row.min + vec2(30.0, 4.0), &name, row.width() - 56.0);
                         if chosen {
                             icons::CHECK.draw(
                                 ui.painter(),
                                 pos2(row.right() - 14.0, row.center().y),
                                 14.0,
-                                theme::PRIMARY,
+                                theme::primary(),
                             );
                         }
                         if item.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -998,31 +999,32 @@ impl App {
         // Below its button in the bar.
         let area = egui::Modal::default_area(id).anchor(egui::Align2::RIGHT_TOP, vec2(-8.0, IDEAS_TOP));
         let modal = egui::Modal::new(id).frame(sheet_frame(16)).area(area);
-        let shown = modal.backdrop_color(tint(rgb(0x09090d), 0.32)).show(ui.ctx(), |ui| {
+        let shown = modal.backdrop_color(crate::palette::scrim()).show(ui.ctx(), |ui| {
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
             let wide = room::width(ui.ctx(), 400.0);
             let most = (ui.ctx().content_rect().height() - IDEAS_TOP - 12.0).min(560.0);
             let (rect, _) = ui.allocate_exact_size(vec2(wide, 164.0), Sense::hover());
             let painter = ui.painter().clone();
-            icons::LIGHTBULB.draw(&painter, rect.min + vec2(23.0, 22.0), 15.0, MUTED);
-            sm(TEXT).weight(500.0).label(ui, rect.min + vec2(37.0, 12.0), "Ideas");
+            icons::LIGHTBULB.draw(&painter, rect.min + vec2(23.0, 22.0), 15.0, theme::muted());
+            sm(theme::text()).weight(500.0).label(ui, rect.min + vec2(37.0, 12.0), "Ideas");
             let place = |from_right: f32| crate::bar::square(rect.right() - from_right, rect.top() + 8.0, 28.0);
-            let bigger = crate::bar::icon_button(ui, place(68.0), "Open the full page", icons::MAXIMIZE_2, 14.0, MUTED);
+            let bigger =
+                crate::bar::icon_button(ui, place(68.0), "Open the full page", icons::MAXIMIZE_2, 14.0, theme::muted());
             whole = bigger.clicked();
-            let cross = crate::bar::icon_control(ui, place(37.0), "Close", icons::X, 16.0, MUTED);
+            let cross = crate::bar::icon_control(ui, place(37.0), "Close", icons::X, 16.0, theme::muted());
             close |= cross.on_hover_text("Close (Esc)").clicked();
             let field = Rect::from_min_size(rect.min + vec2(16.0, 44.0), vec2(wide - 32.0, 64.0));
             idea_field(ui, field, &mut self.idea.text, std::mem::take(&mut self.idea.fresh));
             let bar_y = field.bottom() + 12.0;
             if self.idea.problem {
                 let words = "It could not be saved. Your text is still here, so try again.";
-                xs(theme::ERROR_TEXT).fit(ui, pos2(field.left(), bar_y + 4.0), words, wide - 32.0);
+                xs(theme::error_text()).fit(ui, pos2(field.left(), bar_y + 4.0), words, wide - 32.0);
             } else {
-                xs(MUTED).label(ui, pos2(field.left(), bar_y + 4.0), "Save to");
+                xs(theme::muted()).label(ui, pos2(field.left(), bar_y + 4.0), "Save to");
                 let picker_max = (wide - 32.0 - 48.0).max(72.0);
                 self.idea_picker(ui, pos2(field.left() + 48.0, bar_y), picker_max);
             }
-            theme::rule(&painter, rect.left(), rect.right(), rect.bottom() - 8.0, theme::BORDER);
+            theme::rule(&painter, rect.left(), rect.right(), rect.bottom() - 8.0, theme::border());
             let footer_height = crate::pages::IDEA_FOOTER;
             let list_height = (most - 168.0 - footer_height).max(40.0);
             let below = Rect::from_min_size(rect.left_bottom(), vec2(wide, list_height));
@@ -1108,16 +1110,16 @@ pub fn sheet_frame(radius: u8) -> egui::Frame {
 
 /// The field for an idea, which is the same in the box and on the page.
 pub fn idea_field(ui: &mut Ui, field: Rect, text: &mut String, focus: bool) {
-    theme::fill(ui.painter(), field, 8.0, theme::POPUP_FIELD);
+    theme::fill(ui.painter(), field, 8.0, theme::popup_field());
     let edit = egui::TextEdit::multiline(text)
         .id(field_id(ui, "idea"))
         .frame(egui::Frame::NONE)
         .margin(egui::Margin::ZERO)
         .desired_rows(2)
-        .font(sm(TEXT).format().font_id);
+        .font(sm(theme::text()).format().font_id);
     let edit = ui.put(field.shrink2(vec2(12.0, 8.0)), edit);
     if text.is_empty() {
-        sm(MUTED).at(ui.painter(), field.min + vec2(12.0, 7.0), "Write down an idea");
+        sm(theme::muted()).at(ui.painter(), field.min + vec2(12.0, 7.0), "Write down an idea");
     }
     theme::focus(ui.painter(), field, 8.0, edit.has_focus());
     if focus {
@@ -1128,10 +1130,9 @@ pub fn idea_field(ui: &mut Ui, field: Rect, text: &mut String, focus: bool) {
 /// A key as a small cap. Gives where it ends.
 pub fn key_cap(ui: &Ui, at: egui::Pos2, key: &str, color: Color32) -> f32 {
     let words = xs(color).weight(500.0).lay(ui.painter(), key, 80.0);
-    let cap = Rect::from_min_size(at, vec2((words.size().x + 8.0).max(20.0), 20.0));
-    let ground = if theme::pops(ui.painter()) { theme::POPUP_CONTROL } else { tint(TEXT, 0.07) };
-    theme::fill(ui.painter(), cap, 4.0, ground);
-    let color = if color == theme::POPUP_ROW_SMALL { color } else { MUTED };
+    let cap = Rect::from_min_size(at, vec2((words.size().x + 8.0).max(20.0), 18.0));
+    crate::key::still(ui.painter(), cap, 5.0, theme::controls(ui.painter()).0);
+    let color = if color == theme::popup_row_small() { color } else { theme::muted() };
     ui.painter().galley_with_override_text_color(cap.center() - words.size() / 2.0, words, color);
     cap.right()
 }
@@ -1141,15 +1142,15 @@ pub fn foot(ui: &Ui, rect: Rect, back: &str, enter: &str, escape: &str) {
     let painter = ui.painter();
     let top = rect.bottom() - 40.0;
     let corners = egui::CornerRadius { sw: 12, se: 12, ..egui::CornerRadius::ZERO };
-    painter.rect_filled(Rect::from_min_max(pos2(rect.left(), top), rect.max), corners, tint(TEXT, 0.02));
-    theme::rule(painter, rect.left(), rect.right(), top, theme::BORDER);
-    let mut x = key_cap(ui, pos2(rect.left() + 16.0, top + 10.0), "↑", TEXT) + 4.0;
+    painter.rect_filled(Rect::from_min_max(pos2(rect.left(), top), rect.max), corners, tint(theme::text(), 0.02));
+    theme::rule(painter, rect.left(), rect.right(), top, theme::border());
+    let mut x = key_cap(ui, pos2(rect.left() + 16.0, top + 10.0), "↑", theme::text()) + 4.0;
     for (key, words) in [("↓", "Navigate"), ("Enter", enter), (back, "Back"), ("Esc", escape)] {
         if key.is_empty() || words.is_empty() {
             continue;
         }
-        x = key_cap(ui, pos2(x, top + 10.0), key, TEXT) + 4.0;
-        x += sm(MUTED).weight(500.0).at(painter, pos2(x, top + 10.0), words) + 12.0;
+        x = key_cap(ui, pos2(x, top + 10.0), key, theme::text()) + 4.0;
+        x += sm(theme::muted()).weight(500.0).at(painter, pos2(x, top + 10.0), words) + 12.0;
     }
 }
 
@@ -1157,29 +1158,31 @@ pub fn foot(ui: &Ui, rect: Rect, back: &str, enter: &str, escape: &str) {
 fn state_of(thread: &Thread) -> Option<(&'static str, Color32)> {
     Some(match thread.status() {
         // Blue is for work that goes on, white for what waits for the person: a popup has no color of a thread group.
-        Status::Approval => ("Pending Approval", TEXT),
-        Status::Input => ("Awaiting Input", TEXT),
-        Status::Action => ("Needs you", TEXT),
-        Status::Request => ("Guest Request", TEXT),
-        Status::Working => ("Working", theme::INFO_TEXT),
-        Status::Preparing => ("Connecting", theme::INFO_TEXT),
-        Status::Waiting => ("Waiting", MUTED),
-        Status::Checking => ("Checking", MUTED),
-        Status::Failed | Status::Limited => ("Failed", theme::ERROR_TEXT),
-        Status::Stopped => ("Stopped", TEXT),
-        Status::Asks => ("Asks you", TEXT),
-        Status::Unfinished => ("Not finished", TEXT),
-        Status::Unchecked => ("Not checked", TEXT),
+        Status::Approval => ("Pending Approval", theme::text()),
+        Status::Input => ("Awaiting Input", theme::text()),
+        Status::Action => ("Needs you", theme::text()),
+        Status::Request => ("Guest Request", theme::text()),
+        Status::Working => ("Working", theme::info_text()),
+        Status::Preparing => ("Connecting", theme::info_text()),
+        Status::Waiting => ("Waiting", theme::muted()),
+        Status::Checking => ("Checking", theme::muted()),
+        Status::Failed | Status::Limited => ("Failed", theme::error_text()),
+        Status::Stopped => ("Stopped", theme::text()),
+        Status::Asks => ("Asks you", theme::text()),
+        Status::Unfinished => ("Not finished", theme::text()),
+        Status::Unchecked => ("Not checked", theme::text()),
         Status::Ready if thread.interaction_mode == "plan" && thread.has_actionable_proposed_plan => {
-            ("Plan Ready", TEXT)
+            ("Plan Ready", theme::text())
         }
-        Status::Ready if thread.is_unread() => ("Completed", theme::POPUP_ROW_SMALL),
+        Status::Ready if thread.is_unread() => ("Completed", theme::popup_row_small()),
         Status::Ready => return None,
     })
 }
 
 /// The dark behind a sheet.
-pub const SCRIM: Color32 = Color32::from_rgba_premultiplied(6, 6, 8, 163);
+pub fn scrim() -> Color32 {
+    tint(theme::ink(), if crate::look::is_dark() { 0.66 } else { 0.42 })
+}
 
 #[cfg(test)]
 mod tests {
@@ -1257,7 +1260,7 @@ mod tests {
         let start =
             ["# Start", "New thread in p", "New thread in...", "Open project...", "Go to file", "Search in files"];
         let here = ["# Here", "This thread...", "Show..."];
-        let whole = ["# App", "Write down an idea", "Usage", "Settings", "All shortcuts..."];
+        let whole = ["# App", "Write down an idea", "Usage", "Look", "Settings", "All shortcuts..."];
         let recent = ["# Recent threads", "thread c", "thread b"];
         assert_eq!(names(&app), [&start[..], &here, &whole, &recent].concat());
         assert_eq!(app.found()[0].1[0].keys, ["Ctrl+N"]);

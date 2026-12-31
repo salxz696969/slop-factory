@@ -8,7 +8,7 @@ use crate::keyboard::field_id;
 use crate::model::Project;
 use crate::palette::sheet_frame;
 use crate::pictures::{Picture, decode, fetch};
-use crate::theme::{self, Icon, MUTED, TEXT, icons, rgb, sm, tint, xs};
+use crate::theme::{self, Icon, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, ColorImage, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -105,7 +105,7 @@ fn chosen(project: &Project) -> Option<(&'static str, String)> {
 
 fn color_named(name: &str) -> (Color32, Color32) {
     let known = theme::PROJECT_COLORS.iter().find(|(known, ..)| *known == name);
-    known.map_or((MUTED, MUTED), |(_, light, strong)| (*light, *strong))
+    known.map_or((theme::muted(), theme::muted()), |(_, light, strong)| (*light, *strong))
 }
 
 fn letters_tile(ui: &Ui, rect: Rect, letters: &str, color: Color32) {
@@ -122,8 +122,8 @@ fn draw(ui: &Ui, rect: Rect, kind: &str, what: &str, color: Color32) {
         }
         "emoji" => {
             let size = rect.height() * 0.8;
-            let sign = sm(TEXT).size(size, size).lay(ui.painter(), what, f32::INFINITY);
-            ui.painter().galley(rect.center() - sign.size() / 2.0, sign, TEXT);
+            let sign = sm(theme::text()).size(size, size).lay(ui.painter(), what, f32::INFINITY);
+            ui.painter().galley(rect.center() - sign.size() / 2.0, sign, theme::text());
         }
         _ => letters_tile(ui, rect, what, color),
     }
@@ -212,7 +212,7 @@ impl App {
 
     /// The picture of a project, or a laptop for work anywhere on the computer.
     pub fn project_icon(&self, ui: &Ui, rect: Rect, project: &str) {
-        self.project_icon_in(ui, rect, project, MUTED);
+        self.project_icon_in(ui, rect, project, theme::muted());
     }
 
     /// The same in a popup, where a project has no color of its own and its icon is as light as the others there.
@@ -252,7 +252,7 @@ impl App {
         match chosen(project) {
             Some((kind, _)) if kind != "emoji" => crate::bar::identity(project).0,
             _ => match self.stored.bar_colors.get(&project.id) {
-                Some(name) => color_named(name).0,
+                Some(name) => theme::seen(color_named(name).0),
                 None => crate::bar::identity(project).0,
             },
         }
@@ -315,7 +315,7 @@ impl App {
             picker.words.clear();
         }
         let modal = egui::Modal::new(egui::Id::unique("project icon")).frame(sheet_frame(16));
-        let shown = modal.backdrop_color(tint(rgb(0x09090d), 0.64)).show(ui.ctx(), |ui| picker.show(ui, enter));
+        let shown = modal.backdrop_color(crate::palette::scrim()).show(ui.ctx(), |ui| picker.show(ui, enter));
         match shown.inner {
             Some(true) => {
                 if let Some(icon) = picker.icon() {
@@ -357,12 +357,12 @@ fn title_of(name: &str) -> String {
 }
 
 fn field(ui: &mut Ui, rect: Rect, name: &str, text: &mut String, hint: &str, left: f32) -> bool {
-    theme::fill(ui.painter(), rect, 8.0, theme::POPUP_FIELD);
+    theme::fill(ui.painter(), rect, 8.0, theme::popup_field());
     let edit = egui::TextEdit::singleline(text).frame(egui::Frame::NONE).margin(egui::Margin::ZERO);
     let place = rect.with_min_x(rect.left() + left).shrink2(vec2(0.0, 6.0));
-    let edit = ui.put(place, edit.id(field_id(ui, name)).font(sm(TEXT).format().font_id));
+    let edit = ui.put(place, edit.id(field_id(ui, name)).font(sm(theme::text()).format().font_id));
     if text.is_empty() {
-        sm(MUTED).at(ui.painter(), place.min, hint);
+        sm(theme::muted()).at(ui.painter(), place.min, hint);
     }
     theme::focus(ui.painter(), rect, 8.0, edit.has_focus());
     edit.changed()
@@ -416,17 +416,17 @@ impl Picker {
         let painter = ui.painter().clone();
         let (left, width) = (rect.left() + 25.0, rect.width() - 50.0);
         let mut y = rect.top() + 25.0;
-        sm(TEXT).size(20.0, 27.5).weight(600.0).at(&painter, pos2(left, y - 1.0), "Choose project icon");
-        sm(MUTED).at(&painter, pos2(left, y + 35.5), "Choose an icon, emoji, or monogram.");
+        sm(theme::text()).size(20.0, 27.5).weight(600.0).at(&painter, pos2(left, y - 1.0), "Choose project icon");
+        sm(theme::muted()).at(&painter, pos2(left, y + 35.5), "Choose an icon, emoji, or monogram.");
         let cross = square(rect.right() - 39.0, rect.top() + 11.0, 28.0);
-        if icon_button(ui, cross, "Close", icons::X, 16.0, MUTED).clicked() {
+        if icon_button(ui, cross, "Close", icons::X, 16.0, theme::muted()).clicked() {
             return Some(false);
         }
         y += 72.0;
         let card = Rect::from_min_size(pos2(left, y), vec2(width, 70.0));
-        theme::fill(&painter, card, 12.0, theme::POPUP_CARD);
+        theme::fill(&painter, card, 12.0, theme::popup_card());
         let tile = square(left + 13.0, y + 13.0, 44.0);
-        theme::fill(&painter, tile, 8.0, theme::POPUP);
+        theme::fill(&painter, tile, 8.0, theme::popup());
         let color = color_named(self.color).0;
         let (kind, what, about) = match self.mode {
             0 => ("lucide", self.name.clone(), title_of(&self.name)),
@@ -435,21 +435,21 @@ impl Picker {
         };
         let side = if kind == "monogram" { 32.0 } else { 24.0 };
         draw(ui, Rect::from_center_size(tile.center(), vec2(side, side)), kind, &what, color);
-        sm(TEXT).weight(500.0).within(&painter, pos2(left + 69.0, y + 16.5), &self.title, width - 92.0);
-        xs(MUTED).within(&painter, pos2(left + 69.0, y + 37.0), &about, width - 92.0);
+        sm(theme::text()).weight(500.0).within(&painter, pos2(left + 69.0, y + 16.5), &self.title, width - 92.0);
+        xs(theme::muted()).within(&painter, pos2(left + 69.0, y + 37.0), &about, width - 92.0);
         y += 86.0;
 
         let bar = Rect::from_min_size(pos2(left, y), vec2(width, 28.0));
-        theme::fill(&painter, bar, 8.0, theme::POPUP_CONTROL);
+        theme::fill(&painter, bar, 8.0, theme::popup_control());
         for (place, name) in ["Icons", "Emoji", "Monogram"].into_iter().enumerate() {
             let part = square(left + 2.0 + place as f32 * (width / 3.0 - 0.7), y + 2.0, 24.0)
                 .with_max_x(left + place as f32 * (width / 3.0 - 0.7) + (width / 3.0 - 0.7));
             let response = ui.interact(part, ui.scope_id().with(name), Sense::click());
             let on = self.mode == place;
             if on {
-                theme::fill(&painter, part, 6.0, theme::POPUP_ACTIVE);
+                theme::fill(&painter, part, 6.0, theme::popup_active());
             }
-            let color = if on || response.hovered() { TEXT } else { MUTED };
+            let color = if on || response.hovered() { theme::text() } else { theme::muted() };
             let words = sm(color).weight(500.0).lay(&painter, name, 150.0);
             painter.galley(part.center() - words.size() / 2.0, words, color);
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -459,7 +459,7 @@ impl Picker {
         y += 44.0;
 
         let label = |y: f32, words: &str| {
-            xs(MUTED).weight(500.0).at(&painter, pos2(left, y), words);
+            xs(theme::muted()).weight(500.0).at(&painter, pos2(left, y), words);
         };
         if self.mode != 1 {
             label(y, "Color");
@@ -469,7 +469,7 @@ impl Picker {
                 let response = ui.interact(hit, ui.scope_id().with(("color", name)), Sense::click());
                 painter.circle_filled(hit.center(), 7.0, strong);
                 if self.color == name {
-                    painter.circle_stroke(hit.center(), 10.0, egui::Stroke::new(2.0, tint(TEXT, 0.8)));
+                    painter.circle_stroke(hit.center(), 10.0, egui::Stroke::new(2.0, tint(theme::text(), 0.8)));
                 }
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name).clicked() {
                     self.color = name;
@@ -481,7 +481,7 @@ impl Picker {
             0 => {
                 let place = Rect::from_min_size(pos2(left, y + 8.0), vec2(width, 32.0));
                 field(ui, place, "icons", &mut self.words, "Search all Lucide icons", 32.0);
-                icons::SEARCH.at(&painter, place.min + vec2(10.0, 8.0), 16.0, tint(TEXT, 0.8));
+                icons::SEARCH.at(&painter, place.min + vec2(10.0, 8.0), 16.0, tint(theme::text(), 0.8));
                 self.icons(ui, Rect::from_min_size(pos2(left, y + 52.0), vec2(width, 256.0)), color);
             }
             1 => {
@@ -499,15 +499,15 @@ impl Picker {
                 let place = Rect::from_min_size(pos2(left, y + 30.0), vec2(112.0, 32.0));
                 field(ui, place, "letters", &mut self.letters, "", 12.0);
                 let fits = letters(&self.letters).is_some();
-                let color = if fits { MUTED } else { theme::ERROR_TEXT };
+                let color = if fits { theme::muted() } else { theme::error_text() };
                 xs(color).at(&painter, pos2(left, y + 68.0), "One or two letters or numbers.");
             }
         }
 
         let foot = rect.with_min_y(rect.bottom() - 66.0);
         let shape = egui::CornerRadius { nw: 0, ne: 0, sw: 16, se: 16 };
-        painter.rect_filled(foot.shrink2(vec2(1.0, 0.0)), shape, tint(TEXT, 0.02));
-        theme::rule(&painter, foot.left(), foot.right(), foot.top(), theme::BORDER);
+        painter.rect_filled(foot.shrink2(vec2(1.0, 0.0)), shape, tint(theme::text(), 0.02));
+        theme::rule(&painter, foot.left(), foot.right(), foot.top(), theme::border());
         let save = Rect::from_min_size(pos2(rect.right() - 114.0, foot.top() + 17.0), vec2(89.0, 32.0));
         let cancel = Rect::from_min_size(pos2(save.left() - 78.0, save.top()), vec2(70.0, 32.0));
         if button(ui, cancel, "Cancel", "Cancel", false).clicked() {
@@ -519,12 +519,12 @@ impl Picker {
 
     fn icons(&mut self, ui: &mut Ui, list: Rect, color: Color32) {
         let paint = |ui: &Ui, place: Rect, name: &str, lit: bool| {
-            let color = if name == self.name { color } else { [MUTED, TEXT][usize::from(lit)] };
+            let color = if name == self.name { color } else { [theme::muted(), theme::text()][usize::from(lit)] };
             glyph(name).unwrap_or(icons::FOLDER_CODE).draw(ui.painter(), place.center(), 18.0, color);
         };
         let head = |ui: &mut Ui, words: &str| {
             let (space, _) = ui.allocate_exact_size(vec2(ui.max_rect().width(), 24.0), Sense::hover());
-            xs(MUTED).weight(500.0).at(ui.painter(), space.min + vec2(2.0, 2.0), words);
+            xs(theme::muted()).weight(500.0).at(ui.painter(), space.min + vec2(2.0, 2.0), words);
         };
         let mut chosen = None;
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
@@ -532,9 +532,7 @@ impl Picker {
             if !self.words.trim().is_empty() {
                 let found = search(&self.words);
                 if found.is_empty() {
-                    let (space, _) = ui.allocate_exact_size(vec2(ui.max_rect().width(), 100.0), Sense::hover());
-                    let words = sm(MUTED).lay(ui.painter(), "No icons found.", 200.0);
-                    ui.painter().galley(space.center() - words.size() / 2.0, words, MUTED);
+                    crate::mascot::state_band(ui, 180.0, crate::mascot::Scene::Search, "No icon has this name", "");
                 }
                 chosen = grid(ui, &found, &self.name, paint);
                 return;
@@ -563,10 +561,10 @@ impl Picker {
         egui::ScrollArea::vertical().id_salt("emojis").auto_shrink(false).show(&mut inside, |ui| {
             for (section, signs) in EMOJIS {
                 let (space, _) = ui.allocate_exact_size(vec2(ui.max_rect().width(), 24.0), Sense::hover());
-                xs(MUTED).weight(500.0).at(ui.painter(), space.min + vec2(2.0, 2.0), section);
+                xs(theme::muted()).weight(500.0).at(ui.painter(), space.min + vec2(2.0, 2.0), section);
                 let signs: Vec<&str> = signs.split(' ').collect();
                 let paint = |ui: &Ui, place: Rect, sign: &str, _: bool| {
-                    draw(ui, place.shrink(5.5), "emoji", sign, TEXT);
+                    draw(ui, place.shrink(5.5), "emoji", sign, theme::text());
                 };
                 chosen = grid(ui, &signs, &self.emoji, paint).or(chosen);
                 ui.add_space(10.0);

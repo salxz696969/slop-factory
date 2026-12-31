@@ -1,6 +1,6 @@
 //! The light that moves over the words of what an agent does right now, as in the web app.
 
-use crate::theme::{MUTED, TEXT, sm, tint};
+use crate::theme::{self, sm, tint};
 use eframe::egui::{Color32, Galley, Painter, Pos2, Rect, Sense, Ui, pos2, vec2};
 use std::sync::Arc;
 use std::time::Duration;
@@ -50,17 +50,18 @@ pub fn over(ui: &Ui, at: Pos2, words: &Arc<Galley>, color: Color32) {
 /// middle, with the light of work going over them. It fades in, so that what comes at once does not flash.
 pub fn loading(ui: &Ui, area: Rect, words: &str) {
     let shown = crate::motion::shows(ui.ctx(), ui.scope_id().with(("loading", words)), true, crate::motion::COLORS);
-    let text = sm(MUTED).wrap(ui.painter(), words, (area.width() - 40.0).clamp(80.0, 420.0));
-    let at = (area.center() - text.size() / 2.0).round();
-    ui.painter().galley_with_override_text_color(at, text.clone(), tint(MUTED, shown));
-    over(ui, at, &text, tint(TEXT, shown));
+    let text = sm(theme::muted()).wrap(ui.painter(), words, (area.width() - 40.0).clamp(80.0, 420.0));
+    let below = crate::mascot::waits(ui, area, text.size().y);
+    let at = (area.center() + vec2(-text.size().x, -text.size().y) / 2.0 + vec2(0.0, below)).round();
+    ui.painter().galley_with_override_text_color(at, text.clone(), tint(theme::muted(), shown));
+    over(ui, at, &text, tint(theme::text(), shown));
 }
 
 /// `loading` for words that stand at `at` in a line of their own, in the look `look`.
 pub fn loading_at(ui: &Ui, at: Pos2, look: crate::theme::Type, words: &str) {
     let text = look.lay(ui.painter(), words, 600.0);
-    ui.painter().galley(at, text.clone(), MUTED);
-    over(ui, at, &text, TEXT);
+    ui.painter().galley(at, text.clone(), theme::muted());
+    over(ui, at, &text, theme::text());
 }
 
 /// `loading` in a band of the layout that is `height` high and as wide as there is room.

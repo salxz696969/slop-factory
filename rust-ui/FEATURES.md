@@ -26,7 +26,8 @@ own (`cloud/rust-feat-*`); all of them are merged here, and their notes stand be
 
 - In a Markdown file, the columns button shows a live preview beside the source, or below it in a narrow pane.
 - In a file editor, Ctrl+D selects the word under the cursor and then adds the next match. Ctrl+Shift+L selects all matches. Type to replace them together or press Escape to return to one cursor.
-- Hover over an assistant reply and click the speaker to read it aloud using Windows speech. Click again to stop.
+- Hover over an assistant reply and click the speaker to read it aloud using the voice of the computer. Click again to stop.
+- Live talk says aloud what the agent of the open chat does while it works, in plain words, and sums up its reply. Other chats only say when they are finished, failed or need you. Turn it on with the speaker in the heading of a chat, with Ctrl+Alt+T, in the settings, or with `slop voice live`. It is off at first. Each line is a short question to the model for small texts, and none is asked when little is left of the plan.
 - Choose the destination project in the Ideas popup or full page before saving.
 
 ## New shortcuts

@@ -537,6 +537,7 @@ impl App {
             crate::to_box::COMMAND => self.go_to_box(ui.ctx()),
             crate::floating::COMMAND => self.toggle_float(ui.ctx()),
             "sidebar.toggle" => self.toggle_list(),
+            crate::talk::COMMAND => self.toggle_talk(),
             "navigation.back" | "navigation.forward" => {
                 let threads = &self.shell.threads;
                 let there = |id: &str| threads.contains_key(id);
@@ -719,6 +720,8 @@ impl App {
             "idea.write" => self.open_idea_box(),
             "activity.open" => self.open_sheet(Sheet::Activity),
             "settings.open" => self.open_sheet(Sheet::Settings),
+            "look.open" => self.open_look_page(),
+            "look.light" => self.turn_light(ui.ctx()),
             "shortcuts.open" => self.open_shortcut_page(),
             "upstream.open" => self.open_sheet(Sheet::Upstream),
             "update.open" if self.update.is_able() => self.open_update(),

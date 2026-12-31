@@ -174,7 +174,7 @@ pub fn ring(painter: &Painter, button: &Response, round: f32) {
             painter,
             button.rect.expand(2.0),
             round + 2.0,
-            if theme::pops(painter) { theme::PRIMARY } else { theme::FOCUS },
+            if theme::pops(painter) { theme::primary() } else { theme::focus_line() },
         );
     }
 }

@@ -41,7 +41,7 @@ impl App {
     }
 
     /// The thread list lies over the chat: it was asked for, or Ctrl+Tab goes through it.
-    fn has_list_over(&self) -> bool {
+    pub fn has_list_over(&self) -> bool {
         self.small.list || (self.switcher.is_some() && !self.has_list())
     }
 

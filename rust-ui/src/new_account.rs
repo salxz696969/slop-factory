@@ -9,8 +9,8 @@ use crate::keyboard::field_id;
 use crate::pages::Sheet;
 use crate::palette::sheet_frame;
 use crate::signin::{Look, is_signed_in, line_field, wide_button};
-use crate::theme::{self, CANVAS, MUTED, PRIMARY, TEXT, icons, sm, tint, xs};
-use eframe::egui::{self, Color32, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
+use crate::theme::{self, icons, sm, tint, xs};
+use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
@@ -139,13 +139,13 @@ fn id_problem(id: &str, taken: &[String]) -> Option<String> {
 /// A line with a title and words, for something of this width at its right. Gives its middle and where it ends.
 fn row(ui: &Ui, area: Rect, y: f32, title: &str, about: &str, problem: Option<&str>) -> (f32, f32) {
     let painter = ui.painter();
-    sm(TEXT).weight(500.0).label(ui, pos2(area.left(), y + 12.0), title);
-    let words = xs(MUTED).size(12.0, 18.0).wrap(painter, about, area.width() - 260.0);
+    sm(theme::text()).weight(500.0).label(ui, pos2(area.left(), y + 12.0), title);
+    let words = xs(theme::muted()).size(12.0, 18.0).wrap(painter, about, area.width() - 260.0);
     let mut height = 48.0 + words.size().y;
-    theme::label(ui, pos2(area.left(), y + 35.0), words, MUTED);
+    theme::label(ui, pos2(area.left(), y + 35.0), words, theme::muted());
     if let Some(problem) = problem {
-        let words = xs(theme::ERROR_TEXT).size(12.0, 18.0).wrap(painter, problem, area.width() - 260.0);
-        theme::label(ui, pos2(area.left(), y + height - 11.0), words.clone(), theme::ERROR_TEXT);
+        let words = xs(theme::error_text()).size(12.0, 18.0).wrap(painter, problem, area.width() - 260.0);
+        theme::label(ui, pos2(area.left(), y + height - 11.0), words.clone(), theme::error_text());
         height += words.size().y + 4.0;
     }
     (y + height / 2.0, y + height)
@@ -212,16 +212,20 @@ impl App {
         let mut create = None;
         let height = ui.ctx().data(|data| data.get_temp(egui::Id::unique("new account height"))).unwrap_or(420.0_f32);
         let modal = egui::Modal::new(egui::Id::unique("new account")).frame(sheet_frame(16));
-        let shown = modal.backdrop_color(tint(Color32::BLACK, 0.5)).show(ui.ctx(), |ui| {
+        let shown = modal.backdrop_color(crate::palette::scrim()).show(ui.ctx(), |ui| {
             let wide = WIDE.min(ui.ctx().content_rect().width() - 40.0);
             crate::room::dialog(ui, vec2(wide, height), |ui, rect| {
                 let painter = ui.painter().clone();
                 let left = rect.left() + 24.0;
-                sm(TEXT).size(20.0, 26.0).weight(600.0).label(ui, pos2(left, rect.top() + 24.0), "Add provider");
+                sm(theme::text()).size(20.0, 26.0).weight(600.0).label(
+                    ui,
+                    pos2(left, rect.top() + 24.0),
+                    "Add provider",
+                );
                 let about = format!("Add an account or configure a provider on {}.", self.machine_name());
-                sm(MUTED).fit(ui, pos2(left, rect.top() + 60.0), &about, wide - 48.0);
+                sm(theme::muted()).fit(ui, pos2(left, rect.top() + 60.0), &about, wide - 48.0);
                 let cross = Rect::from_min_size(pos2(rect.right() - 40.0, rect.top() + 10.0), vec2(28.0, 28.0));
-                close |= icon_button(ui, cross, "Close", icons::X, 16.0, MUTED).clicked();
+                close |= icon_button(ui, cross, "Close", icons::X, 16.0, theme::muted()).clicked();
                 let bar = Rect::from_min_size(pos2(left, rect.top() + 88.0), vec2(wide - 48.0, 44.0));
                 if let Some(step) = steps(ui, bar, new.step, new.created.is_none() && !new.saving) {
                     if step > 1 && new.step < 2 && problem.is_some() {
@@ -231,7 +235,7 @@ impl App {
                         new.go(step);
                     }
                 }
-                theme::rule(&painter, rect.left(), rect.right(), rect.top() + 144.0, theme::BORDER);
+                theme::rule(&painter, rect.left(), rect.right(), rect.top() + 144.0, theme::border());
                 let area =
                     Rect::from_min_max(pos2(left + 16.0, rect.top() + 160.0), pos2(rect.right() - 40.0, rect.bottom()));
                 let bottom = if let Some(id) = new.created.clone() {
@@ -245,7 +249,7 @@ impl App {
                         _ => config_step(ui, area, &mut new),
                     }
                 } + 16.0;
-                theme::rule(&painter, rect.left(), rect.right(), bottom, theme::BORDER);
+                theme::rule(&painter, rect.left(), rect.right(), bottom, theme::border());
                 let (line, right) = (bottom + 16.0, rect.right() - 24.0);
                 let free = !new.saving;
                 if let Some(id) = &new.created {
@@ -312,26 +316,25 @@ impl App {
     /// Which agent the account is for.
     fn agent_step(&self, ui: &mut Ui, area: Rect, new: &mut NewAccount) -> f32 {
         let painter = ui.painter().clone();
-        sm(TEXT).weight(500.0).label(ui, pos2(area.left(), area.top() + 4.0), "Provider");
+        sm(theme::text()).weight(500.0).label(ui, pos2(area.left(), area.top() + 4.0), "Provider");
         let wide = (area.width() - 12.0) / 2.0;
         for (place, (driver, name)) in AGENTS.into_iter().enumerate() {
             let at = pos2(area.left() + place as f32 * (wide + 12.0), area.top() + 32.0);
             let tile = Rect::from_min_size(at, vec2(wide, 44.0));
             let response = ui.interact(tile, ui.scope_id().with(("agent", driver)), Sense::click());
             let on = new.agent == place;
-            let color = if on { theme::POPUP_ROW } else { theme::control(&painter, response.hovered()) };
-            theme::fill(&painter, tile, 8.0, color);
+            let cap = theme::controls(&painter).0;
+            crate::key::key(ui, &response, tile, 10.0, if on { cap.blend(theme::popup_row()) } else { cap });
             if on {
-                theme::outline(&painter, tile, 8.0, PRIMARY);
+                theme::outline_of(&painter, tile, 10.0, 2.0, theme::primary());
             }
-            crate::keyboard::ring(&painter, &response, 8.0);
-            let (icon, color) = brand(driver).unwrap_or((icons::BOT, MUTED));
+            let (icon, color) = brand(driver).unwrap_or((icons::BOT, theme::muted()));
             icon.brand_or_icon(&painter, tile.left_center() + vec2(20.0, 0.0), 16.0, color);
-            sm(TEXT).weight(500.0).at(&painter, tile.min + vec2(40.0, 12.0), name);
+            sm(theme::text()).weight(500.0).at(&painter, tile.min + vec2(40.0, 12.0), name);
             if on {
                 let mark = tile.right_center() - vec2(22.0, 0.0);
-                painter.circle_filled(mark, 10.0, PRIMARY);
-                icons::CHECK.draw(&painter, mark, 12.0, CANVAS);
+                painter.circle_filled(mark, 10.0, theme::primary());
+                icons::CHECK.draw(&painter, mark, 12.0, theme::on_primary());
             }
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !new.saving {
                 (new.agent, new.tried) = (place, false);
@@ -344,11 +347,11 @@ impl App {
             return bottom;
         }
         let note = Rect::from_min_size(pos2(area.left(), bottom + 8.0), vec2(area.width(), 46.0));
-        theme::fill(&painter, note, 10.0, tint(theme::INFO, 0.06));
-        theme::outline(&painter, note, 10.0, tint(theme::INFO, 0.32));
-        icons::INFO.at(&painter, note.min + vec2(14.0, 15.0), 16.0, theme::INFO_TEXT);
+        theme::fill(&painter, note, 10.0, tint(theme::info(), 0.06));
+        theme::outline(&painter, note, 10.0, tint(theme::info(), 0.32));
+        icons::INFO.at(&painter, note.min + vec2(14.0, 15.0), 16.0, theme::info_text());
         let words = format!("We do not recommend managing multiple {name} accounts in Slop Factory.");
-        sm(MUTED).fit(ui, note.min + vec2(38.0, 13.0), &words, note.width() - 50.0);
+        sm(theme::muted()).fit(ui, note.min + vec2(38.0, 13.0), &words, note.width() - 50.0);
         note.bottom()
     }
 }
@@ -356,26 +359,26 @@ impl App {
 /// Where the person is, and the way back. Gives another step that was clicked.
 fn steps(ui: &Ui, bar: Rect, now: usize, on: bool) -> Option<usize> {
     let painter = ui.painter();
-    theme::fill(painter, bar, 10.0, theme::POPUP_CARD);
+    theme::fill(painter, bar, 10.0, theme::popup_card());
     let wide = (bar.width() - 12.0) / 3.0;
     let mut chosen = None;
     for (step, name) in STEPS.into_iter().enumerate() {
         let place = Rect::from_min_size(bar.min + vec2(6.0 + step as f32 * wide, 5.0), vec2(wide, 34.0));
         let response = ui.interact(place, ui.scope_id().with(("step", name)), Sense::click());
         if step == now {
-            theme::fill(painter, place, 8.0, theme::POPUP_CONTROL);
+            theme::fill(painter, place, 8.0, theme::popup_control());
         }
         let mark = place.left_center() + vec2(18.0, 0.0);
         if step < now {
-            painter.circle_filled(mark, 11.0, PRIMARY);
-            icons::CHECK.draw(painter, mark, 13.0, TEXT);
+            painter.circle_filled(mark, 11.0, theme::primary());
+            icons::CHECK.draw(painter, mark, 13.0, theme::on_primary());
         } else {
-            let color = if step == now { PRIMARY } else { MUTED };
+            let color = if step == now { theme::primary() } else { theme::muted() };
             painter.circle_filled(mark, 11.0, tint(color, 0.3));
-            let words = xs(TEXT).weight(600.0).lay(painter, &(step + 1).to_string(), 20.0);
-            painter.galley(mark - words.size() / 2.0, words, TEXT);
+            let words = xs(theme::text()).weight(600.0).lay(painter, &(step + 1).to_string(), 20.0);
+            painter.galley(mark - words.size() / 2.0, words, theme::text());
         }
-        let color = if step == now || response.hovered() { TEXT } else { MUTED };
+        let color = if step == now || response.hovered() { theme::text() } else { theme::muted() };
         sm(color).weight(500.0).at(painter, place.min + vec2(36.0, 7.0), name);
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && on && step != now {
             chosen = Some(step);
@@ -400,7 +403,7 @@ fn identity_step(ui: &mut Ui, area: Rect, new: &mut NewAccount, id: &str, proble
     let mut typed = id.to_owned();
     let edit = line_field(ui, place(middle), field_id(ui, "account id"), &mut typed, &format!("{driver}_work"), false);
     if problem.is_some() {
-        theme::outline(ui.painter(), place(middle), 8.0, tint(theme::ERROR, 0.7));
+        theme::outline(ui.painter(), place(middle), 8.0, tint(theme::error(), 0.7));
     }
     if edit.changed() {
         draft.id = Some(typed);

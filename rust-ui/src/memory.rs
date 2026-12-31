@@ -2,7 +2,7 @@
 
 use crate::app::{App, Topic};
 use crate::composer::brand;
-use crate::theme::{self, Icon, MUTED, TEXT, icons, rgb, sm, tint, xs};
+use crate::theme::{self, Icon, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
@@ -127,7 +127,7 @@ impl Part {
     fn look(&self, place: usize) -> (Look, Color32) {
         use Look::{Drawing, Sign};
         // Parts of the bar take these in turn, so that neighbors differ.
-        const SHADES: [Color32; 4] = [theme::INFO_TEXT, rgb(0x8c91aa), theme::POPUP_ROW_SMALL, rgb(0x3d7fc4)];
+        let shades = [theme::primary(), theme::icon(), theme::second(), theme::info_text()];
         let look = match (self.kind, self.name.to_lowercase().as_str()) {
             (Kind::Agent, name) => {
                 let driver = match name {
@@ -137,10 +137,10 @@ impl Part {
                 };
                 Sign(brand(driver).map_or(icons::BOT, |(icon, _)| icon))
             }
-            (Kind::Server, _) => return (Sign(icons::SERVER), theme::PRIMARY),
+            (Kind::Server, _) => return (Sign(icons::SERVER), theme::primary()),
             (Kind::Terminal, _) => Sign(icons::SQUARE_TERMINAL),
             (Kind::Chrome, _) => Drawing(CHROME),
-            (Kind::Rest, _) => return (Drawing(WINDOWS), rgb(0x8c91aa)),
+            (Kind::Rest, _) => return (Drawing(WINDOWS), theme::icon()),
             (_, "memory compression") => Sign(icons::FOLD_VERTICAL),
             (_, "msmpeng") => Sign(icons::SHIELD_CHECK),
             (_, "svchost") => Sign(icons::COG),
@@ -149,7 +149,7 @@ impl Part {
             (_, "code") => Drawing(VS_CODE),
             _ => Sign(icons::APP_WINDOW),
         };
-        (look, SHADES[place % SHADES.len()])
+        (look, shades[place % shades.len()])
     }
 }
 
@@ -198,9 +198,9 @@ impl App {
                 true => "Checking what is using memory…",
                 false => "Memory use per program is not available on this computer.",
             };
-            let words = sm(MUTED).wrap(ui.painter(), words, 286.0);
+            let words = sm(theme::muted()).wrap(ui.painter(), words, 286.0);
             let (rect, _) = ui.allocate_exact_size(vec2(286.0, words.size().y), Sense::hover());
-            theme::label(ui, rect.min, words, MUTED);
+            theme::label(ui, rect.min, words, theme::muted());
             return;
         }
         let now = ui.input(|input| input.time);
@@ -217,11 +217,11 @@ impl App {
 
         let (head, _) = ui.allocate_exact_size(vec2(286.0, 28.0), Sense::hover());
         let gigabytes = |bytes: f64| format!("{:.1}", bytes / GIGABYTE);
-        let big = sm(TEXT).size(20.0, 28.0).weight(600.0);
+        let big = sm(theme::text()).size(20.0, 28.0).weight(600.0);
         let wide = big.label(ui, head.min, &gigabytes(used)).rect.width();
-        xs(MUTED).label(ui, head.min + vec2(wide + 3.4, 9.0), &format!("of {} GB", gigabytes(total)));
+        xs(theme::muted()).label(ui, head.min + vec2(wide + 3.4, 9.0), &format!("of {} GB", gigabytes(total)));
         let full = (used / total * 100.0).round() >= 90.0;
-        let tone = if full { theme::ERROR_TEXT } else { theme::INFO_TEXT };
+        let tone = if full { theme::error_text() } else { theme::info_text() };
         let free = format!("{} GB free", gigabytes(total - used));
         let free = xs(tone).weight(500.0).lay(ui.painter(), &free, 140.0);
         theme::label(ui, pos2(head.right() - free.size().x, head.top() + 9.0), free, tone);
@@ -229,7 +229,7 @@ impl App {
         ui.add_space(8.0);
         let (bar, _) = ui.allocate_exact_size(vec2(286.0, 10.0), Sense::hover());
         let clip = bar.with_max_x(bar.left() + bar.width() * grown);
-        theme::fill(ui.painter(), clip, 5.0, tint(MUTED, 0.2));
+        theme::fill(ui.painter(), clip, 5.0, tint(theme::muted(), 0.2));
         let mut left = bar.left();
         let count = own.len() + others.len();
         for (place, part) in own.iter().chain(&others).enumerate() {
@@ -252,12 +252,12 @@ impl App {
         {
             ui.add_space(12.0);
             let (head, _) = ui.allocate_exact_size(vec2(286.0, 27.0), Sense::hover());
-            icon.at(ui.painter(), head.min + vec2(0.0, 2.0), 16.0, theme::INFO);
-            sm(TEXT).weight(600.0).label(ui, head.min + vec2(24.0, 0.0), title);
+            icon.at(ui.painter(), head.min + vec2(0.0, 2.0), 16.0, theme::info());
+            sm(theme::text()).weight(600.0).label(ui, head.min + vec2(24.0, 0.0), title);
             let sum = size(lines.iter().map(|part| part.bytes).sum());
-            let sum = sm(TEXT).weight(600.0).lay(ui.painter(), &sum, 140.0);
-            theme::label(ui, pos2(head.right() - sum.size().x, head.top()), sum, TEXT);
-            theme::rule(ui.painter(), head.left(), head.right(), head.bottom() - 1.0, theme::BORDER);
+            let sum = sm(theme::text()).weight(600.0).lay(ui.painter(), &sum, 140.0);
+            theme::label(ui, pos2(head.right() - sum.size().x, head.top()), sum, theme::text());
+            theme::rule(ui.painter(), head.left(), head.right(), head.bottom() - 1.0, theme::border());
             ui.add_space(4.0);
             for (place, part) in (first..).zip(lines) {
                 let (space, _) = ui.allocate_exact_size(vec2(286.0, 32.0), Sense::hover());
@@ -284,10 +284,10 @@ impl App {
                     }
                 }
                 let left = mark.right() + 10.0;
-                let bytes = xs(MUTED).weight(500.0).lay(ui.painter(), &size(part.bytes), 100.0);
+                let bytes = xs(theme::muted()).weight(500.0).lay(ui.painter(), &size(part.bytes), 100.0);
                 let room = space.right() - bytes.size().x - 16.0 - left;
-                xs(TEXT).fit(ui, pos2(left, space.top() + 4.0), &part.label(inside), room);
-                theme::label(ui, pos2(space.right() - bytes.size().x, space.top() + 4.0), bytes, MUTED);
+                xs(theme::text()).fit(ui, pos2(left, space.top() + 4.0), &part.label(inside), room);
+                theme::label(ui, pos2(space.right() - bytes.size().x, space.top() + 4.0), bytes, theme::muted());
                 let track = Rect::from_min_max(pos2(left, space.top() + 24.0), pos2(space.right(), space.top() + 28.0));
                 theme::fill(ui.painter(), track, 2.0, tint(tone, 0.12));
                 let width = ((part.bytes / largest) as f32 * track.width()).max(4.0) * grown;

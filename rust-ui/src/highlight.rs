@@ -1,26 +1,41 @@
 //! Colors for code. A small reader of words, texts and comments that is close to what the web app
 //! shows for common languages, without the memory of full grammars.
 
-use crate::theme::rgb;
+use crate::theme::{self, rgb};
 use eframe::egui::Color32;
 
-const PLAIN: Color32 = rgb(0xffffff);
-const COMMENT: Color32 = rgb(0x9097b8);
-const TEXT: Color32 = rgb(0x85d0b7);
-const NUMBER: Color32 = rgb(0xcc859b);
-const KEYWORD: Color32 = rgb(0xbb9af7);
-const IMPORT: Color32 = rgb(0x7dcfff);
-const SIGN: Color32 = rgb(0x89ddff);
-const FUNCTION: Color32 = rgb(0x7aa2f7);
-const NAME: Color32 = rgb(0xc0caf5);
-const PARAMETER: Color32 = rgb(0xe87886);
-const PROPERTY: Color32 = rgb(0x7dcfff);
-const TAG: Color32 = rgb(0xf7768e);
-const ADDED: Color32 = rgb(0x55acba);
-const REMOVED: Color32 = rgb(0xe0808a);
-#[cfg(test)]
-pub const ALL: [Color32; 14] =
-    [PLAIN, COMMENT, TEXT, NUMBER, KEYWORD, IMPORT, SIGN, FUNCTION, NAME, PARAMETER, PROPERTY, TAG, ADDED, REMOVED];
+/// The colors of code: on a dark window, and on a light one.
+macro_rules! shades {
+    ($($name:ident $dark:literal $light:literal)*) => {
+        $(#[allow(non_snake_case)]
+        fn $name() -> Color32 {
+            let color = rgb(if crate::look::is_dark() { $dark } else { $light });
+            theme::readable(color, theme::hardest(), 4.6)
+        })*
+
+        #[cfg(test)]
+        pub fn all() -> Vec<Color32> {
+            vec![$($name()),*]
+        }
+    };
+}
+
+shades! {
+    PLAIN 0xffffff 0x1b2130
+    COMMENT 0x9097b8 0x5f6780
+    TEXT 0x85d0b7 0x0a6b4f
+    NUMBER 0xcc859b 0xa0325c
+    KEYWORD 0xbb9af7 0x7a35c4
+    IMPORT 0x7dcfff 0x0a6696
+    SIGN 0x89ddff 0x24606e
+    FUNCTION 0x7aa2f7 0x1c55bd
+    NAME 0xc0caf5 0x2f3a66
+    PARAMETER 0xe87886 0xb03247
+    PROPERTY 0x7dcfff 0x0a6696
+    TAG 0xf7768e 0xb52a4a
+    ADDED 0x55acba 0x146a78
+    REMOVED 0xe0808a 0xa5303f
+}
 
 struct Language {
     line_comments: &'static [&'static str],
@@ -118,7 +133,7 @@ pub fn colors(code: &str, name: &str) -> Vec<Piece> {
         return diff(code);
     }
     let Some(language) = language(&name) else {
-        return vec![(0..code.len(), PLAIN, false)];
+        return vec![(0..code.len(), PLAIN(), false)];
     };
     let markup = language.block_comment.is_some_and(|(open, _)| open == "<!--");
     let mut pieces: Vec<Piece> = Vec::new();
@@ -133,23 +148,23 @@ pub fn colors(code: &str, name: &str) -> Vec<Piece> {
         let start = at;
         if let Some((_, close)) = language.block_comment.filter(|(open, _)| rest.starts_with(open)) {
             at += rest.find(close).map_or(rest.len(), |end| end + close.len());
-            add(&mut pieces, start..at, COMMENT, true);
+            add(&mut pieces, start..at, COMMENT(), true);
             continue;
         }
         let fresh = start == 0 || bytes[start - 1].is_ascii_whitespace() || !language.shell;
         if fresh && language.line_comments.iter().any(|open| rest.starts_with(open)) {
             at += rest.find('\n').unwrap_or(rest.len());
-            add(&mut pieces, start..at, COMMENT, true);
+            add(&mut pieces, start..at, COMMENT(), true);
             continue;
         }
         let first = rest.chars().next().unwrap_or(' ');
         if language.quotes.contains(first) {
             at += text_end(rest, first);
             let key = matches!(name.as_str(), "json" | "jsonc" | "json5") && code[at..].trim_start().starts_with(':');
-            add(&mut pieces, start..at, if key { PROPERTY } else { TEXT }, false);
+            add(&mut pieces, start..at, if key { PROPERTY() } else { TEXT() }, false);
         } else if first.is_ascii_digit() {
             at += rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '_')).unwrap_or(rest.len());
-            add(&mut pieces, start..at, NUMBER, false);
+            add(&mut pieces, start..at, NUMBER(), false);
         } else if first.is_alphabetic() || first == '_' || first == '$' {
             let part = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
             at += rest.find(|c| !part(c)).unwrap_or(rest.len());
@@ -158,35 +173,35 @@ pub fn colors(code: &str, name: &str) -> Vec<Piece> {
             let previous = bytes[..start].last().copied();
             let color = if markup {
                 match previous {
-                    Some(b'<' | b'/') => TAG,
-                    _ if after.starts_with('=') => KEYWORD,
-                    _ => PLAIN,
+                    Some(b'<' | b'/') => TAG(),
+                    _ if after.starts_with('=') => KEYWORD(),
+                    _ => PLAIN(),
                 }
             } else if matches!(word, "import" | "export" | "from" | "use" | "package" | "include")
                 && previous != Some(b'.')
                 && !language.keywords.is_empty()
             {
-                IMPORT
+                IMPORT()
             } else if previous != Some(b'.') && language.keywords.split_ascii_whitespace().any(|known| known == word) {
-                KEYWORD
+                KEYWORD()
             } else if after.starts_with('(') {
                 if matches!(before.as_str(), "function" | "fn" | "def" | "func" | "fun") {
                     declares = true;
                 }
-                FUNCTION
+                FUNCTION()
             } else if declares
                 && depth > 0
                 && after.starts_with([':', ',', ')'])
                 && !matches!(previous, Some(b':' | b'.'))
                 && !code[..start].trim_end().ends_with(':')
             {
-                PARAMETER
+                PARAMETER()
             } else if previous == Some(b'.')
                 || (matches!(name.as_str(), "yaml" | "yml" | "toml" | "css" | "scss") && after.starts_with([':', '=']))
             {
-                PROPERTY
+                PROPERTY()
             } else {
-                NAME
+                NAME()
             };
             before = word.to_owned();
             add(&mut pieces, start..at, color, false);
@@ -202,8 +217,8 @@ pub fn colors(code: &str, name: &str) -> Vec<Piece> {
             }
             // Space takes the color of what is before it, so that fewer pieces are made.
             match pieces.last_mut() {
-                Some(last) if first.is_whitespace() || last.1 == SIGN => last.0.end = at,
-                _ => add(&mut pieces, start..at, if first.is_whitespace() { PLAIN } else { SIGN }, false),
+                Some(last) if first.is_whitespace() || last.1 == SIGN() => last.0.end = at,
+                _ => add(&mut pieces, start..at, if first.is_whitespace() { PLAIN() } else { SIGN() }, false),
             }
         }
     }
@@ -237,10 +252,10 @@ fn diff(code: &str) -> Vec<Piece> {
     code.split_inclusive('\n')
         .map(|line| {
             let color = match line.as_bytes().first() {
-                Some(b'+') => ADDED,
-                Some(b'-') => REMOVED,
-                Some(b'@') => KEYWORD,
-                _ => PLAIN,
+                Some(b'+') => ADDED(),
+                Some(b'-') => REMOVED(),
+                Some(b'@') => KEYWORD(),
+                _ => PLAIN(),
             };
             let range = start..start + line.len();
             start = range.end;
@@ -261,13 +276,13 @@ mod tests {
     #[test]
     fn typescript_has_the_colors_of_the_web_app() {
         let code = "export function add(a: number, b: number): number {\n  // sums\n  const c = \"x\";\n}";
-        assert_eq!(color_of(code, "ts", "export"), IMPORT);
-        assert_eq!(color_of(code, "ts", "function"), KEYWORD);
-        assert_eq!(color_of(code, "ts", "add"), FUNCTION);
-        assert_eq!(color_of(code, "ts", "a:"), PARAMETER);
-        assert_eq!(color_of(code, "ts", "number"), NAME);
-        assert_eq!(color_of(code, "ts", "// sums"), COMMENT);
-        assert_eq!(color_of(code, "ts", "\"x\""), TEXT);
+        assert_eq!(color_of(code, "ts", "export"), IMPORT());
+        assert_eq!(color_of(code, "ts", "function"), KEYWORD());
+        assert_eq!(color_of(code, "ts", "add"), FUNCTION());
+        assert_eq!(color_of(code, "ts", "a:"), PARAMETER());
+        assert_eq!(color_of(code, "ts", "number"), NAME());
+        assert_eq!(color_of(code, "ts", "// sums"), COMMENT());
+        assert_eq!(color_of(code, "ts", "\"x\""), TEXT());
     }
 
     #[test]

@@ -6,7 +6,7 @@ use crate::drafts::Unsent;
 use crate::keyboard::field_id;
 use crate::log::Area;
 use crate::model::{Group, Status, Thread};
-use crate::theme::{self, BORDER, ERROR_TEXT, MUTED, TEXT, icons, sm, tint, xs};
+use crate::theme::{self, icons, sm, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::json;
 
@@ -64,8 +64,8 @@ pub enum Question {
 /// A line of a context menu that also has keys.
 fn choice_with_keys(ui: &mut Ui, text: &str, keys: &str) -> Response {
     let hint = crate::shortcuts::key_hint(text, keys);
-    let keys = xs(MUTED).lay(ui.painter(), keys, 100.0);
-    let line = choice_of(ui, text, TEXT, keys.size().x + 12.0);
+    let keys = xs(theme::muted()).lay(ui.painter(), keys, 100.0);
+    let line = choice_of(ui, text, theme::text(), keys.size().x + 12.0);
     let small = theme::row_small(line.hovered());
     let response = crate::keyboard::line(ui, line);
     let at = response.rect.right_top() + vec2(-8.0 - keys.size().x, 6.0);
@@ -91,7 +91,7 @@ fn choice_of(ui: &mut Ui, text: &str, color: Color32, end: f32) -> Response {
 
 fn divider(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
-    theme::rule(ui.painter(), rect.left() + 8.0, rect.right() - 8.0, rect.top() + 4.0, BORDER);
+    theme::rule(ui.painter(), rect.left() + 8.0, rect.right() - 8.0, rect.top() + 4.0, theme::border());
 }
 
 /// Something that can be taken back for some seconds.
@@ -160,8 +160,8 @@ impl App {
         let (rename, copy) = (keys("thread.rename"), keys("thread.copyReference"));
         let settled = thread.is_archived();
         let words = if settled { "Take out of Archive" } else { "Move to Archive" };
-        let end = xs(MUTED).lay(ui.painter(), &settle, 100.0).size().x;
-        ui.set_width((sm(TEXT).lay(ui.painter(), words, 200.0).size().x + end + 32.0).max(216.0));
+        let end = xs(theme::muted()).lay(ui.painter(), &settle, 100.0).size().x;
+        ui.set_width((sm(theme::text()).lay(ui.painter(), words, 200.0).size().x + end + 32.0).max(216.0));
         let action = |kind: &str| json!({ "type": kind, "threadId": id });
         if thread.pinned_at.is_some() {
             if choice_with_keys(ui, "Unpin", &pin).clicked() {
@@ -176,10 +176,10 @@ impl App {
             self.log_command("thread.settle", None);
             self.set_settled(id, !settled);
         }
-        if thread.can_be_unread() && choice(ui, "Mark unread", TEXT).clicked() {
+        if thread.can_be_unread() && choice(ui, "Mark unread", theme::text()).clicked() {
             self.mark_unread(id);
         }
-        if !self.is_thread_in_main(id) && choice(ui, "Add to main chat", TEXT).clicked() {
+        if !self.is_thread_in_main(id) && choice(ui, "Add to main chat", theme::text()).clicked() {
             self.add_thread_pane(id);
         }
         divider(ui);
@@ -187,22 +187,22 @@ impl App {
             self.renaming =
                 Some(Renaming { thread: id.to_owned(), text: thread.title.clone(), started: false, tries: 0 });
         }
-        if choice(ui, "Regenerate title", TEXT).clicked() {
+        if choice(ui, "Regenerate title", theme::text()).clicked() {
             let command = json!({ "type": "thread.metadata.update", "threadId": id, "regenerateTitle": true });
             self.command("The title was not made again", command);
         }
-        if thread.can_move() && choice(ui, "Move to project…", TEXT).clicked() {
+        if thread.can_move() && choice(ui, "Move to project…", theme::text()).clicked() {
             self.choose_project_for(id);
         }
         divider(ui);
         if choice_with_keys(ui, "Copy link", &copy).clicked() {
             ui.copy_text(self.thread_link(id));
         }
-        let more = choice_of(ui, "Copy other", TEXT, 22.0);
-        icons::CHEVRON_RIGHT.at(ui.painter(), more.rect.right_top() + vec2(-22.0, 7.0), 14.0, MUTED);
+        let more = choice_of(ui, "Copy other", theme::text(), 22.0);
+        icons::CHEVRON_RIGHT.at(ui.painter(), more.rect.right_top() + vec2(-22.0, 7.0), 14.0, theme::muted());
         self.copy_menu(ui, &more, &thread);
         divider(ui);
-        if choice(ui, "Delete…", ERROR_TEXT).clicked() {
+        if choice(ui, "Delete…", theme::error_text()).clicked() {
             self.question = Some(Question::DeleteThread { id: id.to_owned(), title: thread.title.clone() });
         }
     }
@@ -211,7 +211,7 @@ impl App {
     pub fn copy_menu(&self, ui: &Ui, line: &Response, thread: &Thread) {
         egui::containers::menu::SubMenu::new().show(ui, line, |ui| {
             ui.set_width(112.0);
-            if choice(ui, "Thread ID", TEXT).clicked() {
+            if choice(ui, "Thread ID", theme::text()).clicked() {
                 ui.copy_text(thread.id.clone());
                 ui.close();
             }
@@ -220,12 +220,12 @@ impl App {
             divider(ui);
             let branch = thread.branch.clone().or_else(|| self.branches.current_of(&folder));
             if let Some(branch) = branch
-                && choice(ui, "Branch", TEXT).clicked()
+                && choice(ui, "Branch", theme::text()).clicked()
             {
                 ui.copy_text(branch);
                 ui.close();
             }
-            if choice(ui, "Path", TEXT).clicked() {
+            if choice(ui, "Path", theme::text()).clicked() {
                 ui.copy_text(folder);
                 ui.close();
             }
@@ -244,13 +244,13 @@ impl App {
     pub fn rename_field(&mut self, ui: &mut Ui, row: Rect, thread: &str) -> bool {
         let Some(renaming) = self.renaming.as_mut().filter(|renaming| renaming.thread == thread) else { return false };
         let rect = Rect::from_min_size(row.min + vec2(9.0, 7.0), vec2(row.width() - 25.0, 22.0));
-        theme::fill(ui.painter(), rect, 4.0, theme::CONTROL);
-        theme::outline(ui.painter(), rect, 4.0, TEXT);
+        theme::fill(ui.painter(), rect, 4.0, theme::control_rest());
+        theme::outline(ui.painter(), rect, 4.0, theme::text());
         let edit = egui::TextEdit::singleline(&mut renaming.text)
             .id(field_id(ui, "title"))
             .frame(egui::Frame::NONE)
             .margin(egui::Margin::ZERO)
-            .font(sm(TEXT).format().font_id);
+            .font(sm(theme::text()).format().font_id);
         // The row has its place already, so the field must not move that of the groups below.
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(4.0, 2.0))));
         let response = inside.add_sized(rect.shrink2(vec2(4.0, 2.0)).size(), edit);
@@ -342,22 +342,23 @@ impl App {
         // Nothing is deleted by these.
         let harmless =
             matches!(question, Question::SignOut { .. } | Question::MoveThread { .. } | Question::UseReset { .. });
-        let color = if harmless { theme::PRIMARY } else { theme::ERROR };
+        let (color, on) =
+            if harmless { (theme::primary(), theme::on_primary()) } else { (theme::error(), Color32::WHITE) };
         let mut answer = None;
         if ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape)) {
             answer = Some(false);
         }
         let modal = egui::Modal::new(egui::Id::unique("question")).frame(theme::frame(16));
         let wide = crate::room::width(ui.ctx(), 512.0);
-        modal.backdrop_color(tint(Color32::BLACK, 0.5)).show(ui.ctx(), |ui| {
+        modal.backdrop_color(crate::palette::scrim()).show(ui.ctx(), |ui| {
             let painter = ui.painter().clone();
-            let title = sm(TEXT).size(18.0, 26.0).weight(600.0).wrap(&painter, &title, wide - 48.0);
-            let about = sm(MUTED).wrap(&painter, about, wide - 48.0);
+            let title = sm(theme::text()).size(18.0, 26.0).weight(600.0).wrap(&painter, &title, wide - 48.0);
+            let about = sm(theme::muted()).wrap(&painter, about, wide - 48.0);
             let height = 24.0 + title.size().y + 8.0 + about.size().y + 24.0 + 32.0 + 20.0;
             let (rect, _) = ui.allocate_exact_size(vec2(wide, height), Sense::hover());
             let after = rect.top() + 32.0 + title.size().y;
-            painter.galley(rect.min + vec2(24.0, 24.0), title, TEXT);
-            painter.galley(pos2(rect.left() + 24.0, after), about, MUTED);
+            painter.galley(rect.min + vec2(24.0, 24.0), title, theme::text());
+            painter.galley(pos2(rect.left() + 24.0, after), about, theme::muted());
             let line = rect.bottom() - 52.0;
             let delete = Rect::from_min_size(pos2(rect.right() - 24.0 - 76.0, line), vec2(76.0, 32.0));
             let cancel = Rect::from_min_size(pos2(delete.left() - 84.0, line), vec2(76.0, 32.0));
@@ -367,11 +368,11 @@ impl App {
                 answer = Some(false);
             }
             let response = ui.interact(delete, ui.scope_id().with("yes"), Sense::click());
-            let fill = if response.hovered() { theme::mix(color, 0.85, Color32::WHITE) } else { color };
-            theme::fill(&painter, delete, 8.0, fill);
-            crate::keyboard::ring(&painter, &response, 8.0);
-            let words = sm(TEXT).weight(500.0).lay(&painter, yes, 70.0);
-            painter.galley(delete.center() - words.size() / 2.0, words, TEXT);
+            let since = crate::motion::mark(ui);
+            crate::key::key(ui, &response, delete, 9.0, color);
+            let words = sm(on).weight(600.0).lay(&painter, yes, 70.0);
+            painter.galley(delete.center() - words.size() / 2.0, words, on);
+            crate::motion::press(ui, &response, since);
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 answer = Some(true);
             }

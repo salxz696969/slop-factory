@@ -5,7 +5,7 @@ use crate::clock;
 use crate::composer::{button, take_shortcut};
 use crate::pages::Sheet;
 use crate::palette::sheet_frame;
-use crate::theme::{self, MUTED, TEXT, icons, sm, tint};
+use crate::theme::{self, icons, sm};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Ui, pos2, vec2};
 use qrcode::{Color, QrCode};
 use serde_json::{Value, json};
@@ -150,12 +150,12 @@ impl App {
         let mut retry = false;
         let now = clock::now();
         let modal = egui::Modal::new(egui::Id::unique("connect iphone")).frame(sheet_frame(16));
-        let shown = modal.backdrop_color(tint(Color32::BLACK, 0.5)).show(ui.ctx(), |ui| {
+        let shown = modal.backdrop_color(crate::palette::scrim()).show(ui.ctx(), |ui| {
             let wide = crate::room::width(ui.ctx(), 360.0);
             let side = wide - 48.0;
             let painter = ui.painter().clone();
             let about = "Connect your iPhone to Tailscale, then scan the code with its camera.";
-            let about = sm(MUTED).wrap(&painter, about, side);
+            let about = sm(theme::muted()).wrap(&painter, about, side);
             let top = 60.0 + about.size().y + 20.0;
             // What went wrong, and the words of the button that helps.
             let problem = match state {
@@ -164,7 +164,7 @@ impl App {
                 _ => None,
             };
             let problem = problem.map(|(words, again)| {
-                let mut job = egui::text::LayoutJob::single_section(words.to_owned(), sm(TEXT).format());
+                let mut job = egui::text::LayoutJob::single_section(words.to_owned(), sm(theme::text()).format());
                 job.wrap.max_width = side - 48.0;
                 job.halign = egui::Align::Center;
                 (painter.layout_job(job), again)
@@ -173,17 +173,21 @@ impl App {
             crate::room::dialog(ui, vec2(wide, top + high + 24.0), |ui, rect| {
                 let painter = ui.painter().clone();
                 let left = rect.left() + 24.0;
-                sm(TEXT).size(20.0, 26.0).weight(600.0).label(ui, pos2(left, rect.top() + 24.0), "Connect iPhone");
-                theme::label(ui, pos2(left, rect.top() + 60.0), about, MUTED);
+                sm(theme::text()).size(20.0, 26.0).weight(600.0).label(
+                    ui,
+                    pos2(left, rect.top() + 24.0),
+                    "Connect iPhone",
+                );
+                theme::label(ui, pos2(left, rect.top() + 60.0), about, theme::muted());
                 let cross = Rect::from_min_size(pos2(rect.right() - 40.0, rect.top() + 10.0), vec2(28.0, 28.0));
-                close |= icon_button(ui, cross, "Close", icons::X, 16.0, MUTED).clicked();
+                close |= icon_button(ui, cross, "Close", icons::X, 16.0, theme::muted()).clicked();
                 let card = Rect::from_min_size(pos2(left, rect.top() + top), vec2(side, side));
                 if let Some((words, again)) = problem {
                     let card = card.with_max_y(card.top() + high);
-                    theme::fill(&painter, card, 12.0, theme::POPUP_CARD);
+                    theme::fill(&painter, card, 12.0, theme::popup_card());
                     let middle = card.center().x;
-                    icons::CIRCLE_ALERT.draw(&painter, pos2(middle, card.top() + 34.0), 20.0, theme::WARNING);
-                    painter.galley(pos2(middle, card.top() + 56.0), words, TEXT);
+                    icons::CIRCLE_ALERT.draw(&painter, pos2(middle, card.top() + 34.0), 20.0, theme::warning());
+                    painter.galley(pos2(middle, card.top() + 56.0), words, theme::text());
                     let place = Rect::from_center_size(pos2(middle, card.bottom() - 40.0), vec2(120.0, 32.0));
                     retry = button(ui, place, again, again, true).clicked();
                     return;
@@ -192,13 +196,13 @@ impl App {
                 if let PhoneLink::Ready(scan) = state {
                     draw_qr(ui, card, &scan.code);
                     let words = format!("Works once. Expires in {}.", time_left(scan.expires - now));
-                    sm(MUTED).label(ui, below, &words);
+                    sm(theme::muted()).label(ui, below, &words);
                     ui.ctx().request_repaint_after(Duration::from_secs(1));
                 } else {
-                    theme::fill(&painter, card, 12.0, theme::POPUP_CARD);
+                    theme::fill(&painter, card, 12.0, theme::popup_card());
                     let place = Rect::from_center_size(card.center(), vec2(24.0, 24.0));
-                    ui.put(place, egui::Spinner::new().size(24.0).color(MUTED));
-                    sm(MUTED).label(ui, below, "Checking Tailscale…");
+                    ui.put(place, egui::Spinner::new().size(24.0).color(theme::muted()));
+                    sm(theme::muted()).label(ui, below, "Checking Tailscale…");
                 }
             });
         });

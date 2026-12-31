@@ -4,7 +4,7 @@
 use crate::file_icons;
 use crate::highlight;
 use crate::safe;
-use crate::theme::{self, Icon, MUTED, TEXT, Type, body, icons, rgb, sm, tint};
+use crate::theme::{self, Icon, Type, body, icons, sm, tint};
 use crate::writing::Cut;
 use eframe::egui::{
     self, Color32, CornerRadius, FontFamily, FontId, Galley, Margin, Painter, Pos2, Rect, Stroke, Ui, Vec2, pos2,
@@ -18,7 +18,9 @@ use std::sync::Arc;
 
 /// The space between two blocks.
 const GAP: f32 = 10.39;
-const RULE: Color32 = rgb(0x1c1c2a);
+fn rule() -> Color32 {
+    theme::border()
+}
 
 /// In which pieces a text shows while its reply is written out.
 #[derive(Clone, Copy, PartialEq)]
@@ -457,7 +459,7 @@ impl Document {
                     written(&inside, place.min - LIFT, galley, start, cut, true);
                 }
                 Part::Text { at, galley, by: By::Row(_), .. } => {
-                    let words = egui::epaint::TextShape::new(corner + *at - LIFT, galley.clone(), TEXT);
+                    let words = egui::epaint::TextShape::new(corner + *at - LIFT, galley.clone(), theme::text());
                     ui.painter().add(words.with_opacity_factor(shown));
                 }
                 // It grows with the lines in it.
@@ -487,7 +489,7 @@ fn written(painter: &Painter, at: Pos2, galley: &Arc<Galley>, start: f32, cut: C
     let paint = |place: Rect, shown: f32| {
         let clip = painter.clip_rect().intersect(place.translate(at.to_vec2()));
         if shown > 0.0 && clip.is_positive() {
-            let words = egui::epaint::TextShape::new(at, galley.clone(), TEXT).with_opacity_factor(shown);
+            let words = egui::epaint::TextShape::new(at, galley.clone(), theme::text()).with_opacity_factor(shown);
             painter.with_clip_rect(clip).add(words);
         }
     };
@@ -540,7 +542,7 @@ fn show_part(ui: &mut Ui, part: &Part, corner: Pos2, id: egui::Id) {
             }
         }
         Part::Dot(at) => {
-            ui.painter().circle_filled(corner + *at, 2.6, TEXT);
+            ui.painter().circle_filled(corner + *at, 2.6, theme::text());
         }
         Part::Icon { at, icon, size, color } => icon.at(ui.painter(), corner + *at, *size, *color),
         // Whoever has the picture draws it.
@@ -548,7 +550,7 @@ fn show_part(ui: &mut Ui, part: &Part, corner: Pos2, id: egui::Id) {
         Part::File { at, name } => file_icons::draw(ui.painter(), corner + *at, 14.0, name),
         Part::Run { at, command } => {
             let rect = Rect::from_min_size(corner + *at, Vec2::splat(24.0));
-            let run = crate::bar::icon_button(ui, rect, "Run in terminal", icons::PLAY, 12.0, MUTED);
+            let run = crate::bar::icon_button(ui, rect, "Run in terminal", icons::PLAY, 12.0, theme::muted());
             if run.clicked() {
                 ui.data_mut(|data| data.insert_temp(clicked_command(), command.clone()));
             }
@@ -564,10 +566,10 @@ fn show_part(ui: &mut Ui, part: &Part, corner: Pos2, id: egui::Id) {
         Part::Wrap { at, code, on } => {
             let rect = Rect::from_min_size(corner + *at, Vec2::splat(24.0));
             if *on {
-                theme::fill(ui.painter(), rect, 8.0, theme::ACTIVE);
+                theme::fill(ui.painter(), rect, 8.0, theme::active());
             }
             let name = if *on { "Do not wrap long lines" } else { "Wrap long lines" };
-            let color = if *on { TEXT } else { MUTED };
+            let color = if *on { theme::text() } else { theme::muted() };
             let button = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(rect));
             let button = crate::bar::icon_button(&button, rect, name, icons::TEXT_WRAP, 12.0, color);
             if button.clicked() {
@@ -585,8 +587,13 @@ fn show_part(ui: &mut Ui, part: &Part, corner: Pos2, id: egui::Id) {
             let rect = Rect::from_min_size(corner + *at, Vec2::splat(24.0));
             let response = ui.interact(rect, id, egui::Sense::click());
             let near = crate::motion::lit(ui, &response, response.hovered());
-            theme::fill(ui.painter(), rect, 8.0, theme::HOVER.gamma_multiply(near));
-            icons::COPY.draw(ui.painter(), rect.center(), 12.0, crate::motion::blend(MUTED, TEXT, near));
+            theme::fill(ui.painter(), rect, 8.0, theme::hover().gamma_multiply(near));
+            icons::COPY.draw(
+                ui.painter(),
+                rect.center(),
+                12.0,
+                crate::motion::blend(theme::muted(), theme::text(), near),
+            );
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 ui.copy_text(text.clone());
             }
@@ -633,7 +640,7 @@ pub fn text(ui: &mut Ui, at: Pos2, galley: &Arc<Galley>, links: &[(std::ops::Ran
         &response,
         at,
         galley.clone(),
-        TEXT,
+        theme::text(),
         Stroke::NONE,
     );
     // The selection of egui sets the cursor for text, so the hand comes after it.
@@ -675,7 +682,7 @@ fn color_at(galley: &Galley, letter: usize) -> Color32 {
     let at = job.text.char_indices().nth(letter).map_or(0, |(at, _)| at);
     let section =
         job.sections.iter().find(|section| (section.byte_range.start.0..section.byte_range.end.0).contains(&at));
-    section.map_or(TEXT, |section| section.format.color)
+    section.map_or(theme::text(), |section| section.format.color)
 }
 
 /// The words between the tags of a piece of HTML.
@@ -838,11 +845,11 @@ struct Inline {
 /// The sign and the color of something a message names by its link in this app.
 pub fn named(address: &str) -> Option<(Icon, Color32)> {
     match address.strip_prefix("t3-context://v1/")?.split('/').next()? {
-        "thread" => Some((icons::MESSAGES_SQUARE, theme::LINK_THREAD)),
-        "review-comment" => Some((icons::MESSAGE_CIRCLE, rgb(0xcdc4ff))),
-        "image" => Some((icons::IMAGE, TEXT)),
-        "file" => Some((icons::FILE, TEXT)),
-        _ => Some((icons::LINK, TEXT)),
+        "thread" => Some((icons::MESSAGES_SQUARE, theme::link_thread())),
+        "review-comment" => Some((icons::MESSAGE_CIRCLE, theme::link_mail())),
+        "image" => Some((icons::IMAGE, theme::text())),
+        "file" => Some((icons::FILE, theme::text())),
+        _ => Some((icons::LINK, theme::text())),
     }
 }
 
@@ -933,7 +940,7 @@ impl Words {
     fn code(&mut self, text: &str, look: Inline, color: Color32) {
         let mut format = self.base.code(theme::CODE_IN_CHAT);
         format.color = look.link.unwrap_or(color);
-        format.background = tint(TEXT, 0.1);
+        format.background = tint(theme::text(), 0.1);
         format.expand_bg = 0.0;
         format.background_margin = Margin { left: 5, right: 5, top: 0, bottom: 2 };
         format.background_corner_radius = CornerRadius::same(4);
@@ -975,7 +982,11 @@ impl<'a> Builder<'a> {
     }
 
     fn prose(&self) -> Type {
-        if self.page { body(rgb(0xdfe2eb)).size(15.5, 24.0) } else { body(TEXT) }
+        if self.page {
+            body(theme::mix(theme::text(), 0.92, theme::canvas())).size(15.5, 24.0)
+        } else {
+            body(theme::text())
+        }
     }
 
     fn gap(&self, heading: bool) -> f32 {
@@ -1109,13 +1120,18 @@ impl<'a> Builder<'a> {
                         (false, HeadingLevel::H3) => (16.0, 20.8),
                         _ => (14.0, 18.2),
                     };
-                    let base = body(TEXT).size(size, line).weight(600.0);
+                    let base = body(theme::text()).size(size, line).weight(600.0);
                     let words = self.words(events, base, self.room(left));
                     events.next();
                     self.place(words, left);
                     if self.page && matches!(level, HeadingLevel::H1 | HeadingLevel::H2) {
                         let rect = Rect::from_min_size(pos2(left, self.top + 6.0), vec2(self.room(left), 1.0));
-                        self.parts.push(Part::Box { rect, radius: 0.0, fill: theme::EDGE, line: Color32::TRANSPARENT });
+                        self.parts.push(Part::Box {
+                            rect,
+                            radius: 0.0,
+                            fill: theme::edge(),
+                            line: Color32::TRANSPARENT,
+                        });
                         self.top += 7.0;
                     }
                 }
@@ -1132,7 +1148,7 @@ impl<'a> Builder<'a> {
                     self.parts.push(Part::Box {
                         rect: bar,
                         radius: 0.0,
-                        fill: tint(TEXT, 0.35),
+                        fill: tint(theme::text(), 0.35),
                         line: Color32::TRANSPARENT,
                     });
                 }
@@ -1161,7 +1177,12 @@ impl<'a> Builder<'a> {
                 Some(Event::Start(Tag::Table(columns))) => self.table(events, &columns, left),
                 Some(Event::Rule) => {
                     let line = Rect::from_min_size(pos2(left, self.top), vec2(self.room(left), 1.0));
-                    self.parts.push(Part::Box { rect: line, radius: 0.0, fill: TEXT, line: Color32::TRANSPARENT });
+                    self.parts.push(Part::Box {
+                        rect: line,
+                        radius: 0.0,
+                        fill: theme::text(),
+                        line: Color32::TRANSPARENT,
+                    });
                     self.top += 1.0;
                 }
                 // HTML is never run.
@@ -1242,9 +1263,9 @@ impl<'a> Builder<'a> {
                 Event::Code(text) => {
                     let start = words.letters;
                     let names_file = look.link.is_none() && crate::links::is_file(&text);
-                    let link = if names_file { Some(words.shade(theme::LINK_FILE)) } else { look.link };
+                    let link = if names_file { Some(words.shade(theme::link_file())) } else { look.link };
                     // On the blue of a message of the person it stays white.
-                    let color = if self.keep_tags { words.base.color } else { crate::spark::CODE };
+                    let color = if self.keep_tags { words.base.color } else { crate::spark::code() };
                     words.code(&text, Inline { link, ..look }, color);
                     if names_file {
                         words.links.push((start..words.letters, text.to_string()));
@@ -1278,7 +1299,7 @@ impl<'a> Builder<'a> {
                         Tag::Image { dest_url, .. } => {
                             let playable = (crate::links::audio(&dest_url) || crate::links::video(&dest_url))
                                 && !is_web(&dest_url);
-                            let color = words.shade(if playable { theme::PRIMARY } else { theme::LINK_PICTURE });
+                            let color = words.shade(if playable { theme::primary() } else { theme::link_picture() });
                             look.link = Some(color);
                             open.push((words.letters, dest_url.to_string()));
                             words.icon(if playable { icons::PLAY } else { icons::IMAGE }, color);
@@ -1300,7 +1321,7 @@ impl<'a> Builder<'a> {
                         }
                         words.links.push((start..words.letters, address));
                         if gone {
-                            let quiet = Type { color: MUTED, ..words.base }.format();
+                            let quiet = Type { color: theme::muted(), ..words.base }.format();
                             words.add(" (picture not available)", quiet);
                         }
                     }
@@ -1314,7 +1335,7 @@ impl<'a> Builder<'a> {
     fn code(&mut self, name: &str, title: Option<String>, whole: &str, left: f32) {
         let code = whole.trim_end_matches('\n');
         let width = self.room(left);
-        let base = sm(TEXT).size(13.0, 17.875).mono();
+        let base = sm(theme::text()).size(13.0, 17.875).mono();
         let mut job = LayoutJob::default();
         let id = egui::Id::unique(code);
         let all = self.painter.ctx().data(|data| data.get_temp::<Unwrapped>(unwrapped()));
@@ -1328,7 +1349,7 @@ impl<'a> Builder<'a> {
         let galley = self.painter.layout_job(job);
         let height = 43.36 + galley.rows.len().max(1) as f32 * base.line + 14.24;
         let rect = Rect::from_min_size(pos2(left, self.top), vec2(width, height));
-        self.parts.push(Part::Box { rect, radius: 8.0, fill: theme::CODE, line: Color32::TRANSPARENT });
+        self.parts.push(Part::Box { rect, radius: 8.0, fill: theme::code(), line: Color32::TRANSPARENT });
         let words = if name.is_empty() { "text" } else { name };
         let of_language = file_icons::file_of_language(words);
         let mut label = title.as_deref().unwrap_or(words);
@@ -1340,7 +1361,7 @@ impl<'a> Builder<'a> {
             label = title.as_deref().unwrap_or_default();
         }
         if !label.is_empty() {
-            let look = sm(MUTED).size(11.0, 14.0);
+            let look = sm(theme::muted()).size(11.0, 14.0);
             let look = if title.is_some() { look.mono() } else { look };
             let galley = look.lay(self.painter, label, (width - 116.0).max(20.0));
             self.parts.push(Part::Text {
@@ -1380,11 +1401,16 @@ impl<'a> Builder<'a> {
             let mut text = left + 20.0;
             if let Some(Event::TaskListMarker(done)) = events.peek() {
                 let square = Rect::from_min_size(pos2(left, top + 5.0), Vec2::splat(13.0));
-                let fill = if *done { rgb(0x7d7d7d) } else { rgb(0x3b3b3b) };
-                self.parts.push(Part::Box { rect: square, radius: 2.0, fill, line: rgb(0x858585) });
+                let fill = if *done { theme::primary() } else { theme::control_rest() };
+                self.parts.push(Part::Box {
+                    rect: square,
+                    radius: 2.0,
+                    fill,
+                    line: if *done { theme::primary() } else { theme::icon() },
+                });
                 if *done {
                     let at = vec2(left + 1.0, top + 6.0);
-                    self.parts.push(Part::Icon { at, icon: icons::CHECK, size: 11.0, color: rgb(0x101010) });
+                    self.parts.push(Part::Icon { at, icon: icons::CHECK, size: 11.0, color: theme::on_primary() });
                 }
                 text = left + 21.6;
                 events.next();
@@ -1471,7 +1497,7 @@ impl<'a> Builder<'a> {
             }
             self.top += above + height + below;
             let line = Rect::from_min_size(pos2(left, self.top - 1.0), vec2(whole, 1.0));
-            self.parts.push(Part::Box { rect: line, radius: 0.0, fill: tint(RULE, 0.6), line: Color32::TRANSPARENT });
+            self.parts.push(Part::Box { rect: line, radius: 0.0, fill: tint(rule(), 0.6), line: Color32::TRANSPARENT });
         }
         self.parts.push(Part::Copy { at: vec2(self.width - 20.0, self.top + 2.5), text: copied.join("\n") });
         self.top += 26.5;
@@ -1696,15 +1722,15 @@ pub mod tests {
     #[test]
     fn links_show_by_their_color_where_they_lead() {
         for (text, words, color) in [
-            ("see [words](https://a.b) x", "words", theme::LINK_WEB),
-            ("see https://a.b x", "https://a.b", theme::LINK_WEB),
-            ("see [words](http://localhost:5733) x", "words", theme::LINK_HERE),
-            ("see [words](src/a.rs#L3) x", "words", theme::LINK_FILE),
-            ("see [`a.rs`](src/a.rs) x", "a.rs", theme::LINK_FILE),
-            ("see `src/a.rs:3` x", "src/a.rs:3", theme::LINK_FILE),
-            ("see `a.rs` x", "a.rs", crate::spark::CODE),
-            ("see ![words](a.png) x", "words", theme::LINK_PICTURE),
-            ("see me@a.com x", "me@a.com", theme::LINK_MAIL),
+            ("see [words](https://a.b) x", "words", theme::link_web()),
+            ("see https://a.b x", "https://a.b", theme::link_web()),
+            ("see [words](http://localhost:5733) x", "words", theme::link_here()),
+            ("see [words](src/a.rs#L3) x", "words", theme::link_file()),
+            ("see [`a.rs`](src/a.rs) x", "a.rs", theme::link_file()),
+            ("see `src/a.rs:3` x", "src/a.rs:3", theme::link_file()),
+            ("see `a.rs` x", "a.rs", crate::spark::code()),
+            ("see ![words](a.png) x", "words", theme::link_picture()),
+            ("see me@a.com x", "me@a.com", theme::link_mail()),
         ] {
             let document = laid_out(text);
             let Part::Text { galley, .. } = &document.blocks[0].parts[0] else { panic!("{text} is no text") };
@@ -1716,7 +1742,7 @@ pub mod tests {
                 });
                 section.unwrap_or_else(|| panic!("{words} in {text}")).format.color
             };
-            assert_eq!((of(words), of("see "), of(" x")), (color, TEXT, TEXT), "{text}");
+            assert_eq!((of(words), of("see "), of(" x")), (color, theme::text(), theme::text()), "{text}");
         }
     }
 
@@ -1730,7 +1756,7 @@ pub mod tests {
         output.textures_delta.clear();
         let Part::Text { galley, links, .. } = &document.blocks[0].parts[0] else { panic!("no text") };
         let colors: Vec<_> = links.iter().map(|(range, _)| color_at(galley, range.start)).collect();
-        let kinds = [theme::LINK_WEB, theme::LINK_WEB, theme::LINK_FILE, theme::LINK_PICTURE];
+        let kinds = [theme::link_web(), theme::link_web(), theme::link_file(), theme::link_picture()];
         assert_eq!(colors, kinds.map(theme::on_message));
     }
 

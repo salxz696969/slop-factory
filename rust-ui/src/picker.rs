@@ -5,10 +5,11 @@
 use crate::app::App;
 use crate::composer::provider_logo;
 use crate::limits::{Reading, color_in_popup, groups};
+use crate::mascot::Scene;
 use crate::model::ModelSelection;
 use crate::motion::{self, FOLD};
 use crate::order::slot_at;
-use crate::theme::{self, MUTED, PRIMARY, TEXT, icons, sm, tint, xs};
+use crate::theme::{self, icons, sm, tint, xs};
 use eframe::egui::{self, CursorIcon, Event, Id, Key, Modifiers, Painter, PointerButton, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
@@ -249,15 +250,15 @@ impl App {
         let (area, _) = ui.allocate_exact_size(vec2(WIDE.min(window.x), tall), Sense::hover());
         let painter = ui.painter().clone();
         let foot = area.bottom() - 46.0;
-        let stroke = egui::Stroke::new(1.0, theme::BORDER);
+        let stroke = egui::Stroke::new(1.0, theme::border());
 
         // The field to search in.
         let field = Rect::from_min_size(area.min + vec2(12.0, 12.0), vec2(area.width() - 24.0, 34.0));
-        theme::fill(&painter, field, 8.0, theme::POPUP_FIELD);
-        icons::SEARCH.draw(&painter, pos2(field.left() + 17.0, field.center().y), 15.0, tint(MUTED, 0.8));
+        theme::fill(&painter, field, 8.0, theme::popup_field());
+        icons::SEARCH.draw(&painter, pos2(field.left() + 17.0, field.center().y), 15.0, tint(theme::muted(), 0.8));
         let text = Rect::from_min_max(field.min + vec2(34.0, 8.0), field.max - vec2(10.0, 6.0));
         let edit = egui::TextEdit::singleline(&mut self.composer.search).frame(egui::Frame::NONE);
-        let edit = edit.id(search_id).margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id);
+        let edit = edit.id(search_id).margin(egui::Margin::ZERO).font(sm(theme::text()).format().font_id);
         let edit = ui.put(text, edit);
         if ui.memory(|memory| memory.focused().is_none()) && !self.composer.picks_mode {
             edit.request_focus();
@@ -266,7 +267,7 @@ impl App {
             (self.composer.picker.lit, self.composer.picker.show_lit) = (0, true);
         }
         if self.composer.search.is_empty() {
-            sm(MUTED).at(&painter, text.min, "Search models and accounts…");
+            sm(theme::muted()).at(&painter, text.min, "Search models and accounts…");
         }
 
         // The two tabs.
@@ -274,14 +275,14 @@ impl App {
         let mut left = field.left() + 2.0;
         for (name, is_all) in [("Favorites", false), ("All models", true)] {
             let on = all == is_all;
-            let look = sm(if on { TEXT } else { MUTED }).weight(if on { 600.0 } else { 500.0 });
+            let look = sm(if on { theme::text() } else { theme::muted() }).weight(if on { 600.0 } else { 500.0 });
             let words = look.lay(&painter, name, 120.0);
             let spot = Rect::from_min_size(pos2(left, tabs_top), vec2(words.size().x, 26.0));
             let response = ui.interact(spot.expand2(vec2(6.0, 2.0)), ui.scope_id().with(("tab", name)), Sense::click());
-            painter.galley(spot.min, words, TEXT);
+            painter.galley(spot.min, words, theme::text());
             if on {
                 let under = Rect::from_min_max(pos2(spot.left(), spot.bottom() - 2.0), spot.max);
-                theme::fill(&painter, under, 1.0, PRIMARY);
+                theme::fill(&painter, under, 1.0, theme::primary());
             }
             if response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Tab").clicked() {
                 self.composer.picker.all = is_all;
@@ -292,8 +293,8 @@ impl App {
         }
         let aside =
             if all { "Ctrl+D adds to Favorites" } else { "Drag or Alt+↑↓ to rank · slot 1 starts new chats" };
-        let aside = xs(MUTED).lay(&painter, aside, 340.0);
-        painter.galley(pos2(field.right() - aside.size().x, tabs_top + 4.0), aside, MUTED);
+        let aside = xs(theme::muted()).lay(&painter, aside, 340.0);
+        painter.galley(pos2(field.right() - aside.size().x, tabs_top + 4.0), aside, theme::muted());
         painter.hline(area.x_range(), tabs_top + 27.0, stroke);
 
         // The lines, with what needs a newer agent below them.
@@ -332,7 +333,7 @@ impl App {
             if all { "↑↓ move   Tab favorites   Enter use" } else { "↑↓ move   1–9 slot   Tab all models" };
         let room = area.right() - 150.0 - end;
         if room > 120.0 {
-            xs(tint(MUTED, 0.85)).within(&painter, pos2(end + 6.0, foot + 15.0), keys, room);
+            xs(tint(theme::muted(), 0.85)).within(&painter, pos2(end + 6.0, foot + 15.0), keys, room);
         }
         self.mode_in_picker(ui, area, foot);
     }
@@ -435,10 +436,11 @@ impl App {
             let gutter = if total > place.height() { ui.spacing().scroll.bar_width + 6.0 } else { 0.0 };
             let (whole, _) = ui.allocate_exact_size(vec2(place.width() - gutter, total.max(LINE)), Sense::hover());
             if items.is_empty() {
-                let words =
-                    if all { "No model found" } else { "No favorites yet. Press Tab and add some with Ctrl+D." };
-                let words = sm(MUTED).lay(ui.painter(), words, place.width() - 20.0);
-                ui.painter().galley(pos2(whole.center().x - words.size().x / 2.0, whole.top() + 11.0), words, MUTED);
+                let (of, title, line) = match all {
+                    true => (Scene::Search, "No model found", ""),
+                    false => (Scene::Sleep, "No favorites yet", "Press Tab and add some with Ctrl+D."),
+                };
+                crate::mascot::state(ui, place.with_min_y(whole.top()), of, title, line);
                 return;
             }
             // A dragged slot follows the mouse, and the others make room for it.
@@ -468,13 +470,21 @@ impl App {
                     Item::Group(driver) => {
                         provider_logo(ui.painter(), pos2(row.left() + 16.0, row.top() + 14.0), driver);
                         let name = crate::order::name_of(driver);
-                        xs(MUTED).weight(600.0).at(ui.painter(), pos2(row.left() + 30.0, row.top() + 7.0), name);
+                        xs(theme::muted()).weight(600.0).at(
+                            ui.painter(),
+                            pos2(row.left() + 30.0, row.top() + 7.0),
+                            name,
+                        );
                     }
                     Item::MoreOld(shown) => {
                         let response = ui.interact(row, ui.scope_id().with("older models"), Sense::click());
                         theme::row(ui.painter(), row, 8.0, on || response.hovered());
                         let words = if *shown { "Show fewer models" } else { "Show older models" };
-                        sm(if on { TEXT } else { MUTED }).at(ui.painter(), row.min + vec2(12.0, 10.0), words);
+                        sm(if on { theme::text() } else { theme::muted() }).at(
+                            ui.painter(),
+                            row.min + vec2(12.0, 10.0),
+                            words,
+                        );
                         if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                             out = numbers[at];
                         }
@@ -538,7 +548,7 @@ impl App {
         }
         let painter = ui.painter().clone();
         if look.held {
-            theme::float_in(&painter, row, 8.0, theme::POPUP_CONTROL, theme::POPUP_LINE);
+            theme::float_in(&painter, row, 8.0, theme::popup_control(), theme::popup_line());
         } else {
             theme::row(&painter, row, 8.0, look.lit);
         }
@@ -547,17 +557,18 @@ impl App {
         let mut left = row.left() + 10.0;
         if !look.all {
             let tag = Rect::from_min_size(pos2(left, middle - 9.0), vec2(20.0, 18.0));
-            theme::fill(&painter, tag, 5.0, tint(TEXT, if look.lit { 0.16 } else { 0.08 }));
+            theme::fill(&painter, tag, 5.0, tint(theme::text(), if look.lit { 0.16 } else { 0.08 }));
             let digit = line.slot.map(|slot| slot.to_string()).unwrap_or_default();
-            let digit = xs(if look.lit { TEXT } else { MUTED }).weight(600.0).lay(&painter, &digit, 20.0);
-            painter.galley(tag.center() - digit.size() / 2.0, digit, TEXT);
+            let digit =
+                xs(if look.lit { theme::text() } else { theme::muted() }).weight(600.0).lay(&painter, &digit, 20.0);
+            painter.galley(tag.center() - digit.size() / 2.0, digit, theme::text());
             left += 28.0;
         }
         self.quiet_mark(&painter, pos2(left + 8.0, middle), 16.0, &line.instance);
         left += 24.0;
-        let name = sm(TEXT).weight(500.0).lay(&painter, crate::composer::short(&line.name), 200.0);
+        let name = sm(theme::text()).weight(500.0).lay(&painter, crate::composer::short(&line.name), 200.0);
         let name_width = name.size().x;
-        painter.galley(pos2(left, middle - name.size().y / 2.0), name, TEXT);
+        painter.galley(pos2(left, middle - name.size().y / 2.0), name, theme::text());
         left += name_width + 8.0;
         if self.is_line_chosen(line, now) {
             icons::CHECK.at(&painter, pos2(left, middle - 7.0), 14.0, theme::row_icon(look.lit));
@@ -573,18 +584,18 @@ impl App {
             let star = ui.interact(spot, ui.scope_id().with(("star", &line.instance, &line.slug)), Sense::click());
             let hover = if star.hovered() { 1.0 } else { 0.55 };
             if look.all {
-                let color = if line.slot.is_some() { theme::INFO_TEXT } else { tint(MUTED, hover) };
+                let color = if line.slot.is_some() { theme::info_text() } else { tint(theme::muted(), hover) };
                 icons::STAR.draw(&painter, spot.center(), 13.0, color);
                 if let Some(slot) = line.slot {
-                    let words = xs(theme::INFO_TEXT).weight(600.0).lay(&painter, &slot.to_string(), 20.0);
+                    let words = xs(theme::info_text()).weight(600.0).lay(&painter, &slot.to_string(), 20.0);
                     painter.galley(
                         pos2(spot.left() - words.size().x + 2.0, middle - words.size().y / 2.0),
                         words,
-                        MUTED,
+                        theme::muted(),
                     );
                 }
             } else {
-                icons::X.draw(&painter, spot.center(), 13.0, tint(MUTED, hover));
+                icons::X.draw(&painter, spot.center(), 13.0, tint(theme::muted(), hover));
             }
             if star.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(named).clicked() {
                 self.set_favorite_model(&line.instance, &line.slug, line.slot.is_none());
@@ -613,10 +624,10 @@ impl App {
 
 /// How much of one limit is used, ending at `right`: `5h ▬▬▬ 34%`. Gives where it begins.
 fn meter(painter: &Painter, right: f32, middle: f32, reading: &Reading, small: egui::Color32) -> f32 {
-    let number = xs(TEXT).weight(500.0).lay(painter, &format!("{:.0}%", reading.used), 40.0);
-    painter.galley(pos2(right - number.size().x, middle - number.size().y / 2.0), number, TEXT);
+    let number = xs(theme::text()).weight(500.0).lay(painter, &format!("{:.0}%", reading.used), 40.0);
+    painter.galley(pos2(right - number.size().x, middle - number.size().y / 2.0), number, theme::text());
     let track = Rect::from_min_max(pos2(right - 66.0, middle - 2.0), pos2(right - 34.0, middle + 2.0));
-    theme::fill(painter, track, 2.0, tint(TEXT, 0.12));
+    theme::fill(painter, track, 2.0, tint(theme::text(), 0.12));
     let used = track.with_max_x(track.left() + track.width() * reading.used.clamp(0.0, 100.0) / 100.0);
     theme::fill(painter, used, 2.0, color_in_popup(reading.used));
     let name = xs(small).lay(painter, reading.short(), 40.0);

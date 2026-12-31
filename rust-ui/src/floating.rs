@@ -6,7 +6,7 @@ use crate::bar::{icon_control, square};
 use crate::log::Area;
 use crate::model::Status;
 use crate::peek::Keyed;
-use crate::theme::{self, MUTED, TEXT, icons};
+use crate::theme::{self, icons};
 use crate::viewers::View;
 use eframe::egui::{self, Context, CursorIcon, Id, Order, Rect, Response, Sense, Ui, pos2, vec2};
 use serde::{Deserialize, Serialize};
@@ -264,19 +264,19 @@ impl App {
         if self.shell.threads.contains_key(id) && std::mem::take(&mut self.float.wants_keyboard) {
             side.composer.focus = true;
         }
-        side.ground = theme::FLOATING;
+        side.ground = theme::floating;
         let painter = ui.painter().clone();
-        theme::float_in(&painter, place, RADIUS, theme::FLOATING, theme::FLOATING_LINE);
+        theme::float_in(&painter, place, RADIUS, theme::floating(), theme::floating_line());
         let head = place.with_max_y(place.top() + HEAD);
         let button = |right: f32| square(head.right() - right, head.top() + 6.0, 24.0);
         let title = side.side_title();
-        icons::PICTURE_IN_PICTURE_2.at(&painter, head.min + vec2(12.0, 11.0), 14.0, MUTED);
+        icons::PICTURE_IN_PICTURE_2.at(&painter, head.min + vec2(12.0, 11.0), 14.0, theme::muted());
         let line = pos2(head.left() + 34.0, head.top() + 10.0);
         self.side_name(ui, line, id, &title, head.width() - 34.0 - 72.0);
-        theme::rule(&painter, head.left(), head.right(), head.bottom() - 1.0, theme::BORDER);
-        let aside = icon_control(ui, button(60.0), "Put the floating chat aside", icons::MINUS, 14.0, MUTED);
+        theme::rule(&painter, head.left(), head.right(), head.bottom() - 1.0, theme::border());
+        let aside = icon_control(ui, button(60.0), "Put the floating chat aside", icons::MINUS, 14.0, theme::muted());
         let aside = aside.keys(self, "Put aside", COMMAND).clicked();
-        let done = icon_control(ui, button(32.0), "Close floating chat", icons::X, 14.0, MUTED);
+        let done = icon_control(ui, button(32.0), "Close floating chat", icons::X, 14.0, theme::muted());
         let done = done.keys(self, &self.closed_hint(), "rightPanel.close").clicked();
         let top = self.side_origin(&painter, head, &side);
         // The corners of the panel are round, and nothing of the chat reaches into them.
@@ -361,11 +361,11 @@ impl App {
         let top = room.top() + EDGE + way * self.stored.floating.button.clamp(0.0, 1.0);
         let place = Rect::from_min_size(pos2(room.right() - size.x, top), size);
         let state = self.shell.threads.get(id).and_then(|thread| match thread.status() {
-            Status::Approval | Status::Input | Status::Action => Some((TEXT, "Needs your input")),
-            Status::Working | Status::Preparing | Status::Waiting => Some((theme::INFO_TEXT, "Working")),
-            Status::Limited => Some((theme::ERROR_TEXT, "Failed")),
-            Status::Failed if thread.is_unread() => Some((theme::ERROR_TEXT, "Failed")),
-            _ if thread.is_unread() => Some((theme::PRIMARY, "New reply")),
+            Status::Approval | Status::Input | Status::Action => Some((theme::text(), "Needs your input")),
+            Status::Working | Status::Preparing | Status::Waiting => Some((theme::info_text(), "Working")),
+            Status::Limited => Some((theme::error_text(), "Failed")),
+            Status::Failed if thread.is_unread() => Some((theme::error_text(), "Failed")),
+            _ if thread.is_unread() => Some((theme::primary(), "New reply")),
             _ => None,
         });
         let button_id =
@@ -377,9 +377,9 @@ impl App {
             let near = crate::motion::lit(ui, &response, response.hovered());
             let painter = ui.painter().clone();
             let round = egui::CornerRadius { nw: 12, sw: 12, ..egui::CornerRadius::ZERO };
-            painter.rect_filled(place, round, crate::motion::blend(theme::POPUP, theme::POPUP_CONTROL_HOVER, near));
-            painter.rect_stroke(place, round, egui::Stroke::new(1.0, theme::POPUP_LINE), egui::StrokeKind::Inside);
-            let color = crate::motion::blend(MUTED, TEXT, near);
+            painter.rect_filled(place, round, crate::motion::blend(theme::popup(), theme::popup_control_hover(), near));
+            painter.rect_stroke(place, round, egui::Stroke::new(1.0, theme::popup_line()), egui::StrokeKind::Inside);
+            let color = crate::motion::blend(theme::muted(), theme::text(), near);
             icons::MESSAGES_SQUARE.draw(&painter, place.center(), 18.0, color);
             if let Some((color, _)) = state {
                 painter.circle_filled(place.right_top() + vec2(-9.0, 10.0), 3.5, color);
