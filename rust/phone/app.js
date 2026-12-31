@@ -4922,6 +4922,7 @@ const view = window.visualViewport;
 /** The visible height without a keyboard, so that a keyboard is told apart from a shorter browser bar. */
 let roomy = 0;
 let laid = "";
+let keyboardDrop = [];
 function editing() {
   const element = document.activeElement;
   return !!element && (element.isContentEditable || /^(TEXTAREA|INPUT|SELECT)$/.test(element.tagName));
@@ -4938,12 +4939,31 @@ function fit() {
   const top = typing ? Math.max(0, Math.round(view.offsetTop)) : 0;
   const now = `${height} ${top} ${typing}`;
   if (now === laid) return;
+  // iOS can report the entire keyboard dismissal in a single resize.
+  const closing = !typing && document.documentElement.classList.contains("typing");
+  const stack = closing && main && !reducedMotion.matches ? $("stack") : null;
+  const oldTop = stack?.offsetTop;
+  const oldScroll = stack && main.stick ? main.element.scrollTop : 0;
+  if (typing || closing) {
+    for (const animation of keyboardDrop) animation.cancel();
+    keyboardDrop = [];
+  }
   laid = now;
   document.documentElement.style.setProperty("--vvh", `${height}px`);
   $("app").style.top = top ? `${top}px` : "";
   document.documentElement.classList.toggle("typing", typing);
   measureStack();
   for (const talk of [main, side]) if (talk?.stick && talk.sendFrame === undefined) talk.element.scrollTop = talk.element.scrollHeight;
+  if (stack) {
+    const drop = (element, distance) => {
+      if (distance < 1) return;
+      const frames = [{ transform: `translateY(-${distance}px)` }, { transform: "translateY(0)" }];
+      keyboardDrop.push(element.animate(frames, { duration: 320, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }));
+    };
+    drop(stack, stack.offsetTop - oldTop);
+    // Short conversations can reach the top before the composer finishes moving.
+    drop(main.element, oldScroll - main.element.scrollTop);
+  }
 }
 /** Follows the visible part on each frame until it has stood still for a while, as the keyboard comes or goes. */
 let following = 0;
