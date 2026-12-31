@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 
 /// Limits that were read so many milliseconds ago are read again when the person looks at them.
 const OLD: i64 = 120_000;
+/// The same while they only stand below the list.
+const LATER: i64 = 600_000;
 
 #[derive(Debug, PartialEq)]
 pub struct Reading {
@@ -22,6 +24,10 @@ pub struct Reading {
 }
 
 impl Reading {
+    pub fn is(&self, kind: &str) -> bool {
+        self.kind == kind
+    }
+
     fn name(&self) -> &str {
         match self.kind.as_str() {
             "session" => "5-hour limit",
@@ -115,6 +121,12 @@ pub fn groups(limits: &Value, now: i64) -> Vec<Group> {
     }
     let readings = readings_from(&windows, now);
     if readings.is_empty() { Vec::new() } else { vec![Group { name: None, readings }] }
+}
+
+/// The group that stands for the account where there is room for one: Gemini for Antigravity.
+pub fn front(groups: &[Group]) -> Option<&Group> {
+    let is_gemini = |group: &&Group| group.name.as_deref().is_some_and(|it| it.to_ascii_lowercase().contains("gemini"));
+    groups.iter().find(is_gemini).or_else(|| groups.first())
 }
 
 /// Why an account shows no limits.
@@ -296,15 +308,7 @@ impl App {
             |reading: &Reading| reading.left.as_ref().map(|left| xs(theme::muted()).lay(painter, left, 80.0));
         // In the bottom bar, show only the primary group (Gemini for Google Antigravity) just like single-pool
         // accounts, with reset times and no extra group prefix. Clicking still opens all groups on the Usage page.
-        let bar_group = if groups.len() > 1 {
-            groups
-                .iter()
-                .find(|group| group.name.as_deref().is_some_and(|n| n.to_ascii_lowercase().contains("gemini")))
-                .or_else(|| groups.first())
-        } else {
-            groups.first()
-        };
-        let bar_readings = bar_group.map(|group| group.readings.as_slice()).unwrap_or_default();
+        let bar_readings = front(&groups).map(|group| group.readings.as_slice()).unwrap_or_default();
         // With little room the times go first, and then what is left over. The words of the mouse still say all.
         let has_times = {
             let rings: f32 = bar_readings.iter().map(|reading| number(reading).size().x + 36.0).sum();
@@ -365,13 +369,17 @@ impl App {
             return;
         }
         let shown = focused.then(|| self.chosen_model().instance_id);
-        if shown == self.limits_seen {
+        // While they stand below the list they are kept fresh there too.
+        let stays = shown == self.limits_seen;
+        let in_foot = self.stored.look.stats.iter().any(|it| it == "five" || it == "week");
+        if stays && (!in_foot || self.now - self.limits_asked < LATER) {
             return;
         }
         self.limits_seen.clone_from(&shown);
         let Some(id) = shown else { return };
         let checked = self.config.provider(&id).and_then(|provider| provider["usageLimits"]["checkedAt"].as_str());
-        if checked.and_then(clock::parse).is_some_and(|at| self.now - at > OLD) {
+        if checked.and_then(clock::parse).is_some_and(|at| self.now - at > if stays { LATER } else { OLD }) {
+            self.limits_asked = self.now;
             self.ask("server.refreshProviders", json!({ "limitsOnly": true, "instanceId": id }), Topic::Quiet);
         }
     }

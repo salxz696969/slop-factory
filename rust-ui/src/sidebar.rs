@@ -209,22 +209,24 @@ impl App {
     /// What the computer does, and what can be done for the whole program. Gives where it begins: without anything to
     /// say it takes no room.
     fn list_foot(&mut self, ui: &mut Ui, area: Rect) -> f32 {
-        if !(self.stored.look.meters || self.undo.has_any(self.now) || self.is_pressed() || self.update.has_offer()) {
+        let stats = !self.stored.look.stats.is_empty();
+        if !(stats || self.undo.has_any(self.now) || self.is_pressed() || self.update.has_offer()) {
             return area.bottom();
         }
-        let foot = area.with_min_y(area.bottom() - FOOTER);
-        self.foot_tools(ui, foot, foot.left() + 6.0);
+        let left = area.left() + 6.0;
+        let foot = area.with_min_y(area.bottom() - self.foot_height(ui, area, left));
+        self.foot_tools(ui, foot, left);
         foot.top()
     }
 
     /// How much of the plans is used, and the ways to the settings, below the short list. Gives where it begins.
     fn short_foot(&mut self, ui: &mut Ui, area: Rect) -> f32 {
-        let foot = area.with_min_y(area.bottom() - FOOTER);
-        let mut left = foot.left() + 9.0;
+        let mut left = area.left() + 9.0;
+        let foot = area.with_min_y(area.bottom() - self.foot_height(ui, area, left + 62.0));
         for (name, icon, command) in
             [("Settings", icons::SETTINGS, "settings.open"), ("Activity", icons::ACTIVITY, "activity.open")]
         {
-            let place = square(left, foot.top() + 3.0, 28.0);
+            let place = square(left, foot.bottom() - FOOTER + 3.0, 28.0);
             if icon_control(ui, place, name, icon, 16.0, theme::icon()).keys(self, name, command).clicked()
                 && self.run_command(ui, command)
             {
@@ -238,11 +240,27 @@ impl App {
         if self.limit_bars(ui, bars) { bars.top() - 6.0 } else { foot.top() }
     }
 
-    /// The right end of the last line, and from `left` on what the computer does.
+    /// Where the stats begin, and how much room they have on the lines over the last one and on the last one, whose
+    /// buttons end at `left`. When there are such lines, those buttons have the last one for themselves.
+    fn stats_room(&self, painter: &egui::Painter, area: Rect, left: f32) -> (f32, [f32; 2]) {
+        let whole = area.right() - 9.0;
+        let end = whole - 32.0 - if self.is_pressed() { 32.0 } else { 0.0 };
+        let (first, room) = (area.left() + 6.0, [whole - left, end - left]);
+        if left <= first || self.meter_lines(painter, room) == 1 { (left, room) } else { (first, [whole - first, 0.0]) }
+    }
+
+    fn foot_height(&self, ui: &Ui, area: Rect, left: f32) -> f32 {
+        let (_, room) = self.stats_room(ui.painter(), area, left);
+        FOOTER + (self.meter_lines(ui.painter(), room).max(1) - 1) as f32 * crate::meters::LINE
+    }
+
+    /// The right end of the last line, and from `left` on what the person wants to see there.
     fn foot_tools(&mut self, ui: &mut Ui, area: Rect, left: f32) {
-        let top = area.top() + 5.5;
+        let line = area.bottom() - FOOTER;
+        let top = line + 5.5;
+        let stats = !self.stored.look.stats.is_empty();
         let mut end = area.right() - 9.0;
-        if self.stored.look.meters || self.update.has_offer() {
+        if stats || self.update.has_offer() {
             self.update_button(ui, end - 28.0, top);
             end -= 32.0;
         }
@@ -254,8 +272,9 @@ impl App {
         if self.undo.has_any(self.now) {
             end = undo.left() - 4.0;
         }
-        if self.stored.look.meters {
-            self.meters(ui, left, area.top() + 11.5, end);
+        if stats {
+            let (left, room) = self.stats_room(ui.painter(), area, left);
+            self.meters(ui, pos2(left, line + 11.5), room, end);
         }
     }
 
@@ -312,10 +331,8 @@ impl App {
             threads.extend(self.listed(group).into_iter().map(|thread| (group, thread.clone())));
         }
         let archive: Vec<Thread> = self.listed(Group::Archive).into_iter().cloned().collect();
-        // The open thread stays in the list, wherever it went.
         let open_archive = self.archive_open;
-        let in_archive = |thread: &&Thread| open_archive || self.is_thread_in_main(&thread.id);
-        let old: Vec<Thread> = archive.iter().filter(in_archive).cloned().collect();
+        let old: Vec<Thread> = if open_archive { archive.clone() } else { Vec::new() };
         if threads.is_empty() && archive.is_empty() {
             if self.shell.loaded && !self.has_outside() {
                 self.no_agents(ui, list);
@@ -390,7 +407,8 @@ impl App {
         }
         if !archive.is_empty() {
             let line = Rect::from_min_size(pos2(left, canvas.top() + more + 5.0), vec2(canvas.width() - 15.0, 28.0));
-            self.archive_line(ui, line, archive.len());
+            let holds = archive.iter().any(|thread| self.is_thread_in_main(&thread.id));
+            self.archive_line(ui, line, archive.len(), holds);
         }
         if self.rows.moving(time) {
             ui.ctx().request_repaint();
@@ -401,7 +419,7 @@ impl App {
         if self.is_studio() { SHORT } else { ROW }
     }
 
-    fn archive_line(&mut self, ui: &Ui, line: Rect, count: usize) {
+    fn archive_line(&mut self, ui: &Ui, line: Rect, count: usize, holds: bool) {
         let response = ui.interact(line, ui.scope_id().with("archive"), Sense::click());
         let painter = ui.painter();
         if response.hovered() {
@@ -409,8 +427,10 @@ impl App {
         }
         crate::keyboard::ring(painter, &response, 8.0);
         let (sign, left) = if self.is_studio() { (15.0, SHORT_WORDS) } else { (24.5, 39.0) };
-        icons::ARCHIVE.draw(painter, pos2(line.left() + sign, line.center().y), 15.0, theme::muted());
-        let words = sm(theme::muted()).weight(500.0);
+        // The closed archive tells that the open chat is in it.
+        let color = if holds && !self.archive_open { theme::text() } else { theme::muted() };
+        icons::ARCHIVE.draw(painter, pos2(line.left() + sign, line.center().y), 15.0, color);
+        let words = sm(color).weight(500.0);
         let end = words.at(painter, line.min + vec2(left, 4.0), "Archive");
         xs(theme::muted()).at(painter, line.min + vec2(left + end + 8.0, 6.0), &count.to_string());
         let goal = f32::from(u8::from(self.archive_open));

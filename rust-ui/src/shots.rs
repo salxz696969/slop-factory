@@ -371,7 +371,7 @@ pub mod tests {
         let small = if var("SMALL").is_some() { "-small" } else { "" };
         let scale = if var("SHARP").is_some() { 2.0 } else { 1.0 };
         type Stop = (&'static str, fn(&mut crate::app::App));
-        let stops: [Stop; 25] = [
+        let stops: [Stop; 26] = [
             ("thread", |_| {}),
             ("shell", |app| {
                 for key in ["group:i1", "i2", "r0"] {
@@ -410,6 +410,21 @@ pub mod tests {
                 for tab in app.browser.tabs.values_mut() {
                     (tab.failed, tab.details) = (Some("ERR_CONNECTION_REFUSED".into()), true);
                 }
+            }),
+            ("foot", |app| {
+                let stats: Vec<_> = crate::meters::STATS.map(|(id, _)| id.to_owned()).into();
+                if std::env::var("STATS").is_err() {
+                    app.wear(Choice { stats, ..app.stored.look.clone() });
+                }
+                let host = serde_json::json!({ "availableMemoryBytes": 7_u64 << 30, "totalMemoryBytes": 24_u64 << 30,
+                    "cpuUtilization": 0.42, "gpuUtilization": 0.17,
+                    "network": { "kind": "wifi", "receivedBytesPerSecond": 340_000, "sentBytesPerSecond": 4_000 },
+                    "systemDisk": { "drive": null, "utilization": 0.05 } });
+                app.host = crate::meters::Host::after(&app.host, &host);
+                with_accounts(app);
+                app.conversation.usage = Some((48_000, 200_000));
+                let day = serde_json::json!({ "costUsd": 12.4, "totals": { "outputTokens": 3_400_000 } });
+                app.today.hear(&serde_json::json!({ "buckets": [day] }));
             }),
             ("context", |app| {
                 app.conversation.usage = Some((48_000, 200_000));

@@ -108,6 +108,24 @@ fn list_of(answer: Result<Value, String>, name: &str) -> Result<Vec<Value>, Stri
     })
 }
 
+/// A small tile with a word that is on or off.
+pub fn pill(ui: &Ui, rect: Rect, words: &str, on: bool) -> Response {
+    let response = ui.interact(rect, ui.scope_id().with(("pill", words)), Sense::click());
+    let near = motion::lit(ui, &response, response.hovered());
+    let painter = ui.painter();
+    theme::fill(painter, rect, 9.0, motion::blend(theme::popup_control(), theme::hover(), near));
+    if on {
+        theme::outline_of(painter, rect.expand(1.0), 10.0, 2.0, theme::focus_line());
+    }
+    let color = if on || response.hovered() { theme::text() } else { theme::muted() };
+    let laid = sm(color).weight(if on { 700.0 } else { 560.0 }).lay(painter, words, rect.width() - 12.0);
+    painter.galley(rect.center() - laid.size() / 2.0, laid, color);
+    let enabled = ui.is_enabled();
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, on, words));
+    crate::keyboard::ring(painter, &response, 9.0);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// Words of which one is on. Gives the place of another one that was chosen.
 pub fn segments(ui: &Ui, right: f32, top: f32, names: &[&str], on: usize, hints: &[String]) -> Option<usize> {
     let painter = ui.painter();

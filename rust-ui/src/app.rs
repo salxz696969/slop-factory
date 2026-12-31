@@ -65,6 +65,8 @@ pub enum Topic {
     Config,
     Laptop,
     Host,
+    /// What all agents used today.
+    Today,
     /// The programs that use the memory of the computer.
     Memory,
     /// A line for live talk.
@@ -436,6 +438,9 @@ pub struct App {
     host_asked: i64,
     /// The account whose limits the bottom bar shows, while the window has the keyboard.
     pub limits_seen: Option<String>,
+    pub limits_asked: i64,
+    /// What was used today, for the line below the list.
+    pub today: crate::spend::Today,
     pub memory: crate::memory::Memory,
     /// The project of the tab "Home".
     pub laptop: Option<String>,
@@ -675,6 +680,8 @@ impl App {
             host: Host::default(),
             host_asked: 0,
             limits_seen: None,
+            limits_asked: 0,
+            today: Default::default(),
             memory: Default::default(),
             laptop: None,
             open: None,
@@ -1150,6 +1157,7 @@ impl App {
             (Some(Topic::Host), Ok(answer)) => {
                 self.host = Host::after(&self.host, &answer);
             }
+            (Some(Topic::Today), Ok(answer)) => self.today.hear(&answer),
             (Some(Topic::Memory), outcome) => self.hear_memory(outcome),
             (Some(Topic::Line(number)), outcome) => {
                 let line = outcome.ok().and_then(|made| made["line"].as_str().map(str::to_owned));
@@ -1676,6 +1684,7 @@ impl App {
         self.now = clock::now();
         let focused = self.ctx.input(|input| input.focused) || self.browser.active;
         self.keep_limits(focused);
+        self.keep_today(focused);
         // Memory and processor in the bottom bar, less often while nobody looks at them.
         let look = if focused { 2_000 } else { 5_000 };
         if self.connected && self.now - self.host_asked >= look {

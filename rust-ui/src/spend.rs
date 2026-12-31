@@ -270,6 +270,23 @@ fn period_name(name: &str) -> String {
     hour.map(|at| at.format("%-I %p").to_string()).unwrap_or_default()
 }
 
+/// What all agents used since midnight.
+#[derive(Default)]
+pub struct Today {
+    asked: i64,
+    amount: Option<Amount>,
+}
+
+impl Today {
+    pub fn hear(&mut self, answer: &Value) {
+        self.amount = Some(read(answer, 0, Vec::new()).whole);
+    }
+
+    pub fn words(&self, cost: bool) -> Option<String> {
+        self.amount.map(|it| if cost { dollars(it.cost) } else { tokens(it.tokens) })
+    }
+}
+
 impl Spend {
     /// What was read before may count another account now.
     pub fn forget(&mut self) {
@@ -278,6 +295,20 @@ impl Spend {
 }
 
 impl App {
+    /// Asks what was used today every ten minutes, if the person wants to see it below the list.
+    pub fn keep_today(&mut self, focused: bool) {
+        let wanted = self.stored.look.stats.iter().any(|it| it == "cost" || it == "tokens");
+        let looked = focused || self.today.amount.is_none();
+        if !wanted || !looked || self.is_nested() || !self.connected || self.now - self.today.asked < 600_000 {
+            return;
+        }
+        self.today.asked = self.now;
+        let (mut input, _) = period(2, Local::now());
+        input["sinceDay"] = input["untilDay"].clone();
+        input["maxStaleMs"] = 300_000.into();
+        self.ask("server.getUsageSummary", input, Topic::Today);
+    }
+
     pub fn usage_days(&self) -> u16 {
         PERIODS.iter().map(|(days, _)| *days).find(|days| *days == self.stored.usage_days).unwrap_or(30)
     }

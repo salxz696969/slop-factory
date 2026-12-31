@@ -39,14 +39,14 @@ The method registrations and handlers in the Rust server define the JSON fields.
 
 ## Look and pets
 
-`slop look` shows how the app looks now under `look`, and everything there is to choose under `options`. `slop look <part> <value>` changes one part in all windows at once. Use `on` or `off` for a switch, and `none` for no background, no typing sound or no hat. `layout` is `messages` (projects at the left) or `studio` (projects as tabs at the top, short rows in groups, and the limits below them). `meters` is what the computer does, at the foot of the list.
+`slop look` shows how the app looks now under `look`, and everything there is to choose under `options`. `slop look <part> <value>` changes one part in all windows at once. Use `on` or `off` for a switch, and `none` for no background, no typing sound or no hat. `layout` is `messages` (projects at the left) or `studio` (projects as tabs at the top, short rows in groups, and the limits below them). `stats` is what stands at the foot of the list, with commas between: `five` and `week` for the limits, `context`, `cost`, `tokens`, `agents`, `ram`, `cpu`, `gpu`, `network`, `disk`, or `none`.
 
 ```powershell
 slop look theme angkor
 slop look scene rain
 slop look typing none
 slop look layout studio
-slop look meters off
+slop look stats five,week,ram,cpu
 ```
 
 `slop look pets off` hides the pet, `slop look pet_place sidebar` or `chat` says where it walks, and `slop look pet fox` chooses another one. Verify it with the answer or with `slop screen look.png`.

@@ -1,6 +1,9 @@
-//! How full and busy the computer is, in the bottom bar: a few parts of one kind, each with a small upright bar.
+//! The line below the list of agents: how much of the plan is used, how busy the computer is, and what else the person
+//! chose from `STATS`, each a small part with a number.
 
 use crate::app::App;
+use crate::limits;
+use crate::model::{Group, Thread};
 use crate::theme::{self, Icon, icons, rgb, tint, xs};
 use eframe::egui::{self, Color32, Painter, Rect, Sense, Ui, pos2, vec2};
 use serde_json::Value;
@@ -13,6 +16,23 @@ fn steps() -> [(f64, Color32); 4] {
 /// A color goes back only so many points below its step, so that it does not flicker.
 const BACK: f64 = 3.0;
 
+/// All that can stand there, in this order: the word in the settings, and the name.
+pub const STATS: [(&str, &str); 11] = [
+    ("five", "5-hour limit"),
+    ("week", "7-day limit"),
+    ("context", "Context"),
+    ("cost", "Cost today"),
+    ("tokens", "Tokens today"),
+    ("agents", "Agents working"),
+    ("ram", "RAM"),
+    ("cpu", "CPU"),
+    ("gpu", "GPU"),
+    ("network", "Network"),
+    ("disk", "Disk"),
+];
+
+/// How much higher the foot of the list is with each more line.
+pub const LINE: f32 = 26.0;
 const ICON: f32 = 15.0;
 const BAR: egui::Vec2 = vec2(5.0, 16.0);
 const INSIDE: f32 = 5.0;
@@ -137,7 +157,11 @@ fn traffic(bytes: f64) -> f64 {
 
 /// One part of the bar. Each text has the widest one it usually is, so that the parts after it stay where they are.
 struct Meter {
+    /// Of `STATS`.
+    id: &'static str,
     icon: Icon,
+    /// Stands there instead of the icon.
+    label: Option<&'static str>,
     name: &'static str,
     /// Without a share there is only the name, in gray.
     fill: Option<f64>,
@@ -159,9 +183,11 @@ struct Meter {
 }
 
 impl Meter {
-    fn of(icon: Icon, name: &'static str, load: Load) -> Self {
+    fn of(id: &'static str, icon: Icon, name: &'static str, load: Load) -> Self {
         Self {
+            id,
             icon,
+            label: None,
             name,
             fill: Some(load.share),
             color: load.color(),
@@ -178,22 +204,36 @@ impl Meter {
         }
     }
 
+    /// Only a number.
+    fn count(id: &'static str, icon: Icon, name: &'static str, number: String) -> Self {
+        let about = format!("{name}: {number}");
+        let room = widest(&number);
+        let quiet = Self::of(id, icon, name, Load::default());
+        Self { fill: None, number_usual: room.clone(), number_room: room, number, about, ..quiet }
+    }
+
     /// Draws it from `left` on, and gives how wide it is. An invisible painter only measures.
     fn draw(&self, painter: &Painter, left: f32, line: f32, room: Room) -> f32 {
         let alarm = |quiet| if self.is_full { theme::error_text() } else { quiet };
         let mut x = left;
-        let middle = Icon::settled(painter, pos2(x + ICON / 2.0, line + 8.0), ICON);
-        self.icon.draw(painter, middle, ICON, alarm(theme::muted()));
-        x += ICON + INSIDE;
-        let Some(fill) = self.fill else {
+        if let Some(label) = self.label {
+            x += xs(alarm(theme::muted())).weight(600.0).at(painter, pos2(x, line), label) + INSIDE;
+        } else {
+            let middle = Icon::settled(painter, pos2(x + ICON / 2.0, line + 8.0), ICON);
+            self.icon.draw(painter, middle, ICON, alarm(theme::muted()));
+            x += ICON + INSIDE;
+        }
+        if self.fill.is_none() && self.number.is_empty() {
             let name = |color| xs(color).weight(500.0).at(painter, pos2(x, line), self.name);
             return if room.names { x + name(theme::muted()) - left } else { ICON };
-        };
-        if room.names {
+        }
+        if room.names && self.label.is_none() {
             x += xs(theme::text()).weight(500.0).at(painter, pos2(x, line), self.name) + INSIDE;
         }
-        upright(painter, pos2(x, line), fill, self.color, self.edge);
-        x += BAR.x + INSIDE;
+        if let Some(fill) = self.fill {
+            upright(painter, pos2(x, line), fill, self.color, self.edge);
+            x += BAR.x + INSIDE;
+        }
         let strong = xs(alarm(theme::text())).weight(600.0);
         let quiet = xs(theme::muted()).weight(500.0);
         let width = |style: theme::Type, text: &str| style.lay(painter, text, f32::INFINITY).size().x;
@@ -241,16 +281,50 @@ fn upright(painter: &Painter, at: egui::Pos2, share: f64, color: Color32, edge: 
 struct Room {
     more: bool,
     names: bool,
-    parts: usize,
 }
 
-/// Leaves out, in this order, what stands behind the numbers, the names, and the last parts, until `width` is no more than
-/// `most`. The first two parts always stay.
-fn room_for(parts: usize, most: f32, width: impl Fn(Room) -> f32) -> Room {
-    let first = [(true, true), (false, true), (false, false)].map(|(more, names)| Room { more, names, parts });
-    let fewer = (parts.min(2)..parts).rev().map(|parts| Room { more: false, names: false, parts });
-    let smallest = Room { more: false, names: false, parts: parts.min(2) };
-    first.into_iter().chain(fewer).find(|room| width(*room) <= most).unwrap_or(smallest)
+/// How the parts stand: beside each other, or without their names in columns on several lines.
+#[derive(Clone, Debug, PartialEq)]
+struct Plan {
+    room: Room,
+    /// How far each part of a line is from the next.
+    columns: Vec<f32>,
+    lines: usize,
+}
+
+/// Leaves out what stands behind the numbers, then the names, and then takes more lines, with what stands
+/// behind the numbers if there is room. The last line can be shorter
+/// than those over it: `most` has the width of both. `width` is how wide a part is.
+fn plan(parts: usize, most: [f32; 2], width: impl Fn(Room, usize) -> f32) -> Plan {
+    let steps = |room| (0..parts).map(|part| width(room, part) + BETWEEN).collect::<Vec<_>>();
+    let long = |columns: &[f32]| columns.iter().sum::<f32>() - BETWEEN;
+    for (more, names) in [(true, true), (false, true), (false, false)] {
+        let room = Room { more, names };
+        let columns = steps(room);
+        if long(&columns) <= most[1] {
+            return Plan { room, columns, lines: 1 };
+        }
+    }
+    let below = |more: bool| {
+        let room = Room { more, names: false };
+        let steps = steps(room);
+        let columns = |each: usize| {
+            let widest = |place| steps.iter().skip(place).step_by(each).copied().fold(0.0, f32::max);
+            (0..each).map(widest).collect::<Vec<f32>>()
+        };
+        // Where the end of it does not fit on the last line, that one stays empty.
+        let lines = |columns: &[f32]| {
+            let last = (parts - 1) % columns.len() + 1;
+            parts.div_ceil(columns.len()) + usize::from(long(&columns[..last]) > most[1])
+        };
+        let fitting = (2..parts).map(columns).filter(|columns| long(columns) <= most[0]);
+        let columns = std::iter::once(columns(1)).chain(fitting).min_by_key(|columns| lines(columns));
+        let columns = columns.unwrap_or_default();
+        Plan { room, lines: lines(&columns), columns }
+    };
+    // The words stay when they cost no line.
+    let (bare, full) = (below(false), below(true));
+    if full.lines <= bare.lines && long(&full.columns) <= most[0] { full } else { bare }
 }
 
 impl Host {
@@ -258,29 +332,31 @@ impl Host {
         let ram = self.ram.map(|load| {
             let (used, total) = (gigabytes(self.total - self.free), gigabytes(self.total));
             let about = format!("RAM: {used} of {total} GB in use");
-            let more = format!("of {total} GB");
+            let more = format!("of {total}");
             Meter {
                 number_usual: widest(&total),
                 number_room: widest(&total),
                 number: used,
+                unit: "GB",
+                unit_room: "GB",
                 more_room: more.clone(),
                 more,
                 about,
-                ..Meter::of(icons::MEMORY_STICK, "RAM", load)
+                ..Meter::of("ram", icons::MEMORY_STICK, "RAM", load)
             }
         });
         let cpu = self.cpu.map(|load| {
-            let meter = Meter::of(icons::CPU, "CPU", load);
+            let meter = Meter::of("cpu", icons::CPU, "CPU", load);
             let Some(speed) = self.megahertz.map(|speed| format!("{:.1} GHz", speed / 1_000.0)) else { return meter };
             let about = format!("{}, at {speed}", meter.about);
             Meter { more_room: widest(&speed), more: speed, about, ..meter }
         });
-        let gpu = self.gpu.map(|load| Meter::of(icons::GPU, "GPU", load));
+        let gpu = self.gpu.map(|load| Meter::of("gpu", icons::GPU, "GPU", load));
         let disk = self.disk.map(|load| {
             let free = self.drive.as_ref();
             let free = free.map(|(drive, free)| format!("\n{} GB free on {drive}", gigabytes(*free)));
             let about = format!("Disk: {} busy{}", load.percent(), free.unwrap_or_default());
-            Meter { about, ..Meter::of(icons::HARD_DRIVE, "Disk", load) }
+            Meter { about, ..Meter::of("disk", icons::HARD_DRIVE, "Disk", load) }
         });
         let network = self.network.as_ref().map(Network::meter);
         [ram, cpu, gpu, network, disk].into_iter().flatten().collect()
@@ -290,7 +366,7 @@ impl Host {
 impl Network {
     fn meter(&self) -> Meter {
         // Much traffic is not a problem, so this one is always green.
-        let quiet = Meter::of(icons::WIFI, "Wi-Fi", Load::default());
+        let quiet = Meter::of("network", icons::WIFI, "Wi-Fi", Load::default());
         let Self::On { is_wifi, rates } = self else {
             let about = "Offline: no Wi-Fi and no cable".into();
             return Meter { icon: icons::WIFI_OFF, name: "Offline", fill: None, about, ..quiet };
@@ -321,51 +397,156 @@ impl Network {
 }
 
 impl App {
-    /// Draws the parts at the left end of the bottom bar, and gives where they end. All of them are one button for the list of
-    /// what uses the memory.
-    pub fn meters(&mut self, ui: &mut Ui, left: f32, line: f32, most_right: f32) -> f32 {
-        let mut meters = self.host.meters();
+    /// The limits of the account of the message box, or of the first account that has some.
+    fn limit_meters(&self) -> Vec<Meter> {
+        let chosen = self.chosen_model().instance_id;
+        let others = self.config.providers.iter().filter_map(|it| it["instanceId"].as_str());
+        let found = std::iter::once(chosen.as_str()).chain(others).find_map(|id| {
+            let groups = self.groups_of(id);
+            limits::front(&groups)?;
+            Some((id.to_owned(), groups))
+        });
+        let Some((account, groups)) = found else { return Vec::new() };
+        let readings = limits::front(&groups).map(|group| group.readings.as_slice()).unwrap_or_default();
+        let named = [("five", "session", "5h", "5-hour limit"), ("week", "weekly", "7d", "7-day limit")];
+        let meter = |(id, kind, label, name)| {
+            let reading = readings.iter().find(|reading| reading.is(kind))?;
+            let load = Load::after(None, f64::from(reading.used) / 100.0);
+            let more = reading.left.clone().unwrap_or_default();
+            let resets = reading.left.as_ref().map(|left| format!(", resets in {left}")).unwrap_or_default();
+            let about = format!("{name}: {} used{resets}\n{}", load.percent(), self.config.account_name(&account));
+            let more_room = widest(&more);
+            Some(Meter { label: Some(label), more, more_room, about, ..Meter::of(id, icons::GAUGE, name, load) })
+        };
+        named.into_iter().filter_map(meter).collect()
+    }
+
+    /// What the person chose and what there is a number for.
+    fn stats(&self) -> Vec<Meter> {
+        let wanted = |id: &str| self.stored.look.stats.iter().any(|it| it == id);
+        let mut all = self.host.meters();
+        if wanted("five") || wanted("week") {
+            all.extend(self.limit_meters());
+        }
+        if let Some((used, size)) = self.conversation.usage.filter(|(_, size)| *size > 0) {
+            let load = Load::after(None, used as f64 / size as f64);
+            let about = format!("Context: {} used by this chat", load.percent());
+            all.push(Meter { about, ..Meter::of("context", icons::MESSAGES_SQUARE, "Context", load) });
+        }
+        let cost = self.today.words(true).map(|it| Meter::count("cost", icons::COINS, "Cost today", it));
+        let tokens = self.today.words(false).map(|it| Meter::count("tokens", icons::HASH, "Tokens today", it));
+        all.extend(cost.into_iter().chain(tokens));
+        if wanted("agents") {
+            let works = |it: &&Thread| it.group() == Group::Working && (it.is_listed() || it.outside.is_some());
+            let count = self.shell.threads.values().filter(works).count();
+            all.push(Meter::count("agents", icons::BOT, "Agents working", count.to_string()));
+        }
+        all.retain(|meter| wanted(meter.id));
+        all.sort_by_key(|meter| STATS.iter().position(|(id, _)| *id == meter.id));
+        all
+    }
+
+    /// How many lines they take, with so much room on the lines over the last one, and on the last one.
+    pub fn meter_lines(&self, painter: &Painter, most: [f32; 2]) -> usize {
+        plan_of(&self.stats(), painter, most).lines
+    }
+
+    /// Draws them. `last` is where the last line begins, and nothing on it goes beyond `end`. A click on one opens what
+    /// it is about, and with the other button one chooses what stands there.
+    pub fn meters(&mut self, ui: &mut Ui, last: egui::Pos2, most: [f32; 2], end: f32) {
+        let mut meters = self.stats();
         if meters.is_empty() {
-            return left;
+            return;
         }
         for meter in &mut meters {
             (meter.color, meter.edge) = on_bar(meter.color);
         }
         let painter = &ui.painter().clone();
-        let mut unseen = painter.clone();
-        unseen.set_invisible();
-        let wide = |room: Room| {
-            let parts = meters[..room.parts].iter().map(|meter| meter.draw(&unseen, 0.0, line, room));
-            parts.sum::<f32>() + BETWEEN * (room.parts - 1) as f32
-        };
-        let first = left + 8.0;
-        let room = room_for(meters.len(), most_right - 8.0 - first, wide);
-        let behind = painter.add(egui::Shape::Noop);
-        let mut x = first;
-        let mut places = Vec::new();
-        for meter in &meters[..room.parts] {
-            let wide = meter.draw(painter, x, line, room);
-            let place = Rect::from_min_size(pos2(x, line - 5.0), vec2(wide, 26.0));
-            places.push((place.expand2(vec2(BETWEEN / 2.0, 0.0)), meter));
-            x += wide + BETWEEN;
+        let plan = plan_of(&meters, painter, most);
+        let (mut machine, mut whole): (Option<egui::Response>, Option<egui::Response>) = (None, None);
+        let mut opens = None;
+        let mut x = last.x + EDGE;
+        for (number, meter) in meters.iter().enumerate() {
+            let (line, place) = (number / plan.columns.len(), number % plan.columns.len());
+            if place == 0 {
+                x = last.x + EDGE;
+            }
+            let at = pos2(x, last.y - (plan.lines - 1 - line) as f32 * LINE);
+            let wide = meter.draw(&unseen(painter), at.x, at.y, plan.room);
+            x += plan.columns[place];
+            if line + 1 == plan.lines && at.x + wide > end {
+                continue;
+            }
+            let rect = Rect::from_min_size(at - vec2(EDGE, 5.0), vec2(wide + 2.0 * EDGE, LINE));
+            let response = ui.interact(rect, ui.scope_id().with(("meter", meter.id)), Sense::click());
+            if response.hovered() {
+                theme::fill(painter, rect, 8.0, theme::hover());
+            }
+            meter.draw(painter, at.x, at.y, plan.room);
+            crate::keyboard::ring(painter, &response, 8.0);
+            crate::keyboard::named(ui, &response, meter.name);
+            let mut response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            if !self.memory.is_open() {
+                response = response.on_hover_text(&meter.about);
+            }
+            if response.clicked() {
+                opens = Some(meter.id);
+            }
+            if matches!(meter.id, "ram" | "cpu" | "gpu" | "network" | "disk") {
+                machine = Some(match machine {
+                    Some(all) => all | response.clone(),
+                    None => response.clone(),
+                });
+            }
+            whole = Some(match whole {
+                Some(all) => all | response,
+                None => response,
+            });
         }
-        let end = x - BETWEEN + 8.0;
-        let button = Rect::from_min_max(pos2(left, line - 5.0), pos2(end, line + 21.0));
-        let response = ui.interact(button, ui.scope_id().with("memory"), Sense::click());
-        let enabled = ui.is_enabled();
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, "What uses the memory"));
-        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-        // Each part has a hint of its own, right above it.
-        for (place, meter) in places.iter().filter(|_| !self.memory.is_open()) {
-            let id = ui.scope_id().with(("meter", meter.icon.0));
-            ui.interact(*place, id, Sense::hover()).on_hover_text(&meter.about);
+        if let Some(machine) = machine {
+            self.memory_menu(&machine);
         }
-        self.memory_menu(&response);
-        if response.hovered() || self.memory.is_open() {
-            painter.set(behind, egui::Shape::rect_filled(button, 8.0, theme::hover()));
+        match opens {
+            Some("five" | "week") => drop(self.run_command(ui, "usage.limits")),
+            Some("cost") => drop(self.run_command(ui, "usage.cost")),
+            Some("tokens") => drop(self.run_command(ui, "usage.tokens")),
+            Some("context") => self.composer.opens = Some("context"),
+            Some("agents") => self.show_all_projects(true),
+            _ => {}
         }
-        end
+        if let Some(whole) = whole {
+            self.stats_menu(&whole);
+        }
     }
+
+    fn stats_menu(&mut self, response: &egui::Response) {
+        let menu = egui::Popup::context_menu(response).id(response.id.with("choose"));
+        let menu = menu.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        menu.frame(crate::title_menu::frame()).show(|ui| {
+            ui.set_width(190.0);
+            for (id, name) in STATS {
+                let on = self.stored.look.stats.iter().any(|it| it == id);
+                if crate::bar::menu_choice(ui, on.then_some(icons::CHECK), name, false).clicked() {
+                    self.toggle_stat(id);
+                }
+            }
+        });
+    }
+}
+
+/// The room beside a part that belongs to it for the mouse.
+const EDGE: f32 = 8.0;
+
+/// A painter that only measures.
+fn unseen(painter: &Painter) -> Painter {
+    let mut unseen = painter.clone();
+    unseen.set_invisible();
+    unseen
+}
+
+fn plan_of(meters: &[Meter], painter: &Painter, most: [f32; 2]) -> Plan {
+    let unseen = unseen(painter);
+    plan(meters.len(), most.map(|most| most - 2.0 * EDGE), |room, part| meters[part].draw(&unseen, 0.0, 0.0, room))
 }
 
 #[cfg(test)]
@@ -402,22 +583,53 @@ mod tests {
     }
 
     #[test]
-    fn a_narrow_bar_loses_words_then_names_then_the_last_parts() {
-        let width = |room: Room| {
-            room.parts as f32 * (40.0 + if room.names { 30.0 } else { 0.0 } + if room.more { 50.0 } else { 0.0 })
+    fn a_narrow_line_loses_words_then_names_and_then_there_are_more_lines() {
+        let width = |room: Room, _| 40.0 + if room.names { 30.0 } else { 0.0 } + if room.more { 50.0 } else { 0.0 };
+        let kept = |parts, whole: f32, last: f32| {
+            let plan = plan(parts, [whole, last], width);
+            (plan.room.more, plan.room.names, plan.columns.len(), plan.lines)
         };
-        let kept = |most: f32| {
-            let room = room_for(5, most, width);
-            (room.more, room.names, room.parts)
-        };
-        assert_eq!(kept(600.0), (true, true, 5));
-        assert_eq!(kept(599.0), (false, true, 5));
-        assert_eq!(kept(349.0), (false, false, 5));
-        assert_eq!(kept(199.0), (false, false, 4));
-        assert_eq!(kept(159.0), (false, false, 3));
-        assert_eq!(kept(119.0), (false, false, 2));
-        assert_eq!(kept(-10.0), (false, false, 2));
-        assert_eq!(room_for(1, 0.0, width).parts, 1);
+        assert_eq!(kept(4, 600.0, 528.0), (true, true, 4, 1));
+        assert_eq!(kept(4, 600.0, 527.0), (false, true, 4, 1));
+        assert_eq!(kept(4, 300.0, 208.0), (false, false, 4, 1));
+        assert_eq!(kept(4, 240.0, 200.0), (true, false, 2, 2));
+        assert_eq!(kept(5, 160.0, 100.0), (false, false, 3, 2));
+        // Three of six would not fit beside the buttons, so nothing is there.
+        assert_eq!(kept(6, 160.0, 90.0), (false, false, 3, 3));
+        assert_eq!(kept(4, 160.0, 90.0), (false, false, 3, 2));
+        assert_eq!(kept(3, 40.0, 40.0), (false, false, 1, 3));
+        assert_eq!(kept(0, 10.0, 10.0).3, 1);
+        // A wide part only makes its own column wide.
+        let uneven = plan(5, [220.0, 150.0], |_, part| if part == 1 { 100.0 } else { 30.0 });
+        assert_eq!(uneven.columns, [30.0 + BETWEEN, 100.0 + BETWEEN, 30.0 + BETWEEN]);
+    }
+
+    #[test]
+    fn the_person_chooses_what_stands_there() {
+        let (mut app, _wire) = crate::app::fake::window();
+        let host = json!({ "availableMemoryBytes": 0, "totalMemoryBytes": 16_u64 << 30, "cpuUtilization": 0.5 });
+        app.host = Host::after(&Host::default(), &host);
+        let ids = |app: &App| app.stats().iter().map(|meter| (meter.id, meter.number.clone())).collect::<Vec<_>>();
+        let part = |id, number: &str| (id, number.to_owned());
+        assert_eq!(ids(&app), [part("ram", "16.0"), part("cpu", "50%")]);
+        let windows = json!([{ "id": "five_hour", "kind": "session", "label": "Session", "usedPercent": 34 },
+            { "id": "seven_day", "kind": "weekly", "label": "Weekly", "usedPercent": 61 }]);
+        let limits = json!({ "windows": windows });
+        app.config.providers =
+            vec![json!({ "instanceId": "other", "driver": "claudeAgent", "enabled": true, "usageLimits": limits })];
+        assert_eq!(ids(&app)[..2], [part("five", "34%"), part("week", "61%")]);
+        app.toggle_stat("ram");
+        app.toggle_stat("cpu");
+        app.toggle_stat("week");
+        app.toggle_stat("agents");
+        assert_eq!(ids(&app), [part("five", "34%"), part("agents", "0")]);
+        assert!(app.cli_look(Some("stats"), Some("cost,nothing")).is_err());
+        app.cli_look(Some("stats"), Some("tokens, cost")).unwrap();
+        assert_eq!(ids(&app), [], "nothing was read yet");
+        app.today.hear(&json!({ "buckets": [{ "costUsd": 1.5, "totals": { "outputTokens": 2_000 } }] }));
+        assert_eq!(ids(&app), [part("cost", "$1.50"), part("tokens", "2K")]);
+        app.cli_look(Some("stats"), Some("none")).unwrap();
+        assert!(app.stored.look.stats.is_empty());
     }
 
     #[test]
@@ -451,7 +663,7 @@ mod tests {
         assert_eq!(names(json!({})), []);
         // A server from before this change, on a computer or with a counter that says nothing.
         let mut answer = json!({ "availableMemoryBytes": 0, "totalMemoryBytes": 16_u64 << 30, "cpuUtilization": 0.5 });
-        let old = [part("RAM", "of 16.0 GB"), part("CPU", "")];
+        let old = [part("RAM", "of 16.0"), part("CPU", "")];
         assert_eq!(names(answer.clone()), old);
         answer["cpuMegahertz"] = json!(0);
         answer["network"] = Value::Null;

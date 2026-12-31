@@ -147,7 +147,7 @@ fn options() -> Value {
     typing.as_array_mut().into_iter().for_each(|all| all.extend(sounds::SWITCHES.map(|(id, ..)| json!(id))));
     let either = json!([true, false]);
     json!({
-        "layout": ["messages", "studio"], "meters": either,
+        "layout": ["messages", "studio"], "stats": ids(crate::meters::STATS.iter().map(|(id, _)| *id).collect()),
         "theme": ids(look::THEMES.iter().map(|theme| theme.id).collect()),
         "mode": ["dark", "light", "system"],
         "corners": ["theme", "square", "sharp", "round", "soft"],
@@ -158,13 +158,21 @@ fn options() -> Value {
     })
 }
 
+/// Adds a word to a list or takes it out.
+fn flip(all: &mut Vec<String>, id: &str) {
+    match all.iter().position(|it| it == id) {
+        Some(place) => drop(all.remove(place)),
+        None => all.push(id.to_owned()),
+    }
+}
+
 impl App {
     pub fn open_look_page(&mut self) {
         self.open_sheet(Sheet::Settings);
         self.pages.look_shown = true;
     }
 
-    fn wear(&mut self, choice: Choice) {
+    pub fn wear(&mut self, choice: Choice) {
         if choice != self.stored.look {
             self.stored.look = choice.clone();
             slop_factory_server::provide_look(look::for_phone(&choice));
@@ -179,6 +187,7 @@ impl App {
         if let (Some(part), Some(value)) = (part, value) {
             let known = options.get(part).and_then(Value::as_array);
             let known = known.ok_or_else(|| format!("There is no {part}. Run slop look to see what there is."))?;
+            let several = part == "stats";
             let value = match value {
                 "true" | "on" => json!(true),
                 "false" | "off" => json!(false),
@@ -187,7 +196,13 @@ impl App {
                 "none" => Value::Null,
                 value => json!(value),
             };
-            if !known.contains(&value) {
+            let value = match value.as_str() {
+                Some(words) if several => words.split(',').map(str::trim).collect(),
+                _ if several => json!([]),
+                _ => value,
+            };
+            let fits = |one: &Value| known.contains(one);
+            if !value.as_array().map_or_else(|| fits(&value), |all| all.iter().all(fits)) {
                 return Err(format!("{part} cannot be that. Run slop look to see what there is."));
             }
             let mut choice = json!(self.stored.look);
@@ -195,6 +210,13 @@ impl App {
             self.wear(serde_json::from_value(choice).map_err(|error| error.to_string())?);
         }
         Ok(json!({ "look": self.stored.look, "options": options }))
+    }
+
+    /// Puts one of `meters::STATS` below the list of agents, or takes it away.
+    pub fn toggle_stat(&mut self, id: &str) {
+        let mut next = self.stored.look.clone();
+        flip(&mut next.stats, id);
+        self.wear(next);
     }
 
     /// From light to dark and back, whatever the computer has.
@@ -245,14 +267,16 @@ impl App {
                 );
                 name(&painter, rect, words, on);
             }
-            y = place(0).bottom() + GAP;
-            let strip = Rect::from_min_size(pos2(left, y), vec2(width, 52.0));
-            theme::fill(&painter, strip, 12.0, theme::popup_card());
-            sm(theme::text()).weight(580.0).label(ui, pos2(left + 16.0, y + 16.0), "Computer stats");
-            if switch(ui, pos2(strip.right() - 46.0, y + 17.0), "Computer stats", next.meters).clicked() {
-                next.meters ^= true;
+            y = place(0).bottom() + 32.0;
+
+            y = head(ui, left, y, "Bottom bar");
+            let place = row(left, y, width, if small { 2 } else { 4 }, 38.0);
+            for (number, (id, words)) in crate::meters::STATS.into_iter().enumerate() {
+                if crate::pages::pill(ui, place(number), words, next.stats.iter().any(|it| it == id)).clicked() {
+                    flip(&mut next.stats, id);
+                }
             }
-            y += 52.0 + 32.0;
+            y = place(crate::meters::STATS.len() - 1).bottom() + 32.0;
 
             y = head(ui, left, y, "Theme");
             let dark = next.is_dark(ui.ctx().system_theme() != Some(egui::Theme::Light));
@@ -491,6 +515,7 @@ mod tests {
                 let word = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
                 let word = if value.is_null() || word.is_empty() { "none".to_owned() } else { word };
                 let answer = app.cli_look(Some(part), Some(&word)).unwrap();
+                let value = if part == "stats" { &json!([value]) } else { value };
                 assert_eq!(&answer["look"][part], value, "{part}");
             }
         }

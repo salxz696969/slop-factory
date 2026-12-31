@@ -46,6 +46,8 @@ own (`cloud/rust-feat-*`); all of them are merged here, and their notes stand be
 - On a Mac the browser beside the chat uses the web engine of the system. Agents use its pages there as on Windows: they read, click, type, drag, upload and take pictures, without the pointer of the person.
 - Agents can use the whole screen of a Mac too, after your yes for each thread. macOS asks once for Screen Recording and Accessibility. Esc on the keyboard takes the screen back.
 - On a Mac files are attached with the dialog of the system, and files copied in the Finder can be pasted into the message.
+- The person chooses what stands at the foot of the list (Settings → Appearance → Bottom bar, a right-click on it, or `slop look stats five,week,ram`): the 5-hour and 7-day limits, context, cost and tokens of today, working agents, RAM, CPU, GPU, network and disk. What does not fit on one line takes another.
+- A folder of chats from outside, and the archive, hide the open chat too when they are closed; their line is then bright.
 - On a Mac the meters show the graphics card, the disk, and Wi-Fi or cable too.
 - Files open in the Monaco editor, with colors for many languages and suggestions while you type. Suggestions come from the open files and the words of the language, not from the whole project.
 - Videos, sounds, 3D models, Word, Excel and PowerPoint files, tables, notebooks, diagrams, archives, fonts, books and maps open as a preview. For kinds that are also text, the eye button (`slop run file.togglePreview`) switches between preview and text.

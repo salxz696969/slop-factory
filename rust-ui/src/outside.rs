@@ -77,15 +77,24 @@ impl App {
         self.shell.threads.values().any(|thread| thread.outside.is_some())
     }
 
+    /// The chats of a folder that are in the list. The open one is there below the first ones too, but a folder that is
+    /// closed is closed.
+    fn shown_of(&self, folder: &Folder) -> Vec<String> {
+        if self.stored.outside_closed.contains(&folder.group) {
+            return Vec::new();
+        }
+        let most = self.outside_shown.get(&folder.group).copied().unwrap_or(FIRST);
+        let shows = |(place, id): &(usize, &String)| *place < most || self.is_thread_in_main(id);
+        folder.ids.iter().enumerate().filter(shows).map(|(_, id)| id.clone()).collect()
+    }
+
     /// The folders below the list of agents.
     pub fn outside_list(&mut self, ui: &mut Ui, width: f32) {
         let row = self.row_height();
         for folder in self.outside_folders() {
             let closed = self.stored.outside_closed.contains(&folder.group);
             let most = self.outside_shown.get(&folder.group).copied().unwrap_or(FIRST);
-            // The open one stays in sight, wherever it is.
-            let shows = |(place, id): (usize, &String)| (!closed && place < most) || self.is_thread_in_main(id);
-            let shown: Vec<&String> = folder.ids.iter().enumerate().filter(|it| shows(*it)).map(|(_, id)| id).collect();
+            let shown = self.shown_of(&folder);
             let rest = if closed { 0 } else { folder.ids.len().saturating_sub(most) };
             let more = if rest > 0 { LINE } else { 0.0 };
             let size = vec2(width, HEAD + shown.len() as f32 * row + more);
@@ -99,9 +108,9 @@ impl App {
                 let place = Rect::from_min_size(pos2(line.left(), top + 1.0), vec2(line.width(), row - 2.0));
                 top += row;
                 if ui.is_rect_visible(place)
-                    && let Some(thread) = self.shell.threads.get(id).cloned()
+                    && let Some(thread) = self.shell.threads.get(&id).cloned()
                 {
-                    self.row(ui, place, &thread, self.is_thread_in_main(id));
+                    self.row(ui, place, &thread, self.is_thread_in_main(&id));
                 }
             }
             let place = Rect::from_min_size(pos2(line.left(), top + 1.0), vec2(line.width(), LINE - 4.0));
@@ -123,12 +132,15 @@ impl App {
     fn folder_line(&mut self, ui: &Ui, line: Rect, folder: &Folder, closed: bool) {
         let response = ui.interact(line, ui.scope_id().with(("folder", &folder.group)), Sense::click());
         let painter = ui.painter();
+        // A closed folder tells that the open chat is in it.
+        let holds = closed && folder.ids.iter().any(|id| self.is_thread_in_main(id));
+        let color = if holds { theme::text() } else { theme::muted() };
         if response.hovered() {
             theme::fill(painter, line, 8.0, theme::hover());
         }
         crate::keyboard::ring(painter, &response, 8.0);
-        icons::FOLDER.draw(painter, pos2(line.left() + 16.0, line.center().y), 14.0, theme::muted());
-        let words = sm(theme::muted()).size(13.0, 18.0).weight(600.0);
+        icons::FOLDER.draw(painter, pos2(line.left() + 16.0, line.center().y), 14.0, color);
+        let words = sm(color).size(13.0, 18.0).weight(600.0);
         let top = line.center().y - 9.0;
         let wide = words.within(painter, pos2(line.left() + 30.0, top), &folder.name, line.width() - 96.0);
         let count = folder.ids.len().to_string();
@@ -254,6 +266,16 @@ mod tests {
         let gone = ["outside:claude:web"];
         app.shell.apply(json!({ "kind": "outside", "threads": [], "removed": gone }));
         assert_eq!(app.outside_folders().len(), 1);
+    }
+
+    #[test]
+    fn a_closed_folder_hides_the_open_chat_too() {
+        let (mut app, _wire) = window();
+        app.go_to_thread("outside:claude:new");
+        let shown = |app: &App| app.outside_folders().iter().map(|it| app.shown_of(it).len()).collect::<Vec<_>>();
+        assert_eq!(shown(&app), [2, 1]);
+        app.stored.outside_closed.insert("/shop".into());
+        assert_eq!(shown(&app), [0, 1]);
     }
 
     #[test]

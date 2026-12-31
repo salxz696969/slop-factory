@@ -422,19 +422,7 @@ impl App {
 fn voice_tile(ui: &Ui, rect: Rect, name: &str, on: bool) -> egui::Response {
     let mut words = if name.is_empty() { "This Mac".to_owned() } else { name.to_owned() };
     words[..1].make_ascii_uppercase();
-    let response = ui.interact(rect, ui.scope_id().with(("voice", name)), egui::Sense::click());
-    let near = crate::motion::lit(ui, &response, response.hovered());
-    let painter = ui.painter();
-    theme::fill(painter, rect, 9.0, crate::motion::blend(theme::popup_control(), theme::hover(), near));
-    if on {
-        theme::outline_of(painter, rect.expand(1.0), 10.0, 2.0, theme::focus_line());
-    }
-    let color = if on || response.hovered() { theme::text() } else { theme::muted() };
-    let laid = sm(color).weight(if on { 700.0 } else { 560.0 }).lay(painter, &words, rect.width() - 12.0);
-    painter.galley(rect.center() - laid.size() / 2.0, laid, color);
-    crate::keyboard::named(ui, &response, &words);
-    crate::keyboard::ring(painter, &response, 9.0);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    crate::pages::pill(ui, rect, &words, on)
 }
 
 /// The program that turns words into sound. It takes seconds to start, so it stays while live talk is on. Without it

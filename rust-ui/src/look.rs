@@ -357,8 +357,8 @@ pub struct Choice {
     /// `MADE`, for a later version that reads this.
     pub made: u32,
     pub layout: Layout,
-    /// What the computer does stands below the list of agents.
-    pub meters: bool,
+    /// What stands below the list of agents, of `meters::STATS`.
+    pub stats: Vec<String>,
     pub theme: String,
     pub mode: Mode,
     pub corners: Corners,
@@ -394,7 +394,8 @@ impl<'de> Deserialize<'de> for Choice {
         Ok(Choice {
             made: MADE,
             layout: part(&kept, "layout", usual.layout),
-            meters: part(&kept, "meters", usual.meters),
+            // Before there was a choice, all of it could be off.
+            stats: part(&kept, "stats", if part(&kept, "meters", true) { usual.stats } else { Vec::new() }),
             theme: Some(part(&kept, "theme", usual.theme.clone()))
                 // A theme that is no longer there.
                 .filter(|kept| THEMES.iter().any(|theme| theme.id == kept))
@@ -422,7 +423,7 @@ impl Default for Choice {
         Choice {
             made: MADE,
             layout: Layout::Messages,
-            meters: true,
+            stats: ["five", "week", "ram", "cpu"].map(str::to_owned).into(),
             theme: THEMES[0].id.into(),
             mode: Mode::System,
             corners: Corners::Theme,
@@ -777,6 +778,8 @@ mod tests {
         let mine = Choice { theme: "mono".into(), mode: Mode::Light, scene: None, ..Choice::default() };
         let kept = serde_json::to_string(&mine).unwrap();
         assert_eq!(serde_json::from_str::<Choice>(&kept).unwrap(), mine);
+        let bare = r#"{"made":2,"meters":false}"#;
+        assert!(serde_json::from_str::<Choice>(bare).unwrap().stats.is_empty());
         // A word of a later version costs only that part.
         let later = kept.replace("\"light\"", "\"dusk\"");
         assert_eq!(serde_json::from_str::<Choice>(&later).unwrap(), Choice { mode: Mode::System, ..mine.clone() });
