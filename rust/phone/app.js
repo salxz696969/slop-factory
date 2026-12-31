@@ -2505,6 +2505,33 @@ function box(place, hint) {
   $(place).innerHTML = `<div class="slash" aria-label="Slash commands" hidden></div><div class="chips"></div><div class="draft-photos"></div><textarea rows="1" aria-label="Message" enterkeyhint="enter" autocomplete="off" placeholder="${esc(hint)}"></textarea><div class="tools"><input type="file" multiple hidden><button type="button" class="attach-btn tap" data-photos="${place}" aria-label="Attach files">${icon("paperclip", 18)}</button><button type="button" class="model-pill tap" data-model="${place}"></button><button type="button" class="effort-pill tap" popovertarget="effort-${place}" hidden></button><div class="effort-card" id="effort-${place}" popover><strong></strong><div class="effort-track" aria-hidden="true"></div><input type="range" min="0" step="1" aria-label="Effort"></div><button type="button" class="send tap" data-send="${place}" aria-label="Send"></button></div>`;
   const text = $(place).querySelector("textarea");
   const card = $(place).querySelector(".effort-card");
+  // Cancelling mousedown to keep the keyboard also cancels native range selection.
+  const slider = card.querySelector("input");
+  slider.onpointerdown = (event) => {
+    if (event.pointerType !== "touch" || !event.isPrimary || document.activeElement !== text) return;
+    event.preventDefault();
+    slider.setPointerCapture(event.pointerId);
+    const track = card.querySelector(".effort-track");
+    const select = (move) => {
+      if (move.pointerId !== event.pointerId) return;
+      const { left, width } = track.getBoundingClientRect();
+      const previous = slider.value;
+      slider.valueAsNumber = Math.round(((move.clientX - left) / width) * slider.max);
+      if (slider.value !== previous) slider.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    select(event);
+    slider.onpointermove = select;
+    slider.onlostpointercapture = () => {
+      slider.onpointermove = null;
+    };
+  };
+  card.onclick = (event) => {
+    if (event.target !== card) return;
+    const { left, right, top, bottom } = card.getBoundingClientRect();
+    if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) {
+      card.hidePopover();
+    }
+  };
   card.onbeforetoggle = (event) => {
     if (event.newState === "open") placeEffort(card);
   };
@@ -4693,10 +4720,17 @@ const TAPS = {
     saveSlots([...list, ...off]);
     sheet("model", true);
   },
-  modelTab(value) {
+  modelTab(value, button) {
+    const changed = button.getAttribute("aria-pressed") !== "true";
     modelTab = value;
     modelQuery = "";
     sheet("model", true);
+    if (!changed || reducedMotion.matches) return;
+    const offset = value === "all" ? 10 : -10;
+    $("model-sheet").querySelector(".model-list").animate(
+      [{ transform: `translateX(${offset}px)`, opacity: 0.6 }, { transform: "none", opacity: 1 }],
+      { duration: 170, easing: "ease-out" },
+    );
   },
 };
 
@@ -4813,20 +4847,11 @@ function renderLightbox() {
 /* ---------- Global Event Delegation & Gestures ---------- */
 
 let touchTap = false;
-// Safari can dismiss the popover before mousedown, so catch outside taps early.
 $("app").addEventListener("pointerdown", (event) => {
   touchTap = event.pointerType === "touch";
-  if (
-    touchTap &&
-    document.activeElement?.matches(".box textarea") &&
-    document.querySelector(".effort-card:popover-open") &&
-    !event.target.closest("input, textarea, select, .effort-card")
-  ) {
-    event.preventDefault();
-  }
 });
 
-// Keep native slider dragging and button clicks while preventing focus transfer.
+// Keep the composer focused during touch interactions with its pickers.
 $("app").addEventListener("mousedown", (event) => {
   if (!touchTap || !document.activeElement?.matches(".box textarea")) return;
   const target = event.target;

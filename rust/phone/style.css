@@ -3059,6 +3059,7 @@ img.brand {
   transform: rotate(180deg);
 }
 .effort-card {
+  overflow: visible;
   position: fixed;
   inset: auto;
   margin: 0;
@@ -3074,6 +3075,14 @@ img.brand {
   transform: translateY(4px) scale(.985);
   transition: opacity 130ms, transform 130ms, display 130ms allow-discrete, overlay 130ms allow-discrete;
   transition-timing-function: cubic-bezier(.2, 0, 0, 1);
+}
+/* Let the card receive outside taps before the browser can activate a control underneath. */
+.effort-card:popover-open::before {
+  content: "";
+  position: absolute;
+  inset: -100vmax;
+  z-index: -1;
+  touch-action: none;
 }
 .effort-card:popover-open {
   opacity: 1;
@@ -4632,6 +4641,9 @@ img.brand {
    the account and the two limits. */
 .sheet .body > .search-wrap {
   margin: 4px 16px 10px;
+}
+#model-sheet {
+  height: min(82dvh, var(--vvh));
 }
 .model-tabs {
   display: flex;
