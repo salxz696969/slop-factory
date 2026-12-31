@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <title>Slop Factory</title>
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#0a0a0d" />
+    <meta name="theme-color" content="#0a1020" />
     <meta name="format-detection" content="telephone=no" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -14,22 +14,22 @@
     <link rel="icon" type="image/png" href="/phone/icon-192.png" />
     <link rel="manifest" href="/phone/app.webmanifest" />
     <style>
-      html { background: #0a0a0d }
+      html { background: var(--ground, #0a1020) }
       #startup {
         position: fixed;
         inset: 0;
         display: grid;
         place-content: center;
         justify-items: center;
-        color: var(--t2, #a8aec9);
+        color: var(--t2, #c0c4cd);
         font: 400 16px/22px var(--font, -apple-system, system-ui, sans-serif);
       }
       #startup strong {
         margin: 18px 0 8px;
-        color: white;
+        color: var(--t1, #f4f8ff);
         font-size: 22px;
         line-height: 28px;
-        font-weight: 600;
+        font-weight: 850;
       }
       @media (prefers-reduced-motion: no-preference) {
         #startup svg { animation: breathe 1.4s ease-in-out infinite alternate }
@@ -37,6 +37,7 @@
       }
       #startup ~ #app { visibility: hidden }
     </style>
+    <script src="/phone/look.js"></script>
     <script type="module" src="/phone/app.js"></script>
   </head>
   <body>

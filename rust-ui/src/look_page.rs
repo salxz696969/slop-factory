@@ -104,6 +104,7 @@ impl App {
     fn wear(&mut self, choice: Choice) {
         if choice != self.stored.look {
             self.stored.look = choice.clone();
+            slop_factory_server::provide_look(look::for_phone(&choice));
             look::choose(choice);
             self.ctx.request_repaint();
         }

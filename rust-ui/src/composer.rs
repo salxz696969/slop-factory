@@ -320,7 +320,8 @@ impl App {
         let height = 17.0 + files + edit_height + 53.0;
         // It stands below a thread, and in the middle of the page for a new one. Between them it glides.
         let below = area.bottom() - 20.0 - height;
-        let middle = (area.center().y - 79.0).min(area.bottom() - 60.0 - height);
+        // In a low window it stands lower, so that the first words and the mascot have room over it.
+        let middle = (area.center().y - 79.0).max(area.top() + 262.0).min(area.bottom() - 60.0 - height);
         let draft_page = self.open.is_none() && !self.is_launching();
         let up = f32::from(u8::from(draft_page));
         let up = ahead(ui, "place", up, crate::motion::LAUNCH, settles && !self.composer.moves);
@@ -1765,8 +1766,11 @@ impl App {
     fn draft_page(&mut self, ui: &mut Ui, area: Rect, frame: Rect) {
         let Some(project) = self.project_id() else { return };
         let painter = ui.painter().clone();
-        let big =
-            if area.width() < 560.0 { sm(theme::text()).size(23.0, 29.0) } else { sm(theme::text()).size(34.0, 41.0) };
+        let big = match area.width() {
+            wide if wide < 480.0 => sm(theme::text()).size(23.0, 29.0),
+            wide if wide < 720.0 => sm(theme::text()).size(27.0, 34.0),
+            _ => sm(theme::text()).size(34.0, 41.0),
+        };
         let big = big.weight(850.0);
         let center = area.center().x;
         // Where the window is too low, there is only the box with what stands below it.

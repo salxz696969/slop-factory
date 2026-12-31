@@ -75,7 +75,11 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `log.rs`           | What goes into the activity log                                                           |
 | `notices.rs`       | Notifications of Windows; `webview/src/notices.rs` shows them                             |
 | `inside.rs`        | The server in the same program                                                            |
-| `theme.rs`         | Colors, fonts, icons, text styles                                                         |
+| `theme.rs`         | Fonts, icons, text styles, and the names of the colors                                    |
+| `look.rs`          | The themes, light and dark, accents, keys and corners, and the colors that come of them   |
+| `look_page.rs`     | The settings: "Look"                                                                      |
+| `key.rs`           | Buttons as the caps of a keyboard                                                         |
+| `mascot.rs`        | Sloppy, who stands on empty, loading and failed pages                                     |
 | `talk.rs`          | Live talk: what is worth saying while an agent works, and when; `speech.rs` says it       |
 | `mac.rs`           | What only a Mac needs: the PATH of the person when Finder starts the app                  |
 | `safe.rs`          | What keeps a text that cannot be drawn from ending the program                            |
@@ -178,21 +182,31 @@ new screen, then put both screenshots side by side.
 
 ## What floats, and what does not
 
-Everything that floats over the window has one look, in black, gray and blue: menus and their second menus, lists, the command palette, search,
-dialogs, sheets, notices, hints, hover cards, the find bars, "Scroll to end" and the button of the floating chat. Its colors begin with `POPUP`
-in `theme.rs`: the panel (`POPUP`) with a line of white at 12% (`POPUP_LINE`), fields (`POPUP_FIELD`), buttons and key labels (`POPUP_CONTROL`), and
-cards on a sheet (`POPUP_CARD`). `theme::frame` and `theme::float` draw the panel, `theme::focus` the blue line of 1.5 around a field that has the
-keyboard, and `theme::row` a row that is under the mouse, chosen with the keyboard or chosen in a list: `POPUP_ROW`, with `theme::row_icon` for its icon and
+Everything that floats over the window has one look: menus and their second menus, lists, the command palette, search,
+dialogs, sheets, notices, hints, hover cards, the find bars, "Scroll to end" and the button of the floating chat. Its colors begin with `popup`
+in `look.rs`: the panel with its line, fields, buttons and key labels, and cards on a sheet. `theme::frame` and `theme::float` draw the panel, `theme::focus` the line in the accent of 1.5 around a field that has the
+keyboard, and `theme::row` a row that is under the mouse, chosen with the keyboard or chosen in a list, with `theme::row_icon` for its icon and
 `theme::row_small` for its keys and small words. Menus and lists have a radius of 12, dialogs and sheets 16.
 
 Red is for deleting and errors, amber for warnings. A project and a thread group have no color of their own there, so `project_icon` is gray in a popup;
 only what shows or chooses a color shows it. `color_in_popup` is the scale of the limits there.
 
-What stands in the window keeps `PANEL`, `CONTROL`, `ACTIVE`, `HOVER` and `CODE`: the message box, code, commands, cards in a conversation, tabs, views. A
+What stands in the window has `panel`, `control`, `active`, `hover` and `code`: the message box, code, commands, cards in a conversation, tabs, views. A
 part that is drawn in both, such as `button` or `key_cap`, asks `theme::pops`, which looks at the layer of its painter. The floating chat is a chat and no
 popup: its layer is `Order::Middle`, below them.
 
 A new pair of text and ground belongs in the test `text_can_be_read_on_every_gray` (at least 4.5 to 1).
+
+## Themes
+
+- Every color is a function of `theme.rs` that asks `look::current()`. Do not write a color as a number elsewhere: it would be wrong in a light theme.
+- A `Theme` in `look.rs` has a few colors for dark and for light, and `Palette::of` mixes all others from them. Tests go over all themes in both, so a new
+  one that cannot be read fails there.
+- `look::changes()` counts up when the look changes. What keeps laid out text or painted pictures compares it.
+- The choice stands with the other settings of the window. `slop_factory_server::provide_look` hands it to the phone page, whose `look.js` wears it.
+- `key.rs` paints a button that stands above its place and goes down while it is held. `Keys::Flat` paints them as plain ones.
+- Sloppy is drawn in `mascot.rs`, out of parts that are colored by the theme. `rust/phone/sloppy.js` is written from there: run the test
+  `the_phone_has_the_same_drawings` once with `WRITE=1` after a change. All limbs belong to the body.
 
 ## The bars in the color of the project
 
@@ -200,11 +214,11 @@ A new pair of text and ground belongs in the test `text_can_be_read_on_every_gra
 
 - The strip with the project tabs is `strip`. The second bar (Search, the tabs of the views, the title of the thread, the head of a side chat in its
   column) is `band` with the line `band_line`. The window paints it once over its whole width before anything else, so
-  **what stands in it paints no ground of its own**. The bottom bar is black in every project, because the owner wanted it as in version 2 again. Only the thread list paints its part again, because it can lie over the chat.
-- `front` is the open tab, `on` a button that is on. Home and a new tab have `Shades::GRAY`.
+  **what stands in it paints no ground of its own**. The bottom bar has the ground of the theme in every project, because the owner wanted it as in version 2 again. Only the thread list paints its part again, because it can lie over the chat.
+- `front` is the open tab, `on` a button that is on. Home and a new tab have the grays of the theme, and so has everything unless "Project color" is on under Look.
 - A new color for words or icons there belongs in the test `words_and_icons_can_be_read_on_every_bar_and_each_bar_stands_apart`. What does not reach
   4.5 or 3 to 1 goes through `theme::readable`, which makes it lighter only there; icons of files do so with `file_icons::draw_on`.
-- What is inside a view begins below the bar and stays black, with gray buttons.
+- What is inside a view begins below the bar on the ground of the theme, with gray buttons.
 
 ## Motion
 

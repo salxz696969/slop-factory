@@ -323,6 +323,48 @@ impl Choice {
     }
 }
 
+/// The look for the phone page, which mixes the colors that lie between these by itself.
+pub fn for_phone(choice: &Choice) -> serde_json::Value {
+    let side = |dark: bool| {
+        let colors = choice.palette(dark);
+        let named = [
+            ("ground", colors.ground),
+            ("paper", colors.canvas),
+            ("t1", colors.text),
+            ("t2", colors.muted),
+            ("accent", colors.primary),
+            ("on", colors.on_primary),
+            ("focus", colors.focus_line),
+            ("second", colors.second),
+            ("slime", colors.slime),
+            ("bubble", colors.message),
+            ("sheet", colors.popup),
+            ("composer", colors.composer),
+            ("done", colors.success),
+            ("input", colors.warning_text),
+            ("info", colors.info_text),
+            ("danger", colors.error_text),
+            ("link", colors.link_web),
+            ("link-here", colors.link_here),
+            ("link-file", colors.link_file),
+            ("link-mail", colors.link_mail),
+            ("link-thread", colors.link_thread),
+            ("u-warn", colors.meter_warning),
+            ("u-crit", colors.meter_error),
+        ];
+        named
+            .into_iter()
+            .map(|(name, color)| {
+                (name.to_owned(), format!("#{:02x}{:02x}{:02x}", color.r(), color.g(), color.b()).into())
+            })
+            .collect::<serde_json::Map<String, serde_json::Value>>()
+    };
+    serde_json::json!({
+        "mode": choice.mode, "keys": choice.keys, "corners": choice.corners, "mascot": choice.mascot,
+        "dark": side(true), "light": side(false),
+    })
+}
+
 impl Palette {
     pub fn of(side: Side, dark: bool) -> Self {
         let Side { ground, paper, ink, accent, second, slime } = side;
@@ -551,4 +593,20 @@ pub fn changes() -> u64 {
 /// egui draws its letters anew one picture after the look changed, and nothing may show the old ones then.
 pub fn letters_changed() {
     count(&LAID, 1);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Before the phone has heard from the window it looks as the window does at first.
+    #[test]
+    fn the_phone_begins_with_the_usual_look() {
+        let page = include_str!("../../rust/phone/style.css");
+        let look = for_phone(&Choice::default());
+        for (name, color) in look["dark"].as_object().unwrap() {
+            let line = format!("--{name}: {};", color.as_str().unwrap());
+            assert!(page.contains(&line), "{look:#}");
+        }
+    }
 }

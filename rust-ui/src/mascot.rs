@@ -370,6 +370,52 @@ pub fn state_band(ui: &mut Ui, height: f32, of: Scene, title: &str, line: &str) 
 mod tests {
     use super::*;
 
+    /// The phone page draws the same Sloppy, with the colors as CSS variables. `WRITE=1` writes it anew.
+    #[test]
+    fn the_phone_has_the_same_drawings() {
+        let of_the_phone = |drawing: &str| {
+            colors().into_iter().fold(drawing.to_owned(), |drawing, (letter, _)| {
+                drawing.replace(&format!("{{{letter}}}"), &format!("var(--sl-{})", letter.to_ascii_lowercase()))
+            })
+        };
+        let mut text = String::from(
+            "// Sloppy, the mascot. Written by `the_phone_has_the_same_drawings` in rust-ui/src/mascot.rs.\n",
+        );
+        for (name, part) in [("BODY", format!("{BODY}{HAT}{CHEEKS}")), ("EYES", EYES.into()), ("SHUT", SHUT.into())] {
+            text += &format!("const {name} = `{}`;\n", of_the_phone(&part));
+        }
+        text += "// What lies behind the body, the face without its eyes, and what lies before it.\nconst SCENES = {\n";
+        for of in ALL {
+            let (back, face, front) = scene(of);
+            let eyes = match of {
+                Scene::Search => drawing(of, Part::Eyes),
+                Scene::Sleep => "SHUT".into(),
+                Scene::Oops => String::new(),
+                _ => "EYES".into(),
+            };
+            let eyes =
+                if ["EYES", "SHUT"].contains(&eyes.as_str()) { eyes } else { format!("`{}`", of_the_phone(&eyes)) };
+            let [back, face, front] = [&back, face, front].map(of_the_phone);
+            text += &format!(
+                "  {}: [\n    `{back}`,\n    `{face}`,\n    `{front}`,\n    {eyes},\n  ],\n",
+                format!("{of:?}").to_lowercase()
+            );
+        }
+        text += r#"};
+
+/** A picture of Sloppy, `side` points wide and high. */
+export function sloppy(scene, side = 132) {
+  const [back, face, front, eyes] = SCENES[scene];
+  return `<svg class="sloppy" width="${side}" height="${side}" viewBox="-6 0 252 252" fill="none" aria-hidden="true"><ellipse cx="120" cy="206" rx="78" ry="9" fill="var(--sl-k)" fill-opacity=".18"/>${back}${BODY}${face}<g class="sl-eyes">${eyes}</g>${front}</svg>`;
+}
+"#;
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../rust/phone/sloppy.js");
+        if std::env::var("WRITE").is_ok() {
+            std::fs::write(file, &text).unwrap();
+        }
+        assert!(std::fs::read_to_string(file).unwrap() == text, "run this test once with WRITE=1");
+    }
+
     #[test]
     fn every_scene_can_be_drawn_and_has_no_color_left_out() {
         for of in ALL {

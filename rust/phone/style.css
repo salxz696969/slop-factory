@@ -24,58 +24,91 @@
 :root {
   color-scheme: dark;
 
-  /* Desktop surfaces and actions (rust-ui/src/theme.rs) */
-  --bg: #0a0a0d;
-  --s1: #151518;
-  --s2: #1c1c20;
-  --s3: #2e2e31;
-  --s4: #414141;
-  --sheet: #141417;
-  --composer: #282828;
-  --control: #363636;
-  --blue: #0285ff;
-  --blue-hover: #0169cc;
-  --focus: #5f82d8;
-  --info: #6bb0ff;
-  --selected: color-mix(in srgb, var(--blue) 22%, transparent);
-  --bubble: #004f99;
-  --glass-hi: rgba(26, 26, 31, 0.84);
+  /* The look of the window (rust-ui/src/look.rs). look.js puts another chosen one over these. */
+  --ground: #0a1020;
+  --paper: #111a2e;
+  --t1: #f4f8ff;
+  --t2: #c0c4cd;
+  --accent: #b6f03c;
+  --on: #060e22;
+  --focus: #b6f03c;
+  --second: #ffc14a;
+  --slime: #b6f03c;
+  --bubble: #3c5232;
+  --sheet: #1c2538;
+  --composer: #222b3e;
+  --done: #2fd68c;
+  --input: #ffc233;
+  --info: #97c8ff;
+  --danger: #ffb1b1;
+  --link: #bfdeff;
+  --link-here: #9bedb9;
+  --link-file: #ffd298;
+  --link-mail: #e2d2ff;
+  --link-thread: #86e9e3;
+  --u-warn: #ffc233;
+  --u-crit: #ff6b6b;
+
+  /* Mixed from these */
+  --bg: var(--paper);
+  --s1: color-mix(in srgb, var(--t1) 6%, var(--paper));
+  --s2: color-mix(in srgb, var(--t1) 9%, var(--paper));
+  --s3: color-mix(in srgb, var(--t1) 16%, var(--paper));
+  --s4: color-mix(in srgb, var(--t1) 24%, var(--paper));
+  --control: color-mix(in srgb, var(--t1) 17%, var(--paper));
+  --blue: var(--accent);
+  --blue-hover: color-mix(in srgb, var(--accent) 86%, var(--t1));
+  --selected: color-mix(in srgb, var(--accent) 20%, transparent);
+  --glass-hi: color-mix(in srgb, var(--sheet) 84%, transparent);
   --blur: saturate(180%) blur(22px);
+
+  /* Keys (rust-ui/src/key.rs): how far a cap stands above its case, the wall below it and the line around both */
+  --up: 4px;
+  --wall: 45%;
+  --night: #000;
+  --rim: color-mix(in srgb, var(--ground) 45%, #000);
+  --shine: rgb(255 255 255 / 0.2);
+  --cap: var(--control);
+
+  /* Sloppy (rust-ui/src/mascot.rs) */
+  --sl-b: var(--slime);
+  --sl-k: #10203c;
+  --sl-d: color-mix(in srgb, var(--slime) 76%, var(--sl-k));
+  --sl-h: var(--second);
+  --sl-w: #fff;
+  --sl-a: #5ea8ff;
+  --sl-r: #ff7b86;
+  --sl-p: #ffd9b8;
+  --sl-t: #c9d3e6;
+  --sl-g: #9aa9c4;
+  --sl-s: color-mix(in srgb, var(--slime) 50%, #fff);
 
   /* Hairlines */
   --hair: 0.5px;
-  /* BORDER, POPUP_LINE and FLOATING_LINE of theme.rs: white at 8.6%, 12% and 14%. */
-  --line: rgba(255, 255, 255, 0.086);
-  --line-2: rgba(255, 255, 255, 0.12);
-  --line-3: rgba(255, 255, 255, 0.14);
+  --line: color-mix(in srgb, var(--t1) 10%, transparent);
+  --line-2: color-mix(in srgb, var(--t1) 14%, transparent);
+  --line-3: color-mix(in srgb, var(--t1) 17%, transparent);
   --highlight: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 
   /* Text */
-  --t1: #fff;
-  --t2: #a8aec9;
-  --t3: #8c91aa;
-  --t4: #46464e;
-  --on-white: #0b0b0e;
+  --t3: color-mix(in srgb, var(--t2) 84%, var(--paper));
+  --t4: color-mix(in srgb, var(--t1) 34%, var(--paper));
+  --on-white: var(--paper);
+  /* Shadows and scrims are lighter on a light page. */
+  --dim: 1;
 
   /* Status (brand colors) */
-  --done: #00bc7d;
-  --input: #e0af68;
-  --work: #2b7fff;
-  --arch: #a1a1a1;
+  --work: #4d9bff;
+  --arch: color-mix(in srgb, var(--t2) 80%, var(--paper));
 
   /* Roles */
-  /* The floating chat of the desktop (FLOATING): close to the page, and blue like the rest. */
-  --btw: #6bb0ff;
-  --btw-bg: #0e0e11;
+  --btw: var(--info);
+  --btw-bg: var(--sheet);
   --btw-bubble: transparent;
-  --danger: #ff8587;
-  --link: #50a2ff;
   --claude: #d97757;
 
   /* Usage thresholds */
-  --u-ok: var(--blue);
-  --u-warn: #ffb900;
-  --u-crit: #ff8587;
+  --u-ok: var(--accent);
 
   /* Radii */
   --r-xs: 8px;
@@ -133,6 +166,43 @@
   /* Type */
   --font: "Inter", -apple-system, system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+:root.light {
+  color-scheme: light;
+  --s1: color-mix(in srgb, var(--t1) 4%, var(--paper));
+  --s2: color-mix(in srgb, var(--t1) 6%, var(--paper));
+  --s3: color-mix(in srgb, var(--t1) 10%, var(--paper));
+  --s4: color-mix(in srgb, var(--t1) 17%, var(--paper));
+  --control: color-mix(in srgb, var(--t1) 8%, var(--paper));
+  --work: #0a5fd0;
+  --dim: 0.3;
+  --wall: 28%;
+  --night: var(--t1);
+  --rim: color-mix(in srgb, var(--t1) 58%, var(--paper));
+  --shine: rgb(255 255 255 / 0.55);
+  --cap: color-mix(in srgb, #fff 72%, var(--control));
+  /* The hues of tools are pale on purpose, and deeper here. */
+  --hue-ink: 46%;
+}
+:root[data-keys="low"] {
+  --up: 1.5px;
+}
+:root[data-corners="sharp"] {
+  --r-xs: 3px;
+  --r-sm: 4px;
+  --r-md: 5px;
+  --r-lg: 6px;
+  --r-xl: 8px;
+  --r-sheet: 10px;
+}
+:root[data-corners="soft"] {
+  --r-xs: 11px;
+  --r-sm: 14px;
+  --r-md: 18px;
+  --r-lg: 22px;
+  --r-xl: 28px;
+  --r-sheet: 32px;
 }
 
 :root.typing {
@@ -286,7 +356,7 @@ img.brand {
     box-shadow var(--d-fast);
 }
 .icon-btn:active::before {
-  background: rgba(255, 255, 255, 0.1);
+  background: color-mix(in srgb, var(--t1) 10%, transparent);
 }
 .icon-btn:active {
   color: var(--t1);
@@ -299,7 +369,7 @@ img.brand {
   box-shadow: none;
 }
 .icon-btn.plain:active::before {
-  background: rgba(255, 255, 255, 0.08);
+  background: color-mix(in srgb, var(--t1) 8%, transparent);
 }
 
 .sq {
@@ -312,7 +382,7 @@ img.brand {
   flex: none;
 }
 .sq:active {
-  background: rgba(255, 255, 255, 0.08);
+  background: color-mix(in srgb, var(--t1) 8%, transparent);
 }
 
 .pi {
@@ -329,7 +399,7 @@ img.brand {
   position: relative;
 }
 .pi.plain {
-  background: rgba(255, 255, 255, 0.07);
+  background: color-mix(in srgb, var(--t1) 7%, transparent);
   box-shadow: inset 0 0 0 var(--hair) var(--line-2);
   color: var(--t2);
 }
@@ -396,7 +466,7 @@ img.brand {
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  background: conic-gradient(var(--rc, var(--u-ok)) calc(var(--u, 0) * 1%), rgba(255, 255, 255, 0.14) 0);
+  background: conic-gradient(var(--rc, var(--u-ok)) calc(var(--u, 0) * 1%), color-mix(in srgb, var(--t1) 14%, transparent) 0);
   -webkit-mask: radial-gradient(closest-side, transparent 74%, #000 77%);
   mask: radial-gradient(closest-side, transparent 74%, #000 77%);
 }
@@ -473,7 +543,7 @@ img.brand {
   padding-right: 28px;
   background: color-mix(in srgb, var(--arch) 55%, #000);
   color: #fff;
-  font: 600 15px/20px var(--font);
+  font: 700 15px/20px var(--font);
   opacity: 0;
   pointer-events: none;
 }
@@ -481,7 +551,7 @@ img.brand {
   z-index: var(--z-thread);
   transform: translateX(100%);
   visibility: hidden;
-  box-shadow: -12px 0 32px rgba(0, 0, 0, 0.55);
+  box-shadow: -12px 0 32px rgb(0 0 0 / calc(0.55 * var(--dim)));
   transition:
     transform var(--d-push) var(--ease-ios),
     border-radius var(--d-push) var(--ease-ios),
@@ -539,8 +609,8 @@ img.brand {
   display: flex;
   align-items: center;
   gap: 4px;
-  background: #222226;
-  border-bottom: 1px solid #38383d;
+  background: var(--ground);
+  border-bottom: 1px solid var(--line);
   transition: background-color var(--d-fast), border-color var(--d-fast);
 }
 #head.colored {
@@ -562,7 +632,7 @@ img.brand {
   padding: 0 8px 0 6px;
   border-radius: 12px;
   max-width: calc(100% - 108px);
-  font: 600 17px/22px var(--font);
+  font: 700 17px/22px var(--font);
   color: var(--t1);
 }
 .switch-btn > .pi {
@@ -592,7 +662,7 @@ img.brand {
   position: absolute;
   inset: 4px 0;
   border-radius: 20px;
-  background: rgba(255, 255, 255, 0.06);
+  background: color-mix(in srgb, var(--t1) 6%, transparent);
   box-shadow: inset 0 0 0 var(--hair) var(--line-2);
 }
 .usage-trigger > * {
@@ -615,7 +685,7 @@ img.brand {
   stroke-linecap: round;
 }
 .split-ring .ring-track {
-  stroke: rgba(255, 255, 255, 0.14);
+  stroke: color-mix(in srgb, var(--t1) 14%, transparent);
 }
 .split-ring .num {
   position: relative;
@@ -627,7 +697,7 @@ img.brand {
   font-weight: 700;
 }
 .usage-trigger .pct {
-  font: 600 13px/18px var(--font);
+  font: 700 13px/18px var(--font);
   padding-right: 4px;
 }
 
@@ -642,14 +712,14 @@ img.brand {
   display: flex;
   align-items: center;
   margin: 0 var(--list-margin) 10px;
-  background: var(--selected);
+  background: var(--s2);
   border-radius: var(--list-radius);
-  color: var(--info);
+  color: var(--t1);
 }
 #alert-invite button {
   min-height: 44px;
   min-width: 44px;
-  font: 500 14px/20px var(--font);
+  font: 560 14px/20px var(--font);
 }
 #alert-invite button:first-child {
   flex: 1;
@@ -703,7 +773,7 @@ img.brand {
   flex: none;
 }
 .search-cancel {
-  font: 500 16px/22px var(--font);
+  font: 560 16px/22px var(--font);
   color: var(--t1);
   height: 44px;
   padding: 0 4px;
@@ -722,7 +792,7 @@ img.brand {
   align-items: center;
   gap: 7px;
   padding: 14px 16px 6px;
-  font: 600 12px/16px var(--font);
+  font: 700 12px/16px var(--font);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--t3);
@@ -794,7 +864,7 @@ img.brand {
   overflow: hidden;
   white-space: nowrap;
   color: #fff;
-  font: 600 14px/18px var(--font);
+  font: 700 14px/18px var(--font);
   background: #3a3a40;
   transition: background-color 150ms;
 }
@@ -827,7 +897,7 @@ img.brand {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  font: 600 12px/16px var(--font);
+  font: 700 12px/16px var(--font);
   color: #fff;
   text-align: center;
 }
@@ -887,7 +957,7 @@ img.brand {
     inset 1px 0 0 color-mix(in srgb, var(--g) 25%, transparent),
     inset -1px 0 0 color-mix(in srgb, var(--g) 25%, transparent),
     inset 0 1px 0 color-mix(in srgb, var(--g) 25%, transparent);
-  font: 600 16px/22px var(--font);
+  font: 700 16px/22px var(--font);
   color: var(--t1);
   text-align: start;
 }
@@ -895,8 +965,8 @@ img.brand {
   margin-top: 10px;
 }
 .proj-head .num {
-  font: 500 13px/18px var(--font);
-  color: rgba(255, 255, 255, 0.7);
+  font: 560 13px/18px var(--font);
+  color: color-mix(in srgb, var(--t1) 70%, transparent);
 }
 .proj-head:active {
   background: color-mix(in srgb, var(--g) 18%, var(--bg));
@@ -915,6 +985,12 @@ img.brand {
     inset 1px 0 0 color-mix(in srgb, var(--g) 25%, transparent),
     inset -1px 0 0 color-mix(in srgb, var(--g) 25%, transparent),
     inset 0 -1px 0 color-mix(in srgb, var(--g) 25%, transparent);
+}
+.swipe-row.in-proj .swipe-bg {
+  inset: 0 1px;
+}
+.swipe-row.in-proj.end .swipe-bg {
+  bottom: 4px;
 }
 .swipe-row.in-proj .swipe-face {
   margin: 0 1px;
@@ -976,12 +1052,12 @@ img.brand {
   color: var(--t1);
 }
 .row.new .row-title {
-  font-weight: 500;
+  font-weight: 560;
   color: var(--t1);
 }
 .row-title mark,
 .row-sub mark {
-  background: rgba(255, 255, 255, 0.12);
+  background: color-mix(in srgb, var(--t1) 12%, transparent);
   color: var(--t1);
   border-radius: 3px;
   padding: 0 2px;
@@ -1016,15 +1092,15 @@ img.brand {
 }
 .row-sub .st.working {
   color: var(--work);
-  font-weight: 500;
+  font-weight: 560;
 }
 .row-sub .st.input {
   color: var(--input);
-  font-weight: 500;
+  font-weight: 560;
 }
 .row-sub .st.danger {
   color: var(--danger);
-  font-weight: 500;
+  font-weight: 560;
 }
 .live-dot {
   width: 6px;
@@ -1035,7 +1111,7 @@ img.brand {
   flex: none;
 }
 .btw-tag {
-  font: 600 11.5px/15px var(--font);
+  font: 700 11.5px/15px var(--font);
   color: var(--btw);
   background: color-mix(in srgb, var(--btw) 16%, transparent);
   padding: 1px 5px;
@@ -1062,21 +1138,14 @@ img.brand {
   align-items: center;
   justify-content: center;
   text-align: center;
-  padding: 84px 32px 40px;
+  padding: 56px 32px 40px;
   gap: 8px;
 }
-.empty-state .empty-ic {
-  width: 56px;
-  height: 56px;
-  border-radius: 18px;
-  display: grid;
-  place-items: center;
-  background: color-mix(in srgb, var(--g) 12%, transparent);
-  color: color-mix(in srgb, var(--g) 80%, #fff);
-  margin-bottom: 4px;
+.empty-state .sloppy {
+  margin-bottom: 8px;
 }
 .empty-state b {
-  font: 600 18px/24px var(--font);
+  font: 850 22px/28px var(--font);
   color: var(--t1);
 }
 .empty-state p {
@@ -1095,7 +1164,7 @@ img.brand {
   background: var(--s2);
   box-shadow: inset 0 0 0 var(--hair) var(--line-2);
   color: var(--t2);
-  font: 600 15px/20px var(--font);
+  font: 700 15px/20px var(--font);
   text-align: center;
 }
 
@@ -1147,7 +1216,7 @@ img.brand {
   color: var(--g);
 }
 .tab span {
-  font: 600 11px/13px var(--font);
+  font: 700 11px/13px var(--font);
 }
 .tab .badge {
   position: absolute;
@@ -1166,7 +1235,7 @@ img.brand {
 }
 .tab .badge.input {
   background: var(--input);
-  color: #1b1306;
+  color: var(--paper);
 }
 .tab .badge.working {
   background: color-mix(in srgb, var(--work) 24%, var(--s2));
@@ -1202,11 +1271,11 @@ img.brand {
   align-items: center;
   gap: 8px;
   border-radius: 8px;
-  background: #222226;
+  background: var(--s1);
   box-shadow:
-    inset 0 0 0 1px #38383d,
-    0 8px 24px rgba(0, 0, 0, 0.45);
-  font: 500 15px/20px var(--font);
+    inset 0 0 0 1px var(--line-3),
+    0 8px 24px rgb(0 0 0 / calc(0.45 * var(--dim)));
+  font: 560 15px/20px var(--font);
   color: var(--t1);
   transition:
     transform var(--d-med) var(--ease-ios),
@@ -1216,7 +1285,7 @@ img.brand {
   background: color-mix(in srgb, var(--project) 24%, var(--bg));
   box-shadow:
     inset 0 0 0 1px color-mix(in srgb, var(--project) 45%, var(--bg)),
-    0 8px 24px rgba(0, 0, 0, 0.45);
+    0 8px 24px rgb(0 0 0 / calc(0.45 * var(--dim)));
 }
 #project-pick svg {
   color: var(--t2);
@@ -1244,7 +1313,7 @@ img.brand {
   height: var(--fab);
   border-radius: 50%;
   background: var(--blue);
-  color: var(--t1);
+  color: var(--on);
   display: grid;
   place-items: center;
   transition:
@@ -1275,11 +1344,11 @@ img.brand {
   border-radius: 6px;
 }
 .thead-title:active {
-  background: rgba(255, 255, 255, 0.1);
+  background: color-mix(in srgb, var(--t1) 10%, transparent);
 }
 .thead-title b {
   display: block;
-  font: 600 16px/21px var(--font);
+  font: 700 16px/21px var(--font);
   color: var(--t1);
 }
 .thead-title small {
@@ -1334,8 +1403,8 @@ img.brand {
   background: linear-gradient(
     to bottom,
     var(--bg) 0%,
-    rgba(10, 10, 13, 0.7) 24%,
-    rgba(10, 10, 13, 0.18) 62%,
+    color-mix(in srgb, var(--bg) 70%, transparent) 24%,
+    color-mix(in srgb, var(--bg) 18%, transparent) 62%,
     transparent 100%
   );
   pointer-events: none;
@@ -1408,9 +1477,9 @@ img.brand {
   white-space: nowrap;
 }
 .me .me-link {
-  color: #a8d4ff;
+  color: var(--link);
   text-decoration: underline;
-  text-decoration-color: rgba(168, 212, 255, 0.45);
+  text-decoration-color: color-mix(in srgb, var(--link) 45%, transparent);
   text-underline-offset: 3px;
 }
 .me.waits .me-bubble,
@@ -1475,7 +1544,7 @@ img.brand {
   justify-content: center;
   gap: 6px;
   padding: 10px;
-  font: 500 12px/16px var(--font);
+  font: 560 12px/16px var(--font);
 }
 .me .me-img-state.error {
   color: var(--t2);
@@ -1501,7 +1570,7 @@ img.brand {
   background: var(--s1);
   box-shadow: inset 0 0 0 var(--hair) var(--line-2);
   color: var(--t1);
-  font: 500 13.5px/18px var(--font);
+  font: 560 13.5px/18px var(--font);
   cursor: pointer;
 }
 .me-file svg:last-child {
@@ -1522,7 +1591,7 @@ img.brand {
   align-items: center;
   gap: 8px;
   margin-top: 4px;
-  font: 500 13px/18px var(--font);
+  font: 560 13px/18px var(--font);
   color: var(--t3);
 }
 .me .me-meta.bad {
@@ -1530,7 +1599,7 @@ img.brand {
 }
 .me .me-meta .read-now {
   color: var(--t1);
-  font-weight: 600;
+  font-weight: 700;
   font-size: 14px;
   padding: 6px 4px;
   margin: -6px 0;
@@ -1540,7 +1609,7 @@ img.brand {
   align-items: center;
   gap: 8px;
   margin-top: 4px;
-  font: 500 13px/18px var(--font);
+  font: 560 13px/18px var(--font);
   color: var(--t3);
 }
 .me.show-meta .me-tools {
@@ -1556,7 +1625,7 @@ img.brand {
   border-radius: 8px;
   color: var(--t2);
   background: var(--s2);
-  font: 500 13px/18px var(--font);
+  font: 560 13px/18px var(--font);
 }
 .me .me-copy.ok {
   color: var(--done);
@@ -1566,7 +1635,7 @@ img.brand {
   color: var(--btw);
   border-radius: 6px;
   padding: 1px 6px;
-  font-weight: 500;
+  font-weight: 560;
 }
 
 /* AI Prose */
@@ -1593,7 +1662,7 @@ img.brand {
 .ai h5,
 .ai h6 {
   margin: 20px 0 10.39px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--t1);
 }
 .ai h3 {
@@ -1623,16 +1692,16 @@ img.brand {
   color: var(--t3);
 }
 .ai b {
-  font-weight: 600;
+  font-weight: 700;
   color: var(--t1);
 }
 .ai code {
   /* Code among the words: CODE of spark.rs on white at 10%, at 87.5% of the text. */
   font: 0.875em var(--mono);
-  background: rgba(255, 255, 255, 0.1);
+  background: color-mix(in srgb, var(--t1) 10%, transparent);
   padding: 0 5px 2px;
   border-radius: 4px;
-  color: #b1b9f9;
+  color: var(--info);
 }
 .ai blockquote {
   border-left: 2px solid var(--line-3);
@@ -1653,10 +1722,10 @@ img.brand {
   color: var(--link);
 }
 .here {
-  color: #4ade80;
+  color: var(--link-here);
 }
 .file {
-  color: #ffb454;
+  color: var(--link-file);
 }
 .file-link {
   display: inline;
@@ -1674,9 +1743,9 @@ img.brand {
   text-decoration: none;
 }
 .code-file code {
-  color: #ffb454;
+  color: var(--link-file);
   text-decoration: underline;
-  text-decoration-color: rgba(255, 180, 84, 0.38);
+  text-decoration-color: color-mix(in srgb, var(--link-file) 38%, transparent);
   text-underline-offset: 2px;
 }
 .thread-link {
@@ -1731,16 +1800,16 @@ img.brand {
   background: var(--s1);
   box-shadow: inset 0 0 0 var(--hair) var(--line-2);
   color: var(--t2);
-  font: 500 13.5px/18px var(--font);
+  font: 560 13.5px/18px var(--font);
 }
 .ai-img-box.error {
   cursor: pointer;
 }
 .mail {
-  color: #c4a1ff;
+  color: var(--link-mail);
 }
 .thread {
-  color: #52dfd7;
+  color: var(--link-thread);
 }
 
 /* Code blocks with language header + copy + clamp */
@@ -1769,11 +1838,11 @@ img.brand {
   display: flex;
   align-items: center;
   gap: 5px;
-  font: 500 13.5px/18px var(--font);
+  font: 560 13.5px/18px var(--font);
   color: var(--t2);
 }
 .code .copy:active {
-  background: rgba(255, 255, 255, 0.08);
+  background: color-mix(in srgb, var(--t1) 8%, transparent);
 }
 .code .copy.ok {
   color: var(--done);
@@ -1806,13 +1875,13 @@ img.brand {
   width: 100%;
   height: 40px;
   text-align: center;
-  font: 500 14px/20px var(--font);
+  font: 560 14px/20px var(--font);
   color: var(--t2);
   border-top: var(--hair) solid var(--line);
-  background: rgba(255, 255, 255, 0.015);
+  background: color-mix(in srgb, var(--t1) 1.5%, transparent);
 }
 .code .more:active {
-  background: rgba(255, 255, 255, 0.06);
+  background: color-mix(in srgb, var(--t1) 6%, transparent);
 }
 
 /* Tables */
@@ -1832,7 +1901,7 @@ img.brand {
 }
 .table-wrap th {
   background: var(--s2);
-  font-weight: 600;
+  font-weight: 700;
   color: var(--t1);
   white-space: nowrap;
 }
@@ -1856,7 +1925,7 @@ img.brand {
   margin-top: 8px;
   min-height: 36px;
   color: var(--t3);
-  font: 500 13px/18px var(--font);
+  font: 560 13px/18px var(--font);
 }
 /* Icons only, each a square for the thumb; what they do is in their labels for VoiceOver. */
 .reply-copy,
@@ -1870,11 +1939,11 @@ img.brand {
   padding: 0 8px;
   border-radius: 8px;
   color: var(--t3);
-  font: 500 13px/18px var(--font);
+  font: 560 13px/18px var(--font);
 }
 .reply-copy:active,
 .reply-read:active {
-  background: rgba(255, 255, 255, 0.06);
+  background: color-mix(in srgb, var(--t1) 6%, transparent);
   color: var(--t1);
 }
 .reply-copy.ok {
@@ -1897,7 +1966,7 @@ img.brand {
   border-radius: 11px;
   background: var(--composer);
   color: var(--t2);
-  font: 500 11px/14px var(--mono);
+  font: 560 11px/14px var(--mono);
 }
 
 /* Work folds & lines of work, as rust-ui/src/timeline.rs draws them: rows of 28, text of 14 on 22.75, icons of 16 at 6. */
@@ -1956,11 +2025,11 @@ img.brand {
   color: color-mix(in srgb, var(--t2) 70%, transparent);
 }
 .step-node.lit {
-  color: var(--hue);
+  color: color-mix(in srgb, var(--hue) var(--hue-ink, 100%), var(--t1));
 }
 .step.alert {
-  color: #ffb900;
-  font-weight: 500;
+  color: var(--input);
+  font-weight: 560;
 }
 .step .cut,
 .step .few {
@@ -1969,7 +2038,7 @@ img.brand {
   text-overflow: ellipsis;
 }
 .step b {
-  font-weight: 600;
+  font-weight: 700;
 }
 .step .answer {
   color: var(--t1);
@@ -1978,7 +2047,7 @@ img.brand {
 .step.call,
 .step.call .step-node {
   /* A call has one color from its sign to its last word. */
-  color: var(--hue);
+  color: color-mix(in srgb, var(--hue) var(--hue-ink, 100%), var(--t1));
 }
 .step[data-fold] {
   min-height: 36px;
@@ -2023,7 +2092,7 @@ img.brand {
   gap: 4px;
   background: var(--s2);
   color: var(--t2);
-  font: 500 12px/16px var(--font);
+  font: 560 12px/16px var(--font);
 }
 .detail-copy:active {
   background: var(--s3);
@@ -2045,7 +2114,7 @@ img.brand {
   -webkit-overflow-scrolling: touch;
 }
 .detail-pre .diff-add {
-  color: #4ade80;
+  color: var(--done);
 }
 .detail-pre .diff-del {
   color: var(--danger);
@@ -2062,7 +2131,7 @@ img.brand {
   align-items: center;
   gap: 6px;
   color: var(--t2);
-  font: 500 13.5px/19px var(--font);
+  font: 560 13.5px/19px var(--font);
 }
 .detail-imgs {
   display: flex;
@@ -2095,7 +2164,7 @@ img.brand {
   color: var(--t2);
 }
 .detail-a {
-  font: 500 14px/20px var(--font);
+  font: 560 14px/20px var(--font);
   color: var(--t1);
   margin-top: 2px;
 }
@@ -2121,7 +2190,7 @@ img.brand {
   margin-top: 8px;
 }
 .thought-body b {
-  font-weight: 600;
+  font-weight: 700;
   color: var(--t2);
 }
 .thought-done {
@@ -2174,7 +2243,7 @@ img.brand {
   height: 15px;
 }
 .live .live-word {
-  font-weight: 600;
+  font-weight: 700;
   color: var(--accent, var(--info));
   white-space: nowrap;
   position: relative;
@@ -2188,14 +2257,14 @@ img.brand {
 .live.waiting .live-star,
 .live.waiting > .star,
 .live.waiting .live-word {
-  color: #ffb900;
+  color: var(--input);
 }
 .live.waiting > .star {
   width: 32px;
   flex: none;
   padding: 3.5px 8.5px 0 6.5px;
   height: 22px;
-  color: #ffb900;
+  color: var(--input);
 }
 /* The light: 72 wide, once over the words in 2.2 s, in 30 steps, white at its middle (rust-ui/src/light.rs). */
 .shimmer {
@@ -2206,7 +2275,7 @@ img.brand {
   content: attr(data-text);
   position: absolute;
   inset: 0;
-  color: #fff;
+  color: var(--t1);
   pointer-events: none;
   white-space: inherit;
   overflow: hidden;
@@ -2355,11 +2424,11 @@ img.brand {
   display: flex;
   align-items: center;
   padding: 0 4px 0 5px;
-  background: rgba(24, 19, 38, 0.86);
+  background: color-mix(in srgb, var(--btw-bg) 88%, transparent);
   -webkit-backdrop-filter: var(--blur);
   backdrop-filter: var(--blur);
   box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.48),
+    0 8px 24px rgb(0 0 0 / calc(0.48 * var(--dim))),
     inset 0 0 0 var(--hair) color-mix(in srgb, var(--btw) 32%, transparent);
   transition:
     box-shadow var(--d-fast) var(--ease-usual),
@@ -2375,7 +2444,7 @@ img.brand {
 }
 #btw-pill.unseen {
   box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.48),
+    0 8px 24px rgb(0 0 0 / calc(0.48 * var(--dim))),
     inset 0 0 0 1px color-mix(in srgb, var(--btw) 58%, transparent);
 }
 #btw-pill.hop {
@@ -2438,7 +2507,7 @@ img.brand {
   height: 8px;
   border-radius: 50%;
   background: var(--btw);
-  box-shadow: 0 0 0 2px #181326;
+  box-shadow: 0 0 0 2px var(--btw-bg);
 }
 #btw-pill .pill-text {
   display: flex;
@@ -2452,7 +2521,7 @@ img.brand {
   max-width: 240px;
 }
 #btw-pill .lbl {
-  font: 600 14.5px/20px var(--font);
+  font: 700 14.5px/20px var(--font);
   color: var(--t1);
   flex: none;
 }
@@ -2465,10 +2534,10 @@ img.brand {
 }
 #btw-pill.unseen .st {
   color: var(--t1);
-  font-weight: 600;
+  font-weight: 700;
 }
 #btw-pill[data-status="error"] .st {
-  color: color-mix(in srgb, var(--danger) 88%, #fff);
+  color: color-mix(in srgb, var(--danger) 88%, var(--t1));
 }
 #btw-pill .pill-x {
   width: 32px;
@@ -2491,7 +2560,7 @@ img.brand {
 }
 #btw-pill .pill-x:active {
   color: var(--danger);
-  background: rgba(255, 92, 92, 0.14);
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
 }
 :root.typing #btw-pill {
   padding: 0 6px;
@@ -2527,9 +2596,9 @@ img.brand {
   -webkit-backdrop-filter: var(--blur);
   backdrop-filter: var(--blur);
   box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.45),
+    0 8px 24px rgb(0 0 0 / calc(0.45 * var(--dim))),
     inset 0 0 0 var(--hair) var(--line-2);
-  font: 600 14px/20px var(--font);
+  font: 700 14px/20px var(--font);
   opacity: 0;
   transform: translateY(4px);
   pointer-events: none;
@@ -2546,7 +2615,7 @@ img.brand {
 #new-thread,
 #chat-options {
   box-shadow:
-    0 10px 30px rgba(0, 0, 0, 0.48),
+    0 10px 30px rgb(0 0 0 / calc(0.48 * var(--dim))),
     inset 0 0 0 var(--hair) var(--line-2),
     var(--highlight);
 }
@@ -2555,11 +2624,6 @@ img.brand {
   height: var(--fab);
   padding: 0;
   margin-left: auto;
-  border-radius: var(--r-sm);
-  background: var(--blue);
-}
-#chat-options:active {
-  background: var(--blue-hover);
 }
 #to-bottom .new-dot {
   width: 6px;
@@ -2601,12 +2665,12 @@ img.brand {
 }
 .dock-head h3 {
   margin: 0;
-  font: 500 16px/22px var(--font);
+  font: 560 16px/22px var(--font);
   color: var(--t1);
   flex: 1;
 }
 .dock-cap {
-  font: 600 12px/16px var(--font);
+  font: 700 12px/16px var(--font);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--t3);
@@ -2650,14 +2714,14 @@ img.brand {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  font: 600 15px/20px var(--font);
+  font: 700 15px/20px var(--font);
   padding: 0 12px;
   background: var(--control);
   color: var(--t1);
 }
 .dock-btn.primary {
   background: var(--blue);
-  color: var(--t1);
+  color: var(--on);
 }
 .dock-btn:disabled {
   opacity: 0.45;
@@ -2669,7 +2733,7 @@ img.brand {
   margin-top: 6px;
   margin-bottom: -4px;
   text-align: center;
-  font: 500 15px/20px var(--font);
+  font: 560 15px/20px var(--font);
   color: var(--t2);
 }
 
@@ -2680,7 +2744,7 @@ img.brand {
 .speech-track {
   height: 3px;
   border-radius: 2px;
-  background: rgba(255, 255, 255, 0.14);
+  background: color-mix(in srgb, var(--t1) 14%, transparent);
   overflow: hidden;
   margin-bottom: 8px;
 }
@@ -2705,7 +2769,7 @@ img.brand {
   border-radius: 8px;
   background: var(--control);
   color: var(--t1);
-  font: 500 13px/18px var(--font);
+  font: 560 13px/18px var(--font);
   text-align: center;
 }
 .speech-ctrls {
@@ -2718,7 +2782,7 @@ img.brand {
   height: 36px;
   border-radius: 50%;
   background: var(--blue);
-  color: var(--t1);
+  color: var(--on);
   display: grid;
   place-items: center;
 }
@@ -2731,7 +2795,7 @@ img.brand {
   place-items: center;
 }
 .speech-ic:active {
-  background: rgba(255, 255, 255, 0.08);
+  background: color-mix(in srgb, var(--t1) 8%, transparent);
   color: var(--t1);
 }
 .speech-ic:disabled {
@@ -2772,7 +2836,7 @@ img.brand {
   transition: transform 150ms ease;
 }
 .toggle-row[aria-pressed="true"] .switch {
-  background: #2080f5;
+  background: var(--accent);
 }
 .toggle-row[aria-pressed="true"] .switch::after {
   transform: translateX(15px);
@@ -2798,13 +2862,13 @@ img.brand {
   width: 16px;
   background: var(--input);
 }
-/* The question above the box, as the desktop's question panel (composer.rs): #232323 with a line of white at 6% and
+/* The question above the box, as the desktop's question panel (composer.rs): a composer with a line and
    corners of 16; its head in 12 and quiet; options of 8 without ground, a round dot of CONTROL with a line of white at
    55% that turns blue with a white middle when chosen, the name in 14 and 500 at 70% white, what it means in 11. */
 .dock-card.question {
-  background: #232323;
+  background: var(--composer);
   border-radius: 16px;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--t1) 6%, transparent);
   padding: 12px 14px;
 }
 .dock-card.question .dock-cap {
@@ -2837,7 +2901,7 @@ img.brand {
   transition: background-color 150ms;
 }
 .opt:active {
-  background: rgba(255, 255, 255, 0.05);
+  background: color-mix(in srgb, var(--t1) 5%, transparent);
 }
 .opt i {
   width: 15px;
@@ -2845,7 +2909,7 @@ img.brand {
   margin-top: 3px;
   border-radius: 50%;
   background: var(--control);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.55);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--t1) 55%, transparent);
   display: grid;
   place-items: center;
   flex: none;
@@ -2854,7 +2918,7 @@ img.brand {
   display: none;
 }
 .opt[aria-pressed="true"] i {
-  background: radial-gradient(circle, #fff 0 3px, var(--blue) 3.5px);
+  background: radial-gradient(circle, var(--on) 0 3px, var(--blue) 3.5px);
   box-shadow: none;
 }
 .opt.multi i {
@@ -2865,12 +2929,12 @@ img.brand {
 }
 .opt.multi[aria-pressed="true"] i svg {
   display: block;
-  color: #fff;
+  color: var(--on);
 }
 .opt b {
   display: block;
-  font: 500 16px/22px var(--font);
-  color: rgba(255, 255, 255, 0.7);
+  font: 560 16px/22px var(--font);
+  color: color-mix(in srgb, var(--t1) 70%, transparent);
 }
 .opt[aria-pressed="true"] b {
   color: var(--t1);
@@ -2906,7 +2970,7 @@ img.brand {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font: 600 13px/18px var(--font);
+  font: 700 13px/18px var(--font);
   flex: none;
 }
 
@@ -2922,7 +2986,7 @@ img.brand {
   box-shadow: inset 0 0 0 var(--hair) var(--line-2);
   align-items: center;
   gap: 9px;
-  font: 500 15px/20px var(--font);
+  font: 560 15px/20px var(--font);
   color: var(--t1);
 }
 .dock-summary .act-lbl {
@@ -2945,11 +3009,11 @@ img.brand {
   padding: 0 12px;
 }
 .box {
-  /* composer.rs: COMPOSER with a line of #14141b and corners of 16, no light line and no ring when it has the keyboard. */
+  /* composer.rs: COMPOSER with a line of the look and corners of 16, no light line and no ring when it has the keyboard. */
   position: relative;
   background: var(--composer);
   border-radius: 16px;
-  box-shadow: inset 0 0 0 1px #14141b;
+  box-shadow: inset 0 0 0 1px var(--line-3);
 }
 .box textarea {
   padding: 13px 16px 4px;
@@ -2999,7 +3063,7 @@ img.brand {
   display: flex;
   align-items: center;
   gap: 4px;
-  font: 500 15px/20px var(--font);
+  font: 560 15px/20px var(--font);
   color: var(--t1);
 }
 .model-pill:active {
@@ -3024,7 +3088,7 @@ img.brand {
   height: 40px;
   border-radius: 50%;
   background: var(--blue);
-  color: var(--t1);
+  color: var(--on);
   display: grid;
   place-items: center;
   flex: none;
@@ -3060,7 +3124,7 @@ img.brand {
   border-radius: 10px;
   background: color-mix(in srgb, var(--btw) 15%, transparent);
   color: var(--btw);
-  font: 500 14px/18px var(--font);
+  font: 560 14px/18px var(--font);
 }
 .tag .tag-x {
   width: 28px;
@@ -3113,7 +3177,7 @@ img.brand {
   gap: 2px;
 }
 .draft-file .df-meta b {
-  font: 500 13.5px/18px var(--font);
+  font: 560 13.5px/18px var(--font);
   color: var(--t1);
 }
 .draft-file .df-meta small {
@@ -3186,7 +3250,7 @@ img.brand {
   border-radius: 16px;
   background: var(--sheet);
   box-shadow:
-    0 14px 36px rgba(0, 0, 0, 0.55),
+    0 14px 36px rgb(0 0 0 / calc(0.55 * var(--dim))),
     inset 0 0 0 1px var(--line-2);
   display: grid;
   gap: 0;
@@ -3219,7 +3283,7 @@ img.brand {
   background: var(--selected);
 }
 .slash b {
-  font: 500 14px/20px var(--font);
+  font: 560 14px/20px var(--font);
   color: var(--t1);
 }
 .slash span {
@@ -3227,7 +3291,7 @@ img.brand {
   color: var(--t2);
 }
 .slash button:active span {
-  color: #c4dcf6;
+  color: var(--t2);
 }
 
 /* ---------- Bottom Sheets (#scrim, #sheet, #btw) ---------- */
@@ -3256,7 +3320,7 @@ img.brand {
   border-radius: var(--r-sheet) var(--r-sheet) 0 0;
   box-shadow:
     inset 0 var(--hair) 0 var(--line-3),
-    0 -14px 40px rgba(0, 0, 0, 0.55);
+    0 -14px 40px rgb(0 0 0 / calc(0.55 * var(--dim)));
   transform: translateY(102%);
   visibility: hidden;
   transition:
@@ -3289,7 +3353,7 @@ img.brand {
   width: 36px;
   height: 5px;
   border-radius: 3px;
-  background: rgba(255, 255, 255, 0.22);
+  background: color-mix(in srgb, var(--t1) 22%, transparent);
 }
 
 .sheet > header {
@@ -3308,7 +3372,7 @@ img.brand {
   right: 56px;
   text-align: center;
   margin: 0;
-  font: 600 17px/22px var(--font);
+  font: 700 17px/22px var(--font);
   color: var(--t1);
   pointer-events: none;
 }
@@ -3316,7 +3380,7 @@ img.brand {
   margin-left: auto;
   height: 44px;
   padding: 0 12px;
-  font: 600 16px/22px var(--font);
+  font: 700 16px/22px var(--font);
   color: var(--info);
 }
 .sheet .body {
@@ -3345,7 +3409,7 @@ img.brand {
    at 22% when pressed or chosen, quiet icons without tiles, 14 in white, and a thin line between groups. */
 .cap {
   margin: 10px 20px 4px;
-  font: 500 13px/18px var(--font);
+  font: 560 13px/18px var(--font);
   color: var(--t2);
 }
 .cap:first-child {
@@ -3440,7 +3504,7 @@ img.brand {
   border-radius: 11px;
   background: color-mix(in srgb, var(--work) 20%, transparent);
   color: var(--work);
-  font: 600 13px/22px var(--font);
+  font: 700 13px/22px var(--font);
 }
 
 /* Thread menu header block */
@@ -3459,7 +3523,7 @@ img.brand {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
-  font: 600 17px/23px var(--font);
+  font: 700 17px/23px var(--font);
   color: var(--t1);
 }
 .menu-head small {
@@ -3467,7 +3531,7 @@ img.brand {
   align-items: center;
   gap: 6px;
   margin-top: 4px;
-  font: 500 14px/18px var(--font);
+  font: 560 14px/18px var(--font);
   color: var(--t3);
 }
 
@@ -3487,14 +3551,14 @@ img.brand {
   padding: 6px 12px;
   border-radius: var(--r-sm);
   text-align: center;
-  font: 500 15px/20px var(--font);
+  font: 560 15px/20px var(--font);
   background: var(--s3);
   color: var(--t2);
   transition: background-color var(--d-fast), color var(--d-fast);
 }
 .seg-wrap button[aria-pressed="true"] {
   background: var(--blue);
-  color: var(--t1);
+  color: var(--on);
 }
 
 /* Usage sheet cards */
@@ -3515,14 +3579,14 @@ img.brand {
 .acct-head .acct-name {
   flex: 1;
   min-width: 0;
-  font: 500 16px/22px var(--font);
+  font: 560 16px/22px var(--font);
   color: var(--t1);
 }
 .in-use-tag {
-  font: 500 13px/18px var(--font);
+  font: 560 13px/18px var(--font);
   padding: 2px 6px;
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.07);
+  background: color-mix(in srgb, var(--t1) 7%, transparent);
   color: var(--t1);
 }
 .metric-group + .metric-group {
@@ -3531,7 +3595,7 @@ img.brand {
   border-top: 1px solid var(--line);
 }
 .metric-group-title {
-  font: 600 13px/18px var(--font);
+  font: 700 13px/18px var(--font);
   color: var(--t2);
   margin-bottom: 8px;
 }
@@ -3545,15 +3609,15 @@ img.brand {
   gap: 8px;
 }
 .metric-lbl {
-  font: 500 14px/18px var(--font);
+  font: 560 14px/18px var(--font);
   color: var(--t2);
   margin-bottom: 2px;
 }
 .metric-pct {
-  font: 600 22px/28px var(--font);
+  font: 700 22px/28px var(--font);
 }
 .metric-reset {
-  font: 500 13.5px/18px var(--font);
+  font: 560 13.5px/18px var(--font);
   color: var(--t2);
 }
 .track {
@@ -3610,7 +3674,7 @@ img.brand {
   width: 100%;
   height: 4px;
   border-radius: 2px;
-  background: rgba(255, 255, 255, 0.08);
+  background: color-mix(in srgb, var(--t1) 8%, transparent);
   overflow: hidden;
   margin: 8px 0;
 }
@@ -3636,8 +3700,8 @@ img.brand {
   height: 48px;
   border-radius: var(--r-sm);
   background: var(--blue);
-  color: var(--t1);
-  font: 600 15px/20px var(--font);
+  color: var(--on);
+  font: 700 15px/20px var(--font);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3653,7 +3717,7 @@ img.brand {
   align-items: center;
   gap: 8px;
   padding: 0 16px 12px;
-  font: 500 15px/20px var(--font);
+  font: 560 15px/20px var(--font);
   color: var(--t3);
 }
 .where-chip {
@@ -3666,7 +3730,7 @@ img.brand {
   align-items: center;
   gap: 8px;
   color: var(--t1);
-  font: 600 15px/20px var(--font);
+  font: 700 15px/20px var(--font);
   max-width: 78%;
 }
 .new-composer-wrap {
@@ -3688,12 +3752,12 @@ img.brand {
   flex-direction: column;
   height: 100%;
   padding: var(--safe-t) 0 calc(var(--dock-b) + var(--tab-h) + 10px);
-  background: var(--sheet);
+  background: var(--bg);
 }
 #ideas-page h2 {
   flex: none;
   margin: 0;
-  font: 600 17px/var(--bar-h) var(--font);
+  font: 850 19px/var(--bar-h) var(--font);
   text-align: center;
 }
 #ideas {
@@ -3750,7 +3814,7 @@ img.brand {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font: 500 14px/18px var(--font);
+  font: 560 14px/18px var(--font);
   flex: none;
 }
 .idea-chip.on {
@@ -3763,8 +3827,8 @@ img.brand {
   padding: 0 14px;
   border-radius: var(--r-sm);
   background: var(--blue);
-  color: var(--t1);
-  font: 600 15px/20px var(--font);
+  color: var(--on);
+  font: 700 15px/20px var(--font);
   flex: none;
 }
 .idea-add:disabled {
@@ -3776,7 +3840,7 @@ img.brand {
   align-items: center;
   gap: 8px;
   padding: 14px 20px 6px;
-  font: 600 13px/18px var(--font);
+  font: 700 13px/18px var(--font);
   color: var(--t3);
 }
 .idea-row {
@@ -3841,7 +3905,7 @@ img.brand {
 }
 .idea-del-btn:active {
   color: var(--danger);
-  background: rgba(255, 92, 92, 0.12);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
 }
 .done-toggle {
   display: flex;
@@ -3849,7 +3913,7 @@ img.brand {
   gap: 8px;
   width: 100%;
   padding: 14px 20px;
-  font: 600 14.5px/20px var(--font);
+  font: 700 14.5px/20px var(--font);
   color: var(--t3);
 }
 .done-toggle svg {
@@ -3867,7 +3931,7 @@ img.brand {
   background: var(--btw-bg);
   box-shadow:
     inset 0 1px 0 var(--line-3),
-    0 -14px 44px rgba(0, 0, 0, 0.65);
+    0 -14px 44px rgb(0 0 0 / calc(0.65 * var(--dim)));
 }
 /* The head of the floating chat (float_panel in rust-ui/src/floating.rs): its name in 12 and 500, quiet buttons,
    and a thin line below. */
@@ -3889,7 +3953,7 @@ img.brand {
   display: flex;
   align-items: center;
   gap: 7px;
-  font: 500 15px/20px var(--font);
+  font: 560 15px/20px var(--font);
   color: var(--t1);
 }
 .btw-dot {
@@ -3921,7 +3985,7 @@ img.brand {
 }
 .btw-context strong {
   color: var(--t1);
-  font-weight: 500;
+  font-weight: 560;
 }
 .add-chat-pill {
   height: 30px;
@@ -3932,7 +3996,7 @@ img.brand {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font: 600 13.5px/18px var(--font);
+  font: 700 13.5px/18px var(--font);
   flex: none;
 }
 .add-chat-pill:active {
@@ -3954,7 +4018,7 @@ img.brand {
   box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--blue) 70%, transparent);
 }
 #sidetalk .me .me-quote {
-  background: rgba(255, 255, 255, 0.07);
+  background: color-mix(in srgb, var(--t1) 7%, transparent);
 }
 .btw-empty {
   display: flex;
@@ -3976,7 +4040,7 @@ img.brand {
   margin-bottom: 4px;
 }
 .btw-empty b {
-  font: 600 17px/23px var(--font);
+  font: 700 17px/23px var(--font);
   color: var(--t1);
 }
 .btw-empty p {
@@ -4025,7 +4089,7 @@ img.brand {
   border-radius: var(--r-sheet);
   padding: 18px 16px 14px;
   box-shadow:
-    0 24px 60px rgba(0, 0, 0, 0.6),
+    0 24px 60px rgb(0 0 0 / calc(0.6 * var(--dim))),
     inset 0 0 0 1px var(--line-2);
   text-align: start;
   z-index: var(--z-dialog);
@@ -4070,7 +4134,7 @@ img.brand {
 }
 #dialog h2 {
   margin: 0 0 4px;
-  font: 600 16px/22px var(--font);
+  font: 700 16px/22px var(--font);
   color: var(--t1);
 }
 #dialog p {
@@ -4110,7 +4174,7 @@ img.brand {
   height: 48px;
   padding: 0 14px;
   border-radius: var(--r-sm);
-  font: 600 15px/20px var(--font);
+  font: 700 15px/20px var(--font);
   text-align: center;
 }
 #dialog .act button:disabled {
@@ -4126,7 +4190,7 @@ img.brand {
 }
 .btn-primary {
   background: var(--blue);
-  color: var(--t1);
+  color: var(--on);
 }
 .btn-2 {
   background: var(--control);
@@ -4173,12 +4237,12 @@ img.brand {
   border-radius: 8px;
   background: var(--sheet);
   box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.45),
+    0 8px 24px rgb(0 0 0 / calc(0.45 * var(--dim))),
     inset 0 0 0 1px var(--line-2);
   display: flex;
   align-items: center;
   gap: 8px;
-  font: 500 13.5px/18px var(--font);
+  font: 560 13.5px/18px var(--font);
   color: var(--t1);
   white-space: nowrap;
   opacity: 0;
@@ -4217,12 +4281,12 @@ img.brand {
   border-radius: 12px;
   background: var(--sheet);
   box-shadow:
-    0 12px 32px rgba(0, 0, 0, 0.55),
+    0 12px 32px rgb(0 0 0 / calc(0.55 * var(--dim))),
     inset 0 0 0 1px var(--line-2);
   display: flex;
   align-items: center;
   gap: 10px;
-  font: 500 15px/21px var(--font);
+  font: 560 15px/21px var(--font);
   color: var(--t1);
   opacity: 0;
   pointer-events: none;
@@ -4256,11 +4320,11 @@ img.brand {
   padding: 0 12px;
   border-radius: var(--r-sm);
   color: var(--blue);
-  font: 600 15px/20px var(--font);
+  font: 700 15px/20px var(--font);
   flex: none;
 }
 #toast button:active {
-  background: rgba(255, 255, 255, 0.08);
+  background: color-mix(in srgb, var(--t1) 8%, transparent);
 }
 
 /* ---------- Pairing Door (#door) ---------- */
@@ -4280,7 +4344,7 @@ img.brand {
 }
 #door h1 {
   margin: 4px 0 0;
-  font: 600 22px/28px var(--font);
+  font: 880 28px/34px var(--font);
 }
 #door .door-sub {
   margin: -6px 0 4px;
@@ -4305,7 +4369,7 @@ img.brand {
 }
 #door .door-step b {
   color: var(--t3);
-  font: 600 14px/22px var(--mono);
+  font: 700 14px/22px var(--mono);
   flex: none;
 }
 #door input {
@@ -4315,7 +4379,7 @@ img.brand {
   border-radius: 8px;
   background: var(--composer);
   box-shadow: inset 0 0 0 1px var(--line-2);
-  font: 600 20px/1 var(--mono);
+  font: 700 20px/1 var(--mono);
   letter-spacing: 0.28em;
   text-align: center;
   text-transform: uppercase;
@@ -4346,8 +4410,8 @@ img.brand {
   height: 44px;
   border-radius: 8px;
   background: var(--blue);
-  color: var(--t1);
-  font: 500 16px/22px var(--font);
+  color: var(--on);
+  font: 560 16px/22px var(--font);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -4359,7 +4423,7 @@ img.brand {
 #door .bad {
   margin: 0;
   min-height: 20px;
-  font: 500 14px/20px var(--font);
+  font: 560 14px/20px var(--font);
   color: var(--danger);
 }
 
@@ -4413,7 +4477,7 @@ img.brand {
   color: var(--t2);
 }
 #lightbox .lb-error b {
-  font: 600 17px/22px var(--font);
+  font: 700 17px/22px var(--font);
   color: var(--t1);
 }
 #lightbox .lb-error p {
@@ -4443,12 +4507,12 @@ img.brand {
   flex: 1 1 auto;
   min-width: 0;
   color: rgba(255, 255, 255, 0.92);
-  font: 500 14.5px/20px var(--font);
+  font: 560 14.5px/20px var(--font);
 }
 #lightbox .lb-count {
   flex: none;
   color: rgba(255, 255, 255, 0.7);
-  font: 500 13px/18px var(--font);
+  font: 560 13px/18px var(--font);
   padding-right: 2px;
 }
 #lightbox .lb-btn {
@@ -4521,14 +4585,14 @@ img.brand {
 .model-tab {
   min-height: 40px;
   padding: 0 2px;
-  font: 500 15px/20px var(--font);
+  font: 560 15px/20px var(--font);
   color: var(--t2);
   border-bottom: 2px solid transparent;
   margin-bottom: -1px;
 }
 .model-tab[aria-pressed="true"] {
   color: var(--t1);
-  font-weight: 600;
+  font-weight: 700;
   border-bottom-color: var(--blue);
 }
 .model-tab.edit {
@@ -4585,7 +4649,7 @@ img.brand {
   gap: 3px;
 }
 .model-name {
-  font: 500 15px/20px var(--font);
+  font: 560 15px/20px var(--font);
 }
 .model-name .m-eff {
   color: var(--t2);
@@ -4612,13 +4676,13 @@ img.brand {
   border-radius: 6px;
   display: grid;
   place-items: center;
-  font: 600 12px/1 var(--font);
+  font: 700 12px/1 var(--font);
   color: var(--t2);
-  background: rgba(255, 255, 255, 0.08);
+  background: color-mix(in srgb, var(--t1) 8%, transparent);
 }
 .model-row.now .slot {
   color: var(--t1);
-  background: rgba(255, 255, 255, 0.16);
+  background: color-mix(in srgb, var(--t1) 16%, transparent);
 }
 .meters {
   display: flex;
@@ -4635,10 +4699,10 @@ img.brand {
   width: 40px;
   height: 4px;
   border-radius: 2px;
-  background: linear-gradient(to right, var(--c) calc(var(--u) * 1%), rgba(255, 255, 255, 0.12) 0);
+  background: linear-gradient(to right, var(--c) calc(var(--u) * 1%), color-mix(in srgb, var(--t1) 12%, transparent) 0);
 }
 .meter b {
-  font-weight: 500;
+  font-weight: 560;
   color: var(--t1);
 }
 .fav {
@@ -4649,8 +4713,120 @@ img.brand {
   color: var(--info);
 }
 .fav small {
-  font: 600 11px/1 var(--font);
+  font: 700 11px/1 var(--font);
 }
 .fav.on svg {
   fill: currentColor;
+}
+
+/* ---------- Keys ---------- */
+
+/* Buttons are caps that stand in their case and go down under the finger, as in the window (rust-ui/src/key.rs). */
+.send,
+#new-thread,
+#chat-options,
+#project-pick,
+.dock-btn,
+.full-primary,
+.idea-add,
+.btn-primary,
+.btn-2,
+.btn-ghost,
+.btn-danger,
+#door .door-go,
+.seg-wrap button[aria-pressed="true"] {
+  --c: var(--cap);
+  background: var(--c);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    0 var(--up) 0 color-mix(in srgb, var(--night) var(--wall), var(--c)),
+    0 0 0 1px var(--rim),
+    0 var(--up) 0 1px var(--rim);
+  transition:
+    transform var(--d-press) var(--ease-out),
+    box-shadow var(--d-press) var(--ease-out),
+    background-color var(--d-fast),
+    opacity var(--d-fast);
+}
+.send,
+#new-thread,
+.dock-btn.primary,
+.full-primary,
+.idea-add,
+.btn-primary,
+#door .door-go,
+.seg-wrap button[aria-pressed="true"] {
+  --c: var(--accent);
+}
+.btn-danger {
+  --c: #db4b4b;
+}
+.idea-add:disabled {
+  --c: var(--s4);
+}
+#project-pick.colored {
+  --c: color-mix(in srgb, var(--project) 26%, var(--paper));
+}
+.send:active,
+#new-thread:active,
+#chat-options:active,
+#project-pick:active,
+.dock-btn:active,
+.full-primary:active,
+.idea-add:active,
+.btn-primary:active,
+.btn-2:active,
+.btn-ghost:active,
+.btn-danger:active,
+#door .door-go:active {
+  transform: translateY(var(--up));
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    0 0 0 transparent,
+    0 0 0 1px var(--rim),
+    0 0 0 1px var(--rim);
+}
+:root[data-keys="flat"]
+  :is(.send, #new-thread, #chat-options, #project-pick, .dock-btn, .full-primary, .idea-add, .btn-primary, .btn-2, .btn-ghost, .btn-danger, .door-go, .seg-wrap button) {
+  --up: 0px;
+  box-shadow: none;
+}
+.send {
+  border-radius: var(--r-md);
+}
+#new-thread,
+#chat-options {
+  border-radius: var(--r-xl);
+}
+.dock-btn,
+.full-primary,
+#door .door-go,
+#project-pick {
+  border-radius: var(--r-md);
+}
+
+/* ---------- Sloppy ---------- */
+
+.sloppy {
+  display: block;
+  flex: none;
+}
+.no-sloppy .sloppy {
+  display: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sl-eyes {
+    transform-origin: 121px 118px;
+    animation: slBlink 3.6s 4;
+  }
+  @keyframes slBlink {
+    0%,
+    94%,
+    100% {
+      transform: none;
+    }
+    97% {
+      transform: scaleY(0.1);
+    }
+  }
 }

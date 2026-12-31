@@ -337,6 +337,20 @@ pub mod tests {
         (app, wire)
     }
 
+    /// The looks as the phone page gets them, for pictures of it.
+    #[test]
+    #[ignore = "writes files"]
+    fn phone_looks() {
+        let folder = std::path::PathBuf::from(std::env::var("SHOTS").unwrap());
+        for theme in crate::look::THEMES {
+            for mode in [crate::look::Mode::Dark, crate::look::Mode::Light] {
+                let choice = crate::look::Choice { theme: theme.id.into(), mode, ..Default::default() };
+                let name = format!("{}-{mode:?}.json", theme.id).to_lowercase();
+                std::fs::write(folder.join(name), crate::look::for_phone(&choice).to_string()).unwrap();
+            }
+        }
+    }
+
     /// Each place of the window in one look: `SHOTS=folder THEME=dawn MODE=light cargo test tour_shots -- --ignored`.
     /// `ONLY=thread,settings` makes a few of them.
     #[test]

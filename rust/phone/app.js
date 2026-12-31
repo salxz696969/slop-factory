@@ -4,6 +4,7 @@ import { LOST, Net } from "./net.js";
 import { esc, highlightMatch, markdown, plain, plainSnippet, speechChunks, splitReference } from "./words.js";
 import * as model from "./model.js";
 import { ReplyReveal, settled, visibleProse } from "./writing.js";
+import { sloppy } from "./sloppy.js";
 import { closeDialog, confirmDialog, isDialogOpen, promptDialog } from "./dialog.js";
 import { attachSheetDrag, setupEdgeBack, setupRowGestures } from "./gestures.js";
 
@@ -50,10 +51,10 @@ const STAR_PICTURES = STARS.map((_, picture) => star(picture));
 const TABS = [...model.GROUPS, "ideas"];
 const GROUPS = {
   ideas: ["Ideas", "lightbulb", "Ideas"],
-  done: ["Recently done", "check", "Done", "All caught up", "Finished chats show up here."],
-  input: ["Needs my input", "message-circle-question-mark", "Input", "Nothing needs you", "Approvals and questions land here."],
-  working: ["Working", "loader", "Working", "Nothing running", "Start a chat with the button below."],
-  archive: ["Archive", "archive", "Archive", "Archive is empty", "Read chats move here after a while."],
+  done: ["Recently done", "check", "Done", "All caught up", "Finished chats show up here.", "done"],
+  input: ["Needs my input", "message-circle-question-mark", "Input", "Nothing needs you", "Approvals and questions land here.", "sleep"],
+  working: ["Working", "loader", "Working", "Nothing running", "Start a chat with the button below.", "idea"],
+  archive: ["Archive", "archive", "Archive", "Archive is empty", "Read chats move here after a while.", "folder"],
 };
 
 // The color of each kind of work (color_of in rust-ui/src/spark.rs). Red and amber are left to what failed or stopped.
@@ -635,7 +636,7 @@ const logo = (id, size = 16) => {
   }
   const sign = { claudeAgent: "\ue001", codex: "\ue000", cursor: "\ue002" }[driver];
   if (!sign) return `<span class="muted">${icon("bot", size)}</span>`;
-  return `<span class="brand" style="--s:${size}px;color:${isClaude(id) ? "var(--claude)" : "#fff"}">${sign}</span>`;
+  return `<span class="brand" style="--s:${size}px;color:${isClaude(id) ? "var(--claude)" : "var(--t1)"}">${sign}</span>`;
 };
 
 function providerShortName(id) {
@@ -1253,7 +1254,7 @@ function home() {
   syncAppGroup();
   const all = S.project === "all";
   const only = all ? undefined : S.project;
-  const [, groupIcon, , emptyTitle, emptySub] = GROUPS[S.tab];
+  const [, , , emptyTitle, emptySub, emptyScene] = GROUPS[S.tab];
   const scopeKey = `${S.project}|${S.tab}|${searchQuery.trim()}`;
   const animateList = lastHomeScope === scopeKey && !S.open;
   lastHomeScope = scopeKey;
@@ -1287,7 +1288,7 @@ function home() {
     if (!rows.length) {
       rows.push([
         "empty-search",
-        `<div class="empty-state"><span class="empty-ic">${icon("search", 26)}</span><b>No matches</b><p>Try a different title or project name.</p></div>`,
+        `<div class="empty-state">${sloppy("search")}<b>No matches</b><p>Try a different title or project name.</p></div>`,
       ]);
     }
     patch($("group"), rows);
@@ -1321,7 +1322,7 @@ function home() {
     if (!currentList.length) {
       rows.push([
         `empty-${S.tab}`,
-        `<div class="empty-state"><span class="empty-ic">${icon(groupIcon, 26)}</span><b>${shell.loaded ? esc(emptyTitle) : "Loading…"}</b><p>${shell.loaded ? esc(emptySub) : "Connecting to your laptop."}</p></div>`,
+        `<div class="empty-state">${sloppy(shell.loaded ? emptyScene : net.connected ? "work" : "offline")}<b>${shell.loaded ? esc(emptyTitle) : "Loading…"}</b><p>${shell.loaded ? esc(emptySub) : "Connecting to your laptop."}</p></div>`,
       ]);
     }
     if (currentList.length > most) {
@@ -4063,7 +4064,7 @@ function drawIdeas() {
     for (const item of mine) rows.push([item.source, ideaRowHtml(item)]);
   }
   if (!openList.length) {
-    rows.push(["none", `<p class="sheet-note">${doneList.length ? "No open ideas." : "No ideas yet. Write one below."}</p>`]);
+    rows.push(["none", `<div class="empty-state">${sloppy("idea")}<b>${doneList.length ? "No open ideas" : "No ideas yet"}</b><p>Write one below.</p></div>`]);
   }
   if (doneList.length) {
     rows.push([
@@ -5074,6 +5075,7 @@ async function readBarColors() {
   try {
     barColors = (await net.ask("slop.barColors", {})) ?? {};
     changed();
+    window.slopLook(await net.ask("slop.look", {}));
   } catch {
     // Older servers only supply project icons.
   }
@@ -5202,7 +5204,7 @@ addEventListener("online", wake);
 function door(problem) {
   const element = $("door");
   element.hidden = false;
-  element.innerHTML = `<img class="door-icon" src="/phone/icon-180.png" alt="">
+  element.innerHTML = `${sloppy("lock", 148)}
     <h1>Slop Factory</h1>
     <p class="door-sub">Connect this phone</p>
     <div class="door-steps">

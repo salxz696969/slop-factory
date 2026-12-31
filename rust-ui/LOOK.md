@@ -65,7 +65,7 @@ new thread, files, changes, terminal, settings, Usage, Activity. A live reply al
 
 ## Still different
 
-- The grays, voice and pull requests: on purpose.
+- The colors, the keys and Sloppy, voice and pull requests: on purpose.
 - `/clear` (11): the Rust server cannot start a fresh session in a thread yet. `/secret` and `/usage-limits` are missing too.
 - Drawing on a picture (18).
 - A long word with a hyphen in it goes to the next line as a whole, and Chrome breaks it after the hyphen.
@@ -75,7 +75,8 @@ new thread, files, changes, terminal, settings, Usage, Activity. A live reply al
 
 ## The bars have the color of the project
 
-The owner chose this on 26 December 2026. The web app has black there. Shares are of the color of the project on the black of the window:
+Since the themes ("Themes" in [NOTES.md](NOTES.md)) this is the choice "Project color" under Look, off at first, with paler shares that stay readable in
+every theme (`Shades` in `bar.rs`). Before them it was always so, with these shares of the color of the project on the black of the window:
 
 | Part                                     | Share | Home and a new tab |
 | ---------------------------------------- | ----- | ------------------ |
