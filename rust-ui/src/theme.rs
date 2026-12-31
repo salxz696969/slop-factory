@@ -719,7 +719,12 @@ pub fn focus(painter: &Painter, rect: Rect, radius: f32, has_focus: bool) {
 }
 
 /// A border inside the edge, as in CSS.
+///
+/// In one of the quiet colors it is the lit edge of glass.
 pub fn outline(painter: &Painter, rect: Rect, radius: f32, color: Color32) {
+    if radius > 0.0 && [popup_line(), border(), edge()].contains(&color) {
+        return crate::glass::edge(painter, rect, radius);
+    }
     outline_of(painter, rect, radius, 1.0, color);
 }
 

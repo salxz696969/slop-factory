@@ -327,17 +327,6 @@ pub enum Mode {
     System,
 }
 
-/// How the main button is built. All others are flat.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Keys {
-    /// A cap in its case, that goes down when it is pressed.
-    #[default]
-    Caps,
-    Low,
-    Flat,
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Corners {
@@ -360,11 +349,10 @@ pub struct Choice {
     pub made: u32,
     pub theme: String,
     pub mode: Mode,
-    pub keys: Keys,
     pub corners: Corners,
     /// The picture behind the chat, one of `scene::SCENES`, or nothing.
     pub scene: Option<String>,
-    /// Whether the strips beside the chat are see-through.
+    /// Whether the strips beside the chat, menus and dialogs are see-through.
     pub glass: bool,
     pub mascot: bool,
     /// Each agent has a pet.
@@ -395,7 +383,6 @@ impl<'de> Deserialize<'de> for Choice {
             made: MADE,
             theme: part(&kept, "theme", usual.theme),
             mode: part(&kept, "mode", usual.mode),
-            keys: part(&kept, "keys", usual.keys),
             corners: part(&kept, "corners", usual.corners),
             scene: part(&kept, "scene", usual.scene),
             glass: part(&kept, "glass", usual.glass),
@@ -416,7 +403,6 @@ impl Default for Choice {
             made: MADE,
             theme: THEMES[0].id.into(),
             mode: Mode::System,
-            keys: Keys::Caps,
             corners: Corners::Theme,
             scene: Some("sky".into()),
             glass: true,
@@ -505,7 +491,7 @@ pub fn for_phone(choice: &Choice) -> serde_json::Value {
     // The page knows no square corners.
     let corners = if choice.bend() == Corners::Square { Corners::Sharp } else { choice.bend() };
     serde_json::json!({
-        "mode": choice.mode, "keys": choice.keys, "corners": corners, "mascot": choice.mascot,
+        "mode": choice.mode, "corners": corners, "mascot": choice.mascot,
         "dark": side(true), "light": side(false),
     })
 }
@@ -629,7 +615,6 @@ impl Palette {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
     pub palette: Palette,
-    pub keys: Keys,
     pub corners: Corners,
     pub mascot: bool,
     pub letters: Letters,
@@ -640,11 +625,10 @@ impl Look {
     pub fn of(choice: &Choice, system_dark: bool) -> Self {
         Look {
             palette: choice.palette(choice.is_dark(system_dark)),
-            keys: choice.keys,
             corners: choice.bend(),
             mascot: choice.mascot,
             letters: choice.theme().letters,
-            glass: choice.glass && choice.scene.is_some(),
+            glass: choice.glass,
         }
     }
 }

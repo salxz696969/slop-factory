@@ -1128,11 +1128,11 @@ pub fn idea_field(ui: &mut Ui, field: Rect, text: &mut String, focus: bool) {
     }
 }
 
-/// A key as a small cap. Gives where it ends.
+/// The name of a key on a small ground. Gives where it ends.
 pub fn key_cap(ui: &Ui, at: egui::Pos2, key: &str, color: Color32) -> f32 {
     let words = xs(color).weight(500.0).lay(ui.painter(), key, 80.0);
     let cap = Rect::from_min_size(at, vec2((words.size().x + 8.0).max(20.0), 18.0));
-    crate::key::still(ui.painter(), cap, 5.0, theme::controls(ui.painter()).0);
+    theme::fill(ui.painter(), cap, 5.0, tint(theme::text(), 0.1));
     let color = if color == theme::popup_row_small() { color } else { theme::muted() };
     ui.painter().galley_with_override_text_color(cap.center() - words.size() / 2.0, words, color);
     cap.right()
@@ -1182,7 +1182,7 @@ fn state_of(thread: &Thread) -> Option<(&'static str, Color32)> {
 
 /// The dark behind a sheet.
 pub fn scrim() -> Color32 {
-    tint(theme::ink(), if crate::look::is_dark() { 0.66 } else { 0.42 })
+    tint(theme::ink(), if crate::look::is_dark() { 0.45 } else { 0.26 })
 }
 
 #[cfg(test)]

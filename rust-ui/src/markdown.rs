@@ -539,6 +539,8 @@ fn show_part(ui: &mut Ui, part: &Part, corner: Pos2, id: egui::Id) {
             theme::fill(ui.painter(), rect, *radius, *fill);
             if *line != Color32::TRANSPARENT {
                 theme::outline(ui.painter(), rect, *radius, *line);
+            } else if *radius >= 8.0 {
+                crate::glass::edge(ui.painter(), rect, *radius);
             }
         }
         Part::Dot(at) => {

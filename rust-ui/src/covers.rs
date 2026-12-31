@@ -40,7 +40,7 @@ impl Covers {
         if seen.width() < 0.5 || seen.height() < 0.5 {
             return;
         }
-        if self.holes.iter().any(|(hole, _)| hole.contains_rect(seen)) {
+        if self.holes.iter().any(|(hole, _)| hole.expand(1.0).contains_rect(seen)) {
             return;
         }
         self.holes.retain(|(hole, _)| !place.contains_rect(*hole));

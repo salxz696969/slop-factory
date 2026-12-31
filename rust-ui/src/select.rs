@@ -147,6 +147,13 @@ fn texts(shapes: &[ClippedShape], floating: &[Rect]) -> (Vec<Words>, Vec<(usize,
                     covers.push((index, size));
                 }
             }
+            // Glass and other panes of a few layers. Light on an edge hides nothing.
+            Shape::Vec(parts) => {
+                let size = to_screen.mul_rect(opaque(parts).intersect(*clip_rect));
+                if size.width() >= COVERS && size.height() >= COVERS && !floats(size) {
+                    covers.push((index, size));
+                }
+            }
             Shape::Mesh(mesh) => {
                 let size = to_screen.mul_rect(mesh.calc_bounds().intersect(*clip_rect));
                 if size.width() >= COVERS && size.height() >= COVERS {
@@ -157,6 +164,16 @@ fn texts(shapes: &[ClippedShape], floating: &[Rect]) -> (Vec<Words>, Vec<(usize,
         }
     }
     (words, covers)
+}
+
+/// The place of all grounds in it that hide what is below them.
+fn opaque(parts: &[Shape]) -> Rect {
+    let places = parts.iter().map(|part| match part {
+        Shape::Rect(rect) if rect.blur_width == 0.0 && rect.fill.a() >= OPAQUE => rect.rect,
+        Shape::Vec(parts) => opaque(parts),
+        _ => Rect::NOTHING,
+    });
+    places.fold(Rect::NOTHING, Rect::union)
 }
 
 /// Something painted later hides this place of these words.

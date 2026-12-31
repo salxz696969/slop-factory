@@ -2,7 +2,7 @@
 
 use crate::app::App;
 use crate::key;
-use crate::look::{self, Choice, Corners, Keys, Mode, Palette, THEMES};
+use crate::look::{self, Choice, Corners, Mode, Palette, THEMES};
 use crate::mascot::{self, Scene};
 use crate::motion;
 use crate::pages::{Sheet, switch};
@@ -42,8 +42,6 @@ fn window(painter: &Painter, rect: Rect, colors: &Palette, bend: f32) {
     line(25.0, 0.82, theme::mix(colors.text, 0.3, colors.ground));
     line(35.0, 0.64, theme::mix(colors.text, 0.3, colors.ground));
     let cap = Rect::from_min_size(pos2(page.right() - 46.0, page.bottom() - 23.0), vec2(34.0, 13.0));
-    let wall = theme::mix(colors.primary, 0.6, Color32::BLACK);
-    one(cap.translate(vec2(0.0, 2.5)), 4.0, wall);
     one(cap, 4.0, colors.primary);
 }
 
@@ -108,7 +106,6 @@ fn options() -> Value {
     json!({
         "theme": ids(look::THEMES.iter().map(|theme| theme.id).collect()),
         "mode": ["dark", "light", "system"],
-        "keys": ["caps", "low", "flat"],
         "corners": ["theme", "square", "sharp", "round", "soft"],
         "scene": scenes, "glass": either, "mascot": either, "pets": either,
         "pet": ids(std::iter::once(pets::EACH).chain(pets::KINDS.iter().map(|kind| kind.id)).collect()),
@@ -286,28 +283,11 @@ impl App {
             y = place(crate::scene::SCENES.len()).bottom() + GAP;
             let strip = Rect::from_min_size(pos2(left, y), vec2(width, 52.0));
             theme::fill(&painter, strip, 12.0, theme::popup_card());
-            sm(theme::text()).weight(580.0).label(ui, pos2(left + 16.0, y + 16.0), "Glass sidebar");
-            if switch(ui, pos2(strip.right() - 46.0, y + 17.0), "Glass sidebar", next.glass).clicked() {
+            sm(theme::text()).weight(580.0).label(ui, pos2(left + 16.0, y + 16.0), "Glass");
+            if switch(ui, pos2(strip.right() - 46.0, y + 17.0), "Glass", next.glass).clicked() {
                 next.glass ^= true;
             }
             y += 52.0 + 32.0;
-
-            y = head(ui, left, y, "Main button");
-            let place = row(left, y, width, 3, 92.0);
-            for (number, (keys, words)) in
-                [(Keys::Caps, "Keycap"), (Keys::Low, "Low keycap"), (Keys::Flat, "Flat")].into_iter().enumerate()
-            {
-                let rect = place(number);
-                let on = next.keys == keys;
-                if tile(ui, rect, words, on).clicked() {
-                    next.keys = keys;
-                }
-                let cap = Rect::from_center_size(pos2(rect.center().x, rect.top() + 36.0), vec2(64.0, 30.0));
-                key::sample(&painter, cap, 8.0, theme::primary(), keys);
-                icons::ARROW_UP.draw(&painter, cap.center(), 17.0, theme::on_primary());
-                name(&painter, rect, words, on);
-            }
-            y += 92.0 + 32.0;
 
             y = head(ui, left, y, "Corners");
             let all = [

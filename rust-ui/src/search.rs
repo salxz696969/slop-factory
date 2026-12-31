@@ -174,7 +174,7 @@ impl App {
         let icon = pos2(field.left() + 9.0, top + 8.0);
         if !self.search.open {
             let response = ui.interact(field, ui.scope_id().with("search"), Sense::click());
-            let fill = if response.hovered() { theme::control_hover() } else { theme::typing() };
+            let fill = tint(theme::text(), if response.hovered() { 0.13 } else { 0.08 });
             theme::fill(ui.painter(), field, 10.0, fill);
             theme::outline(ui.painter(), field, 10.0, theme::border());
             let color = if response.hovered() { theme::text() } else { theme::muted() };
@@ -202,7 +202,7 @@ impl App {
             return;
         }
         let ground = theme::typing();
-        theme::fill(ui.painter(), field, 10.0, ground);
+        theme::fill(ui.painter(), field, 10.0, tint(theme::text(), 0.08));
         theme::outline(ui.painter(), field, 10.0, theme::border());
         icons::SEARCH.at(ui.painter(), icon, 16.0, theme::readable(theme::icon(), ground, theme::FOR_ICONS));
         let place = Rect::from_min_size(pos2(field.left() + 32.0, top + 6.0), vec2(field.width() - 64.0, 20.0));

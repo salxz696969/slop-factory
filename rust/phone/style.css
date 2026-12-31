@@ -62,12 +62,9 @@
   --glass-hi: color-mix(in srgb, var(--sheet) 84%, transparent);
   --blur: saturate(180%) blur(22px);
 
-  /* Keys (rust-ui/src/key.rs): how far a cap stands above its case, the wall below it and the line around both */
-  --up: 4px;
-  --wall: 45%;
-  --night: #000;
-  --rim: color-mix(in srgb, var(--ground) 45%, #000);
-  --shine: rgb(255 255 255 / 0.2);
+  /* Buttons (rust-ui/src/key.rs): the light on their edge */
+  --lit: rgb(255 255 255 / 0.5);
+  --unlit: rgb(255 255 255 / 0.12);
   --cap: var(--control);
 
   /* Sloppy (rust-ui/src/mascot.rs) */
@@ -177,16 +174,11 @@
   --control: color-mix(in srgb, var(--t1) 8%, var(--paper));
   --work: #0a5fd0;
   --dim: 0.3;
-  --wall: 28%;
-  --night: var(--t1);
-  --rim: color-mix(in srgb, var(--t1) 58%, var(--paper));
-  --shine: rgb(255 255 255 / 0.55);
+  --lit: rgb(255 255 255 / 0.9);
+  --unlit: color-mix(in srgb, var(--t1) 16%, transparent);
   --cap: color-mix(in srgb, #fff 72%, var(--control));
   /* The hues of tools are pale on purpose, and deeper here. */
   --hue-ink: 46%;
-}
-:root[data-keys="low"] {
-  --up: 1.5px;
 }
 :root[data-corners="sharp"] {
   --r-xs: 3px;
@@ -4802,9 +4794,9 @@ img.brand {
   fill: currentColor;
 }
 
-/* ---------- Keys ---------- */
+/* ---------- Buttons ---------- */
 
-/* Buttons are caps that stand in their case and go down under the finger, as in the window (rust-ui/src/key.rs). */
+/* Pieces of glass with light on their edge, as in the window (rust-ui/src/key.rs). */
 .send,
 #new-thread,
 #chat-options,
@@ -4818,12 +4810,11 @@ img.brand {
 .btn-danger,
 #door .door-go {
   --c: var(--cap);
-  background: var(--c);
+  background: linear-gradient(rgb(255 255 255 / 0.14), transparent) var(--c);
   box-shadow:
-    inset 0 1px 0 var(--shine),
-    0 var(--up) 0 color-mix(in srgb, var(--night) var(--wall), var(--c)),
-    0 0 0 1px var(--rim),
-    0 var(--up) 0 1px var(--rim);
+    inset 1px 1px 0 -0.5px var(--lit),
+    inset -1px -1px 0 -0.5px color-mix(in srgb, var(--lit) 45%, transparent),
+    inset 0 0 0 0.5px var(--unlit);
   transition:
     transform var(--d-press) var(--ease-out),
     box-shadow var(--d-press) var(--ease-out),
@@ -4860,17 +4851,7 @@ img.brand {
 .btn-ghost:active,
 .btn-danger:active,
 #door .door-go:active {
-  transform: translateY(var(--up));
-  box-shadow:
-    inset 0 1px 0 var(--shine),
-    0 0 0 transparent,
-    0 0 0 1px var(--rim),
-    0 0 0 1px var(--rim);
-}
-:root[data-keys="flat"]
-  :is(.send, #new-thread, #chat-options, #project-pick, .dock-btn, .full-primary, .idea-add, .btn-primary, .btn-2, .btn-ghost, .btn-danger, .door-go) {
-  --up: 0px;
-  box-shadow: none;
+  transform: scale(0.97);
 }
 .send {
   border-radius: var(--r-md);

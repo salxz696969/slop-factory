@@ -93,7 +93,7 @@ pub fn segments(
         let w = words.size().x + 22.0 + if tabs { extra(place) } else { 0.0 };
         let rect = Rect::from_min_size(pos2(left, top + 2.0), vec2(w, 24.0));
         if place == on {
-            crate::key::still(painter, rect.with_max_y(rect.bottom() - 1.0), 7.0, theme::popup_active());
+            crate::key::still(painter, rect, 7.0, theme::popup_active());
         }
         let response = ui.interact(rect, ui.scope_id().with((names[place], place)), Sense::click());
         let lit = place == on || response.hovered();

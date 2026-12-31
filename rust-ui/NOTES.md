@@ -76,7 +76,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `notices.rs`       | Notifications; `webview/src/notices.rs` shows them                                        |
 | `inside.rs`        | The server in the same program                                                            |
 | `theme.rs`         | Fonts, icons, text styles, and the names of the colors                                    |
-| `look.rs`          | The themes, light and dark, the main button and corners, and the colors that come of them |
+| `look.rs`          | The themes, light and dark, corners, and the colors that come of them |
 | `look_page.rs`     | The settings: "Look"                                                                      |
 | `key.rs`           | Buttons. The main one is the cap of a keyboard                                            |
 | `rail.rs`          | The strip at the left edge: all agents, the projects, and what is for the whole window    |
@@ -211,7 +211,11 @@ A new pair of text and ground belongs in the test `text_can_be_read_on_every_gra
   one that cannot be read fails there.
 - `look::changes()` counts up when the look changes. What keeps laid out text or painted pictures compares it.
 - The choice stands with the other settings of the window. `slop_factory_server::provide_look` hands it to the phone page, whose `look.js` wears it.
-- `key.rs` paints the main button as the cap of a key that goes down while it is held. All other buttons are flat.
+- `glass.rs` paints glass. `edge` is the line around a pane: bright at the upper left, dim at the sides, and lit once more at the lower
+  right. `theme::outline` draws it for the quiet colors `border`, `edge` and `popup_line`. `key.rs` paints every button that way.
+- Menus, dialogs and tooltips become glass in `motion::layers`, at the end of a picture: each ground in the color `theme::popup()` gets the
+  blurred window behind it (`patched/egui_glow/src/blur.rs`) and only so much of its color as the words need. Over a web page it stays solid,
+  since no picture of the window shows that page.
 - A theme has its own letters. `theme::letter` loads them; `Type::title` is the text style for titles, which some themes write in capitals.
 - `scene.rs` paints the picture behind the chat (`page`) and a blurred one behind the strips at the left (`panel`). Both are covered with the
   ground of the theme until every word on it reaches 4.5 to 1. What stands on the page paints no ground of its own, or the picture ends there.

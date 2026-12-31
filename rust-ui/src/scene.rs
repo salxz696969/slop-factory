@@ -49,6 +49,7 @@ pub const WORST_ON_LIGHT: Color32 = Color32::from_gray(DARKEST);
 /// The least that the page and the strips cover of the picture.
 const PAGE: f32 = 0.62;
 const STRIP: f32 = 0.6;
+const PANE: f32 = 0.5;
 /// The sky moves on after this time.
 const SKY: Duration = Duration::from_secs(600);
 
@@ -150,16 +151,21 @@ fn part_of(whole: Rect, part: Rect) -> Rect {
 
 /// How much of `ground` lies over the picture: as little as the words allow, and never less than `least`.
 fn cover(ground: Color32, least: f32) -> f32 {
-    let extreme = Color32::from_gray(if look::is_dark() { BRIGHTEST } else { DARKEST });
+    cover_of(ground, least, theme::hover(), if look::is_dark() { BRIGHTEST } else { DARKEST })
+}
+
+/// The same where a row under the mouse has the color `row`, and the gray `extreme` is the hardest that lies below.
+pub fn cover_of(ground: Color32, least: f32, row: Color32, extreme: u8) -> f32 {
+    let extreme = Color32::from_gray(extreme);
     (0..=40)
         .map(|step| least + (1.0 - least) * step as f32 / 40.0)
-        .find(|part| reads(ground, *part, extreme))
+        .find(|part| reads(ground, *part, extreme, row))
         .unwrap_or(1.0)
 }
 
-fn reads(ground: Color32, part: f32, below: Color32) -> bool {
+fn reads(ground: Color32, part: f32, below: Color32, row: Color32) -> bool {
     let seen = theme::mix(ground, part, below);
-    let lit = seen.blend(theme::hover());
+    let lit = seen.blend(row);
     let words = [
         theme::text(),
         theme::muted(),
@@ -182,6 +188,18 @@ fn paint(painter: &Painter, area: Rect, ground: Color32, blurred: bool, least: f
     painter.rect_filled(area, 0.0, tint(ground, cover(ground, least)));
 }
 
+/// A pane of glass over the picture. Gives whether there is a picture to show.
+pub fn behind(painter: &Painter, rect: Rect, round: f32, ground: Color32) -> bool {
+    let Some((_, soft)) = textures(painter.ctx()) else {
+        return false;
+    };
+    let part = part_of(painter.ctx().content_rect(), rect);
+    let shape = egui::epaint::RectShape::filled(rect, round, Color32::WHITE);
+    painter.add(shape.with_texture(soft.id(), part));
+    painter.rect_filled(rect, round, tint(ground, cover(ground, PANE)));
+    true
+}
+
 /// The ground of the page. It hides what is below it, as one color would.
 pub fn page(painter: &Painter, area: Rect) {
     paint(painter, area, theme::canvas(), false, PAGE);
@@ -191,18 +209,26 @@ pub fn page(painter: &Painter, area: Rect) {
 pub fn page_fade(painter: &Painter, area: Rect, steps: &[(f32, f32)]) {
     let ground = theme::canvas();
     let mut layers = vec![(egui::TextureId::default(), ground)];
+    let mut covered = None;
     if let Some((picture, _)) = textures(painter.ctx()) {
-        layers = vec![(picture.id(), Color32::WHITE), (egui::TextureId::default(), tint(ground, cover(ground, PAGE)))];
+        let part = cover(ground, PAGE);
+        covered = Some(part);
+        layers = vec![(picture.id(), Color32::WHITE), (egui::TextureId::default(), tint(ground, part))];
     }
     let part = part_of(painter.ctx().content_rect(), area);
     for (texture, color) in layers {
         let mut mesh = egui::Mesh::with_texture(texture);
         let plain = texture == egui::TextureId::default();
         for (number, (down, share)) in (0u32..).zip(steps) {
+            // The color comes over the picture, so half of both would show more of the picture than all of both.
+            let share = match covered {
+                Some(part) if !plain => (1.0 - part) * share / (1.0 - part * share).max(0.001),
+                _ => *share,
+            };
             for (x, across) in [(area.left(), part.left()), (area.right(), part.right())] {
                 let pos = pos2(x, area.top() + area.height() * down);
                 let uv = if plain { egui::epaint::WHITE_UV } else { pos2(across, part.top() + part.height() * down) };
-                mesh.vertices.push(egui::epaint::Vertex { pos, uv, color: tint(color, *share) });
+                mesh.vertices.push(egui::epaint::Vertex { pos, uv, color: tint(color, share) });
             }
             if number > 0 {
                 let last = number * 2;

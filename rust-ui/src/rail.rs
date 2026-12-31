@@ -66,7 +66,7 @@ impl App {
 
     pub fn rail(&mut self, ui: &mut Ui, area: Rect) {
         crate::scene::panel(ui.painter(), area);
-        theme::fill(ui.painter(), area.with_min_x(area.right() - 1.0), 0.0, theme::border());
+        crate::glass::seam(ui.painter(), area.right() - 1.0, area.top(), area.bottom());
         self.drags_window(ui, area);
         if !cfg!(target_os = "macos") {
             self.app_button(ui, Rect::from_min_size(area.min + vec2((RAIL - 40.0) / 2.0, 8.0), vec2(40.0, 40.0)));
@@ -330,6 +330,7 @@ impl App {
         let near = crate::motion::lit(ui, &response, response.hovered());
         if entry.chosen {
             theme::fill(painter, rect, 11.0, tint(theme::text(), 0.13));
+            crate::glass::edge(painter, rect, 11.0);
         } else if near > 0.0 {
             theme::fill(painter, rect, 11.0, theme::hover().gamma_multiply(near));
         }

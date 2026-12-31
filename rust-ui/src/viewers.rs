@@ -917,7 +917,7 @@ impl App {
             ui.set_width(200.0);
             for (view, icon, name, command) in [
                 (View::Files, icons::FOLDER, "Files", "layout.files"),
-                (View::Changes, icons::FILE_DIFF, "Diff", "diff.toggle"),
+                (View::Changes, icons::FILE_DIFF, "Changes", "diff.toggle"),
                 (View::Repo, icons::GIT_BRANCH, "Repo", "repo.toggle"),
             ] {
                 if view == View::Changes && !self.has_git() {

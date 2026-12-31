@@ -170,7 +170,7 @@ impl App {
         let (band, foot) = (area.top() + HEADER, area.bottom() - FOOTER);
         let list = Rect::from_min_max(pos2(area.left(), band + TOOLS), pos2(area.right() - 1.0, foot));
         crate::scene::panel(ui.painter(), area);
-        theme::fill(ui.painter(), area.with_min_x(area.right() - 1.0), 0.0, theme::border());
+        crate::glass::seam(ui.painter(), area.right() - 1.0, area.top(), area.bottom());
         self.drags_window(ui, area.with_max_y(band));
 
         let projects = self.list_projects();
@@ -214,9 +214,8 @@ impl App {
             let response = ui.interact(rect, ui.scope_id().with(("filter", name)), Sense::click());
             let on = self.filter == filter;
             if on {
-                let raised = if crate::look::is_dark() { theme::popup_active() } else { theme::canvas() };
-                theme::fill(painter, rect, 7.0, raised);
-                theme::outline(painter, rect, 7.0, tint(theme::text(), 0.08));
+                let raised = if crate::look::is_dark() { tint(theme::text(), 0.16) } else { theme::canvas() };
+                crate::key::still(painter, rect, 7.0, raised);
             }
             let color = if on || response.hovered() { theme::text() } else { theme::muted() };
             let words =
@@ -431,6 +430,7 @@ impl App {
         if open {
             let focused = self.focused_thread() == Some(thread.id.as_str());
             theme::fill(&painter, rect, 10.0, tint(theme::text(), if focused { 0.15 } else { 0.09 }));
+            crate::glass::edge(&painter, rect, 10.0);
         } else if hovered || self.is_marked(&thread.id) {
             theme::fill(&painter, rect, 10.0, theme::hover());
         }

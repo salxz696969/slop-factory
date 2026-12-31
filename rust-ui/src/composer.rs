@@ -487,7 +487,7 @@ impl App {
                 self.conversation.items.len(),
             );
         }
-        theme::fill(&painter, frame, 16.0, theme::composer());
+        crate::glass::pane(&painter, frame, 16.0, theme::composer());
         if let Some(ring) = self.composer_ring {
             theme::outline_of(&painter, frame, 16.0, 2.0, ring);
         } else {
@@ -2255,11 +2255,7 @@ fn round_button(ui: &Ui, rect: Rect, what: Round, on: bool, settles: bool, stop_
     let shown = motion::ahead(ui.ctx(), id.with("on"), if on { 1.0 } else { 0.0 }, motion::COLORS, settles);
     let fill = motion::blend(theme::control_rest(), theme::primary(), shown);
     let since = motion::mark(ui);
-    if on {
-        crate::key::cap(ui, &response, rect, 12.0, fill);
-    } else {
-        crate::key::key(ui, &response, rect, 12.0, fill);
-    }
+    crate::key::key(ui, &response, rect, 12.0, fill);
     let (painter, at) = (ui.painter(), rect.center());
     for (sign, name) in [(Round::Send, "arrow"), (Round::Stop, "square"), (Round::GoOn, "triangle")] {
         let goal = f32::from(u8::from(what == sign));

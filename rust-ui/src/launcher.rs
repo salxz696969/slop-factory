@@ -24,7 +24,7 @@ enum Opens {
 const ALL: [(Opens, Icon, &str, &str); 5] = [
     (Opens::Browser, icons::GLOBE, "Browser", "B"),
     (Opens::Files, icons::FOLDER, "Files", "F"),
-    (Opens::Diff, icons::FILE_DIFF, "Diff", "D"),
+    (Opens::Diff, icons::FILE_DIFF, "Changes", "D"),
     (Opens::Repo, icons::GIT_BRANCH, "Repo", "G"),
     (Opens::Side, icons::MESSAGES_SQUARE, "Side chat", "S"),
 ];
@@ -195,7 +195,7 @@ impl App {
         let height = 32.0 + ALL.len() as f32 * 34.0;
         let corner = pos2(area.center().x - width / 2.0, area.center().y - height / 2.0 - 26.0);
         let painter = ui.painter().clone();
-        let title = sm(theme::text()).weight(500.0).lay(&painter, "Open a surface", width);
+        let title = sm(theme::text()).weight(500.0).lay(&painter, "Side panel", width);
         painter.galley(pos2(area.center().x - title.size().x / 2.0, corner.y), title, theme::text());
         if area.height() > height + 64.0 && width >= 220.0 {
             let at = corner + vec2(10.0, height + 12.0);

@@ -1940,6 +1940,7 @@ impl App {
     fn message_ground(&self, painter: &egui::Painter, place: Rect, radius: f32) {
         if !self.is_side {
             theme::fill(painter, place, radius, theme::message());
+            crate::glass::edge(painter, place, radius);
         }
     }
 

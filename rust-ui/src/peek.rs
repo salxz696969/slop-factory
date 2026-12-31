@@ -270,13 +270,13 @@ impl App {
         let screen = ui.ctx().content_rect();
         let mut seen = HashSet::new();
         let mut entries = Vec::new();
-        let mut browser = None;
+        let mut panel = None;
         for spot in self.peek.spots.borrow().iter() {
             if !screen.intersects(spot.rect) || !seen.insert(spot.command) {
                 continue;
             }
-            if spot.command == "preview.toggle" {
-                browser = Some(spot.rect);
+            if spot.command == "rightPanel.toggle" {
+                panel = Some(spot.rect);
             }
             let label = self.shortcuts.label(spot.command);
             if label.is_empty() {
@@ -285,8 +285,8 @@ impl App {
             entries.push(Entry { rect: spot.rect, command: spot.command, label, badge: badge_of(spot.command) });
         }
         let mut groups = group_entries(entries);
-        // Keep the two focus shortcuts together under the browser button, even when the top strip is full.
-        if let Some(rect) = browser {
+        // Keep the two focus shortcuts together under the button of the side panel, even when the top strip is full.
+        if let Some(rect) = panel {
             let mut items = Vec::new();
             let target = if self.browser_focus_returns_to_chat() { "To chat" } else { "To browser" };
             for (command, text) in [(FOCUS_PAGE, target), (crate::to_box::COMMAND, "Focus chat")] {

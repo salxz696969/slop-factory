@@ -205,6 +205,9 @@ struct Moving {
     around: Vec<Id>,
     /// Where the mouse was pressed last, and when.
     pressed: Option<(Pos2, f64)>,
+    /// The look of the last picture, and how many pictures more what is behind a dialog changes with it.
+    worn: Option<u64>,
+    recolors: u8,
 }
 
 type Shared = std::sync::Arc<egui::mutex::Mutex<Moving>>;
@@ -468,11 +471,7 @@ pub fn is_held(response: &Response) -> bool {
 pub fn press(ui: &Ui, response: &Response, since: usize) {
     let part = shows(ui.ctx(), response.id.with("held"), is_held(response), COLORS);
     if part > 0.0 {
-        // A key goes down in its case.
-        let change = match crate::key::travel(ui, response) {
-            Some(height) => TSTransform::from_translation(vec2(0.0, height * part)),
-            None => about(response.rect.center(), 1.0 - 0.03 * part),
-        };
+        let change = about(response.rect.center(), 1.0 - 0.03 * part);
         ui.ctx().graphics_mut(|graphics| {
             if let Some(list) = graphics.get_mut(ui.layer_id()) {
                 let end = list.next_idx();
@@ -697,6 +696,17 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
     let pressed = moving.pressed.filter(|(_, at)| now - at < 0.5).map(|(pos, _)| pos);
     let mut again = passed(ctx, &mut moving, now);
     let (ctx_window, scale) = (ctx.viewport_id(), ctx.pixels_per_point());
+    let glass = crate::glass::Over::now(scale);
+    // What is behind an open dialog has other colors after a change of the look, and all of them one picture later.
+    let worn = crate::look::worn();
+    if moving.worn.replace(worn).is_some_and(|before| before != worn) {
+        moving.recolors = 2;
+    }
+    if moving.recolors > 0 {
+        moving.recolors -= 1;
+        eframe::egui_glow::blur::look_again();
+        again = true;
+    }
     ctx.graphics_mut(|graphics| {
         for (layer, kind) in kinds {
             let list = graphics.get(layer);
@@ -733,6 +743,12 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
                 if known.moves(now) && (still || over(&known.shapes)) {
                     (known.shown, known.backdrop) = (Glide::at(1.0), Glide::at(1.0));
                 }
+                let glass = if over(&known.shapes) { glass.solid() } else { glass };
+                let list = graphics.entry(layer);
+                let mut is_glass = false;
+                for place in 0..list.next_idx().0 {
+                    list.mutate_shape(ShapeIdx(place), |it| is_glass |= glass.glaze(&mut it.shape, known.behind));
+                }
                 if known.moves(now) {
                     again = true;
                     let (change, shown) = known.change(seen, screen, scale);
@@ -748,6 +764,9 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
                         .entry(layer)
                         .mutate_shape(ShapeIdx(dark), |it| soften(&mut it.shape, screen, shown, known.behind));
                 }
+                if is_glass {
+                    graphics.entry(layer).mutate_shape(ShapeIdx(0), |it| glass.first(&mut it.shape, known.behind));
+                }
             } else if let Some(known) = moving.layers.get_mut(&layer) {
                 if !known.closing {
                     known.go(false, now);
@@ -759,7 +778,10 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
                 again = true;
                 let (change, shown) = known.change(seen, screen, scale);
                 let list = graphics.entry(layer);
+                let start = list.next_idx();
+                let mut is_glass = false;
                 for mut it in known.shapes.iter().cloned() {
+                    is_glass |= glass.glaze(&mut it.shape, known.behind);
                     known.move_shape(&mut it, seen, screen, change, shown);
                     if known.kind == Kind::Popup && is_backdrop(&it.shape, screen) {
                         soften(&mut it.shape, screen, known.backdrop.value(seen), known.behind);
@@ -768,6 +790,9 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
                     list.mutate_shape(place, |added| {
                         added.transform_after_tessellation = it.transform_after_tessellation;
                     });
+                }
+                if is_glass {
+                    list.mutate_shape(start, |it| glass.first(&mut it.shape, known.behind));
                 }
             }
         }
@@ -974,7 +999,7 @@ mod tests {
         let show_menu = |ui: &mut Ui| {
             let mut child = ui.new_child(egui::UiBuilder::new().layer_id(menu_layer).max_rect(place));
             child.set_clip_rect(place);
-            child.painter().rect_filled(place, 12.0, Color32::WHITE);
+            child.painter().rect_filled(place, 12.0, Color32::RED);
         };
         let panel = |shapes: &[ClippedShape]| {
             shapes.iter().find_map(|it| match &it.shape {
@@ -1014,7 +1039,7 @@ mod tests {
         let notice_layer = LayerId::new(Order::Foreground, Id::unique("notice"));
         let place = Rect::from_min_size(pos2(10.0, 500.0), vec2(200.0, 40.0));
         let show = |ui: &mut Ui| {
-            ui.ctx().layer_painter(notice_layer).rect_filled(place, 12.0, Color32::WHITE);
+            ui.ctx().layer_painter(notice_layer).rect_filled(place, 12.0, Color32::RED);
         };
         let panel = |shapes: &[ClippedShape]| {
             shapes.iter().find_map(|it| match &it.shape {
