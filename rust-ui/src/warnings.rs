@@ -190,6 +190,10 @@ fn note(provider: &Value, name: &str, machine: &str) -> Option<Note> {
 }
 
 impl App {
+    pub fn is_pressed(&self) -> bool {
+        !self.severe_kinds().is_empty()
+    }
+
     fn severe_kinds(&self) -> Vec<&'static str> {
         // What was said before the connection ended is old.
         let pressure = self.config.pressure.as_ref().filter(|_| self.connected);

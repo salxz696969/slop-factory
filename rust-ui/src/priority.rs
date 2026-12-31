@@ -4,13 +4,10 @@ use crate::app::App;
 use crate::bar::{icon_control, square};
 use crate::composer::button;
 use crate::model::ModelSelection;
-use crate::motion;
 use crate::order::{Act, Drawn, One, Page};
-use crate::theme::{self, icons, sm, tint, xs};
+use crate::theme::{self, icons, sm, xs};
 use eframe::egui::{self, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
-
-const ABOUT: &str = "The order in which your accounts are listed here and on the usage page. It is only for the eye: chats never move to another account by themselves. Drag the provider you like best to the top, and the accounts inside it into their order.";
 
 /// A button that opens a list, ending at `right`.
 fn opener(ui: &Ui, right: f32, top: f32, name: &str, words: &str, mark: f32) -> (Response, Rect) {
@@ -61,27 +58,11 @@ impl App {
         chosen
     }
 
-    /// The card "Usage limits". Gives where it ends.
+    /// The accounts in the order in which they are listed. Gives where it ends.
     pub fn priority_card(&mut self, ui: &mut Ui, left: f32, width: f32, top: f32) -> f32 {
-        let painter = ui.painter().clone();
-        sm(theme::text()).size(16.0, 24.0).weight(600.0).label(ui, pos2(left + 15.0, top), "Usage limits");
-        let card = Rect::from_min_size(pos2(left, top + 36.0), vec2(width, 0.0));
-        let frame = painter.add(egui::Shape::Noop);
-        sm(theme::text()).weight(500.0).label(ui, pos2(left + 17.0, card.top() + 12.0), "Account priority");
-        let words = xs(theme::muted()).size(12.0, 18.0).wrap(&painter, ABOUT, width - 34.0);
-        let mut y = card.top() + 35.0 + words.size().y;
-        theme::label(ui, pos2(left + 17.0, card.top() + 35.0), words, theme::muted());
-        // The text above says the rest already.
-        let id = egui::Id::unique("nobody is in the order");
-        let shown = motion::toward(ui.ctx(), id, f32::from(u8::from(self.is_order_empty())), motion::FOLD);
-        if shown > 0.0 {
-            let look = xs(tint(theme::muted(), shown)).size(12.0, 18.0);
-            look.fit(ui, pos2(left + 17.0, y + 4.0), crate::order::NOBODY, width - 34.0);
-        }
-        y += 12.0 + 22.0 * shown;
-        painter.set(frame, egui::epaint::RectShape::filled(card.with_max_y(y), 12.0, theme::popup_card()));
-        // Each provider is a box of its own below it.
-        self.order_list(ui, Page::Settings, left, width, y + 8.0)
+        sm(theme::text()).size(16.0, 24.0).weight(600.0).label(ui, pos2(left + 15.0, top), "Order");
+        // Each provider is a box of its own.
+        self.order_list(ui, Page::Settings, left, width, top + 36.0)
     }
 
     /// An account in it, with the model and the effort that it takes over with.

@@ -12,6 +12,12 @@ Customize Slop Factory's theme, light/dark appearance, math rendering, motion, a
 
 To replace the desktop interface with your own build or try live edits, see [Custom frontends on desktop](./custom-frontends.md).
 
+## Layout of the desktop app
+
+**Settings → Appearance → Layout** has two layouts. **Messages** shows the projects at the left edge and each agent with its pet. **Studio** shows the projects as tabs at the top, short rows in groups, and how much of your plans is used. **Computer stats** turns the memory, processor and network at the foot of the list on or off.
+
+Drag the edge of the agents list or of the side panel to resize it. Push it together to close it, and double-click the edge to get the usual width back.
+
 ## Composer context
 
 Git-backed projects show branch and worktree controls below the composer before the first message. Turn on **Settings → Appearance → Composer context** (web and desktop) to keep those controls visible after the thread starts.

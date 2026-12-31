@@ -1,9 +1,10 @@
 //! What can be opened beside and below the chat: the buttons in its heading, and what the panel
 //! beside the chat shows while nothing is open in it, each with a letter as its key.
 
-use crate::app::App;
-use crate::bar::icon_control;
+use crate::app::{App, HEADER};
+use crate::bar::{icon_control, square};
 use crate::log::Area;
+use crate::motion;
 use crate::palette::key_cap;
 use crate::peek::Keyed;
 use crate::theme::{self, Icon, icons, sm, tint};
@@ -31,9 +32,10 @@ const ALL: [(Opens, Icon, &str, &str); 5] = [
 const WIDTH: f32 = 320.0;
 
 /// What the menu in the heading opens, with the commands whose keys do the same.
-const LINES: [(Opens, Icon, &str, &str); 5] = [
+const LINES: [(Opens, Icon, &str, &str); 6] = [
     (Opens::Diff, icons::FILE_DIFF, "Changes", "diff.toggle"),
     (Opens::Files, icons::FOLDER, "Files", "layout.files"),
+    (Opens::Browser, icons::GLOBE, "Browser", "preview.toggle"),
     (Opens::Repo, icons::GIT_BRANCH, "Repo", "repo.toggle"),
     (Opens::Terminal, icons::SQUARE_TERMINAL, "Terminal", "terminal.toggle"),
     (Opens::Side, icons::MESSAGES_SQUARE, "Side chat", "side.toggle"),
@@ -124,7 +126,7 @@ impl App {
 
     /// The one button for all that stands beside the chat. The panel then offers what there is, or has it again.
     pub fn panel_button(&mut self, ui: &Ui, place: Rect) {
-        let on = self.browser_shown();
+        let on = self.browser_shown() || self.viewers.shown();
         if on {
             theme::fill(ui.painter(), place, 8.0, tint(theme::text(), 0.13));
         }
@@ -133,23 +135,143 @@ impl App {
         let button = icon_control(ui, place, name, icons::PANEL_RIGHT, 16.0, color);
         if button.keys(self, name, "rightPanel.toggle").clicked() {
             self.log_command("rightPanel.toggle", None);
+            self.toggle_panel();
+        }
+    }
+
+    /// Opens the side panel with what was in it, or puts it away.
+    pub fn toggle_panel(&mut self) {
+        if self.browser_shown() || self.viewers.shown() {
+            self.close_panel();
+        } else {
             self.viewers.chat_first = false;
-            if on {
-                self.hide_browser();
-            } else if self.viewers.tabs.is_empty() && !self.browser.order.is_empty() {
+            if self.panel_browser && !self.browser.order.is_empty() {
                 self.show_browser();
-            } else if !self.viewers.shown() {
+            } else {
                 self.viewers.show_empty_or_again();
             }
         }
     }
 
+    pub fn close_panel(&mut self) {
+        if self.viewers.shown() {
+            self.close_views();
+        }
+        if self.browser_shown() {
+            self.hide_browser();
+        }
+    }
+
+    /// The panel holds the views or the browser. What was opened last takes the place of the other.
+    pub fn settle_panel(&mut self) {
+        let (browser, views) = (self.browser_shown(), self.viewers.shown());
+        if browser && views && self.panel_browser {
+            self.viewers.full |= self.browser.full;
+            (self.browser.open, self.browser.full) = (false, false);
+            self.browser.keep_out();
+        } else if browser && views {
+            self.browser.full |= self.viewers.full;
+            self.close_views();
+            self.area = Area::Browser;
+        }
+        if browser != views {
+            self.panel_browser = browser;
+        } else if browser {
+            self.panel_browser ^= true;
+        }
+    }
+
+    /// What the panel can show, as tabs at its top, with the buttons for the panel itself at the right end. Gives where
+    /// what is below begins, or nothing when the panel was put away.
+    pub fn panel_head(&mut self, ui: &mut Ui, area: Rect, browser: bool) -> Option<f32> {
+        let painter = ui.painter().clone();
+        let mut right = area.right() - 10.0;
+        let full = self.views_cover_chat();
+        let narrow = self.is_narrow();
+        let close = square(right - 28.0, area.top() + 12.0, 28.0);
+        right -= 32.0;
+        if icon_control(ui, close, "Hide the side panel", icons::PANEL_RIGHT, 16.0, theme::text())
+            .keys(self, "Hide the side panel", "rightPanel.toggle")
+            .clicked()
+        {
+            self.log_command("rightPanel.toggle", None);
+            self.close_panel();
+            return None;
+        }
+        // Where the chat has no room beside the panel, that has the full width anyway.
+        if !narrow {
+            let name = if full { "Show the chat" } else { "Full width" };
+            let icon = if full { icons::MINIMIZE_2 } else { icons::MAXIMIZE_2 };
+            let place = square(right - 28.0, area.top() + 12.0, 28.0);
+            right -= 32.0;
+            if icon_control(ui, place, name, icon, 15.0, theme::muted())
+                .keys(self, name, "rightPanel.toggleMaximized")
+                .clicked()
+            {
+                self.log_command("rightPanel.toggleMaximized", None);
+                self.toggle_full_views();
+            }
+        }
+        if browser {
+            let place = square(right - 28.0, area.top() + 12.0, 28.0);
+            right -= 32.0;
+            self.new_page_button(ui, place);
+        }
+
+        let there: Vec<_> = LINES
+            .iter()
+            .filter(|it| !matches!(it.0, Opens::Terminal | Opens::Side))
+            .filter(|it| self.is_missing(it.0).is_none() || self.is_open_now(it.0))
+            .collect();
+        let look = sm(theme::text()).weight(550.0);
+        let widths: Vec<f32> = there.iter().map(|it| look.lay(&painter, it.2, 120.0).size().x + 42.0).collect();
+        let left = area.left() + 12.0;
+        let named = widths.iter().sum::<f32>() <= right - left - 8.0;
+        let on = there.iter().position(|it| self.is_open_now(it.0));
+        let mut x = left;
+        let places: Vec<Rect> = widths
+            .iter()
+            .enumerate()
+            .map(|(number, wide)| {
+                // With little room only the one in front has its name.
+                let wide = if named || on == Some(number) { *wide } else { 34.0 };
+                let rect = Rect::from_min_size(pos2(x, area.top() + 11.0), vec2(wide, 30.0));
+                x = rect.right() + 2.0;
+                rect
+            })
+            .collect();
+        if let Some(on) = on {
+            let mark = motion::glide(ui, ui.scope_id().with("tab of the panel"), area.min, places[on]);
+            crate::key::still(&painter, mark, 9.0, tint(theme::text(), 0.12));
+        }
+        for (number, ((what, icon, name, command), rect)) in there.into_iter().zip(places).enumerate() {
+            let response = ui.interact(rect, ui.scope_id().with(("panel tab", *name)), Sense::click());
+            let on = on == Some(number);
+            let near = motion::lit(ui, &response, response.hovered());
+            if !on {
+                theme::fill(&painter, rect, 9.0, theme::hover().gamma_multiply(near));
+            }
+            let color = if on { theme::text() } else { motion::blend(theme::muted(), theme::text(), near) };
+            icon.draw(&painter, pos2(rect.left() + 17.0, rect.center().y), 15.0, color);
+            if named || on {
+                let look = sm(color).weight(if on { 650.0 } else { 550.0 });
+                look.within(&painter, pos2(rect.left() + 30.0, rect.top() + 5.0), name, rect.width() - 34.0);
+            }
+            crate::keyboard::ring(&painter, &response, 9.0);
+            let enabled = ui.is_enabled();
+            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, enabled, on, *name));
+            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).keys(self, name, command);
+            if response.clicked() && !on {
+                self.open_surface(*what);
+            }
+        }
+        Some(area.top() + HEADER)
+    }
+
     /// What does not stand in the side panel, as lines of a menu.
     pub fn surface_lines(&mut self, ui: &mut Ui) {
-        // The browser has the place of the panel, so the views are offered here for as long.
-        let views = self.browser_shown() && !self.viewers.shown();
         for (what, icon, name, command) in LINES {
-            if (views || matches!(what, Opens::Terminal | Opens::Side))
+            if matches!(what, Opens::Terminal | Opens::Side)
                 && self.is_missing(what).is_none()
                 && crate::title_menu::line(ui, icon, name, &self.shortcuts.label(command), false)
             {
@@ -328,8 +450,8 @@ mod tests {
         app.close_views();
         app.viewers.tabs.clear();
         app.show_browser();
-        let beside = app.left_room() + 500.0;
-        click(&mut app, beside);
+        // The head of the panel has the button now, at its right end.
+        click(&mut app, 1400.0 + 40.0);
         assert!(!app.browser_shown() && app.browser.order.len() == 1);
         click(&mut app, 1400.0);
         assert!(app.browser_shown() && !app.viewers.shown());

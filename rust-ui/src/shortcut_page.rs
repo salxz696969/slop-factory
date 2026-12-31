@@ -481,7 +481,8 @@ mod tests {
         app.open_shortcut_page();
         app.shortcut_page.search = search.into();
         (0..3).for_each(|_| draw(&mut app, vec![]));
-        for _ in 0..12 {
+        // The list of the pages comes before.
+        for _ in 0..24 {
             press(&mut app, Key::Tab, Modifiers::NONE);
             let is_box = |id: egui::Id| egui::TextEdit::load_state(&app.ctx, id).is_some();
             if app.writes_shortcut() && app.ctx.memory(|memory| memory.focused()).is_some_and(is_box) {

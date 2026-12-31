@@ -5,6 +5,7 @@ use crate::bar::{icon_button, square};
 use crate::clock;
 use crate::motion;
 use crate::order::{Drawn, One, Page};
+use crate::peek::Keyed;
 use crate::theme::{self, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, Id, Painter, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 use serde_json::{Value, json};
@@ -200,6 +201,48 @@ impl App {
         if response.clicked() && self.run_command(ui, "usage.open") {
             self.log_command("usage.open", None);
         }
+    }
+
+    /// A small bar for each account that tells of its plan, as far as there is room. Gives whether there are any.
+    pub fn limit_bars(&mut self, ui: &Ui, area: Rect) -> bool {
+        let accounts = self.config.providers.iter().filter_map(|provider| {
+            let id = provider["instanceId"].as_str()?;
+            let used =
+                self.groups_of(id).iter().flat_map(|group| &group.readings).map(|it| it.used).reduce(f32::max)?;
+            Some((id.to_owned(), used))
+        });
+        let accounts: Vec<_> = accounts.take(3).collect();
+        if accounts.is_empty() {
+            return false;
+        }
+        let wide = (area.width() - 12.0 * (accounts.len() as f32 - 1.0)) / accounts.len() as f32;
+        let painter = ui.painter();
+        let response = ui.interact(area, ui.scope_id().with("usage"), Sense::click());
+        for (number, (id, used)) in accounts.iter().enumerate() {
+            let left = area.left() + number as f32 * (wide + 12.0);
+            self.provider_mark(painter, pos2(left + 6.0, area.top() + 8.0), 12.0, id, false);
+            let color = if response.hovered() { theme::text() } else { theme::muted() };
+            let part = xs(color).size(11.0, 14.0).lay(painter, &format!("{used:.0}%"), 40.0);
+            let end = left + wide - part.size().x;
+            xs(color).size(11.0, 14.0).within(
+                painter,
+                pos2(left + 16.0, area.top() + 1.0),
+                &self.config.account_name(id),
+                end - left - 20.0,
+            );
+            painter.galley(pos2(end, area.top() + 1.0), part, color);
+            let bar = Rect::from_min_size(pos2(left, area.top() + 20.0), vec2(wide, 5.0));
+            theme::fill(painter, bar, 2.5, tint(theme::text(), 0.12));
+            let full = (wide * (used / 100.0).clamp(0.0, 1.0)).max(5.0);
+            theme::fill(painter, bar.with_max_x(left + full), 2.5, self::color(*used));
+        }
+        crate::keyboard::ring(painter, &response, 6.0);
+        crate::keyboard::named(ui, &response, "Usage");
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if response.keys(self, "Usage", "usage.open").clicked() && self.run_command(ui, "usage.open") {
+            self.log_command("usage.open", None);
+        }
+        true
     }
 
     /// The owner knows the shortcut, so it shows only in the tooltip and not beside the rings.
@@ -461,7 +504,6 @@ impl App {
         let width = (area.width() - 48.0).min(720.0);
         let left = area.center().x - width / 2.0;
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area));
-        let mut notices = Vec::new();
         let (mut newest, mut any) = (0, false);
         for provider in &self.config.providers {
             let limits = &provider["usageLimits"];
@@ -473,16 +515,12 @@ impl App {
             if !groups(limits, self.now).is_empty() {
                 newest = newest.max(limits["checkedAt"].as_str().and_then(clock::parse).unwrap_or(0));
             }
-            let silent = limits["unavailable"]["reason"] == "unsupported" && limits["unavailable"]["message"].is_null();
-            if !self.has_place_in_order(id) && !silent {
-                notices.push(format!("{}: {}", self.title_of(id).0, notice(limits)));
-            }
         }
         let mut again = false;
         egui::ScrollArea::vertical().id_salt("usage").auto_shrink(false).show(&mut inside, |ui| {
             let top = ui.max_rect().top();
             let painter = ui.painter().clone();
-            let mut y = top + 20.0;
+            let mut y = top + 8.0;
             if newest > 0 {
                 let ago = clock::ago(newest, self.now);
                 let words = if ago == "now" { "Checked just now".into() } else { format!("Checked {ago} ago") };
@@ -492,18 +530,11 @@ impl App {
             again = icon_button(ui, button, "Refresh limits", icons::REFRESH_CW, 14.0, theme::muted()).clicked();
             y += 36.0;
             if any {
-                let words = xs(theme::muted()).wrap(&painter, self.about_order(), width);
-                let tall = words.size().y;
-                theme::label(ui, pos2(left, y), words, theme::muted());
-                y = self.order_list(ui, Page::Usage, left, width, y + tall + 10.0);
-            } else if notices.is_empty() {
+                y = self.order_list(ui, Page::Usage, left, width, y);
+            } else {
                 let words = sm(theme::muted()).lay(&painter, "None of your agents reports a plan limit.", width);
                 theme::label(ui, pos2(left + (width - words.size().x) / 2.0, y + 48.0), words, theme::muted());
                 y += 116.0;
-            }
-            for notice in &notices {
-                xs(theme::muted()).fit(ui, pos2(left, y), notice, width);
-                y += 24.0;
             }
             ui.allocate_rect(Rect::from_min_max(pos2(left, top), pos2(left + width, y + 48.0)), Sense::hover());
         });

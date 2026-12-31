@@ -408,7 +408,7 @@ impl App {
         if self.has_upstream_news() {
             painter.circle_filled(pos2(left + 17.0 + title + 10.0, top + 22.0), 3.0, theme::primary());
         }
-        let words = "What its new releases brought, and what of it to rewrite in Rust for this app.";
+        let words = "What its new releases brought.";
         let words = xs(theme::muted()).size(12.0, 18.0).wrap(painter, words, width - 120.0);
         let bottom = top + 48.0 + words.size().y;
         theme::label(ui, pos2(left + 17.0, top + 35.0), words, theme::muted());

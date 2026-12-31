@@ -20,7 +20,6 @@ use crate::pages::{Pages, Sheet};
 use crate::palette::{IdeaBox, Palette};
 use crate::pictures::Pictures;
 use crate::project_icons::Picker;
-use crate::rail::RAIL;
 use crate::replies::Rewind;
 use crate::safe;
 use crate::search::Search;
@@ -51,6 +50,8 @@ pub const SAVED: &str = "Idea saved";
 pub const SIDEBAR: f32 = 326.0;
 pub const HEADER: f32 = 52.0;
 pub const FOOTER: f32 = 38.0;
+/// The side panel closes when so little is left of it.
+const PANEL_CLOSES: f32 = 170.0;
 
 pub fn notice_rect(area: Rect, bottom: f32, size: egui::Vec2) -> Rect {
     Rect::from_min_size(pos2(area.left() + 10.0, (bottom - size.y).max(area.top() + 8.0)), size)
@@ -431,8 +432,6 @@ pub struct App {
     pub keyboard: Keyboard,
     pub to_box: crate::to_box::ToBox,
     pub float: crate::floating::Float,
-    /// Which agents the list shows.
-    pub filter: crate::sidebar::Filter,
     /// The list shows what is in Archive. It is closed again at each start.
     pub archive_open: bool,
     /// Requests that were answered from the list and wait for the server.
@@ -447,6 +446,8 @@ pub struct App {
     /// The number the next thread of each project will have.
     pub next_threads: HashMap<String, String>,
     pub viewers: Viewers,
+    /// The browser was in the side panel last, and not the views.
+    pub panel_browser: bool,
     pub small: crate::room::Room,
     pub browser: Browser,
     /// The views of threads that are not on screen, without what they showed.
@@ -658,7 +659,6 @@ impl App {
             keyboard: Keyboard::default(),
             to_box: Default::default(),
             float: Default::default(),
-            filter: Default::default(),
             archive_open: false,
             answered: HashSet::new(),
             room: 136.0,
@@ -667,6 +667,7 @@ impl App {
             known_terminals: Vec::new(),
             next_threads: HashMap::new(),
             viewers: Viewers::default(),
+            panel_browser: false,
             small: Default::default(),
             browser: Browser::default(),
             other_viewers: HashMap::new(),
@@ -1650,13 +1651,20 @@ impl App {
     }
 
     /// The edge between a view and the chat can be moved.
-    fn chat_edge(&mut self, ui: &mut Ui, chat: Rect) {
-        let edge = Rect::from_min_max(chat.right_top() - egui::vec2(3.0, 0.0), chat.max + egui::vec2(3.0, 0.0));
-        let edge = ui.interact(edge, ui.scope_id().with("chat edge"), egui::Sense::drag());
-        if edge.dragged() {
-            self.stored.chat_width = Some((chat.width() + edge.drag_delta().x).clamp(280.0, 1200.0));
+    /// The panel that ends at `ends` closes when it is pushed together.
+    fn chat_edge(&mut self, ui: &mut Ui, chat: Rect, ends: f32) {
+        let at = chat.right();
+        let edge =
+            ui.interact(viewers::edge_at(at, chat), ui.scope_id().with("chat edge"), egui::Sense::click_and_drag());
+        viewers::edge_light(ui, &edge, at, chat);
+        if let Some(mouse) = edge.interact_pointer_pos().filter(|_| edge.dragged()) {
+            if ends - mouse.x < PANEL_CLOSES {
+                return self.close_panel();
+            }
+            self.stored.chat_width = Some((mouse.x - chat.left()).clamp(crate::room::CHAT, 2400.0).round());
+        } else if edge.double_clicked() {
+            self.stored.chat_width = None;
         }
-        edge.on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
     }
 
     /// The edge between the browser and the panel left of it can be moved.
@@ -1951,10 +1959,13 @@ impl App {
         self.keys(ui);
         self.drawn_side = None;
         self.settle_sides();
+        self.settle_panel();
         self.settle_panes();
-        self.measure_room(area.width() - RAIL);
-        let side = if self.has_list() { SIDEBAR } else { 0.0 };
-        let (rail, rest) = area.split_left_right_at_x(area.left() + RAIL);
+        let window = area;
+        let (tabs, area) = area.split_top_bottom_at_y(area.top() + self.top_height());
+        self.measure_room(area.width() - self.rail_width());
+        let side = if self.has_list() { self.list_width() } else { 0.0 };
+        let (rail, rest) = area.split_left_right_at_x(area.left() + self.rail_width());
         let (left, middle) = rest.split_left_right_at_x(rest.left() + side);
         // A new tab covers the thread with all that belongs to it.
         let browser_shown = self.browser_shown();
@@ -2026,7 +2037,7 @@ impl App {
                 _ => None,
             })
         });
-        let over = rest.with_max_x(rest.left() + SIDEBAR);
+        let over = rest.with_max_x(rest.left() + self.list_width());
         if let Some(at) = pressed {
             let overlay = self.is_over_float(at) || self.is_over_list(at, over);
             self.area = if overlay || column.is_some_and(|it| it.contains(at)) {
@@ -2048,10 +2059,15 @@ impl App {
             }
         }
         let shades = self.shades();
-        self.rail(ui, rail);
+        if tabs.height() > 0.0 {
+            self.top_tabs(ui, tabs);
+        } else {
+            self.rail(ui, rail);
+        }
         if side > 0.0 {
             self.sidebar(ui, left);
         }
+        self.list_edge(ui, rest.left(), area);
         self.end_lost_rename();
         if let Some(browser) = browser_rect {
             self.browser_panel(ui, browser);
@@ -2102,7 +2118,7 @@ impl App {
             let beside = views_rect.or(browser_rect.filter(|_| column.is_none()));
             if let Some(beside) = beside {
                 viewers::border(ui, beside, shades.band_line);
-                self.chat_edge(ui, chat);
+                self.chat_edge(ui, chat, beside.right());
             }
         }
         let between = browser_rect.is_some() && column.is_some();
@@ -2110,7 +2126,7 @@ impl App {
         if let (Some(browser), Some(col), Some((least, most))) = (browser_rect, column, browser_bounds) {
             viewers::border(ui, browser, shades.band_line);
             self.browser_edge(ui, browser, least, most);
-            self.chat_edge(ui, chat.with_max_x(col.left()));
+            self.chat_edge(ui, chat.with_max_x(col.left()), browser.right());
         }
         if terminals {
             self.terminal_strip(ui, strip);
@@ -2136,7 +2152,7 @@ impl App {
         self.ask_question(ui);
         self.update_window(ui);
         self.rewind_window(ui);
-        self.peek_overlay(ui, area);
+        self.peek_overlay(ui, window);
         crate::copied::show(ui);
         if self.speech.read_here(ui).is_err() {
             self.say("Could not read this aloud.");

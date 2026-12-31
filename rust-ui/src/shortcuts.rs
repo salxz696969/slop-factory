@@ -545,8 +545,7 @@ impl App {
                 }
             }
             "terminal.toggle" => self.toggle_terminals(),
-            "rightPanel.toggle" if self.viewers.shown() => self.close_views(),
-            "rightPanel.toggle" => self.viewers.show_empty_or_again(),
+            "rightPanel.toggle" => self.toggle_panel(),
             "rightPanel.toggleMaximized" if self.viewers.shown() || self.browser_shown() => self.toggle_full_views(),
             "rightPanel.close" if self.open_float().is_some() && self.has_keyboard_in_float(ui.ctx()) => {
                 let id = self.open_float().unwrap_or_default().to_owned();

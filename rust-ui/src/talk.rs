@@ -22,9 +22,8 @@ const SILENT_WORK: i64 = 10_000;
 const LONGEST_WAIT: i64 = 30_000;
 const LOOK_AGAIN: Duration = Duration::from_millis(500);
 
-const ABOUT: &str = "Live says in a sentence what the agent of the open chat is doing, and sums up its reply. When it \
-                     matters only says which chat is finished, failed or needs you, as Live does for the other chats. \
-                     Each line of Live is a short question to the model for small texts.";
+const ABOUT: &str = "Live tells what the open chat is doing. When it matters only says who is finished, failed or needs \
+                     you.";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
@@ -334,7 +333,7 @@ impl App {
         let now = Mode::of(&self.config.settings);
         let place = Mode::ALL.iter().position(|mode| *mode == now).unwrap_or_default();
         let names = Mode::ALL.map(Mode::name);
-        let chosen = crate::pages::segments(ui, card.right() - 16.0, card.top() + 12.0, &names, place, &[], &[]);
+        let chosen = crate::pages::segments(ui, card.right() - 16.0, card.top() + 12.0, &names, place, &[]);
         if let Some(chosen) = chosen {
             self.set_talk(Mode::ALL[chosen]);
         }

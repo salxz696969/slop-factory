@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub const WAIT: Duration = Duration::from_secs(30);
-const LIMIT: u64 = 16 << 20;
+const LIMIT: u64 = 96 << 20;
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]

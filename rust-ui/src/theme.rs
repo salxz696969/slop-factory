@@ -598,6 +598,8 @@ pub mod icons {
         MOON '\u{e11e}'
         MONITOR '\u{e11d}'
         SHUFFLE '\u{e15e}'
+        COINS '\u{e097}'
+        MINIMIZE_2 '\u{e11b}'
         FOLDER_GIT_2 '\u{e40a}'
         DOWNLOAD '\u{e0b2}'
         VOLUME_2 '\u{e1ab}'

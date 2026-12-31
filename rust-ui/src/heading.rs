@@ -15,7 +15,8 @@ impl App {
         self.drags_window(ui, area);
         let Some(project) = self.project_id() else { return };
         let mut left = area.left() + 16.0;
-        if !self.sees_list() && !self.is_side {
+        let studio = self.is_studio();
+        if !self.sees_list() && !self.is_side && !studio {
             let place = square(left - 4.0, area.top() + 12.0, 28.0);
             if icon_control(ui, place, "Show the agents", icons::PANEL_LEFT_OPEN, 16.0, theme::muted())
                 .keys(self, "Show the agents", "sidebar.toggle")
@@ -32,7 +33,9 @@ impl App {
         let several = self.is_multi_chat();
         let mood = thread.as_ref().map_or(crate::pets::Mood::Awake, |thread| self.mood_of(thread));
         let face = Rect::from_min_size(pos2(left, area.top() + 7.0), vec2(38.0, 38.0));
-        if self.stored.look.pets && !several {
+        if studio {
+            // The project has its picture on the tab above.
+        } else if self.stored.look.pets && !several {
             let pet = self.pet_here();
             let hat = self.stored.look.hat.clone();
             crate::pets::paint_in(ui, face.center(), 38.0, &pet.kind, &hat, mood);
@@ -40,7 +43,7 @@ impl App {
         } else {
             self.project_icon(ui, square(left + 7.0, area.top() + 14.0, 24.0), &project);
         }
-        let left = face.right() + 10.0;
+        let left = if studio { left + 4.0 } else { face.right() + 10.0 };
         let line = area.top() + 27.0;
         if several {
             let count = self.main_threads().len();
@@ -108,9 +111,9 @@ impl App {
         let top = area.top() + 12.0;
         let more = square(area.right() - 44.0, top, 28.0);
         let mut begin = more.left();
-        // The head of the views has the same button. Where they have no room beside the chat, this brings them back.
+        // The head of the panel has the same button. Where they have no room beside the chat, this brings them back.
         let hidden = self.is_narrow() && (!self.viewers.tabs.is_empty() || self.has_hidden_column());
-        if (!self.viewers.shown() || hidden) && begin - left > 48.0 + STEP {
+        if (!(self.viewers.shown() || self.browser_shown()) || hidden) && begin - left > 48.0 + STEP {
             begin -= STEP;
             self.panel_button(ui, square(begin, top, 28.0));
         }
@@ -141,6 +144,6 @@ impl App {
     /// Where the strips at the left end.
     #[cfg(test)]
     pub fn left_room(&self) -> f32 {
-        crate::rail::RAIL + if self.has_list() { crate::app::SIDEBAR } else { 0.0 }
+        self.rail_width() + if self.has_list() { self.list_width() } else { 0.0 }
     }
 }

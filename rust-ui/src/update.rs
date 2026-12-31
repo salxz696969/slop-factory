@@ -144,6 +144,11 @@ impl Updates {
         lock(&self.shared).closing
     }
 
+    /// A newer version is there.
+    pub fn has_offer(&self) -> bool {
+        lock(&self.shared).offer.is_some()
+    }
+
     pub fn is_able(&self) -> bool {
         lock(&self.shared).able
     }
@@ -709,7 +714,7 @@ impl App {
             _ if state.looking => "Looking for a new version…".to_owned(),
             (_, Some(said)) => said,
             (Some(offer), None) => format!("Version {} is out.", offer.number),
-            (None, None) => "New versions come from GitHub, and are looked for by themselves.".to_owned(),
+            (None, None) => "This is the version you have.".to_owned(),
         };
         let words = xs(theme::muted()).size(12.0, 18.0).wrap(painter, &words, width - 130.0);
         let bottom = top + 48.0 + words.size().y;

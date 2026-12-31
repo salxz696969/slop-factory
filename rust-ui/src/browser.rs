@@ -1531,7 +1531,7 @@ mod tests {
     }
 
     #[test]
-    fn browser_is_separate_from_files_and_stands_at_the_right_edge() {
+    fn the_browser_and_the_files_take_turns_in_the_side_panel() {
         let (mut app, _wire) = window();
         app.open_page_tab("https://example.com/", DEFAULT);
         draw(&mut app);
@@ -1539,21 +1539,21 @@ mod tests {
         let alone = page(id).unwrap().place.area;
         assert_eq!(alone.right(), 1398);
         assert!(app.viewers.tabs.is_empty());
-        // Opening files puts them between the chat and the browser.
         app.open_view(View::Files);
         draw(&mut app);
-        let beside_files = page(id).unwrap().place.area;
-        assert_eq!(beside_files.right(), 1398, "the browser stays at the edge");
-        assert!(beside_files.width < alone.width, "files open left of the browser");
-        let chat = app.composer.place.unwrap();
-        assert!(chat.right() + 200.0 < beside_files.x as f32, "files stand between chat and browser");
-        assert!(app.browser_shown() && app.viewers.shown());
-        assert_eq!((app.browser.order.len(), app.viewers.tabs.len()), (1, 1));
-        // Closing files leaves the browser open.
-        app.close_views();
+        assert!(app.viewers.shown() && !app.browser_shown());
+        app.show_browser();
         draw(&mut app);
         assert!(app.browser_shown() && !app.viewers.shown());
+        assert_eq!((app.browser.order.len(), app.viewers.tabs.len()), (1, 1), "both keep what is open in them");
         assert_eq!(page(id).unwrap().place.area.width, alone.width);
+        // The panel comes back with what was in it last.
+        app.toggle_panel();
+        draw(&mut app);
+        assert!(!app.browser_shown() && !app.viewers.shown());
+        app.toggle_panel();
+        draw(&mut app);
+        assert!(app.browser_shown() && !app.viewers.shown());
     }
 
     #[test]

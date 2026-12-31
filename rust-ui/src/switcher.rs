@@ -231,12 +231,11 @@ mod tests {
         tab(&mut app, Modifiers::CTRL | Modifiers::SHIFT);
         assert_eq!(marked(&app), Some("d"));
         press(&mut app, Key::Escape, Modifiers::CTRL);
-        // With Shift it begins at the end, and what the filter hides is left out.
-        app.filter = crate::sidebar::Filter::Input;
+        // With Shift it begins at the end.
         tab(&mut app, Modifiers::CTRL | Modifiers::SHIFT);
-        assert_eq!(marked(&app), Some("i"));
+        assert_eq!(marked(&app), Some("e"));
         draw(&mut app, Vec::new(), Modifiers::NONE);
-        assert_eq!(app.open.as_deref(), Some("i"));
+        assert_eq!(app.open.as_deref(), Some("e"));
     }
 
     #[test]

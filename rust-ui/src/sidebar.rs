@@ -20,36 +20,17 @@ const ANSWER: f32 = 39.0;
 const MORE: f32 = 38.0;
 /// Where the words of a row begin, right of the face.
 const WORDS: f32 = 65.0;
-/// The search and the filter over the rows.
-const TOOLS: f32 = 82.0;
+/// The search over the rows.
+const TOOLS: f32 = 42.0;
+/// The same of the short list: a row, where its words begin, the search, and the name of a group.
+const SHORT: f32 = 50.0;
+const SHORT_WORDS: f32 = 28.0;
+const SHORT_TOOLS: f32 = 52.0;
+const NAME: f32 = 32.0;
 /// So many seconds the mouse stays on a row before its card shows.
 const CARD_WAIT: f64 = 0.5;
 /// An agent that nobody needed for so long sleeps.
 const SLEEPS_AFTER: i64 = 3 * 60 * 60 * 1000;
-
-/// Which agents the list shows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Filter {
-    #[default]
-    All,
-    Input,
-    Working,
-    Done,
-}
-
-impl Filter {
-    const ALL: [(Filter, &'static str); 4] =
-        [(Filter::All, "All"), (Filter::Input, "Needs you"), (Filter::Working, "Working"), (Filter::Done, "Done")];
-
-    fn shows(self, group: Group) -> bool {
-        match self {
-            Filter::All => group != Group::Archive,
-            Filter::Input => group == Group::Input,
-            Filter::Working => group == Group::Working,
-            Filter::Done => group == Group::Done,
-        }
-    }
-}
 
 /// The groups from the top of the list down.
 const ORDER: [Group; 3] = [Group::Input, Group::Working, Group::Done];
@@ -74,7 +55,7 @@ impl App {
         }
     }
 
-    /// The threads of a group in the order of the list, whatever the filter is.
+    /// The threads of a group in the order of the list.
     pub fn listed(&self, group: Group) -> Vec<&Thread> {
         self.shell.listed(&self.list_projects(), group)
     }
@@ -86,8 +67,7 @@ impl App {
 
     /// The groups that the list shows now, from the top down.
     pub fn shown_groups(&self) -> impl Iterator<Item = Group> {
-        let filter = self.filter;
-        ORDER.into_iter().filter(move |group| filter.shows(*group))
+        ORDER.into_iter()
     }
 
     fn is_usable(&self, choice: &ModelSelection) -> bool {
@@ -166,35 +146,20 @@ impl App {
         }
     }
 
+    pub fn is_studio(&self) -> bool {
+        self.stored.look.layout == crate::look::Layout::Studio
+    }
+
     pub fn sidebar(&mut self, ui: &mut Ui, area: Rect) {
-        let (band, foot) = (area.top() + HEADER, area.bottom() - FOOTER);
-        let list = Rect::from_min_max(pos2(area.left(), band + TOOLS), pos2(area.right() - 1.0, foot));
         crate::scene::panel(ui.painter(), area);
         crate::glass::seam(ui.painter(), area.right() - 1.0, area.top(), area.bottom());
-        self.drags_window(ui, area.with_max_y(band));
-
         let projects = self.list_projects();
-        let name = match projects.as_slice() {
-            [project] if self.stored.one_project => self.project_name(project),
-            _ => "Agents".to_owned(),
+        let (top, foot) = if self.is_studio() {
+            (self.short_head(ui, area, &projects), self.short_foot(ui, area))
+        } else {
+            (self.list_head(ui, area, &projects), self.list_foot(ui, area))
         };
-        let pencil = square(area.right() - 42.0, area.top() + 13.0, 28.0);
-        let title = crate::theme::title(theme::text()).size(22.0, 28.0);
-        title.within(ui.painter(), area.min + vec2(18.0, 13.0), &name, pencil.left() - area.left() - 30.0);
-        if icon_control(ui, pencil, "New thread", icons::SQUARE_PEN, 17.0, theme::icon())
-            .keys(self, "New thread", "chat.new")
-            .clicked()
-            && self.run_command(ui, "chat.new")
-        {
-            self.log_command("chat.new", None);
-        }
-        self.search_field(ui, area.with_min_y(band - 10.0), &projects);
-        self.filter_bar(
-            ui,
-            Rect::from_min_size(pos2(area.left() + 14.0, band + 42.0), vec2(area.width() - 28.0, 30.0)),
-        );
-        self.list_foot(ui, area.with_min_y(foot));
-
+        let list = Rect::from_min_max(pos2(area.left(), top), pos2(area.right() - 1.0, foot));
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
         egui::ScrollArea::vertical().id_salt("threads").auto_shrink(false).show(&mut inside, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -205,46 +170,87 @@ impl App {
         });
     }
 
-    fn filter_bar(&mut self, ui: &Ui, whole: Rect) {
-        let painter = ui.painter();
-        theme::fill(painter, whole, 9.0, tint(theme::text(), 0.08));
-        let wide = (whole.width() - 4.0) / Filter::ALL.len() as f32;
-        for (place, (filter, name)) in Filter::ALL.into_iter().enumerate() {
-            let rect = Rect::from_min_size(whole.min + vec2(2.0 + place as f32 * wide, 2.0), vec2(wide, 26.0));
-            let response = ui.interact(rect, ui.scope_id().with(("filter", name)), Sense::click());
-            let on = self.filter == filter;
-            if on {
-                let raised = if crate::look::is_dark() { tint(theme::text(), 0.16) } else { theme::canvas() };
-                crate::key::still(painter, rect, 7.0, raised);
-            }
-            let color = if on || response.hovered() { theme::text() } else { theme::muted() };
-            let words =
-                sm(color).size(12.5, 18.0).weight(if on { 600.0 } else { 500.0 }).lay(painter, name, wide - 4.0);
-            painter.galley(rect.center() - words.size() / 2.0, words, color);
-            crate::keyboard::ring(painter, &response, 7.0);
-            let enabled = ui.is_enabled();
-            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, enabled, on, name));
-            if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                self.filter = filter;
-            }
+    fn new_thread_button(&mut self, ui: &mut Ui, place: Rect) {
+        let button = icon_control(ui, place, "New thread", icons::SQUARE_PEN, 17.0, theme::icon());
+        if button.keys(self, "New thread", "chat.new").clicked() && self.run_command(ui, "chat.new") {
+            self.log_command("chat.new", None);
         }
     }
 
-    /// What the computer does, and what can be done for the whole program.
-    fn list_foot(&mut self, ui: &mut Ui, area: Rect) {
+    /// The search and the pencil of the short list. Gives where the list begins.
+    fn short_head(&mut self, ui: &mut Ui, area: Rect, projects: &[String]) -> f32 {
+        self.search_field(ui, area.with_max_x(area.right() - 32.0), projects);
+        self.new_thread_button(ui, square(area.right() - 40.0, area.top() + 12.0, 28.0));
+        area.top() + SHORT_TOOLS
+    }
+
+    /// Gives where the list begins.
+    fn list_head(&mut self, ui: &mut Ui, area: Rect, projects: &[String]) -> f32 {
+        let band = area.top() + HEADER;
+        self.drags_window(ui, area.with_max_y(band));
+        let name = match projects {
+            [project] if self.stored.one_project => self.project_name(project),
+            _ => "Agents".to_owned(),
+        };
+        let pencil = square(area.right() - 42.0, area.top() + 13.0, 28.0);
+        let title = crate::theme::title(theme::text()).size(22.0, 28.0);
+        title.within(ui.painter(), area.min + vec2(18.0, 13.0), &name, pencil.left() - area.left() - 30.0);
+        self.new_thread_button(ui, pencil);
+        self.search_field(ui, area.with_min_y(band - 10.0), projects);
+        band + TOOLS
+    }
+
+    /// What the computer does, and what can be done for the whole program. Gives where it begins: without anything to
+    /// say it takes no room.
+    fn list_foot(&mut self, ui: &mut Ui, area: Rect) -> f32 {
+        if !(self.stored.look.meters || self.undo.has_any(self.now) || self.is_pressed() || self.update.has_offer()) {
+            return area.bottom();
+        }
+        let foot = area.with_min_y(area.bottom() - FOOTER);
+        self.foot_tools(ui, foot, foot.left() + 6.0);
+        foot.top()
+    }
+
+    /// How much of the plans is used, and the ways to the settings, below the short list. Gives where it begins.
+    fn short_foot(&mut self, ui: &mut Ui, area: Rect) -> f32 {
+        let foot = area.with_min_y(area.bottom() - FOOTER);
+        let mut left = foot.left() + 9.0;
+        for (name, icon, command) in
+            [("Settings", icons::SETTINGS, "settings.open"), ("Activity", icons::ACTIVITY, "activity.open")]
+        {
+            let place = square(left, foot.top() + 3.0, 28.0);
+            if icon_control(ui, place, name, icon, 16.0, theme::icon()).keys(self, name, command).clicked()
+                && self.run_command(ui, command)
+            {
+                self.log_command(command, None);
+            }
+            left += 31.0;
+        }
+        self.foot_tools(ui, foot, left);
+        let bars =
+            Rect::from_min_max(pos2(area.left() + 16.0, foot.top() - 38.0), pos2(area.right() - 16.0, foot.top()));
+        if self.limit_bars(ui, bars) { bars.top() - 6.0 } else { foot.top() }
+    }
+
+    /// The right end of the last line, and from `left` on what the computer does.
+    fn foot_tools(&mut self, ui: &mut Ui, area: Rect, left: f32) {
         let top = area.top() + 5.5;
         let mut end = area.right() - 9.0;
-        self.update_button(ui, end - 28.0, top);
-        end -= 32.0;
+        if self.stored.look.meters || self.update.has_offer() {
+            self.update_button(ui, end - 28.0, top);
+            end -= 32.0;
+        }
         if self.pressure_warning(ui, end, top) {
             end -= 32.0;
         }
-        let undo = Rect::from_min_max(pos2(end - 112.0, top), pos2(end, top + 28.0));
+        let undo = Rect::from_min_max(pos2((end - 112.0).max(left), top), pos2(end, top + 28.0));
         self.undo_button(ui, undo);
         if self.undo.has_any(self.now) {
             end = undo.left() - 4.0;
         }
-        self.meters(ui, area.left() + 6.0, area.top() + 11.5, end);
+        if self.stored.look.meters {
+            self.meters(ui, left, area.top() + 11.5, end);
+        }
     }
 
     /// Takes back for some seconds what went to Archive or was discarded.
@@ -299,10 +305,7 @@ impl App {
         for group in self.shown_groups() {
             threads.extend(self.listed(group).into_iter().map(|thread| (group, thread.clone())));
         }
-        let archive: Vec<Thread> = match self.filter {
-            Filter::All | Filter::Done => self.listed(Group::Archive).into_iter().cloned().collect(),
-            _ => Vec::new(),
-        };
+        let archive: Vec<Thread> = self.listed(Group::Archive).into_iter().cloned().collect();
         // The open thread stays in the list, wherever it went.
         let open_archive = self.archive_open;
         let in_archive = |thread: &&Thread| open_archive || self.is_thread_in_main(&thread.id);
@@ -314,8 +317,11 @@ impl App {
             return;
         }
 
+        let studio = self.is_studio();
+        let usual = if studio { SHORT } else { ROW };
+        let (mut names, mut last) = (Vec::new(), None);
         let mut places = Vec::new();
-        let mut top = 4.0;
+        let mut top = if studio { 0.0 } else { 4.0 };
         let first_old = threads.len();
         threads.extend(old.into_iter().map(|thread| (Group::Archive, thread)));
         let mut more = 0.0;
@@ -324,8 +330,12 @@ impl App {
             if number == first_old {
                 more = top;
                 top += MORE;
+            } else if studio && number < first_old && last != Some(*group) {
+                names.push((top, *group));
+                top += NAME;
             }
-            let height = ROW + if self.can_answer(thread) { ANSWER } else { 0.0 };
+            last = Some(*group);
+            let height = usual + if self.can_answer(thread) { ANSWER } else { 0.0 };
             places.push(Place { key: thread.id.clone(), top, height, group: *group });
             tops.push((top, height));
             top += height;
@@ -343,10 +353,17 @@ impl App {
         }
 
         let time = ui.input(|input| input.time);
-        let shelves = format!("{:?} {:?} {open_archive}", self.filter, self.list_projects());
+        let shelves = format!("{:?} {open_archive} {studio}", self.list_projects());
         self.rows.update(places, shelves, motion::still(ui.ctx()), time);
         self.rows.draw_leaving(ui.painter(), time);
         let left = canvas.left() + 8.0;
+        for (top, group) in names {
+            let at = pos2(left + 8.0, canvas.top() + top + 10.0);
+            let look = xs(theme::muted()).size(12.0, 16.0);
+            let wide = look.weight(600.0).label(ui, at, group.name()).rect.width();
+            let count = threads.iter().filter(|(of, _)| *of == group).count();
+            look.at(ui.painter(), at + vec2(wide + 6.0, 0.0), &count.to_string());
+        }
         for ((_, thread), (top, height)) in threads.iter().zip(tops) {
             let (away, share) = self.rows.now(&thread.id, time);
             let row = Rect::from_min_size(
@@ -381,10 +398,11 @@ impl App {
             theme::fill(painter, line, 8.0, theme::hover());
         }
         crate::keyboard::ring(painter, &response, 8.0);
-        icons::ARCHIVE.draw(painter, pos2(line.left() + 30.0, line.center().y), 15.0, theme::muted());
+        let (sign, left) = if self.is_studio() { (15.0, SHORT_WORDS) } else { (30.0, WORDS) };
+        icons::ARCHIVE.draw(painter, pos2(line.left() + sign, line.center().y), 15.0, theme::muted());
         let words = sm(theme::muted()).weight(500.0);
-        let end = words.at(painter, line.min + vec2(WORDS, 4.0), "Archive");
-        xs(theme::muted()).at(painter, line.min + vec2(WORDS + end + 8.0, 6.0), &count.to_string());
+        let end = words.at(painter, line.min + vec2(left, 4.0), "Archive");
+        xs(theme::muted()).at(painter, line.min + vec2(left + end + 8.0, 6.0), &count.to_string());
         let goal = f32::from(u8::from(self.archive_open));
         let share = motion::toward(ui.ctx(), ui.scope_id().with("archive opens"), goal, motion::FOLD);
         motion::chevron(painter, pos2(line.right() - 16.0, line.center().y), 14.0, theme::muted(), share);
@@ -396,14 +414,8 @@ impl App {
     }
 
     fn no_agents(&self, ui: &Ui, room: Rect) {
-        use crate::mascot::Scene;
-        let (scene, words, line) = match self.filter {
-            Filter::All => (Scene::Sleep, "No agents yet", "Write a message to start one."),
-            Filter::Input => (Scene::Done, "Nobody needs you", ""),
-            Filter::Working => (Scene::Sleep, "Nobody is working", ""),
-            Filter::Done => (Scene::Work, "Nothing done yet", ""),
-        };
-        crate::mascot::state(ui, room.with_max_y(room.top() + room.height().min(320.0)), scene, words, line);
+        let room = room.with_max_y(room.top() + room.height().min(320.0));
+        crate::mascot::state(ui, room, crate::mascot::Scene::Sleep, "No agents yet", "Write a message to start one.");
     }
 
     /// Whether Ctrl+Tab is at this thread now.
@@ -436,17 +448,20 @@ impl App {
         }
         crate::keyboard::ring(&painter, &response, 10.0);
 
+        let studio = self.is_studio();
         let pet = self.pet_of(&thread.id);
         let hat = self.stored.look.hat.clone();
         let faded = thread.is_archived();
         let before = ui.opacity();
         ui.multiply_opacity(if faded { 0.6 } else { 1.0 });
-        if self.stored.look.pets {
+        if studio {
+            self.state_sign(&painter, rect.min + vec2(15.0, 18.0), thread);
+        } else if self.stored.look.pets {
             crate::pets::paint_in(ui, rect.min + vec2(33.0, 34.0), 44.0, &pet.kind, &hat, self.mood_of(thread));
         } else {
             self.project_icon(ui, square(rect.left() + 18.0, rect.top() + 18.0, 30.0), &thread.project_id);
         }
-        let left = rect.left() + WORDS;
+        let left = rect.left() + if studio { SHORT_WORDS } else { WORDS };
         let right = rect.right() - 10.0;
         let unread = thread.is_unread() && !open;
 
@@ -495,9 +510,15 @@ impl App {
             signs.push((icons::SQUARE_PEN, theme::warning_text()));
         }
         let room = end - left - signs.len() as f32 * 17.0;
-        let bold = sm(theme::text()).weight(700.0);
-        let name = if self.stored.look.pets { pet.name.clone() } else { self.project_name(&thread.project_id) };
-        let mut x = left + bold.within(&painter, pos2(left, rect.top() + 8.0), &name, room) + 6.0;
+        let (name, weight) = match (studio, self.stored.look.pets) {
+            (true, _) => (thread.title.clone(), if unread || open { 650.0 } else { 520.0 }),
+            (_, true) => (pet.name.clone(), 700.0),
+            _ => (self.project_name(&thread.project_id), 700.0),
+        };
+        let renames = self.renaming.as_ref().is_some_and(|it| it.thread == thread.id);
+        let name = if studio && renames { "" } else { &name };
+        let bold = sm(theme::text()).weight(weight);
+        let mut x = left + bold.within(&painter, pos2(left, rect.top() + 8.0), name, room) + 6.0;
         for (icon, color) in signs {
             let spot = Rect::from_center_size(pos2(x + 6.0, rect.top() + 18.0), vec2(16.0, 16.0));
             if icon == icons::PIN {
@@ -513,10 +534,11 @@ impl App {
             x += 17.0;
         }
 
-        let title =
-            Rect::from_min_max(pos2(left - 9.0, rect.top() + 21.0), pos2(rect.right() + 6.0, rect.top() + 56.0));
+        // The short row begins with the title.
+        let line = rect.top() + if studio { 1.0 } else { 21.0 };
+        let title = Rect::from_min_max(pos2(left - 9.0, line), pos2(rect.right() + 6.0, line + 35.0));
         let renames = self.rename_field(ui, title, &thread.id);
-        if !renames {
+        if !renames && !studio {
             let weight = if unread { 600.0 } else { 400.0 };
             sm(theme::text()).weight(weight).within(
                 &painter,
@@ -526,12 +548,21 @@ impl App {
             );
         }
         if unread {
-            painter.circle_filled(pos2(rect.left() + 5.0, rect.top() + 34.0), 3.5, theme::focus_line());
+            let at = if studio { vec2(rect.width() - 14.0, 36.0) } else { vec2(5.0, 34.0) };
+            painter.circle_filled(rect.min + at, 3.5, theme::focus_line());
         }
-        self.row_status(&painter, pos2(left, rect.top() + 50.0), right - left, thread);
+        if studio {
+            let (_, words) = self.standing(thread);
+            let several = self.list_projects().len() > 1;
+            let words = if several { format!("{} · {words}", self.project_name(&thread.project_id)) } else { words };
+            let room = right - left - if unread { 14.0 } else { 0.0 };
+            xs(theme::muted()).within(&painter, pos2(left, rect.top() + 28.0), &words, room);
+        } else {
+            self.row_status(&painter, pos2(left, rect.top() + 50.0), right - left, thread);
+        }
         ui.set_opacity(before);
         if self.can_answer(thread) {
-            on_button |= self.answers(ui, pos2(left, rect.top() + ROW - 6.0), thread);
+            on_button |= self.answers(ui, pos2(left, rect.top() + if studio { SHORT } else { ROW } - 6.0), thread);
         }
         if renames {
             return;
@@ -652,8 +683,8 @@ impl App {
         painter.galley(pos2(card.left() + 35.0, line), model, theme::text());
     }
 
-    /// Where the agent stands, in one line.
-    fn row_status(&self, painter: &egui::Painter, at: Pos2, width: f32, thread: &Thread) {
+    /// Where the agent stands: the color of its sign, if it has one, and a few words.
+    fn standing(&self, thread: &Thread) -> (Option<Color32>, String) {
         let status = thread.status();
         let account = || {
             let known = Some(&thread.provider_instance_id).filter(|id| !id.is_empty());
@@ -661,7 +692,7 @@ impl App {
         };
         let since = thread.activity_run_started_at.or(thread.latest_run_started_at);
         let running = || since.map(|since| format!(" for {}", clock::running(since, self.now))).unwrap_or_default();
-        let (sign, words) = match status {
+        match status {
             Status::Ready => (None, account()),
             Status::Approval => (Some(theme::meter_warning()), "Wants your permission".into()),
             Status::Input => (Some(theme::meter_warning()), "Has a question for you".into()),
@@ -679,21 +710,34 @@ impl App {
             Status::Waiting => (None, "Waiting".into()),
             Status::Preparing => (Some(theme::info()), "Preparing".into()),
             Status::Working => (Some(theme::info()), format!("Working{}", running())),
-        };
+        }
+    }
+
+    fn row_status(&self, painter: &egui::Painter, at: Pos2, width: f32, thread: &Thread) {
+        let (sign, words) = self.standing(thread);
         let mut left = at.x;
         if let Some(color) = sign {
-            let center = pos2(left + 4.0, at.y + 8.5);
-            if matches!(status, Status::Working | Status::Preparing) {
-                // It does not turn: the window would have to be drawn all the time for it.
-                painter.circle_stroke(center, 3.5, egui::Stroke::new(2.0, tint(color, 0.35)));
-                let arc = (0..=10).map(|step| center + egui::Vec2::angled(step as f32 * 0.24 - 1.6) * 3.5).collect();
-                painter.line(arc, egui::Stroke::new(2.0, color));
-            } else {
-                painter.circle_filled(center, 4.0, color);
-            }
+            dot(painter, pos2(left + 4.0, at.y + 8.5), color, thread);
             left += 14.0;
         }
         xs(theme::muted()).size(12.5, 17.0).within(painter, pos2(left, at.y), &words, at.x + width - left);
+    }
+
+    /// The sign before a short row. An agent that is done has one too: green until its words were read.
+    fn state_sign(&self, painter: &egui::Painter, center: Pos2, thread: &Thread) {
+        let rests = if thread.is_unread() { theme::success() } else { tint(theme::muted(), 0.45) };
+        dot(painter, center, self.standing(thread).0.unwrap_or(rests), thread);
+    }
+}
+
+fn dot(painter: &egui::Painter, center: Pos2, color: Color32, thread: &Thread) {
+    if matches!(thread.status(), Status::Working | Status::Preparing) {
+        // It does not turn: the window would have to be drawn all the time for it.
+        painter.circle_stroke(center, 3.5, egui::Stroke::new(2.0, tint(color, 0.35)));
+        let arc = (0..=10).map(|step| center + egui::Vec2::angled(step as f32 * 0.24 - 1.6) * 3.5).collect();
+        painter.line(arc, egui::Stroke::new(2.0, color));
+    } else {
+        painter.circle_filled(center, 4.0, color);
     }
 }
 
@@ -772,7 +816,7 @@ mod tests {
     const X: f32 = crate::rail::RAIL + 150.0;
 
     #[test]
-    fn who_needs_the_person_comes_first_and_the_filter_shows_one_kind() {
+    fn who_needs_the_person_comes_first() {
         let mut app = with_threads(4);
         app.shell.threads.get_mut("t1").unwrap().status = "running".into();
         app.shell.threads.get_mut("t2").unwrap().status = "interrupted".into();
@@ -780,12 +824,6 @@ mod tests {
         let mut mouse = shown(&mut app);
         let rows = |app: &App| app.rows.keys();
         assert_eq!(rows(&app), ["t2", "t1", "a"]);
-        // The third part of the filter.
-        let at = pos2(crate::rail::RAIL + 14.0 + 298.0 * 0.62, HEADER + 57.0);
-        mouse.click(&mut app, at, 0.5);
-        mouse.draw(&mut app, 1.0, Vec::new());
-        assert_eq!((app.filter, rows(&app)), (Filter::Working, vec!["t1".to_owned()]));
-        app.filter = Filter::All;
         app.archive_open = true;
         mouse.draw(&mut app, 1.0, Vec::new());
         assert_eq!(rows(&app), ["t2", "t1", "a", "t3"]);

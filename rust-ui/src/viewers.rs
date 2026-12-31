@@ -847,14 +847,46 @@ impl App {
         }
         let painter = ui.painter().clone();
         crate::scene::page(&painter, area.with_min_y(area.top() + HEADER));
+        let Some(mut head) = self.panel_head(ui, area, false) else { return };
+        let is_tab = |view: &View| matches!(view, View::File(_) | View::Side(_));
+        if self.viewers.tabs.get(self.viewers.active).is_some_and(|view| is_tab(view) || *view == View::Files)
+            && self.viewers.tabs.iter().any(is_tab)
+        {
+            if !self.file_tabs(ui, area.with_min_y(head)) {
+                return;
+            }
+            head += TABS;
+        }
+        let below = area.with_min_y(head);
+        // The gray buttons of these rows do not touch the line of the bar.
+        let body = below.with_min_y(below.top() + BELOW_BAR);
+        let (since, before) = (crate::motion::mark(ui), ui.opacity());
+        let kind = self.viewers.tabs.get(self.viewers.active).map_or(String::new(), |view| match view {
+            View::Files | View::File(_) => "files".to_owned(),
+            view => view.look().1,
+        });
+        let shown = crate::motion::enters(ui, ui.scope_id().with("panel enters"), &kind);
+        ui.multiply_opacity(shown);
+        self.view_body(ui, below, body);
+        ui.set_opacity(before);
+        crate::motion::slide(ui.ctx(), ui.layer_id(), since, vec2(0.0, 12.0 * (1.0 - shown)), below);
+    }
+
+    /// The open files and side chats, below the tabs of the panel. Gives whether they are all still there.
+    fn file_tabs(&mut self, ui: &mut Ui, area: Rect) -> bool {
         let shades = self.shades();
-        let top = area.top() + 14.0;
-        let room = Rect::from_min_max(pos2(area.left() + 8.0, top), pos2(area.right() - 141.0, top + 24.0));
+        let top = area.top() + 5.0;
+        let room = Rect::from_min_max(pos2(area.left() + 12.0, top), pos2(area.right() - 12.0, top + 24.0));
         let strip = Strip::begin(ui, "views", room);
         let painter = ui.painter().clone();
-        let mut left = strip.left();
+        let start = pos2(strip.left(), top);
+        let mut left = start.x;
+        let under = painter.add(egui::Shape::Noop);
         let (mut front, mut closes, mut opens) = (None, None, None);
         for (place, view) in self.viewers.tabs.clone().into_iter().enumerate() {
+            if !matches!(view, View::File(_) | View::Side(_)) {
+                continue;
+            }
             let (icon, name) = view.look();
             let name = self.view_name(&view).unwrap_or(name);
             let glance = matches!(&view, View::File(path) if self.viewers.glance.as_ref() == Some(path));
@@ -865,8 +897,8 @@ impl App {
             let tab = Rect::from_min_size(pos2(left, top), vec2(22.0 + words.size().x + 22.0, 24.0));
             let response = ui.interact(tab, ui.scope_id().with(("view", place)), Sense::click());
             let near = ui.rect_contains_pointer(tab);
-            if on || near {
-                theme::fill(&painter, tab, 8.0, if on { shades.front } else { theme::hover() });
+            if near && !on {
+                theme::fill(&painter, tab, 8.0, theme::hover());
             }
             if on {
                 front = Some((place, tab));
@@ -892,8 +924,11 @@ impl App {
             }
             left = tab.right() + 4.0;
         }
-        let left = strip.end(ui, left, front);
-        let painter = ui.painter().clone();
+        if let Some((_, tab)) = front {
+            let mark = crate::motion::glide(ui, ui.scope_id().with("file in front"), start, tab);
+            crate::motion::lay_under(ui, under, |painter| theme::fill(painter, mark, 8.0, shades.front));
+        }
+        strip.end(ui, left, front);
         if let Some(view) = opens {
             self.open_view(view);
         }
@@ -902,74 +937,19 @@ impl App {
             if place == self.viewers.active {
                 self.log_command("rightPanel.close", None);
             }
+            // The files stay in the panel without an open one.
+            let last = self.viewers.tabs.iter().filter(|view| matches!(view, View::File(_))).count() == 1;
+            let was_file = matches!(self.viewers.tabs[place], View::File(_));
             self.close_tab_of_view(place);
-            return;
+            if last && was_file && !self.viewers.tabs.contains(&View::Files) {
+                self.open_view(View::Files);
+            }
+            return false;
         }
-        if !self.viewers.shown() {
-            return;
-        }
-        let plus = icon_control(ui, square(left, top, 24.0), "Open a view", icons::PLUS, 14.0, theme::muted()).keys(
-            self,
-            "Open a view",
-            "rightPanel.toggle",
-        );
-        egui::Popup::menu(&plus).show(|ui| {
-            ui.set_width(200.0);
-            for (view, icon, name, command) in [
-                (View::Files, icons::FOLDER, "Files", "layout.files"),
-                (View::Changes, icons::FILE_DIFF, "Changes", "diff.toggle"),
-                (View::Repo, icons::GIT_BRANCH, "Repo", "repo.toggle"),
-            ] {
-                if view == View::Changes && !self.has_git() {
-                    continue;
-                }
-                if view == View::Repo && !self.has_repo_remote() {
-                    continue;
-                }
-                if crate::title_menu::line(ui, icon, name, &self.shortcuts.label(command), false) {
-                    self.log_command(command, None);
-                    self.open_view(view);
-                }
-            }
-            let keys = self.shortcuts.label("preview.toggle");
-            if crate::title_menu::line(ui, icons::GLOBE, "Browser", &keys, false) {
-                self.log_command("preview.toggle", None);
-                self.show_browser();
-            }
-        });
-        let right = area.right();
-        let full = self.views_cover_chat();
-        let narrow = self.is_narrow();
-        for (from_right, name, icon, on, command) in [
-            (105.0, "Show or hide the chat", icons::MESSAGE_SQUARE, !full, "layout.chat"),
-            (73.0, "Full width", icons::MAXIMIZE_2, full, "rightPanel.toggleMaximized"),
-            (41.0, "Close the views", icons::PANEL_RIGHT, true, "rightPanel.toggle"),
-        ] {
-            // Where the chat has no room beside the views, they always have the full width.
-            if narrow && icon == icons::MAXIMIZE_2 {
-                continue;
-            }
-            let place = square(
-                right - from_right + if narrow && from_right > 100.0 { 32.0 } else { 0.0 },
-                area.top() + 12.0,
-                28.0,
-            );
-            if on {
-                theme::fill(&painter, place, 8.0, shades.on);
-            }
-            if icon_control(ui, place, name, icon, 16.0, tint(theme::text(), 0.8)).keys(self, name, command).clicked() {
-                if icon == icons::PANEL_RIGHT {
-                    self.log_command("rightPanel.toggle", None);
-                    self.close_views();
-                    return;
-                }
-                self.log_command("rightPanel.toggleMaximized", None);
-                self.toggle_full_views();
-            }
-        }
-        let below = area.with_min_y(area.top() + HEADER);
-        // The gray buttons of these rows do not touch the line of the bar.
-        let body = below.with_min_y(below.top() + BELOW_BAR);
+        true
+    }
+
+    fn view_body(&mut self, ui: &mut Ui, below: Rect, body: Rect) {
         match self.viewers.tabs.get(self.viewers.active).cloned() {
             Some(View::Files) if crate::file_tree::has_tree_room(body) => {
                 let rest = self.tree_beside(ui, body, None);
@@ -1674,12 +1654,31 @@ fn draw_picture_in(ui: &Ui, area: Rect, picture: Option<&Picture>, fit: fn(Rect,
 
 /// How far the first row of files and changes is below the second bar.
 pub const BELOW_BAR: f32 = 4.0;
+/// The row with the open files, or with the pages of the browser.
+pub const TABS: f32 = 34.0;
 
 /// The line between a view and the chat. In the second bar it has the color of the line there.
 pub fn border(ui: &Ui, area: Rect, in_band: Color32) {
     let (band, rest) = area.with_max_x(area.left() + 1.0).split_top_bottom_at_y(area.top() + HEADER);
     theme::fill(ui.painter(), band, 0.0, in_band);
     theme::fill(ui.painter(), rest, 0.0, theme::border());
+}
+
+/// What the mouse takes to move the edge of a part of the window.
+pub fn edge_at(x: f32, area: Rect) -> Rect {
+    Rect::from_min_max(pos2(x - 4.0, area.top()), pos2(x + 4.0, area.bottom()))
+}
+
+/// An edge lights up under the mouse and while it is held.
+pub fn edge_light(ui: &Ui, edge: &egui::Response, x: f32, area: Rect) {
+    let near = crate::motion::lit(ui, edge, edge.hovered() || edge.dragged());
+    if near > 0.0 {
+        let line = Rect::from_center_size(pos2(x, area.center().y), vec2(2.0, area.height()));
+        ui.painter().rect_filled(line, 0.0, tint(theme::focus_line(), 0.8 * near));
+    }
+    if edge.hovered() || edge.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+    }
 }
 
 #[cfg(test)]
@@ -1741,7 +1740,7 @@ mod tests {
             widths
         };
         let click = |app: &mut App, x: f32, button: egui::PointerButton| {
-            let pos = egui::pos2(x, 26.0);
+            let pos = egui::pos2(x, HEADER + TABS / 2.0);
             press(app, vec![egui::Event::PointerMoved(pos)]);
             for pressed in [true, false] {
                 let modifiers = egui::Modifiers::NONE;
@@ -1752,15 +1751,15 @@ mod tests {
         let widths = click(&mut app, 690.0, egui::PointerButton::Primary);
         assert!(widths[0] > 130.0 && widths[0] <= 144.0, "a long name is cut before the cross: {widths:?}");
         let names = |app: &App| app.viewers.tabs.iter().map(|tab| tab.look().1).collect::<Vec<_>>();
-        let second = 8.0 + widths[0] + 4.0;
+        let second = 12.0 + widths[0] + 4.0;
         click(&mut app, second + 12.0, egui::PointerButton::Primary);
         assert_eq!((names(&app).len(), app.viewers.active), (3, 1), "the icon opens the tab");
         click(&mut app, second + widths[1] + 4.0 + widths[1] - 12.0, egui::PointerButton::Primary);
         assert_eq!((names(&app)[1].as_str(), names(&app).len(), app.viewers.active), ("b.txt", 2, 1));
-        click(&mut app, 8.0 + widths[0] - 12.0, egui::PointerButton::Primary);
+        click(&mut app, 12.0 + widths[0] - 12.0, egui::PointerButton::Primary);
         assert_eq!((names(&app), app.viewers.active), (vec!["b.txt".to_owned()], 0));
-        click(&mut app, 8.0 + widths[1] - 12.0, egui::PointerButton::Middle);
-        assert!(app.viewers.tabs.is_empty());
+        click(&mut app, 12.0 + widths[1] - 12.0, egui::PointerButton::Middle);
+        assert_eq!(app.viewers.tabs, [View::Files], "the panel stays with the files");
     }
 
     #[test]

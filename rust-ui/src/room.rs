@@ -3,11 +3,17 @@
 //! comes back when they are put away.
 
 use crate::app::{App, SIDEBAR};
+use crate::rail::RAIL;
 use eframe::egui::{self, Context, Id, Order, Rect, Sense, Ui, Vec2, vec2};
 
 pub const LIST: &str = "thread list over";
 /// The least width of the chat, alone or beside views.
 pub const CHAT: f32 = 280.0;
+/// The usual width of the short thread list, what the person can make of a list, and where it closes.
+const SHORT: f32 = 256.0;
+const LEAST_LIST: f32 = 216.0;
+const MOST_LIST: f32 = 480.0;
+const CLOSES: f32 = 150.0;
 /// The least width of views beside the chat.
 pub const VIEWS: f32 = 300.0;
 
@@ -31,8 +37,46 @@ impl App {
     fn list_fits(&self) -> bool {
         let browser = usize::from(self.browser_shown());
         let middle = usize::from((self.viewers.shown() && !self.choosing) || self.column().is_some());
-        let needs = SIDEBAR + CHAT + 20.0 + (browser + middle) as f32 * VIEWS;
+        let needs = self.list_width() + CHAT + 20.0 + (browser + middle) as f32 * VIEWS;
         self.small.width.is_none_or(|width| width >= needs)
+    }
+
+    /// The strip with the projects at the left edge, which the other layout has at the top.
+    pub fn rail_width(&self) -> f32 {
+        if self.is_studio() { 0.0 } else { RAIL }
+    }
+
+    pub fn top_height(&self) -> f32 {
+        if self.is_studio() { crate::tabs::TABS } else { 0.0 }
+    }
+
+    /// How wide the person made the thread list. Each layout has its own.
+    pub fn list_width(&self) -> f32 {
+        let (own, usual) =
+            if self.is_studio() { (self.stored.short_list_width, SHORT) } else { (self.stored.list_width, SIDEBAR) };
+        own.unwrap_or(usual).clamp(LEAST_LIST, MOST_LIST)
+    }
+
+    /// The edge of the thread list follows the mouse. Pushed together it closes, and opens again as long as it is held.
+    pub fn list_edge(&mut self, ui: &Ui, left: f32, area: Rect) {
+        let id = ui.scope_id().with("thread list edge");
+        if !self.list_fits() || !(self.has_list() || ui.ctx().is_being_dragged(id)) {
+            return;
+        }
+        let at = left + if self.has_list() { self.list_width() } else { 0.0 };
+        let edge = ui.interact(crate::viewers::edge_at(at, area), id, Sense::click_and_drag());
+        if let Some(mouse) = edge.interact_pointer_pos().filter(|_| edge.dragged()) {
+            let wide = mouse.x - left;
+            self.stored.sidebar_hidden = wide < CLOSES;
+            if wide >= CLOSES {
+                let own =
+                    if self.is_studio() { &mut self.stored.short_list_width } else { &mut self.stored.list_width };
+                *own = Some(wide.clamp(LEAST_LIST, MOST_LIST).round());
+            }
+        } else if edge.double_clicked() {
+            (self.stored.short_list_width, self.stored.list_width) = (None, None);
+        }
+        crate::viewers::edge_light(ui, &edge, at, area);
     }
 
     /// The thread list stands beside the chat.
@@ -202,6 +246,79 @@ mod tests {
         draw(app, size, vec![Event::PointerMoved(pos), button(true)]);
         draw(app, size, vec![button(false)]);
         draw(app, size, vec![]);
+    }
+
+    /// Pulls with the mouse from one place to others, and lets go at the last one.
+    fn pull(app: &mut App, size: Vec2, from: egui::Pos2, to: &[f32]) -> Vec<bool> {
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        draw(app, size, vec![Event::PointerMoved(from)]);
+        draw(app, size, vec![button(from, true)]);
+        let mut seen = Vec::new();
+        for x in to {
+            draw(app, size, vec![Event::PointerMoved(pos2(*x, from.y))]);
+            draw(app, size, vec![]);
+            seen.push(app.has_list());
+        }
+        draw(app, size, vec![button(pos2(*to.last().unwrap(), from.y), false)]);
+        draw(app, size, vec![]);
+        seen
+    }
+
+    #[test]
+    fn the_edge_of_the_list_follows_the_mouse_and_closes_it() {
+        let size = vec2(1400.0, 800.0);
+        for layout in [crate::look::Layout::Messages, crate::look::Layout::Studio] {
+            let mut app = window(size);
+            app.stored.look.layout = layout;
+            draw(&mut app, size, vec![]);
+            let left = app.rail_width();
+            let edge = |app: &App| pos2(left + app.list_width(), 400.0);
+            let from = edge(&app);
+            pull(&mut app, size, from, &[left + 300.0, left + 400.0]);
+            assert_eq!(app.list_width(), 400.0);
+            // It stops at its least width, closes further in, and is there again while the mouse still holds it.
+            let from = edge(&app);
+            let seen = pull(&mut app, size, from, &[left + 180.0, left + 60.0, left + 260.0]);
+            assert_eq!((seen, app.list_width()), (vec![true, false, true], 260.0));
+            let from = edge(&app);
+            pull(&mut app, size, from, &[left + 200.0, left + 40.0]);
+            assert!(app.stored.sidebar_hidden && !app.has_list());
+            app.toggle_list();
+            draw(&mut app, size, vec![]);
+            assert!(app.has_list() && app.list_width() >= LEAST_LIST);
+        }
+    }
+
+    #[test]
+    fn the_side_panel_closes_when_it_is_pushed_together() {
+        let size = vec2(1400.0, 800.0);
+        for browser in [false, true] {
+            let mut app = window(size);
+            if browser {
+                app.show_browser();
+            } else {
+                app.open_view(View::Files);
+            }
+            draw(&mut app, size, vec![]);
+            let edge = |app: &App| {
+                let place = app.composer.place.unwrap();
+                // The message box stands in the middle of the chat.
+                pos2(2.0 * place.center().x - app.left_room(), 400.0)
+            };
+            let from = edge(&app);
+            pull(&mut app, size, from, &[900.0]);
+            assert!((edge(&app).x - 900.0).abs() < 2.0, "{:?}", edge(&app));
+            let from = edge(&app);
+            pull(&mut app, size, from, &[1100.0, 1300.0]);
+            assert!(!app.viewers.shown() && !app.browser_shown());
+            app.toggle_panel();
+            assert_eq!((app.viewers.shown(), app.browser_shown()), (!browser, browser));
+        }
     }
 
     #[test]

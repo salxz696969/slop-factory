@@ -111,12 +111,51 @@ impl App {
     pub fn browser_panel(&mut self, ui: &mut Ui, area: Rect) {
         let painter = ui.painter().clone();
         crate::scene::page(&painter, area.with_min_y(area.top() + HEADER));
+        let Some(mut head) = self.panel_head(ui, area, true) else { return };
+        if self.browser.order.len() > 1 {
+            if !self.page_tabs(ui, area.with_min_y(head)) {
+                return;
+            }
+            head += crate::viewers::TABS;
+        }
+        if let Some(id) = self.browser.order.get(self.browser.active_tab).cloned() {
+            self.page_view(ui, area.with_min_y(head), &id);
+        }
+        // A box with the keyboard, such as the address, has its own ring.
+        let focused = self.browser_header_lit(ui.ctx()) && ui.memory(|memory| memory.focused().is_none());
+        let lit = motion::shows(ui.ctx(), ui.scope_id().with("browser glow"), focused, motion::COLORS);
+        if lit > 0.0 {
+            let stroke = Stroke::new(2.0, tint(theme::focus_line(), lit));
+            ui.painter().rect_stroke(area, 0.0, stroke, StrokeKind::Inside);
+        }
+    }
+
+    pub fn new_page_button(&mut self, ui: &mut Ui, place: Rect) {
+        let plus = icon_control(ui, place, "New browser tab", icons::PLUS, 16.0, theme::muted()).keys(
+            self,
+            "New browser tab",
+            "preview.newTab",
+        );
+        if plus.clicked() {
+            self.open_page_tab("", DEFAULT);
+        }
+        let profiles = egui::Popup::context_menu(&plus).frame(title_menu::frame());
+        profiles.show(|ui| {
+            ui.set_width(200.0);
+            self.profile_lines(ui);
+        });
+    }
+
+    /// The pages of the browser, once there are several. Gives whether they are all still there.
+    fn page_tabs(&mut self, ui: &mut Ui, area: Rect) -> bool {
         let shades = self.shades();
-        let top = area.top() + 14.0;
-        let room = Rect::from_min_max(pos2(area.left() + 8.0, top), pos2(area.right() - 141.0, top + 24.0));
+        let top = area.top() + 5.0;
+        let room = Rect::from_min_max(pos2(area.left() + 12.0, top), pos2(area.right() - 12.0, top + 24.0));
         let strip = Strip::begin(ui, "browser tabs", room);
         let painter = ui.painter().clone();
-        let mut left = strip.left();
+        let start = pos2(strip.left(), top);
+        let mut left = start.x;
+        let under = painter.add(egui::Shape::Noop);
         let (mut front, mut closes, mut opens) = (None, None, None);
         for (place, id) in self.browser.order.clone().into_iter().enumerate() {
             let name = self.page_name(&id);
@@ -129,8 +168,8 @@ impl App {
             let tab = Rect::from_min_size(pos2(left, top), vec2(start + words.size().x + 22.0, 24.0));
             let response = ui.interact(tab, ui.scope_id().with(("browser tab", place)), Sense::click());
             let near = ui.rect_contains_pointer(tab);
-            if on || near {
-                theme::fill(&painter, tab, 8.0, if on { shades.front } else { theme::hover() });
+            if near && !on {
+                theme::fill(&painter, tab, 8.0, theme::hover());
             }
             if on {
                 front = Some((place, tab));
@@ -154,8 +193,11 @@ impl App {
             let menu = egui::Popup::context_menu(&response).frame(title_menu::frame());
             menu.show(|ui| self.page_tab_menu(ui, place, &id));
         }
-        let left = strip.end(ui, left, front);
-        let painter = ui.painter().clone();
+        if let Some((_, tab)) = front {
+            let mark = motion::glide(ui, ui.scope_id().with("page in front"), start, tab);
+            motion::lay_under(ui, under, |painter| theme::fill(painter, mark, 8.0, shades.front));
+        }
+        strip.end(ui, left, front);
         if let Some(place) = opens {
             self.select_browser_tab(place);
         }
@@ -164,65 +206,9 @@ impl App {
                 self.log_command("rightPanel.close", None);
             }
             self.close_browser_tab(place);
-            return;
+            return false;
         }
-        if !self.browser_shown() {
-            return;
-        }
-        let plus = icon_control(ui, square(left, top, 24.0), "New browser tab", icons::PLUS, 14.0, theme::muted())
-            .keys(self, "New browser tab", "preview.newTab");
-        if plus.clicked() {
-            self.open_page_tab("", DEFAULT);
-        }
-        let profiles = egui::Popup::context_menu(&plus).frame(title_menu::frame());
-        profiles.show(|ui| {
-            ui.set_width(200.0);
-            self.profile_lines(ui);
-        });
-        let right = area.right();
-        let full = self.browser.full || self.is_narrow();
-        let narrow = self.is_narrow();
-        for (from_right, name, icon, on, command) in [
-            (105.0, "Show or hide the chat", icons::MESSAGE_SQUARE, !full, "layout.chat"),
-            (73.0, "Full width", icons::MAXIMIZE_2, full, "rightPanel.toggleMaximized"),
-            (41.0, "Hide the browser", icons::PANEL_LEFT_CLOSE, true, "preview.toggle"),
-        ] {
-            if narrow && icon == icons::MAXIMIZE_2 {
-                continue;
-            }
-            let place = square(
-                right - from_right + if narrow && from_right > 100.0 { 32.0 } else { 0.0 },
-                area.top() + 12.0,
-                28.0,
-            );
-            if on {
-                theme::fill(&painter, place, 8.0, shades.on);
-            }
-            if icon_control(ui, place, name, icon, 16.0, tint(theme::text(), 0.8)).keys(self, name, command).clicked() {
-                if icon == icons::PANEL_LEFT_CLOSE {
-                    self.log_command("preview.toggle", None);
-                    self.hide_browser();
-                    return;
-                }
-                self.log_command("rightPanel.toggleMaximized", None);
-                if self.browser.full || narrow {
-                    self.uncover_chat();
-                } else {
-                    self.browser.full = true;
-                    self.viewers.full = false;
-                }
-            }
-        }
-        let below = area.with_min_y(area.top() + HEADER);
-        if let Some(id) = self.browser.order.get(self.browser.active_tab).cloned() {
-            self.page_view(ui, below, &id);
-        }
-        let focused = self.browser_header_lit(ui.ctx());
-        let lit = motion::shows(ui.ctx(), ui.scope_id().with("browser glow"), focused, motion::COLORS);
-        if lit > 0.0 {
-            let stroke = Stroke::new(2.0, tint(theme::focus_line(), lit));
-            ui.painter().rect_stroke(area, 0.0, stroke, StrokeKind::Inside);
-        }
+        true
     }
 
     /// The browser in `area`, below its tabs.
@@ -232,7 +218,7 @@ impl App {
         let row = Rect::from_min_size(toolbar.min + vec2(0.0, 8.0), vec2(toolbar.width(), 28.0));
         let (loading, since, url) = (tab.loading, tab.since, tab.url.clone());
         let (is_empty, failed, gone) = (url.is_empty(), tab.failed.clone(), tab.gone.clone());
-        theme::fill(ui.painter(), toolbar, 0.0, theme::control_rest());
+        theme::rule(ui.painter(), toolbar.left(), toolbar.right(), toolbar.bottom() - 1.0, theme::border());
         self.address_row(ui, row, id);
         if loading {
             let time = ui.input(|input| input.time) - since;

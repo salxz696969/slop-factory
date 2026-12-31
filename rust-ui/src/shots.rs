@@ -352,7 +352,7 @@ pub mod tests {
     }
 
     /// Each place of the window in one look: `SHOTS=folder THEME=dawn MODE=light cargo test tour_shots -- --ignored`.
-    /// `ONLY=thread,settings` makes a few of them.
+    /// `ONLY=thread,settings` makes a few of them, `LAYOUT=studio` shows the other layout.
     #[test]
     #[ignore = "makes pictures to look at"]
     fn tour_shots() {
@@ -404,6 +404,9 @@ pub mod tests {
             app.stored.look = Choice { theme: theme.clone(), mode, ..Choice::default() };
             if let Some(scene) = var("SCENE") {
                 app.stored.look.scene = Some(scene).filter(|it| it != "none");
+            }
+            if var("LAYOUT").as_deref() == Some("studio") {
+                app.stored.look.layout = crate::look::Layout::Studio;
             }
             crate::look::choose(app.stored.look.clone());
             crate::theme::install(&app.ctx);

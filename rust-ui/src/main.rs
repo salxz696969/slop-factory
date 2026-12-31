@@ -122,6 +122,7 @@ mod stored;
 mod strip;
 mod switcher;
 mod tab_drag;
+mod tabs;
 mod talk;
 mod terminal;
 mod text_size;

@@ -97,6 +97,11 @@ pub const NOTE: Motion = motion(200, TAILWIND_OUT);
 /// Panes of the main chat making room for a thread that is dragged in, and settling where it was let go.
 /// Slower than a popup and with a soft landing, like a window that Windows snaps to a side.
 pub const PANES: Motion = motion(340, Curve(0.25, 1.0, 0.5, 1.0));
+/// The mark of the chosen tab: the end that goes ahead, and the one that is pulled along.
+const AHEAD: Motion = motion(190, POPUP);
+const BEHIND: Motion = motion(330, POPUP);
+/// A page that takes the place of another one.
+const ENTER: Motion = motion(240, POPUP);
 /// The thumb of a switch.
 pub const THUMB: Motion = motion(150, EASE);
 
@@ -258,6 +263,48 @@ pub fn effort_popup(ui: &Ui) {
 /// A value that starts at its goal, as a thing in the web app that was just made.
 pub fn toward(ctx: &Context, id: Id, goal: f32, motion: Motion) -> f32 {
     value(ctx, id, None, goal, motion)
+}
+
+/// Where the mark of the chosen one of several is. It glides there from the one before, and stretches on the way.
+/// `origin` is a point that moves with all of them, so that nothing glides when only the window moves.
+pub fn glide(ui: &Ui, id: Id, origin: Pos2, goal: Rect) -> Rect {
+    let goal = goal.translate(-origin.to_vec2());
+    let now = goal.left() + goal.top();
+    let (last, on) = ui.data(|data| data.get_temp::<(f32, bool)>(id)).unwrap_or((now, true));
+    let on = if now == last { on } else { now > last };
+    ui.data_mut(|data| data.insert_temp(id, (now, on)));
+    let (first, second) = if on { (BEHIND, AHEAD) } else { (AHEAD, BEHIND) };
+    let part = |name: &str, goal: f32, motion: Motion| toward(ui.ctx(), id.with(name), goal, motion);
+    let min = pos2(part("left", goal.left(), first), part("top", goal.top(), first));
+    let max = pos2(part("right", goal.right(), second), part("bottom", goal.bottom(), second));
+    Rect::from_min_max(min, max).translate(origin.to_vec2())
+}
+
+/// How much shows of a page that has the place of another one since `page` changed. The first one is there at once.
+pub fn enters(ui: &Ui, id: Id, page: &str) -> f32 {
+    let now = soon(ui.ctx());
+    let kept = ui.data(|data| data.get_temp::<(String, f64)>(id));
+    let start = match kept {
+        Some((last, start)) if last == page => start,
+        kept => {
+            let start = if kept.is_some() { now } else { f64::NEG_INFINITY };
+            ui.data_mut(|data| data.insert_temp(id, (page.to_owned(), start)));
+            start
+        }
+    };
+    since(ui.ctx(), start, ENTER)
+}
+
+/// Paints below what stands there already, at a place that was kept with an empty shape.
+pub fn lay_under(ui: &Ui, place: ShapeIdx, paint: impl FnOnce(&egui::Painter)) {
+    let since = mark(ui);
+    paint(ui.painter());
+    let shapes = painted(ui, since).into_iter().map(|it| it.shape).collect();
+    ui.ctx().graphics_mut(|graphics| {
+        let Some(list) = graphics.get_mut(ui.layer_id()) else { return };
+        (since..list.next_idx().0).for_each(|it| list.reset_shape(ShapeIdx(it)));
+    });
+    ui.painter().set(place, Shape::Vec(shapes));
 }
 
 /// A value that is there at once, such as a thing that the mouse holds. `toward` goes on from it afterwards.

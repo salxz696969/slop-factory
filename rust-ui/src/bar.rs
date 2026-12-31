@@ -467,11 +467,15 @@ mod tests {
             let mut output =
                 ctx.run_ui(egui::RawInput { screen_rect, time, ..Default::default() }, |ui| app.window(ui));
             output.textures_delta.clear();
-            let shapes = output.shapes.into_iter().filter_map(|it| match it.shape {
-                egui::Shape::Rect(shape) => Some((shape.rect, shape.fill)),
-                _ => None,
-            });
-            found = shapes.collect();
+            found.clear();
+            let mut left: Vec<egui::Shape> = output.shapes.into_iter().map(|it| it.shape).collect();
+            while let Some(shape) = left.pop() {
+                match shape {
+                    egui::Shape::Rect(shape) => found.push((shape.rect, shape.fill)),
+                    egui::Shape::Vec(more) => left.extend(more),
+                    _ => {}
+                }
+            }
         }
         found
     }
@@ -491,7 +495,7 @@ mod tests {
             }
             let shades = app.shades();
             let fills = fills(&mut app, size);
-            let band = Rect::from_min_max(pos2(app.left_room(), 0.0), pos2(size.x, HEADER));
+            let band = Rect::from_min_max(pos2(app.left_room(), 0.0), pos2(size.x, HEADER + crate::viewers::TABS));
             let Some(project) = project else {
                 assert_eq!(shades, Shades::gray());
                 continue;

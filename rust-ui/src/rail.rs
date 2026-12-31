@@ -83,7 +83,7 @@ impl App {
     }
 
     /// Without a menu bar the menu of the program is behind Sloppy.
-    fn app_button(&mut self, ui: &mut Ui, rect: Rect) {
+    pub fn app_button(&mut self, ui: &mut Ui, rect: Rect) {
         let response = ui.interact(rect, ui.scope_id().with("app menu"), Sense::click());
         crate::keyboard::named(ui, &response, "Menu");
         if response.hovered() {
@@ -156,6 +156,8 @@ impl App {
             Rect::from_min_size(pos2(area.center().x - WIDE / 2.0, top), vec2(WIDE, HIGH))
         };
 
+        let under = ui.painter().add(egui::Shape::Noop);
+        let mut front = choosing.then(|| place(first + tabs.len()));
         let waiting = self.waiting_threads();
         let about = "The agents of all projects".to_owned();
         let entry =
@@ -168,8 +170,14 @@ impl App {
                 self.show_all_projects(true);
             }
         }
+        if all {
+            front = Some(place(0));
+        }
         if has_home {
             let chosen = self.stored.active.is_none() && !all && !choosing;
+            if chosen {
+                front = Some(place(1));
+            }
             let entry = Entry {
                 id: "home",
                 name: HOME,
@@ -185,29 +193,8 @@ impl App {
             }
         }
 
-        // The other windows look here where a project can be put down.
-        let my_viewport = ui.ctx().viewport_id();
-        let ppp = ui.ctx().pixels_per_point();
-        let (inner_rect, minimized) = ui.input(|input| {
-            let viewport = input.viewport();
-            (viewport.inner_rect, viewport.minimized.unwrap_or(false))
-        });
-        if let Some(inner) = inner_rect {
-            let metrics = WindowMetrics {
-                inner_phys: Rect::from_min_max(
-                    (inner.min.to_vec2() * ppp).to_pos2(),
-                    (inner.max.to_vec2() * ppp).to_pos2(),
-                ),
-                rail_phys_right: (inner.min.x + area.right()) * ppp,
-                ppp,
-                tab_centers_phys: (0..tabs.len())
-                    .map(|number| (inner.min.y + place(first + number).center().y) * ppp)
-                    .collect(),
-                minimized,
-            };
-            self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner).windows.insert(my_viewport, metrics);
-        }
         let centers: Vec<f32> = (0..tabs.len()).map(|number| place(first + number).center().y).collect();
+        self.note_strip(ui, area, &centers, false);
         self.dragged_tab(ui, &tabs, &centers, room, area);
 
         for (number, tab) in tabs.iter().enumerate() {
@@ -226,31 +213,23 @@ impl App {
                 moves: true,
             };
             let rect = place(first + number);
+            if chosen {
+                front = Some(rect);
+            }
             if chosen && self.seen_project.as_deref() != Some(tab.id.as_str()) {
                 ui.scroll_to_rect(rect.expand(GAP), None);
                 self.seen_project = Some(tab.id.clone());
             }
             let response = self.entry(ui, rect, entry, Some(&tab.project));
-            if response.drag_started_by(egui::PointerButton::Primary) {
-                self.tab_drag = Some(tab.id.clone());
-                ui.ctx().request_repaint();
-            }
-            if response.middle_clicked() {
-                self.close_tab_by_id(&tab.id);
-                self.log_command("project.close", None);
-            } else if response.clicked() {
-                self.press_project(Some(tab.id.clone()), chosen);
-            }
-            let menu = egui::Popup::context_menu(&response);
-            menu.frame(crate::title_menu::frame()).show(|ui| self.tab_menu(ui, &tab.id));
+            self.tab_pressed(ui, &response, &tab.id, chosen);
         }
-        let target = {
-            let cross = self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner);
-            cross.active.as_ref().and_then(|drag| drag.target)
-        };
-        if let Some((id, slot)) = target
-            && id == my_viewport
-        {
+        if let Some(front) = front {
+            let rect = crate::motion::glide(ui, ui.scope_id().with("project in front"), canvas.min, front);
+            crate::motion::lay_under(ui, under, |painter| {
+                crate::key::still(painter, rect, 11.0, tint(theme::text(), 0.13));
+            });
+        }
+        if let Some(slot) = self.drop_slot(ui) {
             let above = place(first + slot);
             let line = Rect::from_min_size(pos2(above.left(), above.top() - GAP / 2.0 - 1.5), vec2(WIDE, 3.0));
             theme::fill(ui.painter(), line, 1.5, theme::focus_line());
@@ -276,11 +255,12 @@ impl App {
         }
         let plus = place(next);
         let plus = square(plus.center().x - 17.0, plus.top() + 4.0, 34.0);
-        let plus = icon_control(ui, plus, "Open a project", icons::PLUS, 18.0, theme::muted()).keys(
-            self,
-            "Open a project",
-            "tab.new",
-        );
+        self.open_project_button(ui, plus);
+    }
+
+    pub fn open_project_button(&mut self, ui: &mut Ui, place: Rect) {
+        let plus = icon_control(ui, place, "Open a project", icons::PLUS, 18.0, theme::muted());
+        let plus = plus.keys(self, "Open a project", "tab.new");
         if plus.clicked() {
             self.log_command("tab.new", None);
             self.new_tab();
@@ -289,8 +269,54 @@ impl App {
         menu.show(|ui| self.project_menu(ui));
     }
 
+    /// What the mouse does with a project: it shows, closes, moves, or opens its menu.
+    pub fn tab_pressed(&mut self, ui: &mut Ui, response: &Response, tab: &str, chosen: bool) {
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            self.tab_drag = Some(tab.to_owned());
+            ui.ctx().request_repaint();
+        }
+        if response.middle_clicked() {
+            self.close_tab_by_id(tab);
+            self.log_command("project.close", None);
+        } else if response.clicked() {
+            self.press_project(Some(tab.to_owned()), chosen);
+        }
+        let menu = egui::Popup::context_menu(response);
+        menu.frame(crate::title_menu::frame()).show(|ui| self.tab_menu(ui, tab));
+    }
+
+    /// The other windows look here where a project can be put down. `centers` are the middles along the strip.
+    pub fn note_strip(&self, ui: &Ui, strip: Rect, centers: &[f32], across: bool) {
+        let ppp = ui.ctx().pixels_per_point();
+        let (inner, minimized) = ui.input(|input| {
+            let viewport = input.viewport();
+            (viewport.inner_rect, viewport.minimized.unwrap_or(false))
+        });
+        let Some(inner) = inner else { return };
+        let start = if across { inner.min.x } else { inner.min.y };
+        let metrics = WindowMetrics {
+            strip_phys: Rect::from_min_max(
+                to_screen_phys(inner, strip.min, ppp),
+                to_screen_phys(inner, strip.max, ppp),
+            ),
+            across,
+            ppp,
+            tab_centers_phys: centers.iter().map(|center| (start + center) * ppp).collect(),
+            minimized,
+        };
+        let mut cross = self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner);
+        cross.windows.insert(ui.ctx().viewport_id(), metrics);
+    }
+
+    /// Before which project of this window the one under the mouse would be put down.
+    pub fn drop_slot(&self, ui: &Ui) -> Option<usize> {
+        let cross = self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner);
+        let (window, slot) = cross.active.as_ref()?.target?;
+        (window == ui.ctx().viewport_id()).then_some(slot)
+    }
+
     /// A second press on the project in front hides the list, as a press on the button of a view does.
-    fn press_project(&mut self, tab: Option<String>, chosen: bool) {
+    pub fn press_project(&mut self, tab: Option<String>, chosen: bool) {
         if chosen && self.sees_list() {
             self.log_command("sidebar.toggle", None);
             return self.toggle_list();
@@ -301,13 +327,13 @@ impl App {
         self.show_all_projects(false);
     }
 
-    fn thread_of_tab<'a>(&'a self, tab: &'a ProjectTab) -> Option<&'a str> {
+    pub fn thread_of_tab<'a>(&'a self, tab: &'a ProjectTab) -> Option<&'a str> {
         let usual = || self.stored.open.get(&tab.project).map(String::as_str);
         tab.thread.as_deref().or_else(|| (!tab.is_distinct()).then(usual).flatten())
     }
 
     /// What the mouse says on a project, with the thread that opens there.
-    fn tab_tooltip(&self, tab: &ProjectTab, label: &str) -> String {
+    pub fn tab_tooltip(&self, tab: &ProjectTab, label: &str) -> String {
         let front = self.stored.active.as_deref() == Some(tab.id.as_str());
         let thread = if front { self.open.as_deref() } else { self.thread_of_tab(tab) };
         let title = thread.and_then(|id| self.shell.threads.get(id)).map(|thread| thread.title.trim());
@@ -328,10 +354,7 @@ impl App {
         let response = ui.interact(rect, ui.scope_id().with(("project", entry.id)), sense);
         let painter = ui.painter();
         let near = crate::motion::lit(ui, &response, response.hovered());
-        if entry.chosen {
-            theme::fill(painter, rect, 11.0, tint(theme::text(), 0.13));
-            crate::glass::edge(painter, rect, 11.0);
-        } else if near > 0.0 {
+        if near > 0.0 && !entry.chosen {
             theme::fill(painter, rect, 11.0, theme::hover().gamma_multiply(near));
         }
         let icon = Rect::from_center_size(pos2(rect.center().x, rect.top() + 21.0), vec2(27.0, 27.0));
@@ -371,7 +394,8 @@ impl App {
     }
 
     /// Follows a project under the mouse, in this window and over the others.
-    fn dragged_tab(&mut self, ui: &mut Ui, tabs: &[ProjectTab], centers: &[f32], room: Rect, area: Rect) {
+    pub fn dragged_tab(&mut self, ui: &mut Ui, tabs: &[ProjectTab], centers: &[f32], room: Rect, area: Rect) {
+        let across = area.width() > area.height();
         let Some(id) = self.tab_drag.as_ref() else { return };
         let number = tabs.iter().position(|tab| &tab.id == id);
         let (down, mouse, copy, inner_rect) = ui.input(|input| {
@@ -402,12 +426,16 @@ impl App {
         let Some(mouse) = mouse else { return };
         ui.ctx().set_cursor_icon(if copy { egui::CursorIcon::Copy } else { egui::CursorIcon::Grabbing });
         let local = area.expand2(vec2(26.0, 16.0)).contains(mouse).then(|| {
-            let pull = (mouse.y - room.bottom() + 24.0).max(0.0) - (room.top() + 24.0 - mouse.y).max(0.0);
+            let pull = if across {
+                0.0
+            } else {
+                (mouse.y - room.bottom() + 24.0).max(0.0) - (room.top() + 24.0 - mouse.y).max(0.0)
+            };
             if pull != 0.0 {
                 let step = vec2(0.0, -pull.clamp(-12.0, 12.0));
                 ui.scroll_with_delta_animation(step, egui::style::ScrollAnimation::none());
             }
-            (my_viewport, crate::tab_drag::insertion_index(centers, mouse.y))
+            (my_viewport, crate::tab_drag::insertion_index(centers, if across { mouse.x } else { mouse.y }))
         });
         let screen_phys =
             inner_rect.map_or(pos2(mouse.x * ppp, mouse.y * ppp), |inner| to_screen_phys(inner, mouse, ppp));

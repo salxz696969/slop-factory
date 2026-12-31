@@ -134,6 +134,8 @@ impl App {
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(inner));
         let named = groups.len() > 1 || groups.iter().any(|group| group.ids.len() > 1);
         egui::ScrollArea::vertical().id_salt("terminals").auto_shrink(false).show(&mut inside, |ui| {
+            let under = ui.painter().add(egui::Shape::Noop);
+            let (start, mut front) = (ui.cursor().min, None);
             ui.add_space(3.0);
             for group in groups {
                 if named {
@@ -162,9 +164,10 @@ impl App {
                     let (space, response) = ui.allocate_exact_size(vec2(inner.width(), 26.0), Sense::click());
                     let row = space.with_max_y(space.bottom() - 2.0);
                     let (on, near) = (id == active, ui.rect_contains_pointer(row));
-                    if on || near {
-                        let color = if on { shades.front } else { tint(theme::hover(), 0.6) };
-                        theme::fill(ui.painter(), row, 8.0, color);
+                    if on {
+                        front = Some(row);
+                    } else if near {
+                        theme::fill(ui.painter(), row, 8.0, tint(theme::hover(), 0.6));
                     }
                     let color = if on || near { theme::text() } else { theme::muted() };
                     let label = name_of(&self.terminals, id);
@@ -181,6 +184,10 @@ impl App {
                         click = Click::Show(id.clone());
                     }
                 }
+            }
+            if let Some(row) = front {
+                let mark = crate::motion::glide(ui, ui.scope_id().with("terminal in front"), start, row);
+                crate::motion::lay_under(ui, under, |painter| theme::fill(painter, mark, 8.0, shades.front));
             }
         });
         (wish, click)

@@ -339,6 +339,17 @@ pub enum Corners {
     Soft,
 }
 
+/// How the window is laid out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Layout {
+    /// A strip with the projects, and agents with faces, as in a program for messages.
+    #[default]
+    Messages,
+    /// The projects as tabs at the top, and a short list of threads with their state.
+    Studio,
+}
+
 /// The version of what is kept of a look. The looks of version 5.134 and before had other themes and buttons.
 const MADE: u32 = 2;
 
@@ -347,6 +358,9 @@ const MADE: u32 = 2;
 pub struct Choice {
     /// `MADE`, for a later version that reads this.
     pub made: u32,
+    pub layout: Layout,
+    /// What the computer does stands below the list of agents.
+    pub meters: bool,
     pub theme: String,
     pub mode: Mode,
     pub corners: Corners,
@@ -381,6 +395,8 @@ impl<'de> Deserialize<'de> for Choice {
         }
         Ok(Choice {
             made: MADE,
+            layout: part(&kept, "layout", usual.layout),
+            meters: part(&kept, "meters", usual.meters),
             theme: part(&kept, "theme", usual.theme),
             mode: part(&kept, "mode", usual.mode),
             corners: part(&kept, "corners", usual.corners),
@@ -401,6 +417,8 @@ impl Default for Choice {
     fn default() -> Self {
         Choice {
             made: MADE,
+            layout: Layout::Messages,
+            meters: true,
             theme: THEMES[0].id.into(),
             mode: Mode::System,
             corners: Corners::Theme,

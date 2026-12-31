@@ -10,18 +10,20 @@ use crate::panes::Group;
 use crate::stored::ProjectTab;
 use crate::timeline::Place;
 use crate::viewers::View;
-use eframe::egui::{Color32, Pos2, Rect, ViewportId, pos2};
+use eframe::egui::{Color32, Pos2, Rect, ViewportId, pos2, vec2};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 
-/// Physical-pixel geometry of the projects at the left edge of one window, updated each frame so cross-window hit testing
+/// Physical-pixel geometry of the projects at the left or upper edge of one window, updated each frame so cross-window hit testing
 /// works accurately across monitors with different display scaling.
 #[derive(Clone, Debug)]
 pub struct WindowMetrics {
-    pub inner_phys: Rect,
-    pub rail_phys_right: f32,
+    /// The strip that the projects stand in.
+    pub strip_phys: Rect,
+    /// They stand beside each other, and not below each other.
+    pub across: bool,
     pub ppp: f32,
-    /// Physical Y centers of each project there, from top to bottom.
+    /// The middle of each project there along the strip.
     pub tab_centers_phys: Vec<f32>,
     pub minimized: bool,
 }
@@ -63,12 +65,10 @@ impl CrossDrag {
             if id == source || metrics.minimized {
                 continue;
             }
-            let top = metrics.inner_phys.top() - 12.0 * metrics.ppp;
-            let bottom = metrics.inner_phys.bottom() + 12.0 * metrics.ppp;
-            let left = metrics.inner_phys.left() - 36.0 * metrics.ppp;
-            let right = metrics.rail_phys_right + 40.0 * metrics.ppp;
-            if screen_phys.x >= left && screen_phys.x <= right && screen_phys.y >= top && screen_phys.y <= bottom {
-                let index = insertion_index(&metrics.tab_centers_phys, screen_phys.y);
+            let around = if metrics.across { vec2(12.0, 36.0) } else { vec2(36.0, 12.0) };
+            if metrics.strip_phys.expand2(around * metrics.ppp).contains(screen_phys) {
+                let at = if metrics.across { screen_phys.x } else { screen_phys.y };
+                let index = insertion_index(&metrics.tab_centers_phys, at);
                 return Some((id, index));
             }
         }
@@ -385,7 +385,6 @@ impl crate::app::App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eframe::egui::vec2;
 
     #[test]
     fn hit_testing_works_across_monitors_with_different_dpi_scales() {
@@ -396,8 +395,8 @@ mod tests {
         cross.windows.insert(
             first,
             WindowMetrics {
-                inner_phys: Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 800.0)),
-                rail_phys_right: 80.0,
+                strip_phys: Rect::from_min_size(pos2(0.0, 0.0), vec2(80.0, 800.0)),
+                across: false,
                 ppp: 1.0,
                 tab_centers_phys: vec![150.0, 210.0],
                 minimized: false,
@@ -407,8 +406,8 @@ mod tests {
         cross.windows.insert(
             second,
             WindowMetrics {
-                inner_phys: Rect::from_min_size(pos2(1920.0, 0.0), vec2(1800.0, 1200.0)),
-                rail_phys_right: 2040.0,
+                strip_phys: Rect::from_min_size(pos2(1920.0, 0.0), vec2(120.0, 1200.0)),
+                across: false,
                 ppp: 1.5,
                 tab_centers_phys: vec![200.0, 290.0, 380.0],
                 minimized: false,
@@ -422,6 +421,15 @@ mod tests {
         assert_eq!(cross.find_target(first, pos2(2400.0, 200.0)), None);
         // Never targets the source window itself
         assert_eq!(cross.find_target(first, pos2(20.0, 200.0)), None);
+        // With the projects at its upper edge
+        let metrics = cross.windows.get_mut(&second).unwrap();
+        metrics.strip_phys = Rect::from_min_size(pos2(1920.0, 0.0), vec2(1800.0, 69.0));
+        metrics.across = true;
+        metrics.tab_centers_phys = vec![2200.0, 2400.0];
+        assert_eq!(cross.find_target(first, pos2(2300.0, 40.0)), Some((second, 1)));
+        assert_eq!(cross.find_target(first, pos2(2300.0, 400.0)), None);
+        cross.windows.get_mut(&second).unwrap().across = false;
+        cross.windows.get_mut(&second).unwrap().strip_phys.max.y = 1200.0;
         // Minimized window is skipped
         cross.windows.get_mut(&second).unwrap().minimized = true;
         assert_eq!(cross.find_target(first, pos2(1980.0, 240.0)), None);

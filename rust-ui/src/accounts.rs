@@ -87,19 +87,30 @@ impl App {
     }
 
     pub fn settings_page(&mut self, ui: &mut Ui, area: Rect) {
+        use crate::pages::Settings;
+        let page = self.pages.settings;
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area));
-        egui::ScrollArea::vertical().id_salt("settings").auto_shrink(false).show(&mut inside, |ui| {
+        egui::ScrollArea::vertical().id_salt(("settings", page as u8)).auto_shrink(false).show(&mut inside, |ui| {
             let corner = ui.max_rect().min;
             let area = Rect::from_min_size(corner, area.size());
-            let bottom = self.accounts(ui, area);
             let width = (area.width() - 40.0).min(848.0);
             let left = area.center().x - width / 2.0;
-            let bottom = self.priority_card(ui, left, width, bottom + 32.0);
-            let bottom = self.browser_card(ui, left, width, bottom + 32.0);
-            let bottom = self.talk_card(ui, left, width, bottom + 32.0);
-            let bottom = self.machine_page(ui, left, width, bottom + 32.0);
-            let bottom = if self.update.is_able() { self.update_line(ui, left, width, bottom + 32.0) } else { bottom };
-            let bottom = self.upstream_line(ui, left, width, bottom + 32.0);
+            let top = area.top() + 16.0;
+            let bottom = match page {
+                Settings::Providers => {
+                    let bottom = self.accounts(ui, area);
+                    self.priority_card(ui, left, width, bottom + 32.0)
+                }
+                Settings::General => {
+                    let bottom = self.browser_card(ui, left, width, top);
+                    let mut bottom = self.talk_card(ui, left, width, bottom + 32.0);
+                    if self.update.is_able() {
+                        bottom = self.update_line(ui, left, width, bottom + 32.0);
+                    }
+                    self.upstream_line(ui, left, width, bottom + 32.0)
+                }
+                Settings::Devices => self.machine_page(ui, left, width, top),
+            };
             ui.allocate_rect(Rect::from_min_max(corner, pos2(area.right() - 16.0, bottom + 24.0)), Sense::hover());
         });
     }
@@ -109,10 +120,6 @@ impl App {
         let width = (area.width() - 40.0).min(848.0);
         let left = area.center().x - width / 2.0;
         let painter = ui.painter().clone();
-        let title = pos2(left + 15.0, area.top() + 22.0);
-        let end = title.x + sm(theme::text()).size(16.0, 24.0).weight(600.0).label(ui, title, "Providers").rect.width();
-        let plus = square(end + 4.0, title.y, 24.0);
-        let mut adds = icon_button(ui, plus, "Add provider", icons::PLUS, 14.0, theme::muted()).clicked();
         let checked = self.config.providers.iter().filter_map(|it| clock::parse(it["checkedAt"].as_str()?)).max();
         let words = match checked.map(|at| clock::ago(at, self.now)).as_deref() {
             None => "Check again".to_owned(),
@@ -121,7 +128,7 @@ impl App {
         };
         let words = xs(theme::text()).weight(500.0).lay(&painter, &words, 160.0);
         let again = Rect::from_min_size(
-            pos2(left + width - 34.0 - words.size().x, area.top() + 24.0),
+            pos2(left + width - 34.0 - words.size().x, area.top() + 6.0),
             vec2(words.size().x + 20.0, 24.0),
         );
         let response = ui.interact(again, ui.scope_id().with("again"), Sense::click());
@@ -139,7 +146,7 @@ impl App {
         // With little room the settings of an account stand below the accounts, and not beside them.
         let below = width < 700.0;
         let side = if below { width - 2.0 } else { 271.0 };
-        let top = area.top() + 62.0;
+        let top = area.top() + 38.0;
         let card = Rect::from_min_size(pos2(left, top), vec2(width, 0.0));
         let end = (area.bottom() - 6.0).max(top + 83.0 * providers.len() as f32 + 48.0).max(top + 240.0);
         // The frame lies below the rest, and its height is known at the end.
@@ -224,7 +231,7 @@ impl App {
         let color = if response.hovered() { theme::text() } else { theme::muted() };
         icons::PLUS.at(&painter, row.min + vec2(16.0, 14.0), 16.0, color);
         sm(color).at(&painter, row.min + vec2(44.0, 12.0), "Add provider");
-        adds |= response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+        let adds = response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
         if adds {
             self.open_new_account();
         }

@@ -11,7 +11,6 @@ use eframe::egui::{self, Color32, Mesh, Pos2, Rect, Sense, Stroke, Ui, pos2, vec
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const TABS: [&str; 3] = ["Limits", "Cost", "Tokens"];
 const PERIODS: [(u16, &str); 4] = [(1, "Past 24h"), (7, "7 days"), (30, "30 days"), (90, "90 days")];
 const SHOWN_MODELS: usize = 5;
 const PLOT: f32 = 224.0;
@@ -355,15 +354,7 @@ impl App {
         let on = PERIODS.iter().position(|(known, _)| *known == days).unwrap_or(2);
         let commands = ["usage.period.day", "usage.period.week", "usage.period.month", "usage.period.quarter"];
         let hints = std::array::from_fn::<_, 4, _>(|i| self.with_keys(PERIODS[i].1, commands[i]));
-        let chosen = segments(
-            ui,
-            right - 36.0,
-            top,
-            &PERIODS.map(|(_, name)| name),
-            on,
-            &hints,
-            &commands.map(|c| self.shortcuts.label(c)),
-        );
+        let chosen = segments(ui, right - 36.0, top, &PERIODS.map(|(_, name)| name), on, &hints);
         let fresh = again.clicked();
         if let Some(chosen) = chosen {
             self.stored.usage_days = PERIODS[chosen].0;

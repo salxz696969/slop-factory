@@ -1,8 +1,8 @@
-//! The page "Look" of the settings. What is chosen there is worn at once, by all windows.
+//! The page "Appearance" of the settings. What is chosen there is worn at once, by all windows.
 
 use crate::app::App;
 use crate::key;
-use crate::look::{self, Choice, Corners, Mode, Palette, THEMES};
+use crate::look::{self, Choice, Corners, Layout, Mode, Palette, THEMES};
 use crate::mascot::{self, Scene};
 use crate::motion;
 use crate::pages::{Sheet, switch};
@@ -43,6 +43,50 @@ fn window(painter: &Painter, rect: Rect, colors: &Palette, bend: f32) {
     line(35.0, 0.64, theme::mix(colors.text, 0.3, colors.ground));
     let cap = Rect::from_min_size(pos2(page.right() - 46.0, page.bottom() - 23.0), vec2(34.0, 13.0));
     one(cap, 4.0, colors.primary);
+}
+
+/// A small window with this layout, in the colors that are worn now.
+fn layout(painter: &Painter, rect: Rect, kind: Layout, on: bool) {
+    let ink = |part: f32| tint(theme::text(), part);
+    let one = |x: f32, y: f32, w: f32, h: f32, round: f32, color: Color32| {
+        painter.rect_filled(Rect::from_min_size(rect.min + vec2(x, y), vec2(w, h)), round, color);
+    };
+    let accent = if on { theme::focus_line() } else { ink(0.45) };
+    theme::fill(painter, rect, 8.0, theme::canvas());
+    let (wide, high) = (rect.width(), rect.height());
+    let chat = match kind {
+        Layout::Messages => {
+            one(0.0, 0.0, 22.0, high, 0.0, ink(0.07));
+            for row in 0..3 {
+                one(6.0, 10.0 + row as f32 * 16.0, 10.0, 10.0, 3.0, if row == 0 { accent } else { ink(0.25) });
+            }
+            for row in 0..3 {
+                let y = 10.0 + row as f32 * 24.0;
+                painter.circle_filled(rect.min + vec2(37.0, y + 7.0), 7.0, if row == 0 { accent } else { ink(0.25) });
+                one(50.0, y + 1.0, 34.0, 4.0, 2.0, ink(0.5));
+                one(50.0, y + 9.0, 48.0, 3.0, 1.5, ink(0.2));
+            }
+            108.0
+        }
+        Layout::Studio => {
+            one(0.0, 0.0, wide, 17.0, 0.0, ink(0.07));
+            for tab in 0..3 {
+                one(8.0 + tab as f32 * 38.0, 4.0, 34.0, 9.0, 3.0, if tab == 0 { accent } else { ink(0.16) });
+            }
+            for row in 0..4 {
+                let y = 26.0 + row as f32 * 14.0;
+                painter.circle_filled(rect.min + vec2(12.0, y + 3.0), 2.5, if row == 0 { accent } else { ink(0.3) });
+                one(19.0, y, 52.0 - (row % 2) as f32 * 12.0, 4.0, 2.0, ink(0.4));
+            }
+            84.0
+        }
+    };
+    let top = if kind == Layout::Studio { 17.0 } else { 0.0 };
+    painter.vline(rect.left() + chat, rect.top() + top..=rect.bottom(), Stroke::new(1.0, theme::border()));
+    let room = wide - chat - 24.0;
+    one(chat + 12.0, top + 12.0, room * 0.7, 4.0, 2.0, ink(0.35));
+    one(chat + 12.0, top + 21.0, room * 0.5, 4.0, 2.0, ink(0.2));
+    one(chat + 12.0, high - 22.0, room, 13.0, 5.0, ink(0.1));
 }
 
 /// Something that can be chosen: its ground, its ring, and that it can be pressed.
@@ -104,6 +148,7 @@ fn options() -> Value {
     typing.as_array_mut().into_iter().for_each(|all| all.extend(sounds::SWITCHES.map(|(id, ..)| json!(id))));
     let either = json!([true, false]);
     json!({
+        "layout": ["messages", "studio"], "meters": either,
         "theme": ids(look::THEMES.iter().map(|theme| theme.id).collect()),
         "mode": ["dark", "light", "system"],
         "corners": ["theme", "square", "sharp", "round", "soft"],
@@ -188,7 +233,7 @@ impl App {
             let left = area.center().x - width / 2.0;
             let small = width < 560.0;
             let painter = ui.painter().clone();
-            let mut y = corner.y + 24.0;
+            let mut y = corner.y + 14.0;
 
             let (shuffle, end) =
                 action(ui, left + width, y - 4.0, icons::SHUFFLE, "Surprise me", "Another theme and picture");
@@ -202,6 +247,33 @@ impl App {
                     next = Choice::default();
                 }
             }
+            y = head(ui, left, y, "Layout");
+            let place = row(left, y, width, 2, 96.0 + NAME);
+            for (number, (kind, words)) in
+                [(Layout::Messages, "Messages"), (Layout::Studio, "Studio")].into_iter().enumerate()
+            {
+                let rect = place(number);
+                let on = next.layout == kind;
+                if tile(ui, rect, words, on).clicked() {
+                    next.layout = kind;
+                }
+                layout(
+                    &painter,
+                    Rect::from_min_max(rect.min + vec2(10.0, 10.0), pos2(rect.right() - 10.0, rect.top() + 96.0)),
+                    kind,
+                    on,
+                );
+                name(&painter, rect, words, on);
+            }
+            y = place(0).bottom() + GAP;
+            let strip = Rect::from_min_size(pos2(left, y), vec2(width, 52.0));
+            theme::fill(&painter, strip, 12.0, theme::popup_card());
+            sm(theme::text()).weight(580.0).label(ui, pos2(left + 16.0, y + 16.0), "Computer stats");
+            if switch(ui, pos2(strip.right() - 46.0, y + 17.0), "Computer stats", next.meters).clicked() {
+                next.meters ^= true;
+            }
+            y += 52.0 + 32.0;
+
             y = head(ui, left, y, "Theme");
             let dark = next.is_dark(ui.ctx().system_theme() != Some(egui::Theme::Light));
             let count = if small { 2 } else { 4 };
