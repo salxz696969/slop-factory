@@ -4641,16 +4641,16 @@ img.brand {
   font-weight: 500;
   color: var(--t1);
 }
-.star {
+.fav {
   color: var(--t3);
   gap: 2px;
 }
-.star.on {
+.fav.on {
   color: var(--info);
 }
-.star small {
+.fav small {
   font: 600 11px/1 var(--font);
 }
-.star.on svg {
+.fav.on svg {
   fill: currentColor;
 }

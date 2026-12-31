@@ -391,6 +391,16 @@ pub fn of_call(method: &str, scope: &'static str, payload: &Value) -> Vec<&'stat
 /// a program that this computer runs, and a project's script is a command that it runs.
 fn of_settings(payload: &Value) -> Vec<&'static str> {
     let patch = &payload["patch"];
+    // Starring and ranking models is as much as choosing one for a chat, which the phone may do.
+    let only_favorites = patch.as_object().is_some_and(|all| {
+        !all.is_empty()
+            && all
+                .keys()
+                .all(|name| name == "favorites" || name == "setModelFavorites")
+    });
+    if only_favorites && payload["providerInstanceMutation"].is_null() {
+        return vec!["orchestration:operate"];
+    }
     let entries = |name: &str| patch[name].as_object().into_iter().flatten();
     let asks = |name: &str| patch.get(name).is_some();
     let mut account = !payload["providerInstanceMutation"].is_null();
@@ -486,6 +496,25 @@ mod tests {
         assert_eq!(
             of(json!({ "patch": { "projectSettingsOverrides": scripts } })),
             [setting, "orchestration:operate"]
+        );
+    }
+
+    #[test]
+    fn the_phone_may_star_and_rank_models() {
+        let of = |payload| needed("server.updateSettings", payload);
+        let favorites = json!([{ "provider": "codex", "model": "m" }]);
+        assert_eq!(
+            of(json!({ "patch": { "favorites": favorites } })),
+            ["orchestration:operate"]
+        );
+        let star = json!([{ "provider": "codex", "model": "m", "favorite": true }]);
+        assert_eq!(
+            of(json!({ "patch": { "setModelFavorites": star } })),
+            ["orchestration:operate"]
+        );
+        assert_eq!(
+            of(json!({ "patch": { "favorites": [], "accountPriority": [] } })),
+            ["settings:write"]
         );
     }
 
