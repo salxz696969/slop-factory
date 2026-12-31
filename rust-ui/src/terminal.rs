@@ -794,8 +794,11 @@ fn typed(ui: &Ui, id: egui::Id, terminal: &mut Terminal) -> String {
                 }
                 Event::Copy => match terminal.selected_text() {
                     Some(text) => copy = Some(text),
+                    // On a Mac this is the Command key. Ctrl comes as a key of its own.
+                    None if cfg!(target_os = "macos") => {}
                     None => out.push('\x03'),
                 },
+                Event::Cut if cfg!(target_os = "macos") => {}
                 Event::Cut => out.push('\x18'),
                 // The keys of the window work here too.
                 Event::Key { key: Key::J | Key::B, modifiers, .. } if modifiers.ctrl && !modifiers.shift => {

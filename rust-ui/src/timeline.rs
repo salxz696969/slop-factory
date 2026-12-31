@@ -2085,7 +2085,7 @@ impl App {
             icon_button(ui, button, "Read aloud", icons::VOLUME_2, 14.0, MUTED)
         };
         if read.clicked() && self.speech.toggle(&reply.id, &reply.text).is_err() {
-            self.say("Could not start Windows speech.");
+            self.say("Could not read this aloud.");
         }
         x += 32.0;
         let run = self.conversation.items[item].run_id.clone();

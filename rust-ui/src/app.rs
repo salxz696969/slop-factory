@@ -64,6 +64,8 @@ pub enum Topic {
     Host,
     /// The programs that use the memory of the computer.
     Memory,
+    /// A line for live talk.
+    Line(u64),
     Thread(String),
     /// One entry of the open thread with all that it holds.
     Item(String),
@@ -534,6 +536,10 @@ pub struct App {
     pub file_picker: crate::file_picker::FilePicker,
     pub idea: IdeaBox,
     pub speech: crate::speech::Speech,
+    /// The line that live talk asked for last, by its number. Nothing when there is none worth saying.
+    pub talk_answer: Option<(u64, Option<String>)>,
+    /// What live talk said last while this window was in front, for `slop state`.
+    pub last_spoken: Option<String>,
     pub find: Option<Find>,
     pub new_project: Option<NewProject>,
     /// The folder that is chosen in the dialog of Windows, when it is there.
@@ -705,6 +711,8 @@ impl App {
             file_picker: Default::default(),
             idea: IdeaBox::default(),
             speech: Default::default(),
+            talk_answer: None,
+            last_spoken: None,
             find: None,
             new_project: None,
             chosen_folder: None,
@@ -1089,6 +1097,10 @@ impl App {
                 self.host = Host::after(&self.host, &answer);
             }
             (Some(Topic::Memory), outcome) => self.hear_memory(outcome),
+            (Some(Topic::Line(number)), outcome) => {
+                let line = outcome.ok().and_then(|made| made["line"].as_str().map(str::to_owned));
+                self.talk_answer = Some((number, line));
+            }
             (Some(Topic::Item(item)), outcome) => {
                 self.timeline.outputs.insert(item, Some(outcome.unwrap_or_else(Value::String)));
             }
@@ -1821,7 +1833,7 @@ impl App {
         if let Err(file) = self.speech.poll(ui.ctx())
             && !file.is_some_and(|path| self.open_document(&path))
         {
-            self.say("Could not play the audio. Check the file or Windows voice.");
+            self.say("Could not play the audio. Check the file or the voice of the computer.");
         }
         if safe::tried(|| self.whole_window(ui)).is_none() {
             // The state it failed in can fail again, so that is not tried without a net either.
@@ -2112,7 +2124,7 @@ impl App {
         self.peek_overlay(ui, area);
         crate::copied::show(ui);
         if self.speech.read_here(ui).is_err() {
-            self.say("Could not start Windows speech.");
+            self.say("Could not read this aloud.");
         }
         self.follow_thread_links(ui.ctx());
         let kept: Vec<String> = self.sides.keys().filter(|id| self.keeps_side(id)).cloned().collect();

@@ -83,6 +83,24 @@ fn held(modifiers: Modifiers) -> (bool, bool, bool) {
     (modifiers.ctrl, modifiers.shift, modifiers.alt)
 }
 
+/// On a Mac the Command key does what Ctrl does elsewhere. Ctrl itself goes on working.
+pub fn command_as_ctrl(raw: &mut eframe::egui::RawInput) {
+    use eframe::egui::Event;
+    let add = |modifiers: &mut Modifiers| modifiers.ctrl |= modifiers.mac_cmd;
+    for event in &mut raw.events {
+        if let Event::ModifiersChanged(modifiers)
+        | Event::Key { modifiers, .. }
+        | Event::PointerButton { modifiers, .. }
+        | Event::MouseWheel { modifiers, .. } = event
+        {
+            add(modifiers);
+        }
+    }
+}
+
+/// How the key that goes with most shortcuts is called here. The tests are written with the name of Windows.
+const CTRL: &str = if cfg!(all(target_os = "macos", not(test))) { "Cmd" } else { "Ctrl" };
+
 impl Chord {
     /// `ctrl`, `shift` and `alt`.
     pub fn new(key: &str, held: [bool; 3]) -> Self {
@@ -136,7 +154,7 @@ impl Chord {
         };
         let mut letters = key.chars();
         let first: String = letters.next().map(|first| first.to_uppercase().collect()).unwrap_or_default();
-        self.with_key(&format!("{first}{}", letters.as_str()), ["Ctrl", "Alt", "Shift"])
+        self.with_key(&format!("{first}{}", letters.as_str()), [CTRL, "Alt", "Shift"])
     }
 
     /// As it stands in the file: "ctrl+shift+s".

@@ -25,7 +25,7 @@ pub fn waker(ctx: &egui::Context) -> impl Fn() + Send + 'static {
 }
 
 /// The same after a dialog of Windows. Its window comes to the front, also when another one was used meanwhile.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn answered(ctx: &egui::Context) -> impl Fn() + Send + 'static {
     let (ctx, window) = (ctx.clone(), ctx.viewport_id());
     move || ctx.send_viewport_cmd_to(window, ViewportCommand::Focus)
@@ -53,6 +53,7 @@ pub struct Windows {
     quitting: bool,
     noted: i64,
     notices: Notices,
+    talk: crate::talk::Talk,
 }
 
 impl Windows {
@@ -71,6 +72,7 @@ impl Windows {
             quitting: false,
             noted: 0,
             notices,
+            talk: Default::default(),
         }
     }
 
@@ -163,10 +165,24 @@ impl Windows {
             in_app |= app.is_in_front(extra.id);
             seen.extend(app.thread_in_front(extra.id));
         }
-        self.notices.follow(&self.main.shell, in_app, &seen, ctx);
+        let news = self.notices.follow(&self.main.shell, in_app, &seen, ctx);
+        self.talk(&news, ctx);
         while let Some(thread) = self.notices.clicked() {
             self.show_clicked(ctx, &thread);
         }
+    }
+
+    /// Follows the chat of the window that is in front, and that of the first one while none is.
+    fn talk(&mut self, news: &[(String, &'static str)], ctx: &egui::Context) {
+        let front = self
+            .extras
+            .iter()
+            .find(|extra| extra.app.lock().unwrap_or_else(PoisonError::into_inner).is_in_front(extra.id));
+        match front {
+            Some(extra) => self.talk.follow(&mut extra.app.lock().unwrap_or_else(PoisonError::into_inner), ctx),
+            None => self.talk.follow(&mut self.main, ctx),
+        }
+        self.talk.tell_news(news, &self.main.shell, &self.main.config.settings);
     }
 
     /// Handles clicks on the Windows tray icon, also while the window is minimized.
@@ -349,6 +365,9 @@ impl eframe::App for Windows {
                 .chain(self.extras.iter().map(|extra| (extra.number, extra.id)))
                 .collect()
         });
+        if cfg!(target_os = "macos") {
+            crate::keys::command_as_ctrl(raw);
+        }
     }
 
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {

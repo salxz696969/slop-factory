@@ -160,7 +160,21 @@ fn ask_for_folder(ctx: &egui::Context, start: &str) -> std::sync::mpsc::Receiver
     receive
 }
 
-#[cfg(not(windows))]
+/// Elsewhere the folders are listed in the window. The tests use that list too.
+const HAS_FOLDER_DIALOG: bool = cfg!(any(windows, all(target_os = "macos", not(test))));
+
+#[cfg(target_os = "macos")]
+fn ask_for_folder(ctx: &egui::Context, start: &str) -> std::sync::mpsc::Receiver<Option<std::path::PathBuf>> {
+    let (send, receive) = std::sync::mpsc::channel();
+    let (start, answered) = (start.to_owned(), crate::windows::answered(ctx));
+    std::thread::spawn(move || {
+        let _ = send.send(crate::mac::choose_folder(&start));
+        answered();
+    });
+    receive
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn ask_for_folder(_: &egui::Context, _: &str) -> std::sync::mpsc::Receiver<Option<std::path::PathBuf>> {
     std::sync::mpsc::channel().1
 }
@@ -260,7 +274,7 @@ impl App {
         let root = self.project_id().and_then(|id| self.root_of(&id)).filter(|_| self.stored.active.is_some());
         let start = root.and_then(|root| parent(&root)).unwrap_or_else(|| self.config.home.clone());
         let is_here = ["//127.0.0.1", "//localhost", "//[::1]"].iter().any(|host| self.address.contains(host));
-        if cfg!(windows) && is_here {
+        if HAS_FOLDER_DIALOG && is_here {
             // A second dialog would lie over the first one.
             if self.chosen_folder.is_none() {
                 self.chosen_folder = Some(ask_for_folder(&self.ctx, &start));

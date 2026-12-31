@@ -76,6 +76,8 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `notices.rs`       | Notifications of Windows; `webview/src/notices.rs` shows them                             |
 | `inside.rs`        | The server in the same program                                                            |
 | `theme.rs`         | Colors, fonts, icons, text styles                                                         |
+| `talk.rs`          | Live talk: what is worth saying while an agent works, and when; `speech.rs` says it       |
+| `mac.rs`           | What only a Mac needs: the PATH of the person when Finder starts the app                  |
 | `safe.rs`          | What keeps a text that cannot be drawn from ending the program                            |
 | `status.rs`        | What a measuring program may ask                                                          |
 | `text_size.rs`     | The text size of Windows                                                                  |

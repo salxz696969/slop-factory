@@ -89,7 +89,14 @@ impl Notices {
     }
 
     /// `in_app` is true while any window of the app is in front. `seen` are the threads that the person looks at.
-    pub fn follow(&mut self, shell: &Shell, in_app: bool, seen: &[String], ctx: &Context) {
+    /// Gives the news, for live talk.
+    pub fn follow(
+        &mut self,
+        shell: &Shell,
+        in_app: bool,
+        seen: &[String],
+        ctx: &Context,
+    ) -> Vec<(String, &'static str)> {
         self.shown.retain(|id| {
             // It was seen, or answered on another device, or goes on.
             let waits = shell.threads.get(id).is_some_and(|it| matches!(it.group(), Group::Done | Group::Input));
@@ -115,9 +122,9 @@ impl Notices {
             }
         }
         if in_app {
-            return;
+            return news;
         }
-        for (id, title) in news {
+        for (id, title) in news.iter().cloned() {
             let Some(thread) = shell.threads.get(&id).filter(|_| !seen.contains(&id)) else { continue };
             if !std::mem::replace(&mut self.registered, true) {
                 register();
@@ -134,6 +141,7 @@ impl Notices {
                 Err(problem) => eprintln!("The notification was not shown: {problem}"),
             }
         }
+        news
     }
 
     pub fn clicked(&mut self) -> Option<String> {

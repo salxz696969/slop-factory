@@ -22,6 +22,13 @@ version on 25 December 2026. Its programs are on the Releases page of the repo.
 `--server http://127.0.0.1:13773` shows the threads of a server that runs already; the window then asks for
 its pairing link. `--state-dir` and `--size <width>x<height>` are for tests.
 
+## On a Mac
+
+`rust-ui/mac/package.sh --install` builds the app for this Mac and puts it into `~/Applications`. It is signed for this Mac
+only and does not update itself. Command does what Ctrl does on Windows. Live talk and "read aloud" use
+[Pocket TTS](https://github.com/kyutai-labs/pocket-tts) when `~/.local/bin/pocket-tts` is there, and otherwise the voice of
+macOS. Missing: the browser tab, notifications, the tray icon, and agents that use the screen.
+
 ## What to look at there, because it could not be tried in the cloud
 
 - The text size of 120 percent next to the web app, also after changing it while the window is open.

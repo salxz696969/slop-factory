@@ -51,6 +51,8 @@ mod limited;
 mod limits;
 mod links;
 mod log;
+#[cfg(target_os = "macos")]
+mod mac;
 mod machine;
 mod markdown;
 mod markdown_edit;
@@ -108,6 +110,7 @@ mod stored;
 mod strip;
 mod switcher;
 mod tab_drag;
+mod talk;
 mod terminal;
 mod text_size;
 mod theme;
@@ -282,6 +285,8 @@ fn show(problem: String) {
 }
 
 fn main() -> std::process::ExitCode {
+    #[cfg(target_os = "macos")]
+    mac::take_login_path();
     cleartype::follow_system();
     let options = match command() {
         Ok(Command::Window(options)) => options,

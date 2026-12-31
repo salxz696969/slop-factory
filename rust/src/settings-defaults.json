@@ -29,6 +29,7 @@
   "enableAgentBrowserAccess": true,
   "agentBrowserPlace": "app",
   "agentScreenControl": "ask",
+  "liveTalk": "off",
   "threadAgentBrowserPlace": {},
   "enablePreviewTunnel": true,
   "cloudSpeechCredentials": {

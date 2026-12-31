@@ -165,6 +165,11 @@ fn launch(app: &App, plan: &Plan) -> Result<Launch, Failure> {
         let environment = json!({ "CLAUDE_CODE_AUTO_COMPACT_WINDOW": limit.to_string() });
         merge_deep(&mut settings, &json!({ "env": environment }));
     }
+    if super::narration::mode(app) != "off" {
+        // Plugins of the person that speak too, so that nothing is said twice.
+        let quiet = json!({ "voice@cctools-plugins": false, "murmur@murmur-local": false });
+        merge_deep(&mut settings, &json!({ "enabledPlugins": quiet }));
+    }
     Ok(Launch {
         program,
         model: choice.model,

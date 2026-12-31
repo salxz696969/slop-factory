@@ -26,6 +26,7 @@ mod limited;
 mod limits;
 mod models;
 mod moves;
+mod narration;
 mod program;
 pub use program::provide_cli;
 mod projects;
@@ -220,6 +221,7 @@ pub fn register(registry: &mut Registry, config: &mut ConfigParts) {
     feedback::register(registry);
     questions::register(registry);
     find::register(registry);
+    narration::register(registry);
 }
 
 /// What an agent may do without asking. Any other word must never start one.

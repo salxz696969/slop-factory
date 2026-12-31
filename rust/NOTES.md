@@ -102,6 +102,9 @@ must survive a crash is a row in the outbox as well (`leave_work`, `work_done`).
   as the original and go on with turns that were cut off, at most three times for one message.
 - `idle.rs` ends agents after two quiet minutes, `settle.rs` archives quiet threads, `titles.rs` asks
   a model for a title.
+- `narration.rs` makes the lines of live talk with the same model. The window (`rust-ui/src/talk.rs`) sends notes on what
+  is new and says the line. Commands are told by their description or the name of the program, because the rest can hold
+  a secret. While live talk is on, Claude Code starts without the plugins of the person that speak too (`claude.rs`).
 - `ending.rs` asks the same small model whether a reply that ended normally did what was asked: an agent ends its turn
   in the same way when it asks something. It costs one short question for each reply. The answer is in `ending` of the
   thread with the run it is about, so it counts for no other run, and a phone that does not know the field leaves it out.

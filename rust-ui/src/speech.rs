@@ -1,4 +1,4 @@
-//! Windows synthesizes each reply into a seekable in-memory stream. Only the pipes carry text.
+//! The system synthesizes each reply into a seekable in-memory stream. Only the pipes carry text.
 use crate::motion;
 use crate::theme::{self, Icon, MUTED, PRIMARY, TEXT, icons, xs};
 use eframe::egui::{self, Painter, Pos2, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
@@ -41,6 +41,26 @@ impl Player {
     }
 }
 
+/// The program that makes the sound.
+#[cfg(target_os = "macos")]
+fn player() -> Command {
+    let mut command = Command::new("/usr/bin/osascript");
+    command.args(["-l", "JavaScript", "-e", include_str!("speech.js")]);
+    command
+}
+
+#[cfg(not(target_os = "macos"))]
+fn player() -> Command {
+    let mut command = Command::new("powershell.exe");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    command.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", include_str!("speech.ps1")]);
+    command
+}
+
 #[derive(Default)]
 pub struct Speech {
     player: Option<Player>,
@@ -51,6 +71,25 @@ pub struct Speech {
 impl Speech {
     pub fn playing(&self, id: &str) -> bool {
         self.player.as_ref().is_some_and(|player| player.id == id)
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.player.is_some()
+    }
+
+    /// How many milliseconds of the audio are still to come. Nothing when none plays.
+    pub fn left(&self) -> Option<i64> {
+        let player = self.player.as_ref()?;
+        Some(if player.duration == 0 { i64::MAX } else { player.duration - player.position })
+    }
+
+    pub fn stop(&mut self) {
+        self.player = None;
+    }
+
+    /// Says a line at once, in place of what was being said.
+    pub fn say(&mut self, line: &str) -> std::io::Result<()> {
+        self.start("line", line)
     }
 
     pub fn toggle(&mut self, id: &str, text: &str) -> std::io::Result<()> {
@@ -72,18 +111,7 @@ impl Speech {
 
     fn launch(&mut self, id: &str, kind: &'static str, value: &str) -> std::io::Result<()> {
         self.player = None;
-        let mut command = Command::new("powershell.exe");
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000);
-        }
-        let mut child = command
-            .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", include_str!("speech.ps1")])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
+        let mut child = player().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
         let mut pipe = child.stdin.take().expect("piped input");
         let lines = BufReader::new(child.stdout.take().expect("piped output"));
         let words = serde_json::to_string(value)?;

@@ -792,7 +792,8 @@ impl App {
         let Some(project) = self.project_id() else { return };
         // Without room beside the chat this brings the views back.
         let views = !self.viewers.shown() && !self.viewers.tabs.is_empty();
-        if self.is_narrow() && (views || self.has_hidden_column()) && !self.is_side {
+        let shows_views = self.is_narrow() && (views || self.has_hidden_column()) && !self.is_side;
+        if shows_views {
             let place = square(area.right() - 41.0, area.top() + 12.0, 28.0);
             if icon_control(ui, place, "Show the views", icons::PANEL_RIGHT, 16.0, MUTED)
                 .keys(self, "Show the views", "rightPanel.toggle")
@@ -831,7 +832,13 @@ impl App {
             x = place.right() + 12.0;
             x += sm(MUTED).at(ui.painter(), pos2(x, line), "/") + 12.0;
         }
-        self.thread_title(ui, pos2(x, line), area.right() - x - 60.0);
+        let mut end = area.right() - 60.0;
+        if !self.is_side {
+            let beside = if shows_views { 36.0 } else { 0.0 };
+            self.talk_button(ui, square(area.right() - 41.0 - beside, area.top() + 12.0, 28.0));
+            end -= beside;
+        }
+        self.thread_title(ui, pos2(x, line), end - x);
     }
 
     /// The bottom bar, right of the thread list and black in every project. The light of each button has as much room beside it as

@@ -77,6 +77,8 @@ impl DrawCommand {
 pub struct Control {
     work: Option<Receiver<Work>>,
     waiting: Option<Work>,
+    /// The next frame is drawn although nobody can see the window.
+    draws_covered: bool,
     new_windows: usize,
     pub draw: DrawCommand,
 }
@@ -133,6 +135,15 @@ impl Control {
             ctx.send_viewport_cmd_to(target, ViewportCommand::Minimized(false));
         }
         if target != raw.viewport_id || minimized {
+            self.waiting = Some(work);
+            ctx.request_repaint_of(target);
+            return;
+        }
+        // macOS says when other windows cover this one, and then it is not drawn unless that is asked for.
+        let covered = raw.viewport().occluded == Some(true);
+        self.draws_covered = covered && !self.draws_covered;
+        if self.draws_covered {
+            ctx.send_viewport_cmd_to(target, ViewportCommand::RequestPaintWhileHidden);
             self.waiting = Some(work);
             ctx.request_repaint_of(target);
             return;
@@ -296,6 +307,7 @@ impl App {
                     Ok(json!({
                         "connected": self.connected, "activeProject": self.stored.active_project(),
                         "activeTab": self.stored.active, "activeThread": self.open,
+                                                         "lastSpokenLine": self.last_spoken,
                         "tabs": self.stored.tab_projects(), "projects": projects, "threads": threads,
                     }))
                 }
