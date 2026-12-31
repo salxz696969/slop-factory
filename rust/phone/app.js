@@ -104,7 +104,6 @@ const S = {
   project: "all",
   tab: "input",
   open: undefined,
-  last: undefined,
   drafts: {},
   chips: {},
   models: {},
@@ -125,9 +124,9 @@ let modelQuery = "";
 let ranking = false;
 
 function keep() {
-  const { project, last, drafts, chips, models, idea, speechRate, alertsOff, mutedProjects } = S;
+  const { project, drafts, chips, models, idea, speechRate, alertsOff, mutedProjects } = S;
   try {
-    localStorage.setItem(KEPT, JSON.stringify({ project, last, drafts, chips, models, idea, speechRate, alertsOff, mutedProjects }));
+    localStorage.setItem(KEPT, JSON.stringify({ project, drafts, chips, models, idea, speechRate, alertsOff, mutedProjects }));
   } catch {
     // Private browsing ignores storage errors.
   }
@@ -1144,7 +1143,7 @@ function updateSearchControls() {
   if (cancelBtn) cancelBtn.hidden = !searchFocused && !searchQuery;
 }
 
-function threadRowHtml(thread, groupName, allProjects, query, place = "") {
+function threadRowHtml(thread, groupName, allProjects, query) {
   const isNew = model.isUnread(thread) && groupName !== "archive" && groupName !== "working";
   const archived = model.isArchived(thread);
   const pinned = !!thread.pinnedAt;
@@ -1159,13 +1158,13 @@ function threadRowHtml(thread, groupName, allProjects, query, place = "") {
   const titleHtml = query ? highlightMatch(thread.title || "New thread", query) : esc(thread.title || "New thread");
   const canUnread = model.canBeUnread(thread);
   const unreadLabel = isNew ? "Read" : "Unread";
-  return `<div class="swipe-row${place}" data-row-id="${esc(thread.id)}" style="--rg:var(--${groupName === "working" ? "work" : groupName === "archive" ? "arch" : groupName})">
+  return `<div class="swipe-row" data-row-id="${esc(thread.id)}" style="--rg:var(--${groupName === "working" ? "work" : groupName === "archive" ? "arch" : groupName})">
     <div class="swipe-bg" aria-hidden="true">
       ${canUnread ? `<button type="button" class="swipe-act unread" data-row-unread="${esc(thread.id)}">${icon("circle-dot", 18)}<span>${unreadLabel}</span></button>` : "<span></span>"}
       <span class="swipe-reveal">${icon(archived ? "archive-restore" : "archive", 20)}<span>${archived ? "Restore" : "Archive"}</span></span>
     </div>
     <div class="swipe-face">
-      <button type="button" class="row${isNew ? " new" : ""}${thread.id === S.last ? " last" : ""}" data-open="${esc(thread.id)}">
+      <button type="button" class="row${isNew ? " new" : ""}" data-open="${esc(thread.id)}">
         <span class="unread-col">${isNew ? '<i class="unread-dot"></i>' : ""}</span>
         <span class="provider-tile">${logo(thread.modelSelection?.instanceId, 18)}</span>
         <span class="row-body">
@@ -1276,8 +1275,7 @@ function home() {
     const shown = currentList.slice(0, most);
     let rows;
     if (all) {
-      // With all projects, the threads of a group stand in a panel for each project, in the order of their newest
-      // thread: the desktop's panels the other way round (it shows the groups within each project).
+      // Projects follow the order of their newest thread.
       const byProject = new Map();
       for (const thread of shown) {
         const id = thread.projectId ?? "";
@@ -1291,9 +1289,7 @@ function home() {
           `proj:${id}`,
           `<button type="button" class="proj-head tap" data-project="${esc(id)}"><span class="proj-badge">${badge(id, 18)}</span><b class="cut">${esc(nameOf(id))}</b><span class="num">${count}</span></button>`,
         ]);
-        threads.forEach((thread, at) =>
-          rows.push([thread.id, threadRowHtml(thread, S.tab, false, "", at === threads.length - 1 ? " in-proj end" : " in-proj")]),
-        );
+        for (const thread of threads) rows.push([thread.id, threadRowHtml(thread, S.tab, false, "")]);
       }
     } else {
       rows = shown.map((t) => [t.id, threadRowHtml(t, S.tab, false, "")]);
@@ -3048,7 +3044,6 @@ function show(id) {
   watched = undefined;
   approveAlways = false;
   if (id) {
-    S.last = id;
     void clearThreadNotice(id);
     main = new Talk(id, $("talk"), dock, false);
     fill($("dock"), "");
