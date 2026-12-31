@@ -146,9 +146,8 @@ fn shown(file: &Value) -> Map<String, Value> {
 }
 
 fn is_ours(instance: &Value) -> bool {
-    instance["driver"] == "codex"
-        || instance["driver"] == "claudeAgent"
-        || instance["driver"] == "antigravity"
+    let driver = instance["driver"].as_str();
+    driver.is_some_and(|driver| crate::agents::of(driver).is_some())
 }
 
 fn entries(record: Option<&mut Value>) -> impl Iterator<Item = &mut Value> {

@@ -202,6 +202,14 @@ fn real(folder: &Path) -> PathBuf {
         .unwrap_or_else(|| folder.to_owned())
 }
 
+/// Whether this app can read the history of an account's agent.
+fn has_history(account: &Account) -> bool {
+    matches!(
+        account.driver,
+        accounts::CLAUDE | accounts::CODEX | accounts::GOOGLE
+    )
+}
+
 fn agent_of(account: &Account) -> Agent {
     match account.driver {
         accounts::CLAUDE => Agent::Claude,
@@ -543,7 +551,10 @@ async fn summary(call: Call) -> Outcome {
     let answers = &settings["providerInstances"];
     let all = accounts::known(app);
     // Claude first, because the first copy of a request counts.
-    let mut all: Vec<&Account> = all.iter().filter(|account| account.enabled).collect();
+    let mut all: Vec<&Account> = all
+        .iter()
+        .filter(|account| account.enabled && has_history(account))
+        .collect();
     all.sort_by_key(|account| account.driver != accounts::CLAUDE);
     let answered = |account: &Account| answers[&account.id]["usageAccess"].as_str();
     let allowed: Vec<&Account> = all

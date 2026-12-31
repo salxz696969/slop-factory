@@ -51,11 +51,23 @@ pub fn find(name: &str) -> Option<PathBuf> {
     }
     let path = std::env::var_os("PATH")?;
     let home = std::env::home_dir().unwrap_or_default();
-    // Where the installers of Claude and Codex put them when PATH does not say so.
-    let known = [
-        home.join(".local").join("bin"),
-        home.join(".bun").join("bin"),
+    // Where the installers of agents put them. An app that was started before, or not from a terminal, has a PATH
+    // that does not say so.
+    let own = [
+        ".local/bin",
+        ".bun/bin",
+        ".opencode/bin",
+        ".kimi-code/bin",
+        ".junie/bin",
+        ".npm-global/bin",
+        ".volta/bin",
     ];
+    let shared = ["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from);
+    let windows = std::env::var_os("APPDATA").map(|folder| PathBuf::from(folder).join("npm"));
+    let known = own.map(|folder| home.join(folder)).into_iter();
+    let known = known
+        .chain(shared.into_iter().filter(|_| cfg!(unix)))
+        .chain(windows.filter(|_| cfg!(windows)));
     std::env::split_paths(&path)
         .chain(known)
         .filter(|folder| folder.is_absolute())

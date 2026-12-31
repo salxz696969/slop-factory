@@ -5,6 +5,9 @@
 //! agent reports comes back through the same writer (`events.rs`).
 
 pub mod accounts;
+mod acp;
+mod acp_offer;
+mod acp_probe;
 mod branch_names;
 pub mod claude;
 mod claude_end;
@@ -21,6 +24,7 @@ mod google;
 mod handoff;
 mod idle;
 mod ids;
+mod installs;
 mod launch;
 mod limited;
 mod limits;
@@ -77,7 +81,7 @@ pub async fn is_working(app: &App) -> Option<bool> {
 /// The agent of a thread.
 #[derive(Clone)]
 enum Agent {
-    Google(Arc<google::Session>),
+    Acp(Arc<acp::Session>),
     Claude(Arc<claude::Session>),
     Codex(Arc<codex::Conversation>),
 }
@@ -86,7 +90,7 @@ impl Agent {
     /// Hands over a message while a turn runs. `false` when there is no turn any more.
     async fn steer(&self, app: &App, message: &Value) -> Result<bool, Failure> {
         match self {
-            Agent::Google(session) => session.steer(app, message).await,
+            Agent::Acp(session) => session.steer(app, message).await,
             Agent::Claude(session) => session.steer(app, message).await,
             Agent::Codex(conversation) => conversation.steer(app, message).await,
         }
@@ -97,14 +101,14 @@ impl Agent {
         match self {
             Agent::Claude(session) => session.read_now().await,
             // Codex has no way to leave a command running and go on.
-            Agent::Codex(_) | Agent::Google(_) => false,
+            Agent::Codex(_) | Agent::Acp(_) => false,
         }
     }
 
     /// `false` when the agent did not confirm that it stopped.
     async fn stop(&self, app: &App) -> bool {
         match self {
-            Agent::Google(session) => session.stop().await,
+            Agent::Acp(session) => session.stop().await,
             Agent::Claude(session) => {
                 session.stop(app).await;
                 true
@@ -116,7 +120,7 @@ impl Agent {
     /// Answers something the agent asked. `false` when it no longer waits for it.
     async fn answer(&self, request: &str, answer: &Value) -> bool {
         match self {
-            Agent::Google(session) => session.answer(request, answer),
+            Agent::Acp(session) => session.answer(request, answer),
             Agent::Claude(session) => session.answer(request, answer).await,
             Agent::Codex(conversation) => conversation.answer(request, answer).await,
         }
@@ -124,7 +128,7 @@ impl Agent {
 
     async fn rename(&self, title: &str) {
         match self {
-            Agent::Google(_) => {}
+            Agent::Acp(_) => {}
             Agent::Claude(session) => session.rename(title),
             Agent::Codex(conversation) => conversation.rename(title).await,
         }
@@ -132,7 +136,7 @@ impl Agent {
 
     fn account(&self) -> &str {
         match self {
-            Agent::Google(session) => &session.instance,
+            Agent::Acp(session) => &session.instance,
             Agent::Claude(session) => session.account(),
             Agent::Codex(conversation) => conversation.account(),
         }
@@ -140,7 +144,7 @@ impl Agent {
 
     async fn close(&self) {
         match self {
-            Agent::Google(session) => session.close().await,
+            Agent::Acp(session) => session.close().await,
             Agent::Claude(session) => session.close().await,
             Agent::Codex(conversation) => conversation.close().await,
         }
@@ -217,6 +221,7 @@ pub fn register(registry: &mut Registry, config: &mut ConfigParts) {
     clones::register(registry, config);
     providers::register(registry, config);
     signin::register(registry);
+    installs::register(registry);
     reset_credits::register(registry);
     feedback::register(registry);
     questions::register(registry);

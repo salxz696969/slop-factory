@@ -33,13 +33,8 @@ fn turn_of(tx: &Connection, thread: &str, run: &Value) -> Result<Turn, Failure> 
         .map(serde_json::from_str)
         .transpose()?
         .unwrap_or_default();
-    let driver = if conversation["driver"] == super::accounts::GOOGLE {
-        super::accounts::GOOGLE
-    } else if conversation["driver"] == "codex" {
-        "codex"
-    } else {
-        "claudeAgent"
-    };
+    let driver = crate::agents::of(text(&conversation, "driver"));
+    let driver = driver.map_or(super::accounts::CLAUDE, |agent| agent.driver);
     let cwd: Option<String> = tx
         .query_row(
             "SELECT json_extract(payload_json, '$.cwd') FROM orchestration_v2_projection_checkpoint_scopes

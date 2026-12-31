@@ -345,6 +345,7 @@ fn main() -> std::process::ExitCode {
     control::provide_cli(&options.state_dir);
     if options.default_install {
         install::register();
+        slop_factory_server::keychain::use_own_key();
     }
     safe::note_problems(&options.state_dir);
     let stored = stored::Stored::read(&options.state_dir);

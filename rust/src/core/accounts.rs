@@ -2,6 +2,7 @@
 
 use super::{program, shadow_home};
 use crate::App;
+use crate::agents::{self, Agent, OTHER, Way};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use tokio::process::Command;
@@ -78,20 +79,12 @@ fn read(id: &str, driver: &'static str, value: &Value) -> Account {
         driver,
         name: value["displayName"]
             .as_str()
-            .unwrap_or(match driver {
-                CLAUDE => "Claude",
-                GOOGLE => "Google",
-                _ => "Codex",
-            })
+            .unwrap_or_else(|| agents::of(driver).map_or(driver, |agent| agent.name))
             .to_owned(),
         enabled: value["enabled"] != false && config["enabled"] != false,
         enabled_in: Vec::new(),
         binary: words("binaryPath")
-            .unwrap_or(match driver {
-                CLAUDE => "claude",
-                GOOGLE => "agy",
-                _ => "codex",
-            })
+            .unwrap_or_else(|| agents::of(driver).map_or("", |agent| agent.binary))
             .to_owned(),
         home,
         shared,
@@ -113,7 +106,21 @@ fn read(id: &str, driver: &'static str, value: &Value) -> Account {
     }
 }
 
-/// The kind of agent behind an account. Other agents are not here yet.
+/// Whether an agent speaks the Agent Client Protocol, as all but Claude and Codex do.
+pub fn speaks_acp(driver: &str) -> bool {
+    agents::of(driver).is_some_and(Agent::speaks_acp)
+}
+
+/// The name of the program around the model, for the model itself.
+pub fn harness(driver: &str) -> &str {
+    match driver {
+        GOOGLE => "Google Antigravity",
+        OTHER => "Agent Client Protocol",
+        _ => agents::of(driver).map_or(driver, |agent| agent.name),
+    }
+}
+
+/// The kind of agent behind an account.
 pub fn driver_of(accounts: &[Account], id: &str) -> Option<&'static str> {
     accounts
         .iter()
@@ -134,7 +141,7 @@ pub fn off(project: &str, id: &str) -> String {
     format!("Provider instance \"{id}\" is disabled for project {project}.")
 }
 
-/// All accounts, the standard ones first.
+/// All accounts, the standard ones first. An agent beside those three is there once somebody added it.
 pub fn all(settings: &Value) -> Vec<Account> {
     let instances = &settings["providerInstances"];
     let mut out = vec![
@@ -143,14 +150,11 @@ pub fn all(settings: &Value) -> Vec<Account> {
         read(GOOGLE, GOOGLE, &instances[GOOGLE]),
     ];
     for (id, value) in instances.as_object().into_iter().flatten() {
-        let driver = match value["driver"].as_str() {
-            Some(CLAUDE) => CLAUDE,
-            Some(CODEX) => CODEX,
-            Some(GOOGLE) => GOOGLE,
-            _ => continue,
+        let Some(agent) = value["driver"].as_str().and_then(agents::of) else {
+            continue;
         };
         if id != CLAUDE && id != CODEX && id != GOOGLE {
-            out.push(read(id, driver, value));
+            out.push(read(id, agent.driver, value));
         }
     }
     let projects = settings["projectSettingsOverrides"].as_object();
@@ -225,14 +229,17 @@ impl Account {
                     path.is_file().then_some(path)
                 })
                 .ok_or_else(|| {
-                    "Install Google Antigravity CLI and run agy login, or set its path in Settings."
+                    "Google Antigravity was not found (agy). Install it, or set its path in Settings."
                         .to_owned()
                 });
         }
-        let what = if self.driver == CLAUDE {
-            "Claude Code"
-        } else {
-            "Codex"
+        if self.binary.is_empty() {
+            return Err("Set the program of this agent in Settings.".to_owned());
+        }
+        let what = match self.driver {
+            CLAUDE => "Claude Code",
+            OTHER => "The program",
+            _ => self.agent_name(),
         };
         program::find(&self.binary).ok_or_else(|| {
             format!(
@@ -319,6 +326,22 @@ impl Account {
         kept
     }
 
+    /// The name of the agent, whatever the account is called.
+    pub fn agent_name(&self) -> &'static str {
+        match self.driver {
+            OTHER => "The agent",
+            _ => agents::of(self.driver).map_or("The agent", |agent| agent.name),
+        }
+    }
+
+    /// The words that make its program speak the Agent Client Protocol.
+    pub fn acp_words(&self) -> &'static [&'static str] {
+        match agents::of(self.driver).map(|agent| agent.way) {
+            Some(Way::Acp(words)) => words,
+            _ => &[],
+        }
+    }
+
     /// What a variable is for this account's program.
     pub fn variable(&self, name: &str) -> Option<String> {
         let same = |own: &str| own == name || (cfg!(windows) && own.eq_ignore_ascii_case(name));
@@ -330,7 +353,7 @@ impl Account {
 
     /// The agent's own folder, when the settings or a variable name one.
     pub fn set_home(&self) -> Option<PathBuf> {
-        if self.driver == GOOGLE {
+        if speaks_acp(self.driver) {
             return None;
         }
         let name = if self.driver == CLAUDE {
@@ -348,14 +371,12 @@ impl Account {
 
     /// The agent's own folder, also when it is the usual one.
     pub fn home_folder(&self) -> PathBuf {
-        let usual = if self.driver == GOOGLE {
-            ".gemini"
-        } else if self.driver == CLAUDE {
-            ".claude"
-        } else {
-            ".codex"
+        let usual = match self.driver {
+            GOOGLE => ".gemini".to_owned(),
+            CLAUDE => ".claude".to_owned(),
+            other => format!(".{other}"),
         };
-        let usual = || std::env::home_dir().unwrap_or_default().join(usual);
+        let usual = || std::env::home_dir().unwrap_or_default().join(&usual);
         let folder = self.set_home().unwrap_or_else(usual);
         std::path::absolute(&folder).unwrap_or(folder)
     }
@@ -382,7 +403,7 @@ impl Account {
                 None => command.env_remove(name),
             };
         }
-        if self.driver == GOOGLE {
+        if speaks_acp(self.driver) {
             return;
         }
         if let Some(home) = &self.home {
@@ -484,16 +505,18 @@ mod tests {
             "work": { "driver": "claudeAgent", "displayName": "Work",
                 "config": { "homePath": "/w", "launchArgs": "--a 'b c' \"\"" },
                 "environment": [{ "name": "KEY", "value": "v" }, { "name": "PATH" }] },
-            "other": { "driver": "cursor" },
+            "unknown": { "driver": "never-heard-of" },
+            "zed": { "driver": "cursor" },
         }, "projectSettingsOverrides": {
             "p": { "providerInstances": { "codex": { "enabled": true }, "work": { "enabled": false } } },
         }}));
         let on = |project, id| is_on(&accounts, project, id);
         assert!(!on("q", "codex") && on("p", "codex") && on("q", "work") && !on("p", "work"));
         let ids: Vec<_> = accounts.iter().map(|account| account.id.as_str()).collect();
-        assert_eq!(ids, ["codex", "claudeAgent", "antigravity", "work"]);
+        assert_eq!(ids, ["codex", "claudeAgent", "antigravity", "work", "zed"]);
         assert!(!accounts[0].enabled && accounts[1].enabled);
         assert_eq!(accounts[2].binary, "agy");
+        assert_eq!(accounts[4].binary, "cursor-agent");
         assert_eq!(accounts[3].arguments, ["--a", "b c", ""]);
         let mut command = Command::new("x");
         accounts[3].prepare(&mut command);

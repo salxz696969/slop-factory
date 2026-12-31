@@ -13,6 +13,7 @@ use crate::rpc::failed;
 use crate::time;
 use regex::Regex;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -254,14 +255,27 @@ impl Place {
         }
     }
 
-    /// On macOS it is in the keychain, which is not read.
+    /// On macOS it is in the keychain, unless Claude could not use that.
     fn token(&self) -> Option<Option<String>> {
-        if cfg!(target_os = "macos") {
-            return Some(None);
+        let mut saved = read_json(&self.folder.join(".credentials.json"))?;
+        if saved["claudeAiOauth"].is_null() && cfg!(all(target_os = "macos", not(test))) {
+            let found = crate::keychain::read(&self.keychain_name());
+            saved = serde_json::from_str(&found.unwrap_or_default()).unwrap_or_default();
         }
-        let saved = read_json(&self.folder.join(".credentials.json"))?;
         let token = text(&saved["claudeAiOauth"], "accessToken").trim();
         Some((!token.is_empty()).then(|| token.to_owned()))
+    }
+}
+
+impl Place {
+    /// The name that Claude Code gives its entry: one for the usual folder, and one for each other.
+    fn keychain_name(&self) -> String {
+        const USUAL: &str = "Claude Code-credentials";
+        if self.account.parent() != Some(&*self.folder) {
+            return USUAL.to_owned();
+        }
+        let digest = Sha256::digest(self.folder.to_string_lossy().as_bytes());
+        format!("{USUAL}-{}", &crate::assets::hex(&digest)[..8])
     }
 }
 
@@ -667,6 +681,19 @@ mod tests {
         std::fs::write(place.folder.join(".credentials.json"), "{ s3cret").unwrap();
         assert_eq!(claim(nowhere, &place, "2", "a", "r"), Err(LOGIN_UNREADABLE));
         assert_eq!(read(nowhere, &place, "2"), None);
+    }
+
+    #[test]
+    fn each_folder_of_claude_has_its_own_entry_in_the_keychain() {
+        let place = |folder: &str, account: &str| Place {
+            folder: folder.into(),
+            account: account.into(),
+        };
+        let usual = place("/Users/me/.claude", "/Users/me/.claude.json");
+        assert_eq!(usual.keychain_name(), "Claude Code-credentials");
+        let own = place("/tmp/work", "/tmp/work/.claude.json").keychain_name();
+        let end = own.strip_prefix("Claude Code-credentials-").unwrap();
+        assert!(end.len() == 8 && end.bytes().all(|byte| byte.is_ascii_hexdigit()));
     }
 
     #[tokio::test]

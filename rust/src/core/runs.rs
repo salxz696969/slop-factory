@@ -108,12 +108,10 @@ fn plan(tx: &rusqlite::Connection, thread_id: &str, run_id: &str) -> Result<Opti
             "SELECT count(*) FROM orchestration_v2_projection_provider_turns WHERE provider_thread_id = ?1",
         )?
         .query_row([text(&provider_thread, "id")], |row| row.get(0))?;
-    let driver = match text(&provider_thread, "driver") {
-        "claudeAgent" => "claudeAgent",
-        "codex" => "codex",
-        super::accounts::GOOGLE => super::accounts::GOOGLE,
-        other => return Err(format!("no agent for {other}").into()),
-    };
+    let driver = text(&provider_thread, "driver");
+    let driver = crate::agents::of(driver)
+        .ok_or_else(|| format!("no agent for {driver}"))?
+        .driver;
     let owned = |value: &Value, name: &str| text(value, name).to_owned();
     let attempt = owned(&run, "activeAttemptId");
     let copy = if provider_thread["nativeThreadRef"].is_null() {
@@ -204,15 +202,15 @@ async fn begin(app: &App, thread: &str, run: &str) -> Result<(), Failure> {
         .before_turn(thread, Path::new(&plan.turn.cwd), plan.turn.run_ordinal - 1)
         .await;
     let started = match plan.turn.driver {
-        super::accounts::GOOGLE => {
-            if let Some(old) = agent.take_if(|old| !matches!(old, Agent::Google(_))) {
+        driver if super::accounts::speaks_acp(driver) => {
+            if let Some(old) = agent.take_if(|old| !matches!(old, Agent::Acp(_))) {
                 old.close().await;
             }
             let known = match agent.take() {
-                Some(Agent::Google(known)) => Some(known),
+                Some(Agent::Acp(known)) => Some(known),
                 _ => None,
             };
-            Agent::Google(super::google::begin(app, &plan, known).await?)
+            Agent::Acp(super::acp::begin(app, &plan, known).await?)
         }
         "codex" => {
             if let Some(old) = agent.take_if(|old| !matches!(old, Agent::Codex(_))) {

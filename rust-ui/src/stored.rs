@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The session with each server, by its address. Whoever has one can use the server, so on Windows the file
-/// holds them only as this user of the computer can read them. Elsewhere only this user can open the file.
+/// holds them only as this user of the computer can read them, and on a Mac with a key from its keychain. Elsewhere
+/// only this user can open the file.
 #[derive(Clone, Default)]
 pub struct Sessions {
     open: BTreeMap<String, String>,
@@ -39,14 +40,7 @@ fn unseal(text: &str) -> Option<String> {
 }
 
 #[cfg(not(windows))]
-fn seal(secret: &str) -> Option<String> {
-    Some(secret.to_owned())
-}
-
-#[cfg(not(windows))]
-fn unseal(text: &str) -> Option<String> {
-    Some(text.to_owned())
-}
+use slop_factory_server::keychain::{seal, unseal};
 
 impl Sessions {
     pub fn get(&self, address: &str) -> Option<&String> {
@@ -54,7 +48,7 @@ impl Sessions {
     }
 
     pub fn insert(&mut self, address: String, session: String) {
-        // Without the help of Windows it is not written down, and the next start signs in again.
+        // Without the help of the system it is not written down, and the next start signs in again.
         match seal(&session) {
             Some(sealed) => self.sealed.insert(address.clone(), sealed),
             None => self.sealed.remove(&address),

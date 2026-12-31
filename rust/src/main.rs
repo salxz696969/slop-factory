@@ -1,6 +1,7 @@
 //! The Slop Factory server in Rust, written to compare with the original in `apps/server`.
 
 mod activity;
+pub mod agents;
 mod assets;
 mod attachments;
 mod auth;
@@ -15,6 +16,7 @@ mod folder_commands;
 mod forge;
 mod git_actions;
 mod home;
+pub mod keychain;
 mod media;
 mod message_search;
 mod meters;
