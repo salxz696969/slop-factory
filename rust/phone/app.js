@@ -1784,18 +1784,26 @@ class Talk {
     const el = this.element;
     if (!this.stick || !this.ready || el.scrollHeight <= el.clientHeight) return;
     this.stopSendScroll();
-    const from = el.scrollTop;
-    const start = performance.now();
+    let from = el.scrollTop;
+    let target = el.scrollHeight - el.clientHeight;
+    const sentAt = performance.now();
+    let start = sentAt;
     const step = (now) => {
-      const progress = Math.max(0, (now - start) / 320);
       const bottom = el.scrollHeight - el.clientHeight;
+      // Ease in a late delivery label, but let streaming replies resume normal scrolling.
+      if (now - sentAt < 300 && Math.abs(bottom - target) > 8) {
+        from = el.scrollTop;
+        target = bottom;
+        start = now;
+      }
+      const progress = Math.max(0, (now - start) / 300);
       if (progress >= 1 || this.motion.matches || !this.stick) {
         this.sendFrame = undefined;
         if (this.stick) el.scrollTop = bottom;
         return;
       }
       const remaining = Math.min(el.clientHeight * 0.7, Math.max(0, bottom - from));
-      el.scrollTop = bottom - remaining * (1 - progress) ** 2;
+      el.scrollTop = bottom - remaining * (1 - progress) ** 2 * (1 + 2 * progress);
       this.sendFrame = requestAnimationFrame(step);
     };
     this.sendFrame = requestAnimationFrame(step);
@@ -2821,6 +2829,7 @@ async function send(place) {
     return;
   }
 
+  if (place === "mainbox") followDismissal();
   const taken = take(place, !request);
   try {
     if (request) {
@@ -4923,6 +4932,15 @@ const view = window.visualViewport;
 let roomy = 0;
 let laid = "";
 let keyboardDrop = [];
+let dismissUntil = 0;
+
+// A tap on Send blurs the field before Safari reports the larger viewport.
+function followDismissal() {
+  if (!view || editing() || !document.documentElement.classList.contains("typing")) return;
+  dismissUntil = performance.now() + 400;
+  fit();
+  follow();
+}
 function editing() {
   const element = document.activeElement;
   return !!element && (element.isContentEditable || /^(TEXTAREA|INPUT|SELECT)$/.test(element.tagName));
@@ -4930,7 +4948,9 @@ function editing() {
 function fit() {
   if (!view || view.scale > 1.01) return;
   if (!editing() || view.height > roomy) roomy = Math.max(view.height, innerHeight * 0.6);
-  const typing = Math.max(roomy, innerHeight) - view.height > 120;
+  const obscured = Math.max(roomy, innerHeight) - view.height > 120;
+  if (!obscured || editing()) dismissUntil = 0;
+  const typing = obscured && performance.now() >= dismissUntil;
   // Without a keyboard nothing can pan, and in a Safari tab the page scrolls on its own for pull-to-refresh.
   if (typing && (view.offsetTop > 0.5 || scrollY > 0.5)) scrollTo(0, 0);
   // In a Home Screen app iOS can report the visible part short by the status bar, which left an empty band under
@@ -4958,7 +4978,7 @@ function fit() {
     const drop = (element, distance) => {
       if (distance < 1) return;
       const frames = [{ transform: `translateY(-${distance}px)` }, { transform: "translateY(0)" }];
-      keyboardDrop.push(element.animate(frames, { duration: 320, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }));
+      keyboardDrop.push(element.animate(frames, { duration: 300, easing: "cubic-bezier(0.25, 0.1, 0.25, 1)" }));
     };
     drop(stack, stack.offsetTop - oldTop);
     // Short conversations can reach the top before the composer finishes moving.
@@ -4971,12 +4991,12 @@ let still = 0;
 function follow() {
   still = 0;
   if (following) return;
-  const step = () => {
+  const step = (now) => {
     const before = laid;
     fit();
     still = laid === before ? still + 1 : 0;
     // About half a second without a change: the keyboard and the pan have settled.
-    following = still < 30 ? requestAnimationFrame(step) : 0;
+    following = still < 30 || now < dismissUntil ? requestAnimationFrame(step) : 0;
   };
   following = requestAnimationFrame(step);
 }
