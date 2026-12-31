@@ -4,6 +4,7 @@
 use crate::app::{App, Topic};
 use crate::bar::{icon_button, square};
 use crate::pages::Sheet;
+use crate::reader::Hint;
 use crate::theme::{self, Icon, icons, sm, tint, xs};
 use chrono::{Days, Local, TimeZone};
 use eframe::egui::{self, Color32, Rect, Sense, Ui, pos2, vec2};
@@ -416,7 +417,7 @@ pub fn advice_sign(ui: &Ui, center: egui::Pos2, id: &str, provider: &Value) {
         theme::fill(ui.painter(), place, 6.0, theme::hover());
     }
     icons::TRIANGLE_ALERT.draw(ui.painter(), center, 14.0, theme::warning());
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(title);
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(title);
     egui::Popup::menu(&response).align(egui::RectAlign::BOTTOM_END).frame(crate::title_menu::frame()).show(|ui| {
         let about = xs(theme::warning_text()).size(12.0, 16.0).wrap(ui.painter(), &words, PANEL - 24.0);
         let (rect, _) = ui.allocate_exact_size(vec2(PANEL, 44.0 + about.size().y), Sense::hover());

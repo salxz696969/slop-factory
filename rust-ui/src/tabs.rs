@@ -5,6 +5,7 @@ use crate::app::App;
 use crate::bar::{HOME, icon_control, square, tab_cross};
 use crate::motion;
 use crate::peek::Keyed;
+use crate::reader::Hint;
 use crate::strip::Strip;
 use crate::theme::{self, icons, sm, tint};
 use eframe::egui::{self, Color32, Rect, Sense, Ui, pos2, vec2};
@@ -190,12 +191,12 @@ impl App {
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
         match &item.what {
             What::All => {
-                if response.on_hover_text(item.name.as_str()).clicked() {
+                if response.hint(item.name.as_str()).clicked() {
                     self.show_all_projects(true);
                 }
             }
             What::Home => {
-                if response.on_hover_text(HOME).clicked() {
+                if response.hint(HOME).clicked() {
                     self.press_project(None, false);
                 }
             }
@@ -203,14 +204,14 @@ impl App {
                 let shuts = (near || item.chosen).then(|| {
                     let close = format!("Close {}", item.name);
                     let cross = tab_cross(ui, rect, ("project", &tab.id), &close, ink);
-                    cross.on_hover_text(close).clicked()
+                    cross.hint(close).clicked()
                 });
                 if shuts == Some(true) {
                     self.close_tab_by_id(&tab.id);
                     self.log_command("project.close", None);
                     return;
                 }
-                let response = response.on_hover_text(self.tab_tooltip(tab, &item.name));
+                let response = response.hint(self.tab_tooltip(tab, &item.name));
                 self.tab_pressed(ui, &response, &tab.id, false);
             }
         }

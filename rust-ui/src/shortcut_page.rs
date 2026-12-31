@@ -7,6 +7,7 @@ use crate::composer::button;
 use crate::keyboard::field_id;
 use crate::keys::{as_typed, read};
 use crate::pages::Sheet;
+use crate::reader::Hint;
 use crate::shortcuts::usual_chords;
 use crate::theme::{self, icons, sm, xs};
 use eframe::egui::{self, Key, Rect, Sense, Ui, pos2, vec2};
@@ -233,7 +234,7 @@ impl App {
             let usual = usual_chords(id);
             let usual = if usual.is_empty() { "No keys".to_owned() } else { as_typed(&usual) };
             let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-            if response.on_hover_text(format!("The usual keys: {usual}")).clicked() {
+            if response.hint(format!("The usual keys: {usual}")).clicked() {
                 self.forget_shortcuts(&[id]);
             }
             end = back.left() - 10.0;

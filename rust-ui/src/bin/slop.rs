@@ -37,6 +37,15 @@ Usage: slop [--state-dir <folder>] [--window <id>] <command>
   look [<part> <value>]    See how the app looks and what there is to choose, or change one part
   agents                   List the agents, and which of them are here and signed in
   agents install <id>      Install one with the command of its maker
+  mcp                      List the MCP servers that all agents get
+  mcp add <name> <command> [args...]
+  mcp add <name> <address> Add one that is a program, or one at an address
+  mcp <on|off|check|remove> <name>
+                          Turn one on or off, ask it for its tools, or remove it
+  export <thread-id> [file]
+                          Write a chat as Markdown, or print it
+  backup <file>            Keep all chats and settings in one new file, without passwords
+  restore <file>           Bring a backup back at the next start of the app
   input <json>             Send click, move, button, scroll, key, or text to the app
   --version               Print the release number";
 
@@ -48,6 +57,10 @@ fn absolute(path: &Path) -> Result<String, String> {
 fn parse<T: serde::de::DeserializeOwned>(input: &str) -> Result<T, String> {
     if input == "-" { serde_json::from_reader(std::io::stdin().lock()) } else { serde_json::from_str(input) }
         .map_err(|error| error.to_string())
+}
+
+fn rpc(method: &str, payload: Value) -> Action {
+    Action::Rpc { method: method.into(), payload, first: false }
 }
 
 fn action(args: &[String]) -> Result<Action, String> {
@@ -104,7 +117,10 @@ fn action(args: &[String]) -> Result<Action, String> {
             let patch = json!({ "patch": { "liveTalkTone": tone } });
             Action::Rpc { method: "server.updateSettings".into(), payload: patch, first: false }
         }
-        [command, voice] if command == "voice" && (voice == "mac" || voices::VOICES.contains(&&**voice)) => {
+        [command, voice]
+            if command == "voice"
+                && (voice == "mac" || voice.starts_with(voices::SYSTEM) || voices::VOICES.contains(&&**voice)) =>
+        {
             let patch = json!({ "patch": { "liveTalkVoice": if voice == "mac" { "" } else { voice } } });
             Action::Rpc { method: "server.updateSettings".into(), payload: patch, first: false }
         }
@@ -116,6 +132,24 @@ fn action(args: &[String]) -> Result<Action, String> {
         [command, install, agent] if command == "agents" && install == "install" => {
             Action::Agents { install: Some(agent.clone()) }
         }
+        [command] if command == "mcp" => rpc("mcp.list", json!({})),
+        [command, add, name, url] if command == "mcp" && add == "add" && url.contains("://") => {
+            rpc("mcp.save", json!({ "name": name, "url": url }))
+        }
+        [command, add, name, program, args @ ..] if command == "mcp" && add == "add" => {
+            rpc("mcp.save", json!({ "name": name, "command": program, "args": args }))
+        }
+        [command, on, name] if command == "mcp" && (on == "on" || on == "off") => {
+            rpc("mcp.turn", json!({ "name": name, "on": on == "on" }))
+        }
+        [command, what, name] if command == "mcp" && (what == "remove" || what == "check") => {
+            rpc(if what == "remove" { "mcp.remove" } else { "mcp.check" }, json!({ "name": name }))
+        }
+        [command, thread, ..] if command == "export" && args.len() <= 3 => {
+            rpc("thread.export", json!({ "threadId": thread }))
+        }
+        [command, file] if command == "backup" => rpc("backup.save", json!({ "to": absolute(Path::new(file))? })),
+        [command, file] if command == "restore" => rpc("backup.restore", json!({ "from": absolute(Path::new(file))? })),
         [command] if command == "look" => Action::Look { part: None, value: None },
         [command, part, value] if command == "look" => {
             Action::Look { part: Some(part.clone()), value: Some(value.clone()) }
@@ -139,6 +173,17 @@ fn action(args: &[String]) -> Result<Action, String> {
         _ => return Err(HELP.into()),
     };
     Ok(action)
+}
+
+/// Writes the text of a chat where it is wanted, or on the screen.
+fn save_chat(answer: &Value, file: Option<&String>) -> Result<(), String> {
+    let text = answer["text"].as_str().ok_or("The app returned no chat.")?;
+    let Some(file) = file else {
+        print!("{text}");
+        return Ok(());
+    };
+    let mut fresh = std::fs::File::create_new(file).map_err(|error| format!("{file}: {error}"))?;
+    std::io::Write::write_all(&mut fresh, text.as_bytes()).map_err(|error| error.to_string())
 }
 
 fn save_screen(answer: &mut Value, path: &str) -> Result<(), String> {
@@ -177,6 +222,11 @@ fn run(mut args: &[String]) -> Result<(), String> {
         args => {
             let folder = folder.ok_or("No home directory. Pass --state-dir.")?;
             let mut answer = cli_wire::connect(&folder, window, action(args)?)?;
+            if let [command, _, rest @ ..] = args
+                && command == "export"
+            {
+                return save_chat(&answer, rest.first());
+            }
             if let [command, path] = args
                 && command == "screen"
             {

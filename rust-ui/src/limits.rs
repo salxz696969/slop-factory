@@ -6,6 +6,7 @@ use crate::clock;
 use crate::motion;
 use crate::order::{Drawn, One, Page};
 use crate::peek::Keyed;
+use crate::reader::Hint;
 use crate::theme::{self, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, Id, Painter, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 use serde_json::{Value, json};
@@ -223,7 +224,7 @@ impl App {
         let enabled = ui.is_enabled();
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, "Usage"));
         self.peek.record(response.rect, "usage.open");
-        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(about);
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(about);
         if response.clicked() && self.run_command(ui, "usage.open") {
             self.log_command("usage.open", None);
         }

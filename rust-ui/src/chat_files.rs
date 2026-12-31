@@ -5,6 +5,7 @@ use crate::app::App;
 use crate::files_page::kind_of;
 use crate::motion;
 use crate::pictures::{self, Picture};
+use crate::reader::Hint;
 use crate::theme::{self, Type, icons, sm, tint};
 use crate::viewers::is_picture;
 use eframe::egui::{self, ColorImage, Pos2, Rect, Sense, Ui, pos2, vec2};
@@ -302,7 +303,7 @@ impl App {
         let response = ui
             .interact(place, ui.scope_id().with(key), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(file["name"].as_str().unwrap_or("Video"));
+            .hint(file["name"].as_str().unwrap_or("Video"));
         if response.clicked() {
             self.open_attached(file);
         }

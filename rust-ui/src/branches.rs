@@ -5,6 +5,7 @@ use crate::bar::{menu_choice, menu_words};
 use crate::keyboard::{field_id, list_keys};
 use crate::mascot::Scene;
 use crate::peek::Keyed;
+use crate::reader::Hint;
 use crate::theme::{self, Icon, Type, icons, sm, tint, xs};
 use crate::title_menu;
 use crate::viewers::View;
@@ -59,7 +60,7 @@ pub fn chooser(ui: &Ui, left: f32, top: f32, look: Type, name: &str, id: &str, m
     painter.galley(rect.min + vec2(8.0, 12.0 - words.size().y / 2.0), words, look.color);
     icons::CHEVRON_DOWN.at(painter, pos2(rect.right() - 20.0, rect.top() + 5.0), 14.0, theme::tint(look.color, 0.7));
     crate::motion::press(ui, &response, since);
-    (response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name), rect.right())
+    (response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(name), rect.right())
 }
 
 /// A button below the box: an icon and words that light up under the pointer. Gives its right end too.
@@ -416,7 +417,7 @@ impl App {
             let name = base.as_deref().unwrap_or("Automatic");
             let (response, _) = chooser(ui, from + 30.0, top, xs(theme::muted()), name, "with", 120.0);
             let response = match self.viewers.compared_with.as_ref().filter(|_| base.is_none()) {
-                Some(usual) => response.on_hover_text(format!("Compared with {usual}")),
+                Some(usual) => response.hint(format!("Compared with {usual}")),
                 None => response,
             };
             egui::Popup::menu(&response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {

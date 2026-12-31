@@ -8,8 +8,9 @@ use crate::speech::Speech;
 use crate::theme::{self, icons, sm};
 use eframe::egui::{self, Context, Rect, Ui, pos2, vec2};
 use serde_json::{Value, json};
-use slop_factory::voices::{TONES, VOICES};
+use slop_factory::voices::{SYSTEM, TONES, VOICES};
 use std::collections::{HashSet, VecDeque};
+use std::sync::{Once, OnceLock};
 use std::time::Duration;
 
 pub const COMMAND: &str = "talk.toggle";
@@ -61,8 +62,30 @@ impl Mode {
 }
 
 /// The voice that the settings name. One that is not known, such as a newer one, is the first.
-fn voice_of(settings: &Value) -> &'static str {
-    VOICES.into_iter().find(|voice| settings["liveTalkVoice"] == *voice).unwrap_or(VOICES[0])
+fn voice_of(settings: &Value) -> &str {
+    let named = settings["liveTalkVoice"].as_str().unwrap_or(VOICES[0]);
+    if named.starts_with(SYSTEM) || VOICES.contains(&named) { named } else { VOICES[0] }
+}
+
+/// What there is to choose from: those of the engine, or without it those of the system, once it has named them.
+fn choices(ctx: &Context) -> Vec<String> {
+    static KNOWN: OnceLock<Vec<String>> = OnceLock::new();
+    static ASKED: Once = Once::new();
+    if engine::is_here() {
+        return VOICES.map(str::to_owned).to_vec();
+    }
+    if cfg!(any(windows, target_os = "macos")) {
+        let ctx = ctx.clone();
+        ASKED.call_once(|| {
+            std::thread::spawn(move || {
+                let _ = KNOWN.set(crate::speech::system_voices());
+                ctx.request_repaint();
+            });
+        });
+    }
+    let system = KNOWN.get().into_iter().flatten().map(|name| format!("{SYSTEM}{name}"));
+    let all: Vec<String> = std::iter::once(String::new()).chain(system).collect();
+    if all.len() > 1 { all } else { Vec::new() }
 }
 
 /// Its place in `TONES`.
@@ -234,7 +257,7 @@ impl Talk {
     fn samples(&mut self, app: &mut App, ctx: &Context) -> bool {
         if let Some((voice, tone)) = app.voice_sample.take() {
             self.engine.keep();
-            self.speech.voice = voice.into();
+            self.speech.voice = voice;
             app.speech.stop();
             let _ = self.speech.sample(SAMPLES[tone]);
             self.sampled = Some(app.now);
@@ -372,9 +395,10 @@ impl App {
         icons::VOLUME_2.at(&painter, pos2(left + 16.0, top + 4.0), 16.0, theme::text());
         sm(theme::text()).size(16.0, 24.0).weight(600.0).label(ui, pos2(left + 40.0, top), "Live talk");
         let settings = &self.config.settings;
-        let (now, voice, tone) = (Mode::of(settings), voice_of(settings), tone_of(settings));
+        let (now, voice, tone) = (Mode::of(settings), voice_of(settings).to_owned(), tone_of(settings));
         let columns = if width < 560.0 { 3 } else { 6 };
-        let rows = if engine::is_here() { VOICES.len().div_ceil(columns) } else { 0 };
+        let all = choices(ui.ctx());
+        let rows = all.len().div_ceil(columns);
         let voices = if rows == 0 { 0.0 } else { 44.0 + rows as f32 * (TILE + 8.0) + 8.0 };
         let card = Rect::from_min_size(pos2(left, top + 36.0), vec2(width, 2.0 * LINE + voices));
         theme::fill(&painter, card, 12.0, theme::popup_card());
@@ -397,7 +421,7 @@ impl App {
         let names = ["Calm", "Conversational"];
         if let Some(tone) = crate::pages::segments(ui, card.right() - 16.0, y + 12.0, &names, tone, &[]) {
             self.change_settings(json!({ "liveTalkTone": TONES[tone] }));
-            self.voice_sample = Some((voice, tone));
+            self.voice_sample = Some((voice.clone(), tone));
         }
 
         if rows > 0 {
@@ -405,10 +429,13 @@ impl App {
             rule(y);
             head("Voice", y - 4.0);
             let wide = (width - 32.0 - 8.0 * (columns as f32 - 1.0)) / columns as f32;
-            for (number, name) in VOICES.into_iter().enumerate() {
+            // Without the engine every name of it is the usual voice of the system.
+            let is_known = all.contains(&voice);
+            for (number, name) in all.into_iter().enumerate() {
                 let at = vec2((number % columns) as f32 * (wide + 8.0), (number / columns) as f32 * (TILE + 8.0));
                 let rect = Rect::from_min_size(pos2(card.left() + 16.0, y + 44.0) + at, vec2(wide, TILE));
-                if voice_tile(ui, rect, name, name == voice).clicked() {
+                let on = if is_known { name == voice } else { number == 0 };
+                if voice_tile(ui, rect, &name, on).clicked() {
                     self.change_settings(json!({ "liveTalkVoice": name }));
                     self.voice_sample = Some((name, tone));
                 }
@@ -420,8 +447,12 @@ impl App {
 
 /// A voice to choose. A click also lets it be heard.
 fn voice_tile(ui: &Ui, rect: Rect, name: &str, on: bool) -> egui::Response {
-    let mut words = if name.is_empty() { "This Mac".to_owned() } else { name.to_owned() };
-    words[..1].make_ascii_uppercase();
+    let usual = if cfg!(target_os = "macos") { "This Mac" } else { "Automatic" };
+    let name = name.strip_prefix(SYSTEM).unwrap_or(name);
+    let mut words = if name.is_empty() { usual } else { name.trim_start_matches("Microsoft ") }.to_owned();
+    if let Some(first) = words.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
     crate::pages::pill(ui, rect, &words, on)
 }
 

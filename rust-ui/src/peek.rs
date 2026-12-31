@@ -4,6 +4,7 @@
 use crate::app::App;
 use crate::commands::{FOCUS_PAGE, find};
 use crate::keys::{Chord, as_typed, names, read};
+use crate::reader::Hint;
 use crate::shortcuts::{Clash, is_held, usual_chords};
 use crate::theme::{self, Icon, icons, sm, xs};
 use eframe::egui::{self, Color32, Event, Id, Key, Order, PointerButton, Rect, Response, Sense, Ui, pos2, vec2};
@@ -78,7 +79,7 @@ impl Keyed for Response {
         if !app.is_side {
             app.peek.record(self.rect, command);
         }
-        self.on_hover_text(app.with_keys(words, command))
+        self.hint(app.with_keys(words, command))
     }
 }
 
@@ -377,7 +378,7 @@ impl App {
                         let tip = self.action_label(entry.command);
                         response
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .on_hover_text(format!("{tip}\nClick to change shortcut"));
+                            .hint(format!("{tip}\nClick to change shortcut"));
                         shown.push(Tag { rect: cell, command: entry.command });
                         x += cell_w + DIVIDER_GAP;
                     }
@@ -509,7 +510,7 @@ impl App {
                     let usual = if usual.is_empty() { "No keys".to_owned() } else { as_typed(&usual) };
                     if response
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text(format!("The usual keys: {usual}"))
+                        .hint(format!("The usual keys: {usual}"))
                         .clicked()
                     {
                         reset = true;

@@ -4,6 +4,7 @@
 use crate::app::App;
 use crate::bar::{icon_control, tab_cross};
 use crate::peek::Keyed;
+use crate::reader::Hint;
 use crate::terminal::name_of;
 use crate::theme::{self, Icon, icons, tint, xs};
 use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
@@ -175,11 +176,11 @@ impl App {
                     xs(color).within(ui.painter(), row.min + vec2(22.0, 4.0), &label, row.width() - 52.0);
                     let name = format!("Close {label}");
                     let cross = tab_cross(ui, row, id, &name, color);
-                    let cross = if on { cross.keys(self, &name, "terminal.close") } else { cross.on_hover_text(name) };
+                    let cross = if on { cross.keys(self, &name, "terminal.close") } else { cross.hint(name) };
                     if cross.clicked() {
                         click = Click::Close(id.clone());
                     }
-                    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&label);
+                    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(&label);
                     if click == Click::None && response.clicked() {
                         click = Click::Show(id.clone());
                     }

@@ -5,6 +5,7 @@ pub mod agents;
 mod assets;
 mod attachments;
 mod auth;
+mod backup;
 mod branches;
 mod clients;
 mod config;
@@ -17,6 +18,7 @@ mod forge;
 mod git_actions;
 mod home;
 pub mod keychain;
+mod mcp_servers;
 mod media;
 mod message_search;
 mod meters;
@@ -42,6 +44,7 @@ mod terminal;
 mod thread;
 mod time;
 pub mod tips;
+mod upkeep;
 mod usage;
 mod viewer_page;
 mod wire;
@@ -116,7 +119,9 @@ fn modules(
     core::register(registry, config);
     usage::register(registry);
     outside::register(registry);
+    backup::register(registry);
     moved::register(registry, data_dir);
+    mcp_servers::register(registry, data_dir);
     folder_commands::register(registry);
     Ok(())
 }
@@ -236,6 +241,7 @@ pub fn check_allowed(folder: &Path) -> Result<PathBuf, Failure> {
 }
 
 /// The account of the list that a new thread takes when the wanted one is nearly used, for the window.
+pub use backup::put_in_place;
 pub use core::for_new_thread;
 pub use core::provide_cli;
 pub use phone_page::{provide_bar_colors, provide_look, provide_update};
@@ -563,6 +569,7 @@ async fn serve(
     tokio::spawn(shortcuts::follow(app.clone()));
     tokio::spawn(moved::follow(app.clone()));
     tokio::spawn(secrets::sweep(app.clone()));
+    tokio::spawn(upkeep::follow(app.clone()));
     tokio::spawn(core::settle_quiet_threads(app.clone()));
     tokio::spawn(core::judge_endings(app.clone()));
     tokio::spawn(core::close_idle_agents(app.clone()));

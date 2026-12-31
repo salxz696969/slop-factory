@@ -4,6 +4,7 @@ use crate::app::App;
 use crate::bar::{icon_control, square};
 use crate::composer::take_shortcut;
 use crate::keyboard::{field_id, pressed_in};
+use crate::reader::Hint;
 use crate::theme::{self, icons, rgb, sm, xs};
 use eframe::egui::{self, Color32, Galley, Key, Modifiers, Pos2, Rect, Ui, pos2, vec2};
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
@@ -295,7 +296,7 @@ impl App {
             (32.0, "Close find", icons::X, 0, "Close find (Esc)"),
         ] {
             if icon_control(&ui, square(bar.right() - left, bar.top() + 7.0, 24.0), name, icon, 14.0, theme::muted())
-                .on_hover_text(hint)
+                .hint(hint)
                 .clicked()
             {
                 step = by;

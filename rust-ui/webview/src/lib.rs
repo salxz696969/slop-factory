@@ -5,6 +5,8 @@
 //! of the windows.
 
 mod desktop;
+#[cfg(target_os = "macos")]
+pub mod ears;
 mod fingers;
 mod keyboard;
 #[cfg(target_os = "macos")]

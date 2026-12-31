@@ -12,6 +12,7 @@ use crate::keyboard::field_id;
 use crate::keys::caps;
 use crate::log::Answer;
 use crate::model::{Status, Thread};
+use crate::reader::Hint;
 use crate::room;
 use crate::search::Hit;
 use crate::theme::{self, Icon, icons, sm, tint, xs};
@@ -952,8 +953,7 @@ impl App {
         }
         ui.painter().galley(pos2(rect.left() + 24.0, rect.center().y - words.size().y / 2.0), words, color);
         icons::CHEVRON_DOWN.draw(ui.painter(), pos2(rect.right() - 11.0, rect.center().y), 12.0, theme::muted());
-        let response =
-            response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Choose project for new ideas");
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).hint("Choose project for new ideas");
         egui::Popup::menu(&response)
             .align(egui::RectAlign::BOTTOM_START)
             .frame(crate::title_menu::frame())
@@ -1018,7 +1018,7 @@ impl App {
                 crate::bar::icon_button(ui, place(68.0), "Open the full page", icons::MAXIMIZE_2, 14.0, theme::muted());
             whole = bigger.clicked();
             let cross = crate::bar::icon_control(ui, place(37.0), "Close", icons::X, 16.0, theme::muted());
-            close |= cross.on_hover_text("Close (Esc)").clicked();
+            close |= cross.hint("Close (Esc)").clicked();
             let field = Rect::from_min_size(rect.min + vec2(16.0, 44.0), vec2(wide - 32.0, 64.0));
             idea_field(ui, field, &mut self.idea.text, std::mem::take(&mut self.idea.fresh));
             let bar_y = field.bottom() + 12.0;

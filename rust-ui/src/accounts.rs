@@ -6,6 +6,7 @@ use crate::clock;
 use crate::composer::{brand, button};
 use crate::machine::{color_field, color_of, name_of};
 use crate::pages::switch;
+use crate::reader::Hint;
 use crate::theme::{self, icons, rgb, sm, tint, xs};
 use crate::warnings::{advice_sign, state_color};
 use eframe::egui::{self, Color32, Rect, Sense, Ui, pos2, vec2};
@@ -126,7 +127,9 @@ impl App {
                     }
                     self.upstream_line(ui, left, width, bottom + 32.0)
                 }
+                Settings::Tools => self.tool_servers_page(ui, left, width, top),
                 Settings::Devices => self.machine_page(ui, left, width, top),
+                Settings::Advanced => self.advanced_page(ui, left, width, top),
             };
             ui.allocate_rect(Rect::from_min_max(corner, pos2(area.right() - 16.0, bottom + 24.0)), Sense::hover());
         });
@@ -152,7 +155,7 @@ impl App {
         let color = if response.hovered() { theme::text() } else { theme::muted() };
         icons::REFRESH_CW.at(&painter, again.min + vec2(0.0, 5.0), 14.0, color);
         painter.galley_with_override_text_color(again.min + vec2(20.0, 4.0), words, color);
-        if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Check again").clicked() {
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).hint("Check again").clicked() {
             self.ask("server.refreshProviders", json!({}), Topic::Action("The accounts were not checked"));
         }
         let providers = shown_accounts(&self.config.providers, &self.config.settings);
@@ -665,7 +668,7 @@ pub fn color_button(ui: &mut Ui, at: egui::Pos2, id: &str, now: Option<&str>) ->
     }
     let known = egui::Id::unique(("account color", id));
     let words = if now.is_some() { "Change accent color" } else { "Add accent color" };
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(words);
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(words);
     if response.clicked() {
         // It begins with the color that is there, and not with one that was looked at before.
         ui.data_mut(|data| data.remove::<egui::ecolor::HsvaGamma>(known));

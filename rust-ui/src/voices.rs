@@ -6,5 +6,8 @@ pub const VOICES: [&str; 18] = [
     "javert", "jean", "marius", "michael", "paul", "",
 ];
 
+/// Before the name of a voice that the system itself has, as it stands in the settings.
+pub const SYSTEM: &str = "system:";
+
 /// As they stand in the settings.
 pub const TONES: [&str; 2] = ["calm", "conversational"];

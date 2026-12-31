@@ -6,6 +6,7 @@ use crate::drafts::{Editing, Unsent, answer_key};
 use crate::keyboard::line as menu_line;
 use crate::model::{Conversation, ModelSelection, Request, Thread};
 use crate::peek::Keyed;
+use crate::reader::Hint;
 use crate::theme::{self, Icon, Type, body, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -534,6 +535,22 @@ impl App {
         {
             self.choose_files();
         }
+        // Left of the names of the model and the rest.
+        let mut tools = 45.0;
+        if crate::dictation::CAN_HEAR && width >= 320.0 {
+            let place = clip.translate(vec2(30.0, 0.0));
+            tools += 30.0;
+            let (on, words) = (self.is_dictating(), "Write by voice");
+            let ink = if on { theme::on_primary() } else { theme::muted() };
+            if on {
+                crate::key::still(ui.painter(), place, 8.0, theme::primary());
+            }
+            let mic = icon_control(ui, place, words, icons::MIC, 16.0, ink);
+            if mic.keys(self, if on { "Stop listening" } else { words }, crate::dictation::COMMAND).clicked() {
+                self.toggle_dictation();
+                self.composer.focus = true;
+            }
+        }
 
         let busy = self.ui_busy();
         let mut right = frame.right();
@@ -571,11 +588,7 @@ impl App {
                 ui.painter().galley(submit.center() - words.size() / 2.0, words, theme::on_primary());
                 crate::motion::press(ui, &response, since);
             });
-            if ready
-                && response
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text("Submit answer (Enter)")
-                    .clicked()
+            if ready && response.on_hover_cursor(egui::CursorIcon::PointingHand).hint("Submit answer (Enter)").clicked()
             {
                 self.send(false);
                 return taken;
@@ -615,14 +628,14 @@ impl App {
         let line = bottom - ahead(ui, "line", line, crate::motion::FOLD, settles);
         right = frame.right() - ahead(ui, "right", frame.right() - right, crate::motion::FOLD, settles);
         // In a narrow box the access is only its icon, then the name of the model gets short.
-        let room = right - left - 45.0;
+        let room = right - left - tools;
         let rings = self.context_widths(ui);
         if self.open.is_some() && self.chosen_mode() != "full-access" {
             let look = sm(theme::text()).weight(500.0);
             let whole = rings[0] + self.model_width(ui) + self.mode_width(ui, look, 16.0) + 8.0;
             right = self.mode_button(ui, right, line, look, 16.0, whole <= room);
         }
-        let rest = right - left - 45.0;
+        let rest = right - left - tools;
         // The ring keeps all its words while the model does, and never goes away as a whole.
         let model = self.model_width(ui);
         let ring = rings.into_iter().find(|ring| ring + model <= rest);
@@ -633,7 +646,7 @@ impl App {
             && let Some(warning) = self.cache_warning(thread)
             && self.chosen_model() == thread.model_selection
         {
-            warning.show(ui, right, line, right - left - 45.0);
+            warning.show(ui, right, line, right - left - tools);
         }
         if draft_page {
             crate::motion::passing(ui, page, (true, false), (crate::motion::COLORS, 0.0), |ui, _| {
@@ -1316,7 +1329,7 @@ impl App {
         if self.can_dismiss(request) {
             let cross = square(right - 24.0, panel.top() + 9.0, 24.0);
             let cross = icon_control(ui, cross, "Dismiss the question", icons::X, 14.0, theme::muted());
-            if cross.on_hover_text("Dismiss question without answering").clicked() {
+            if cross.hint("Dismiss question without answering").clicked() {
                 let dismiss =
                     json!({ "type": "thread.user-input.dismiss", "threadId": self.open, "requestId": request.id });
                 self.command("The question was not dismissed", dismiss);
@@ -1348,7 +1361,7 @@ impl App {
             );
         });
         let about = if is_small { "Show the question and its options" } else { "Hide the question and its options" };
-        if line.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(about).clicked() {
+        if line.on_hover_cursor(egui::CursorIcon::PointingHand).hint(about).clicked() {
             self.stored.answers.entry(key.clone()).or_default().small = (!is_small).then_some(place);
         }
         // It goes down with the upper edge of the panel.
@@ -1427,8 +1440,7 @@ impl App {
                     } else {
                         label.clone()
                     };
-                    if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() || by_key
-                    {
+                    if response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(hint).clicked() || by_key {
                         let answers = self.stored.answers.entry(key.clone()).or_default();
                         let picked = answers.picked.entry(id.clone()).or_default();
                         if !many {
@@ -1801,7 +1813,7 @@ impl App {
             if response.hovered() {
                 shown = kind;
             }
-            if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(*name).clicked() {
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(*name).clicked() {
                 self.change_mode(id);
                 self.composer.picks_mode = false;
             }
@@ -2058,7 +2070,7 @@ impl App {
                 let remove = if is_last {
                     remove.keys(self, "Remove waiting message", "thread.cancelQueuedMessage")
                 } else {
-                    remove.on_hover_text("Remove waiting message")
+                    remove.hint("Remove waiting message")
                 };
                 if remove.clicked() {
                     if is_last {
@@ -2078,7 +2090,7 @@ impl App {
                 let edit = if is_last {
                     edit.keys(self, "Edit waiting message with an empty message box", "thread.editQueuedMessage")
                 } else {
-                    edit.on_hover_text("Edit waiting message")
+                    edit.hint("Edit waiting message")
                 };
                 if edit.clicked() {
                     if is_last {
@@ -2111,7 +2123,7 @@ impl App {
                 } else {
                     "Send waiting message now".to_owned()
                 };
-                if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() {
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(hint).clicked() {
                     if place == 0 {
                         self.log_command("thread.steerQueuedMessage", None);
                     }
@@ -2282,11 +2294,12 @@ fn round_button(ui: &Ui, rect: Rect, what: Round, on: bool, settles: bool, stop_
     if on {
         motion::press(ui, &response, since);
     }
+    crate::reader::name(&response, about);
     if !on {
         return false;
     }
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    response.on_hover_text(about).clicked()
+    response.hint(about).clicked()
 }
 
 fn stop_button(ui: &Ui, rect: Rect, hint: &str) -> bool {
@@ -2295,7 +2308,7 @@ fn stop_button(ui: &Ui, rect: Rect, hint: &str) -> bool {
     crate::key::main(ui, &response, rect, 9.0);
     theme::fill(ui.painter(), Rect::from_center_size(rect.center(), vec2(11.0, 11.0)), 2.0, theme::on_primary());
     crate::motion::press(ui, &response, since);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked()
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(hint).clicked()
 }
 
 /// A button with words: in the color of the theme for the main one, gray for the others.
@@ -2314,7 +2327,7 @@ pub fn button(ui: &Ui, rect: Rect, text: &str, name: &str, main: bool) -> Respon
     painter.galley(rect.center() - words.size() / 2.0, words, color);
     crate::motion::press(ui, &response, since);
     let hint = if text.is_empty() { name } else { text };
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint)
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(hint)
 }
 
 #[cfg(test)]

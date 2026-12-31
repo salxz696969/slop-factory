@@ -139,6 +139,7 @@ pub fn letter_keys(ui: &Ui) {
 
 /// Tells a line of a menu what is written in it, so that a typed letter finds it.
 pub fn named(ui: &Ui, line: &Response, words: &str) {
+    crate::reader::name(line, words);
     let id = Id::unique("letter for a menu");
     let Some(mut letter) = ui.data(|data| data.get_temp::<Letter>(id)) else { return };
     let fits = words.to_lowercase().starts_with(&letter.typed);

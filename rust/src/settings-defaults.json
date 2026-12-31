@@ -51,6 +51,7 @@
   "defaultProjectScripts": [],
   "projectScriptOverrides": {},
   "projectAutoPullOverrides": {},
+  "keepProjectsFresh": "off",
   "defaultModelSelection": null,
   "fallbackModelSelection": null,
   "defaultRuntimeMode": "full-access",

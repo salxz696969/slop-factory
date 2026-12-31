@@ -3,6 +3,7 @@
 use crate::app::App;
 use crate::bar::{icon_control, square};
 use crate::peek::Keyed;
+use crate::reader::Hint;
 
 use crate::theme::{self, icons, tint, xs};
 use eframe::egui::{self, Rect, Sense, Ui, pos2};
@@ -80,7 +81,7 @@ impl App {
             let color = if response.hovered() { theme::text() } else { theme::muted() };
             ui.painter().galley_with_override_text_color(place.min, words, color);
             let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-            if response.on_hover_text(format!("Forked from {title}")).clicked() {
+            if response.hint(format!("Forked from {title}")).clicked() {
                 self.go_to_thread(&id);
             }
         }
@@ -120,7 +121,7 @@ impl App {
             self.app_lines(ui);
         });
         if !open {
-            response.on_hover_text("More");
+            response.hint("More");
         }
         begin - 10.0
     }

@@ -9,6 +9,7 @@ use crate::model::{Group, ModelSelection, Status, Thread};
 use crate::motion;
 use crate::peek::Keyed;
 use crate::pets::Mood;
+use crate::reader::Hint;
 use crate::rows::Place;
 use crate::theme::{self, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Sense, Ui, pos2, vec2};
@@ -519,7 +520,7 @@ impl App {
             if self.is_together(id) {
                 let place = square(end - 24.0, middle - 12.0, 24.0);
                 let button = icon_control(ui, place, "Take out of the split", icons::X, 13.0, theme::muted());
-                let button = button.on_hover_text("Take out of the split");
+                let button = button.hint("Take out of the split");
                 on_button |= button.hovered();
                 if button.clicked() {
                     self.put_project_away(id);
@@ -528,7 +529,7 @@ impl App {
             }
             let place = square(end - 24.0, middle - 12.0, 24.0);
             let button = icon_control(ui, place, "New agent here", icons::SQUARE_PEN, 13.0, theme::muted());
-            let button = button.on_hover_text("New agent here");
+            let button = button.hint("New agent here");
             on_button |= button.hovered();
             if button.clicked() {
                 self.new_agent_in(id);
@@ -644,7 +645,7 @@ impl App {
             let place = square(right - 24.0, rect.top() + 5.0, 24.0);
             let name = "Move to Archive";
             let button = icon_control(ui, place, name, icons::ARCHIVE, 14.0, theme::muted());
-            let button = if open { button.keys(self, name, "thread.settle") } else { button.on_hover_text(name) };
+            let button = if open { button.keys(self, name, "thread.settle") } else { button.hint(name) };
             on_button = button.hovered();
             if button.clicked() {
                 self.log_command("thread.settle", None);
@@ -689,7 +690,7 @@ impl App {
             if icon == icons::PIN {
                 let spot = ui.interact(spot, ui.scope_id().with(("unpin", &thread.id)), Sense::click());
                 let spot = spot.on_hover_cursor(CursorIcon::PointingHand);
-                let spot = if open { spot.keys(self, "Unpin", "thread.pin") } else { spot.on_hover_text("Unpin") };
+                let spot = if open { spot.keys(self, "Unpin", "thread.pin") } else { spot.hint("Unpin") };
                 if spot.clicked() {
                     let command = json!({ "type": "thread.unpin", "threadId": thread.id });
                     self.command("The thread was not unpinned", command);

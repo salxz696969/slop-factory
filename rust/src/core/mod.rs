@@ -17,6 +17,7 @@ mod commands;
 mod context_size;
 mod ending;
 pub mod events;
+mod export;
 mod feedback;
 mod find;
 mod fork;
@@ -31,7 +32,7 @@ mod limits;
 mod models;
 pub mod moves;
 mod narration;
-mod program;
+pub mod program;
 pub use program::provide_cli;
 pub mod projects;
 mod prompt;
@@ -225,6 +226,7 @@ pub fn register(registry: &mut Registry, config: &mut ConfigParts) {
     reset_credits::register(registry);
     feedback::register(registry);
     questions::register(registry);
+    export::register(registry);
     find::register(registry);
     narration::register(registry);
 }

@@ -8,6 +8,7 @@ use crate::composer::{Held, Kind};
 use crate::drafts::Unsent;
 use crate::model::ModelSelection;
 use crate::peek::Keyed;
+use crate::reader::Hint;
 use crate::theme::{self, icons, sm, tint, xs};
 use crate::viewers::View;
 use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
@@ -257,7 +258,7 @@ impl App {
         } else {
             "Available after the first message."
         };
-        if response.on_hover_text(hint).clicked() && ready {
+        if response.hint(hint).clicked() && ready {
             self.refer_to_thread(id, &title);
         }
 

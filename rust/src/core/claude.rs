@@ -13,6 +13,7 @@ use super::{context_size, ids, prompt, store};
 use crate::App;
 use crate::db::Failure;
 use crate::extra::agent_tools::credentials::Credentials;
+use crate::mcp_servers::Servers;
 use crate::time;
 use futures_util::future::BoxFuture;
 use regex::Regex;
@@ -42,6 +43,8 @@ struct Launch {
     account: Account,
     /// How much the model remembers, when the list of models says so.
     window: Option<i64>,
+    /// The tools of the person.
+    servers: Servers,
     /// It browses in the person's own Chrome, with Claude in Chrome, instead of the browser of the app.
     outside: bool,
 }
@@ -180,6 +183,7 @@ fn launch(app: &App, plan: &Plan) -> Result<Launch, Failure> {
         cwd: plan.turn.cwd.clone(),
         settings,
         account,
+        servers: crate::mcp_servers::on(app),
         outside: crate::previews::outside(app, &plan.turn.thread),
     })
 }
@@ -327,14 +331,16 @@ async fn open(
         "appendSystemPrompt": format!("{about}\n\n{computer}").trim_end(),
         "title": plan.thread["title"],
     })));
-    program.send(&control(json!({
-        "subtype": "mcp_set_servers",
-        "servers": { TOOLS_SERVER: {
-            "type": "http",
-            "url": format!("http://127.0.0.1:{}/mcp", app.identity.port),
-            "headers": { "Authorization": issued.authorization },
-        }},
-    })));
+    let mut servers = crate::mcp_servers::for_claude(&launch.servers);
+    let own = json!({
+        "type": "http",
+        "url": format!("http://127.0.0.1:{}/mcp", app.identity.port),
+        "headers": { "Authorization": issued.authorization },
+    });
+    servers.insert(TOOLS_SERVER.to_owned(), own);
+    program.send(&control(
+        json!({ "subtype": "mcp_set_servers", "servers": servers }),
+    ));
     let record = session_record(plan, &launch, resume.is_some());
     let session = Arc::new(Session {
         program,

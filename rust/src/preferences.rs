@@ -20,12 +20,13 @@ static DEFAULTS: LazyLock<Map<String, Value>> = LazyLock::new(|| {
 
 /// Settings of features that this server does not have. Several can hold passwords or keys, so
 /// they are neither shown nor changed; the file keeps them.
-const NOT_HERE: [&str; 20] = [
+const NOT_HERE: [&str; 21] = [
     "agentFeedback",
     "automaticGitFetchInterval",
     "backgroundActivity",
     "backgroundActivityProfile",
     "cloudSpeechCredentials",
+    "defaultAutoPull",
     "deviceHosts",
     "easDeviceHosts",
     "mcpServers",

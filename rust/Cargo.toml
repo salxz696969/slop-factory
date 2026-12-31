@@ -19,6 +19,7 @@ test = false
 [dependencies]
 axum = { version = "0.8", features = ["ws"] }
 base64 = "0.22"
+flate2 = "1"
 fs4 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 gethostname = "1"
@@ -37,6 +38,7 @@ serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 sha2 = "0.10"
 slop-factory-counters = { path = "counters" }
 slop-factory-screen = { path = "screen" }
+tar = { version = "0.4", default-features = false }
 sysinfo = { version = "0.37", default-features = false, features = ["network", "system"] }
 unicode-normalization = "0.1"
 tokio = { version = "1", features = [

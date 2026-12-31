@@ -8,6 +8,7 @@ use crate::keyboard::field_id;
 use crate::model::Project;
 use crate::palette::sheet_frame;
 use crate::pictures::{Picture, decode, fetch};
+use crate::reader::Hint;
 use crate::theme::{self, Icon, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, ColorImage, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -508,7 +509,7 @@ impl Picker {
                 if self.color == name {
                     painter.circle_stroke(hit.center(), 10.0, egui::Stroke::new(2.0, tint(theme::text(), 0.8)));
                 }
-                if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name).clicked() {
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(name).clicked() {
                     self.color = name;
                 }
             }

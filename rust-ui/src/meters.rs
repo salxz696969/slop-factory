@@ -4,6 +4,7 @@
 use crate::app::App;
 use crate::limits;
 use crate::model::{Group, Thread};
+use crate::reader::Hint;
 use crate::theme::{self, Icon, icons, rgb, tint, xs};
 use eframe::egui::{self, Color32, Painter, Rect, Sense, Ui, pos2, vec2};
 use serde_json::Value;
@@ -487,7 +488,7 @@ impl App {
             crate::keyboard::named(ui, &response, meter.name);
             let mut response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
             if !self.memory.is_open() {
-                response = response.on_hover_text(&meter.about);
+                response = response.hint(&meter.about);
             }
             if response.clicked() {
                 opens = Some(meter.id);

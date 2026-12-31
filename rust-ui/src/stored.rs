@@ -171,6 +171,9 @@ pub struct Stored {
     /// How large everything is drawn, on top of the text size of Windows: 1.25 is 125%.
     pub zoom: Option<f32>,
     pub sidebar_hidden: bool,
+    /// Buttons and words are described to a screen reader.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub screen_reader: bool,
     /// How wide the person made the thread list, in each layout.
     pub list_width: Option<f32>,
     pub short_list_width: Option<f32>,

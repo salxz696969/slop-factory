@@ -41,7 +41,9 @@ function spoken(text) {
         const words = folder + '/words.txt'
         $(text).writeToFileAtomicallyEncodingError(words, true, UTF8, null)
         const wav = folder + '/speech.wav'
-        const voice = given('SLOP_VOICE')
+        const wanted = given('SLOP_VOICE')
+        const system = wanted.startsWith('system:') ? wanted.slice(7) : ''
+        const voice = system ? '' : wanted
         const waits = given('SLOP_VOICE_WAITS') ? '--retry 15 --retry-delay 1 --retry-connrefused' : ''
         if (voice) try {
             shell.doShellScript(`curl -s -f -m 120 ${waits} -o ${quoted(wav)} -F ${quoted('text=<' + words)} -F ${quoted('voice_url=' + voice)} http://localhost:8000/tts`)
@@ -49,7 +51,13 @@ function spoken(text) {
             if (!data.isNil() && data.length > 44) return data
         } catch (error) {}
         const own = folder + '/speech.aiff'
-        shell.doShellScript(`say -f ${quoted(words)} -o ${quoted(own)}`)
+        const say = `say -f ${quoted(words)} -o ${quoted(own)}`
+        try {
+            shell.doShellScript(system ? `${say} -v ${quoted(system)}` : say)
+        } catch (error) {
+            // The person removed that voice.
+            shell.doShellScript(say)
+        }
         return $.NSData.dataWithContentsOfFile(own)
     } finally {
         shell.doShellScript(`rm -r ${quoted(folder)}`)

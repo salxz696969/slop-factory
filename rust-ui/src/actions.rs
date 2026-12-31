@@ -6,6 +6,7 @@ use crate::drafts::Unsent;
 use crate::keyboard::field_id;
 use crate::log::Area;
 use crate::model::{Group, Status, Thread};
+use crate::reader::Hint;
 use crate::theme::{self, icons, sm, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::json;
@@ -35,6 +36,10 @@ pub enum Question {
     },
     DeleteLog,
     PutShortcutsBack,
+    /// The name of an MCP server.
+    RemoveToolServer(String),
+    /// The file of a backup.
+    Restore(std::path::PathBuf),
     /// A thread that goes on in another project, and the name of that.
     MoveThread {
         id: String,
@@ -76,13 +81,13 @@ fn choice_with_keys(ui: &mut Ui, text: &str, keys: &str) -> Response {
     let response = crate::keyboard::line(ui, line);
     let at = response.rect.right_top() + vec2(-8.0 - keys.size().x, 6.0);
     ui.painter().galley_with_override_text_color(at, keys, small);
-    response.on_hover_text(hint)
+    response.hint(hint)
 }
 
 /// A line of a context menu, with words only.
 pub fn choice(ui: &mut Ui, text: &str, color: Color32) -> Response {
     let line = choice_of(ui, text, color, 0.0);
-    crate::keyboard::line(ui, line).on_hover_text(text)
+    crate::keyboard::line(ui, line).hint(text)
 }
 
 /// `end` is the room that something at its end needs.
@@ -309,6 +314,14 @@ impl App {
                 "This removes every month, not only what is shown here. Your ideas stay.",
                 "Confirm",
             ),
+            Question::RemoveToolServer(name) => {
+                (format!("Remove {name}?"), "Agents lose its tools, and its keys are deleted.", "Remove")
+            }
+            Question::Restore(_) => (
+                "Restore this backup?".to_owned(),
+                "Slop Factory starts again with what is in it. What you have now is kept in a folder beside.",
+                "Restore",
+            ),
             Question::PutShortcutsBack => (
                 "Put all shortcuts back?".to_owned(),
                 "Every action gets its usual keys again. The keys that you chose are forgotten.",
@@ -403,6 +416,8 @@ impl App {
             Some(Question::RemoveProject { id, .. }) => self.remove_project(&id),
             Some(Question::DeleteLog) => self.delete_log(),
             Some(Question::PutShortcutsBack) => self.put_all_back(),
+            Some(Question::Restore(file)) => self.restore(&file),
+            Some(Question::RemoveToolServer(name)) => self.remove_tool_server(&name),
             Some(Question::MoveThread { id, project, title }) => self.move_thread(id, &project, title),
             Some(Question::SignOut { id, .. }) => self.sign_out(&id),
             Some(Question::ChangeAccount { id, payload, .. }) => self.begin_sign_in(&id, payload),

@@ -6,6 +6,7 @@ use crate::bar::{icon_button, icon_control, square};
 use crate::client;
 use crate::motion;
 use crate::pictures::{Picture, Pictures, decode};
+use crate::reader::Hint;
 use crate::theme::{self, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Rect, Sense, Ui, pos2, vec2};
 use serde::{Deserialize, Serialize};
@@ -792,7 +793,7 @@ impl App {
                         theme::fill(&painter, tile, 8.0, tint(Color32::BLACK, 0.6));
                         let retry = square(x + 20.0, y + 20.0, 24.0);
                         let retry = icon_control(ui, retry, "Send again", icons::REFRESH_CW, 14.0, theme::warning());
-                        if retry.on_hover_text(why).clicked() {
+                        if retry.hint(why).clicked() {
                             again = Some(file.key.clone());
                         }
                     }

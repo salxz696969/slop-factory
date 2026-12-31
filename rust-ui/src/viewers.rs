@@ -12,6 +12,7 @@ use crate::mascot::Scene;
 use crate::pdf::Pdf;
 use crate::peek::Keyed;
 use crate::pictures::Picture;
+use crate::reader::Hint;
 use crate::review::{self, Written};
 use crate::strip::Strip;
 use crate::theme::{self, Icon, Type, icons, sm, tint, xs};
@@ -992,8 +993,8 @@ impl App {
             painter.galley_with_override_text_color(tab.min + vec2(22.0, 4.0), words, color);
             let close = format!("Close {name}");
             let cross = tab_cross(ui, tab, ("view", place), &close, color);
-            let cross = if on { cross.keys(self, &close, "rightPanel.close") } else { cross.on_hover_text(close) };
-            let response = response.on_hover_text(&name);
+            let cross = if on { cross.keys(self, &close, "rightPanel.close") } else { cross.hint(close) };
+            let response = response.hint(&name);
             if response.double_clicked() && glance {
                 self.viewers.glance = None;
             }
@@ -1468,7 +1469,7 @@ impl App {
                         let name = format!("Copy path of {}", file.path);
                         let place = square(head.right() - 128.0, head.top() + 4.0, 24.0);
                         let copy = icon_control(ui, place, &name, icons::COPY, 12.0, theme::muted());
-                        if copy.on_hover_text("Copy path").clicked() {
+                        if copy.hint("Copy path").clicked() {
                             ui.copy_text(file.path.clone());
                         }
                     }

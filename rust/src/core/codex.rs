@@ -13,6 +13,7 @@ use super::{context_size, ids, prompt, store};
 use crate::App;
 use crate::db::Failure;
 use crate::extra::agent_tools::credentials::Credentials;
+use crate::mcp_servers::Servers;
 use crate::time;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -300,6 +301,8 @@ pub struct Conversation {
     native: String,
     /// Codex takes this only when it opens the conversation.
     context: Option<i64>,
+    /// The tools of the person, which it takes only then too.
+    servers: Servers,
     credential: String,
     state: Mutex<State>,
     ends: watch::Sender<u64>,
@@ -411,9 +414,10 @@ pub async fn begin(
 ) -> Result<Arc<Conversation>, Failure> {
     let shared = programs.get(app, &plan.turn.instance).await?;
     let context = chosen_size(&shared, plan);
+    let servers = crate::mcp_servers::on(app);
     if let Some(known) = known {
         if Arc::ptr_eq(&known.shared, &shared) && plan.native_thread() == Some(&known.native) {
-            if known.context == context {
+            if known.context == context && known.servers == servers {
                 known.turn(app, plan, None).await?;
                 return Ok(known);
             }
@@ -444,6 +448,10 @@ pub async fn begin(
             },
         },
     });
+    merge(
+        &mut params["config"],
+        &crate::mcp_servers::for_codex(&servers).into(),
+    );
     if let Some(context) = context {
         // It summarizes at nine tenths of this by itself.
         params["config"]["model_context_window"] = json!(context);
@@ -506,6 +514,7 @@ pub async fn begin(
         shared,
         native,
         context,
+        servers,
         credential: issued.session_id,
         state: Mutex::new(State {
             session: record.clone(),

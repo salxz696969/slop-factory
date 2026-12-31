@@ -4,6 +4,7 @@ use crate::app::{App, Topic, new_id};
 use crate::composer::button;
 use crate::keyboard::field_id;
 use crate::palette::{foot, sheet_frame};
+use crate::reader::Hint;
 use crate::room;
 use crate::theme::{self, Icon, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
@@ -811,7 +812,7 @@ fn submit_button(ui: &Ui, rect: Rect, words: &str, keys: &str, enabled: bool) ->
     painter.galley(pos2(place.left() + 7.0, place.top() + 4.0), words, theme::text());
     painter.galley(pos2(cap.left() + 5.0, place.top() + 4.0), keys, theme::muted());
     crate::motion::press(ui, &response, since);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked()
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(hint).clicked()
 }
 
 #[cfg(test)]

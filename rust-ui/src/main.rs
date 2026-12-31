@@ -5,6 +5,7 @@ mod accounts;
 mod actions;
 mod activity;
 mod addresses;
+mod advanced;
 mod agent_browser;
 mod agent_list;
 mod app;
@@ -30,6 +31,7 @@ mod control;
 mod copied;
 mod covers;
 mod dialogs;
+mod dictation;
 mod diff;
 mod drafts;
 mod edit;
@@ -95,6 +97,7 @@ mod pictures;
 mod priority;
 mod project_icons;
 mod rail;
+mod reader;
 mod reading;
 mod recall;
 mod replies;
@@ -109,6 +112,7 @@ mod scene;
 mod screen_card;
 mod search;
 mod select;
+mod setup;
 mod shell_block;
 mod shortcut_page;
 mod shortcuts;
@@ -139,6 +143,7 @@ mod tips;
 mod title_menu;
 mod to_box;
 mod together;
+mod tool_servers;
 mod update;
 mod upstream;
 mod usage_report;
@@ -158,7 +163,8 @@ Usage:
   slop-factory [options]                  Start with the server inside
   slop-factory --server <address>         Use a server that runs already
   slop-factory import <from> <to>         Copy a data folder; the original is only read
-  slop-factory uninstall                  Remove the program and its Windows shortcuts
+  slop-factory install [--quiet]          Copy the program to its place on Windows or Linux
+  slop-factory uninstall [--quiet]        Remove it again. Threads and data stay
 
 Options:
   --data-dir <folder>    Where the server inside keeps its data. Default: .slop-factory-rust-full/userdata in your home folder
@@ -193,7 +199,9 @@ pub struct Options {
 enum Command {
     Window(Options),
     Import(PathBuf, PathBuf),
-    Uninstall,
+    /// Without asking anything if it is true.
+    Install(bool),
+    Uninstall(bool),
 }
 
 fn command() -> Result<Command, String> {
@@ -203,8 +211,18 @@ fn command() -> Result<Command, String> {
         let [from, to] = <[String; 2]>::try_from(arguments).map_err(|_| USAGE)?;
         return Ok(Command::Import(from.into(), to.into()));
     }
-    if arguments.len() == 1 && arguments[0] == "uninstall" {
-        return Ok(Command::Uninstall);
+    let quiet = arguments.last().is_some_and(|last| last == "--quiet");
+    let first = arguments.first().map(String::as_str).filter(|_| arguments.len() == 1 + usize::from(quiet));
+    match first {
+        Some("install") if cfg!(target_os = "macos") => {
+            return Err("On a Mac, move Slop Factory to the Applications folder.".into());
+        }
+        Some("install") => return Ok(Command::Install(quiet)),
+        Some("uninstall") => return Ok(Command::Uninstall(quiet)),
+        _ => {}
+    }
+    if arguments.len() == usize::from(quiet) && std::env::current_exe().is_ok_and(|own| install::is_setup(&own)) {
+        return Ok(Command::Install(quiet));
     }
     let (mut server, mut data_dir, mut state_dir) = (None, None, None);
     let mut port = 14073;
@@ -333,7 +351,8 @@ fn main() -> std::process::ExitCode {
                 Err(error) => show_problem(error.to_string()),
             };
         }
-        Ok(Command::Uninstall) => return install::uninstall(),
+        Ok(Command::Install(quiet)) => return setup::install(quiet),
+        Ok(Command::Uninstall(quiet)) => return setup::uninstall(quiet),
         Err(problem) => return show_problem(problem),
     };
     // Launching the app again while an instance is already running opens a new window in the existing
@@ -343,6 +362,9 @@ fn main() -> std::process::ExitCode {
         && slop_factory::cli_wire::connect(&options.state_dir, 0, slop_factory::cli_wire::Action::NewWindow).is_ok()
     {
         return std::process::ExitCode::SUCCESS;
+    }
+    if let Server::Inside { data_dir, .. } = &options.server {
+        advanced::put_backup_in_place(data_dir, &options.state_dir);
     }
     control::provide_cli(&options.state_dir);
     if options.default_install {
@@ -383,6 +405,9 @@ fn main() -> std::process::ExitCode {
         Some(Ok(())) => {
             if let Some((data, state)) = folders {
                 update::finish(&data, &state);
+            }
+            if advanced::starts_again() {
+                safe::start_again();
             }
             std::process::ExitCode::SUCCESS
         }

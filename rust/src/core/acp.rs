@@ -12,6 +12,7 @@ use super::turn::{Asked, Item, Turn, failure};
 use super::{prompt, store};
 use crate::App;
 use crate::db::Failure;
+use crate::mcp_servers::Servers;
 use crate::time;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -335,6 +336,8 @@ struct Launch {
     account: Account,
     cwd: String,
     full_access: bool,
+    /// The tools of the person.
+    servers: Servers,
 }
 
 /// Live session metadata kept between turns while the process stays warm.
@@ -698,14 +701,13 @@ struct Started {
 }
 
 async fn start_acp(
-    program_path: &Path,
-    account: &Account,
+    launch: &Launch,
     plan: &mut Plan,
     wish: &Wish,
-    full_access: bool,
     resume: Option<&str>,
 ) -> Result<Started, Failure> {
-    let command = build_command(program_path, account, &plan.turn.cwd, full_access);
+    let account = &launch.account;
+    let command = build_command(&launch.program, account, &plan.turn.cwd, launch.full_access);
     let who = account.agent_name();
     let google = account.driver == GOOGLE;
     let (program, mut output) = Program::start(command)?;
@@ -734,7 +736,8 @@ async fn start_acp(
             line.call("authenticate", method, Duration::from_secs(30))
                 .await?;
         }
-        let place = json!({ "cwd": plan.turn.cwd, "mcpServers": [] });
+        let servers = crate::mcp_servers::for_acp(&launch.servers, &init["agentCapabilities"]);
+        let place = json!({ "cwd": plan.turn.cwd, "mcpServers": servers });
         let mut begun = None;
         let back = way_back(google, &init["agentCapabilities"]);
         if let Some(native) = resume {
@@ -1024,6 +1027,7 @@ pub async fn begin(
         account: account.clone(),
         cwd: plan.turn.cwd.clone(),
         full_access,
+        servers: crate::mcp_servers::on(app),
     };
     let mut plan = plan.clone();
     plan.without_copy();
@@ -1037,15 +1041,7 @@ pub async fn begin(
         known.close().await;
     }
     let resume = plan.native_thread().map(str::to_owned);
-    let started = start_acp(
-        &program_path,
-        &account,
-        &mut plan,
-        &wish,
-        full_access,
-        resume.as_deref(),
-    )
-    .await?;
+    let started = start_acp(&launch, &mut plan, &wish, resume.as_deref()).await?;
     let fresh = Fresh {
         attach: true,
         resumed: started.resumed,

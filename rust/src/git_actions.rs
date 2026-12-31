@@ -919,7 +919,7 @@ async fn remove(call: Call) -> Outcome {
     }))
 }
 
-async fn remove_folder(app: &App, cwd: &str, asked: &str, force: bool) -> Result<(), Failure> {
+pub async fn remove_folder(app: &App, cwd: &str, asked: &str, force: bool) -> Result<(), Failure> {
     if !crate::workspaces::knows(app, cwd).await {
         return Err("This folder is not in a project.".into());
     }

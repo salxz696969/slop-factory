@@ -3,6 +3,7 @@
 use crate::app::{App, HEADER};
 use crate::model::Project;
 use crate::peek::Keyed;
+use crate::reader::Hint;
 use crate::theme::{self, Icon, icons, mix, sm, tint, xs};
 use eframe::egui::{self, Color32, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
 
@@ -92,7 +93,7 @@ impl App {
 
 /// A square button without a frame, as `ghost` in the web app.
 pub fn icon_button(ui: &Ui, rect: Rect, name: &str, icon: Icon, size: f32, color: Color32) -> Response {
-    icon_control(ui, rect, name, icon, size, color).on_hover_text(name)
+    icon_control(ui, rect, name, icon, size, color).hint(name)
 }
 
 /// An icon control whose caller supplies a tooltip.
@@ -103,7 +104,8 @@ pub fn icon_control(ui: &Ui, rect: Rect, name: &str, icon: Icon, size: f32, colo
     if near > 0.0 {
         theme::fill(ui.painter(), rect, 8.0, theme::hover().gamma_multiply(near));
     }
-    icon.draw(ui.painter(), rect.center(), size, crate::motion::blend(color, theme::text(), near));
+    let ink = if color == theme::on_primary() { color } else { crate::motion::blend(color, theme::text(), near) };
+    icon.draw(ui.painter(), rect.center(), size, ink);
     crate::motion::press(ui, &response, since);
     let (enabled, name) = (ui.is_enabled(), name.to_owned());
     response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
@@ -334,7 +336,7 @@ pub fn menu_choice(ui: &mut Ui, icon: Option<Icon>, text: &str, chosen: bool) ->
     crate::keyboard::named(ui, &response, text);
     let lit = chosen || response.hovered();
     menu_words(ui, rect, icon, text, lit);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(text)
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(text)
 }
 
 /// What stands in a line of a menu.

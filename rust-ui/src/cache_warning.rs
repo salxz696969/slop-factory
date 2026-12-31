@@ -2,6 +2,7 @@
 use crate::app::App;
 use crate::clock;
 use crate::model::Thread;
+use crate::reader::Hint;
 use crate::theme::{self, icons, sm, tint};
 use eframe::egui::{Color32, Rect, Sense, Ui, pos2, vec2};
 use serde_json::Value;
@@ -109,7 +110,7 @@ impl Warning {
         if full {
             text.at(ui.painter(), rect.min + vec2(26.0, 3.0), &words);
         }
-        ui.interact(rect, ui.scope_id().with("cache"), Sense::hover()).on_hover_text(format!("{words}\n{hint}"));
+        ui.interact(rect, ui.scope_id().with("cache"), Sense::hover()).hint(format!("{words}\n{hint}"));
     }
 }
 

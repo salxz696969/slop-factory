@@ -6,6 +6,7 @@ use crate::look::{self, Choice, Corners, Layout, Mode, Palette, THEMES};
 use crate::mascot::{self, Scene};
 use crate::motion;
 use crate::pages::{Sheet, switch};
+use crate::reader::Hint;
 use crate::theme::{self, Icon, icons, sm, tint, xs};
 use crate::{pets, scene, sounds};
 use eframe::egui::{self, Color32, CornerRadius, Painter, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
@@ -135,7 +136,7 @@ fn action(ui: &Ui, right: f32, top: f32, icon: Icon, words: &str, hint: &str) ->
     ui.painter().galley(pos2(rect.left() + 31.0, rect.center().y - galley.size().y / 2.0), galley, theme::text());
     motion::press(ui, &response, since);
     crate::keyboard::named(ui, &response, words);
-    (response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint), rect.left())
+    (response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(hint), rect.left())
 }
 
 /// What each part of the look can be.
@@ -315,7 +316,7 @@ impl App {
                 let on = next.mode == mode;
                 let response = tile(ui, rect, words, on);
                 if mode == Mode::System {
-                    response.clone().on_hover_text("As the computer has it");
+                    response.clone().hint("As the computer has it");
                 }
                 if response.clicked() {
                     next.mode = mode;

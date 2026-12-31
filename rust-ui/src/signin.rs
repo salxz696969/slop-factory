@@ -7,6 +7,7 @@ use crate::app::{App, Topic};
 use crate::composer::button;
 use crate::keyboard::field_id;
 use crate::pages::Sheet;
+use crate::reader::Hint;
 use crate::theme::{self, icons, sm, xs};
 use eframe::egui::{self, Key, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -113,7 +114,7 @@ pub fn wide_button(ui: &mut Ui, right: f32, top: f32, words: &str, name: &str, l
         let color = if look == Look::Quiet && !response.hovered() { theme::muted() } else { theme::text() };
         sm(color).weight(500.0).at(faded.painter(), place.min + vec2(11.0, 4.0), words);
         crate::keyboard::ring(faded.painter(), &response, 8.0);
-        response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(words).clicked()
+        response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(words).clicked()
     } else {
         button(&faded, place, words, name, look == Look::Main).clicked()
     };
@@ -450,7 +451,7 @@ impl App {
             let words = look.lay(&painter, code, 240.0);
             let place = Rect::from_min_size(pos2(left + wide, bottom + 8.0), words.size());
             let response = theme::label(ui, place.min, words, theme::text());
-            if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Copy").clicked() {
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).hint("Copy").clicked() {
                 ui.copy_text(code.to_owned());
             }
             sm(theme::muted()).label(ui, pos2(place.right(), bottom + 8.0), " in your browser.");

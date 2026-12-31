@@ -8,6 +8,7 @@ use crate::app::{App, Page};
 use crate::bar::{Shades, icon_control, square};
 use crate::log::Area;
 use crate::model::Group;
+use crate::reader::Hint;
 use crate::split::{Edge, Side, Split, side_at};
 use crate::theme::{self, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, CursorIcon, Id, LayerId, Order, Pos2, Rect, Sense, Ui, pos2, vec2};
@@ -879,11 +880,11 @@ impl App {
             13.0,
             theme::muted(),
         )
-        .on_hover_text("Side chat")
+        .hint("Side chat")
         .clicked();
 
         let closed = icon_control(ui, close_rect, &format!("Close pane {title}"), icons::X, 13.0, theme::muted())
-            .on_hover_text("Remove from main chat")
+            .hint("Remove from main chat")
             .clicked();
 
         // Dragging a pane's header rearranges or swaps it anywhere in the grid.

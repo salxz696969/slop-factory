@@ -32,6 +32,8 @@
   <key>NSCameraUsageDescription</key>
   <string>A page in the browser asks for the camera.</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>A page in the browser asks for the microphone.</string>
+  <string>To write what you say, or for a page in the browser that asks for it.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>To write what you say. It stays on this Mac.</string>
 </dict>
 </plist>

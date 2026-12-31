@@ -71,6 +71,13 @@ pub enum Topic {
     Memory,
     /// A line for live talk.
     Line(u64),
+    /// The MCP servers. After they were saved with the names of the new ones.
+    ToolServers(Option<Vec<String>>),
+    ToolServerChecked(String),
+    BackedUp,
+    Restored,
+    /// A chat as text, to be saved.
+    ChatWritten,
     Thread(String),
     /// One entry of the open thread with all that it holds.
     Item(String),
@@ -531,6 +538,7 @@ pub struct App {
     /// Set by Ctrl+Shift+T when nothing is closed in this window and a closed window should reopen.
     pub wants_reopen_window: bool,
     /// Commands from the menus of a Mac, for the next picture.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub chosen_in_menus: Vec<String>,
     /// True when `Windows` has closed windows available to reopen.
     pub has_closed_windows: bool,
@@ -590,7 +598,7 @@ pub struct App {
     /// The line that live talk asked for last, by its number. Nothing when there is none worth saying.
     pub talk_answer: Option<(u64, Option<String>)>,
     /// A voice and the place of a tone that were just chosen, to be heard once.
-    pub voice_sample: Option<(&'static str, usize)>,
+    pub voice_sample: Option<(String, usize)>,
     /// What live talk said last while this window was in front, for `slop state`.
     pub last_spoken: Option<String>,
     pub find: Option<Find>,
@@ -600,6 +608,9 @@ pub struct App {
     pub machine: crate::machine::Machine,
     pub sign_ins: crate::signin::SignIns,
     pub new_account: Option<crate::new_account::NewAccount>,
+    pub tool_servers: crate::tool_servers::ToolServers,
+    pub advanced: crate::advanced::Advanced,
+    pub dictation: Option<crate::dictation::Dictation>,
     pub agents: crate::agent_list::AgentList,
     /// What somebody new sees first.
     pub welcome: Option<crate::welcome::Welcome>,
@@ -797,6 +808,9 @@ impl App {
             machine: Default::default(),
             sign_ins: Default::default(),
             new_account: None,
+            tool_servers: Default::default(),
+            advanced: Default::default(),
+            dictation: None,
             agents: Default::default(),
             welcome: None,
             seen_notes: HashSet::new(),
@@ -1246,6 +1260,11 @@ impl App {
             (Some(Topic::SignIn(id)), outcome) => self.sign_in_ended(id, outcome),
             (Some(Topic::SignInAsked { id, took }), outcome) => self.hear_sign_in_asked(&id, took, outcome),
             (Some(Topic::Agents), outcome) => self.hear_agents(outcome),
+            (Some(Topic::ToolServers(saved)), outcome) => self.hear_tool_servers(saved, outcome),
+            (Some(Topic::BackedUp), outcome) => self.hear_backed_up(outcome),
+            (Some(Topic::Restored), outcome) => self.hear_restored(outcome),
+            (Some(Topic::ChatWritten), outcome) => self.hear_chat_written(outcome),
+            (Some(Topic::ToolServerChecked(name)), outcome) => self.hear_tool_check(name, outcome),
             (Some(Topic::AgentInstalled(driver)), outcome) => self.hear_agent_installed(driver, outcome),
             (Some(Topic::AccountAdded { id, sign_in }), outcome) => self.hear_new_account(id, sign_in, outcome),
             (Some(Topic::Ordered(number)), outcome) => self.hear_order(number, outcome),
@@ -1744,6 +1763,7 @@ impl App {
         let at = chat.right();
         let edge =
             ui.interact(viewers::edge_at(at, chat), ui.scope_id().with("chat edge"), egui::Sense::click_and_drag());
+        crate::reader::name(&edge, "Width of the chat");
         viewers::edge_light(ui, &edge, at, chat);
         if let Some(mouse) = edge.interact_pointer_pos().filter(|_| edge.dragged()) {
             if ends - mouse.x < PANEL_CLOSES {
@@ -1762,6 +1782,7 @@ impl App {
         if edge.dragged() {
             self.stored.browser_width = Some((browser.width() - edge.drag_delta().x).clamp(least, most));
         }
+        crate::reader::name(&edge, "Width of the browser");
         edge.on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
     }
 
@@ -1955,6 +1976,8 @@ impl App {
     /// Draws the window. If that fails the program goes on, with the server and the agents in it.
     pub fn window(&mut self, ui: &mut Ui) {
         self.keep_look(ui.ctx());
+        self.follow_advanced();
+        self.follow_dictation();
         if ui.ctx().text_edit_focused() {
             ui.input(crate::sounds::hear_keys);
         }

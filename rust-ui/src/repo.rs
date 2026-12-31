@@ -6,6 +6,7 @@ use crate::clock;
 use crate::keyboard::field_id;
 use crate::mascot::Scene;
 use crate::motion;
+use crate::reader::Hint;
 use crate::theme::{self, Icon, icons, rgb, sm, tint, xs};
 use crate::viewers::View;
 use eframe::egui::{self, Color32, CornerRadius, Margin, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
@@ -863,7 +864,7 @@ impl App {
             if repo.loading {
                 let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
                 spin_ring_at(ui, rect.center(), 6.5, theme::info_text());
-                if resp.on_hover_text("Refreshing…").clicked() {
+                if resp.hint("Refreshing…").clicked() {
                     *refresh = true;
                 }
             } else if ghost_icon_btn(ui, icons::REFRESH_CW, "Refresh", false).clicked() {
@@ -904,7 +905,7 @@ impl App {
                     if self.repo.loading {
                         let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
                         spin_ring_at(ui, rect.center(), 6.5, theme::info_text());
-                        if resp.on_hover_text("Refreshing…").clicked() {
+                        if resp.hint("Refreshing…").clicked() {
                             refresh = true;
                         }
                     } else if ghost_icon_btn(ui, icons::REFRESH_CW, "Refresh", false).clicked() {
@@ -1133,7 +1134,7 @@ impl App {
             ui.spacing_mut().item_spacing.x = 8.0;
             if !self.repo.branch.is_empty() {
                 let words = format!("{}  ", self.repo.branch);
-                branch_button(ui, &words).on_hover_text("The branch that is checked out");
+                branch_button(ui, &words).hint("The branch that is checked out");
             }
             if !path.is_empty() {
                 ui.spacing_mut().item_spacing.x = 4.0;
@@ -1157,14 +1158,14 @@ impl App {
             } else {
                 if self.repo.behind > 0
                     && action_btn(ui, Some(icons::DOWNLOAD), &format!("Pull {}", self.repo.behind), false)
-                        .on_hover_text("Bring in the commits that are on the remote")
+                        .hint("Bring in the commits that are on the remote")
                         .clicked()
                 {
                     sync = Some("pull");
                 }
                 if self.repo.ahead > 0
                     && action_btn(ui, Some(icons::ARROW_UP), &format!("Push {}", self.repo.ahead), false)
-                        .on_hover_text("Send your commits to the remote")
+                        .hint("Send your commits to the remote")
                         .clicked()
                 {
                     sync = Some("push");
@@ -1173,7 +1174,7 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if !self.repo.remote_url.is_empty()
                     && action_btn(ui, Some(icons::CODE_XML), "Code", true)
-                        .on_hover_text(format!("Copy {}", self.repo.remote_url))
+                        .hint(format!("Copy {}", self.repo.remote_url))
                         .clicked()
                 {
                     copy = true;
@@ -1204,7 +1205,7 @@ impl App {
                         } else {
                             draw_icon_inline(ui, icon, 14.0, color);
                         }
-                        let response = link_words(ui, &run.name, 13.0, true).on_hover_text(words);
+                        let response = link_words(ui, &run.name, 13.0, true).hint(words);
                         if response.clicked() {
                             jump = Some(RepoTab::Ci);
                         }

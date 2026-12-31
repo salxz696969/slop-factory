@@ -7,6 +7,11 @@ $player.CommandManager.IsEnabled = $false
 $player.AutoPlay = $false
 try {
     $kind = [Console]::ReadLine()
+    if ($kind -eq 'voices') {
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+        $voice.GetType()::AllVoices | ForEach-Object { [Console]::WriteLine($_.DisplayName) }
+        return
+    }
     $text = [Console]::ReadLine() | ConvertFrom-Json
     if ($kind -eq 'file') {
         $file = [IO.File]::OpenRead($text)
@@ -21,9 +26,11 @@ try {
     } else {
         $female = $voice.GetType()::AllVoices | Where-Object { $_.Language -eq 'en-US' -and $_.Gender -eq 'Female' } | Select-Object -First 1
         if ($female) { $voice.Voice = $female }
+        $chosen = $voice.GetType()::AllVoices | Where-Object { 'system:' + $_.DisplayName -eq $env:SLOP_VOICE } | Select-Object -First 1
+        if ($chosen) { $voice.Voice = $chosen }
         $folder = Join-Path $env:LOCALAPPDATA 'SlopFactoryVoice'
         $python = Join-Path $folder 'Scripts/python.exe'
-        if ((Test-Path $python) -and (Test-Path (Join-Path $folder 'voice.py'))) {
+        if (!$chosen -and (Test-Path $python) -and (Test-Path (Join-Path $folder 'voice.py'))) {
             try {
                 $OutputEncoding = [Text.UTF8Encoding]::new($false)
                 $encoded = $text | & $python -I (Join-Path $folder 'voice.py')

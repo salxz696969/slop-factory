@@ -9,6 +9,7 @@ use crate::mascot::Scene;
 use crate::model::ModelSelection;
 use crate::motion::{self, FOLD};
 use crate::order::slot_at;
+use crate::reader::Hint;
 use crate::theme::{self, icons, sm, tint, xs};
 use eframe::egui::{self, CursorIcon, Event, Id, Key, Modifiers, Painter, PointerButton, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -285,7 +286,7 @@ impl App {
                 let under = Rect::from_min_max(pos2(spot.left(), spot.bottom() - 2.0), spot.max);
                 theme::fill(&painter, under, 1.0, theme::primary());
             }
-            if response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Tab").clicked() {
+            if response.on_hover_cursor(CursorIcon::PointingHand).hint("Tab").clicked() {
                 self.composer.picker.all = is_all;
                 self.composer.search.clear();
                 (self.composer.picker.lit, self.composer.picker.show_lit) = (0, true);
@@ -601,7 +602,7 @@ impl App {
             } else {
                 icons::X.draw(&painter, spot.center(), 13.0, tint(theme::muted(), hover));
             }
-            if star.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(named).clicked() {
+            if star.on_hover_cursor(CursorIcon::PointingHand).hint(named).clicked() {
                 self.set_favorite_model(&line.instance, &line.slug, line.slot.is_none());
             }
         }

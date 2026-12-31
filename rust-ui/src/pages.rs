@@ -6,6 +6,7 @@ use crate::composer::{button, take_enter, take_shortcut};
 use crate::log::Answer;
 use crate::motion;
 use crate::palette::{idea_field, scrim};
+use crate::reader::Hint;
 use crate::spend::Spend;
 use crate::theme::{self, Icon, icons, sm, tint, xs};
 use eframe::egui::{self, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
@@ -38,9 +39,11 @@ impl Sheet {
 pub enum Part {
     Providers,
     General,
+    Tools,
     Devices,
     Appearance,
     Shortcuts,
+    Advanced,
     Limits,
     Cost,
     Tokens,
@@ -53,9 +56,11 @@ const PARTS: [&[(Part, Icon, &str, &str)]; 3] = [
     &[
         (Part::Providers, icons::BOT, "Providers", ""),
         (Part::General, icons::SETTINGS, "General", ""),
+        (Part::Tools, icons::PUZZLE, "MCP servers", ""),
         (Part::Devices, icons::MONITOR, "Devices", ""),
         (Part::Appearance, icons::PALETTE, "Appearance", ""),
         (Part::Shortcuts, icons::KEYBOARD, "Shortcuts", "shortcuts.open"),
+        (Part::Advanced, icons::COG, "Advanced", ""),
     ],
     &[
         (Part::Limits, icons::GAUGE, "Limits", "usage.limits"),
@@ -74,7 +79,9 @@ pub enum Settings {
     #[default]
     Providers,
     General,
+    Tools,
     Devices,
+    Advanced,
 }
 
 /// What the open page holds.
@@ -126,6 +133,12 @@ pub fn pill(ui: &Ui, rect: Rect, words: &str, on: bool) -> Response {
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// How wide `segments` is with these names.
+pub fn segments_width(ui: &Ui, names: &[&str]) -> f32 {
+    let wide = |name: &&str| sm(theme::text()).weight(500.0).lay(ui.painter(), name, 200.0).size().x + 24.0;
+    names.iter().map(wide).sum::<f32>() + 2.0
+}
+
 /// Words of which one is on. Gives the place of another one that was chosen.
 pub fn segments(ui: &Ui, right: f32, top: f32, names: &[&str], on: usize, hints: &[String]) -> Option<usize> {
     let painter = ui.painter();
@@ -151,8 +164,11 @@ pub fn segments(ui: &Ui, right: f32, top: f32, names: &[&str], on: usize, hints:
         let response = ui.interact(rect, ui.scope_id().with((names[place], place)), Sense::click());
         let color = if place == on || response.hovered() { theme::text() } else { theme::muted() };
         painter.galley_with_override_text_color(rect.min + vec2(11.0, 2.0), words, color);
-        let hint = hints.get(place).map_or(names[place], String::as_str);
-        if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() && place != on {
+        let hint = hints.get(place).filter(|hint| !hint.is_empty()).map_or(names[place], String::as_str);
+        let enabled = ui.is_enabled();
+        let info = || egui::WidgetInfo::selected(egui::Role::RadioButton, enabled, place == on, names[place]);
+        response.widget_info(info);
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(hint).clicked() && place != on {
             chosen = Some(place);
         }
     }
@@ -176,7 +192,9 @@ pub fn switch(ui: &Ui, at: egui::Pos2, name: &str, on: bool) -> Response {
     let x = egui::lerp(rect.left() + 9.0..=rect.right() - 9.0, thumb);
     let thumb = motion::blend(egui::Color32::WHITE, theme::on_primary(), color);
     ui.painter().circle_filled(pos2(x, rect.center().y), 6.5, thumb);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name)
+    let enabled = ui.is_enabled();
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, enabled, on, name));
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(name)
 }
 
 /// How large a page over the window is. A small window has no room for a wide edge around it.
@@ -208,7 +226,9 @@ impl App {
             Sheet::Settings => match self.pages.settings {
                 Settings::Providers => Part::Providers,
                 Settings::General => Part::General,
+                Settings::Tools => Part::Tools,
                 Settings::Devices => Part::Devices,
+                Settings::Advanced => Part::Advanced,
             },
             Sheet::Upstream => Part::General,
             Sheet::Usage => match self.stored.usage_tab {
@@ -240,7 +260,9 @@ impl App {
                 self.pages.look_shown = part == Part::Appearance;
                 self.pages.settings = match part {
                     Part::General => Settings::General,
+                    Part::Tools => Settings::Tools,
                     Part::Devices => Settings::Devices,
+                    Part::Advanced => Settings::Advanced,
                     _ => Settings::Providers,
                 };
             }
@@ -289,8 +311,8 @@ impl App {
                 let keys = self.shortcuts.label(command);
                 let response = match (small, keys.is_empty()) {
                     (false, true) => response,
-                    (_, true) => response.on_hover_text(*name),
-                    (..) => response.on_hover_text(format!("{name}\n{keys}")),
+                    (_, true) => response.hint(*name),
+                    (..) => response.hint(format!("{name}\n{keys}")),
                 };
                 if response.clicked() {
                     pressed = Some(*part);
@@ -375,6 +397,7 @@ impl App {
         self.link_window(ui);
         self.phone_window(ui);
         self.new_account_window(ui);
+        self.tool_server_window(ui);
         let Some(sheet) = self.sheet else { return };
         // Escape closes only the menu that is open over the page.
         let menu = egui::Popup::is_any_open(ui.ctx());
@@ -382,6 +405,7 @@ impl App {
             || self.update.open
             || self.machine.makes_link()
             || self.new_account.is_some()
+            || self.tool_servers.is_open()
             || self.idea.open
             || self.palette.open
             || self.file_picker.open
@@ -406,7 +430,7 @@ impl App {
             };
             theme::title(theme::text()).size(20.0, 26.0).label(ui, page.min + vec2(26.0, 14.0), title);
             let cross = Rect::from_min_size(pos2(rect.right() - 40.0, rect.top() + 12.0), vec2(28.0, 28.0));
-            if icon_control(ui, cross, "Close", icons::X, 16.0, theme::muted()).on_hover_text("Close (Esc)").clicked() {
+            if icon_control(ui, cross, "Close", icons::X, 16.0, theme::muted()).hint("Close (Esc)").clicked() {
                 close = true;
             }
             let body = page.with_min_y(rect.top() + 49.0);
@@ -621,7 +645,7 @@ impl App {
                     icons::CHECK.draw(ui.painter(), tick.center(), 12.0, theme::on_primary());
                 }
                 let hint = if finished { "Reopen idea" } else { "Select idea" };
-                if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() {
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(hint).clicked() {
                     if finished {
                         change = Some(json!({ "op": "idea.done", "source": source, "done": false }));
                     } else if !self.pages.idea_selected.remove(source) {
@@ -639,11 +663,11 @@ impl App {
                 let bin = Rect::from_min_size(pos2(left + width - 24.0, top - 2.0), vec2(24.0, 24.0));
                 let edit = bin.translate(vec2(-26.0, 0.0));
                 let edit = icon_control(ui, edit, &format!("Edit idea {place}"), icons::PENCIL, 14.0, theme::muted());
-                if edit.on_hover_text("Edit idea").clicked() && !self.pages.idea_edit_saving {
+                if edit.hint("Edit idea").clicked() && !self.pages.idea_edit_saving {
                     self.pages.idea_edit = Some((source.to_owned(), text.to_owned()));
                 }
                 let bin = icon_control(ui, bin, &format!("Delete idea {place}"), icons::TRASH_2, 14.0, theme::muted());
-                if bin.on_hover_text("Delete idea").clicked() {
+                if bin.hint("Delete idea").clicked() {
                     change = Some(json!({ "op": "idea.delete", "source": idea["source"] }));
                 }
                 place += 1;

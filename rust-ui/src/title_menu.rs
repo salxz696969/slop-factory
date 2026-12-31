@@ -3,6 +3,7 @@
 use crate::actions::Question;
 use crate::app::App;
 use crate::bar::menu_label;
+use crate::reader::Hint;
 use crate::theme::{self, Icon, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::json;
@@ -34,7 +35,7 @@ fn line_of(ui: &mut Ui, icon: Icon, text: &str, keys: &str, danger: bool) -> Res
     let keys = xs(theme::row_small(lit)).lay(ui.painter(), keys, 120.0);
     sm(color).within(ui.painter(), rect.min + vec2(32.0, 4.0), text, rect.width() - 48.0 - keys.size().x);
     ui.painter().galley(pos2(rect.right() - 8.0 - keys.size().x, rect.top() + 6.0), keys, theme::muted());
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint)
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(hint)
 }
 
 /// A line of a menu to choose from, with something small at its end.
@@ -47,7 +48,7 @@ pub fn option(ui: &mut Ui, text: &str, detail: &str, chosen: bool) -> Response {
     let detail = xs(theme::row_small(lit)).lay(ui.painter(), detail, 120.0);
     sm(theme::text()).within(ui.painter(), rect.min + vec2(8.0, 4.0), text, rect.width() - 24.0 - detail.size().x);
     ui.painter().galley(pos2(rect.right() - 8.0 - detail.size().x, rect.top() + 6.0), detail, theme::muted());
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(text)
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(text)
 }
 
 /// A line that opens another menu beside this one.
@@ -99,7 +100,7 @@ impl App {
             egui::Stroke::NONE,
         );
         egui::Popup::menu(&response).frame(frame()).gap(4.0).show(|ui| self.title_menu(ui));
-        response.on_hover_text("Click for the thread menu, or drag to select the title");
+        response.hint("Click for the thread menu, or drag to select the title");
     }
 
     pub fn title_menu(&mut self, ui: &mut Ui) {
@@ -139,6 +140,9 @@ impl App {
             self.log_command("thread.copyReference", None);
             ui.copy_text(self.thread_link(&thread.id));
         }
+        if thread.outside.is_none() && line(ui, icons::DOWNLOAD, "Save as a file", "", false) {
+            self.save_chat(&thread.id);
+        }
         let more = line_of(ui, icons::COPY, "Copy other", "", false);
         icons::CHEVRON_RIGHT.at(ui.painter(), more.rect.right_top() + vec2(-22.0, 7.0), 14.0, theme::muted());
         self.copy_menu(ui, &more, &thread);
@@ -166,7 +170,7 @@ impl App {
             if light == now {
                 icons::CHECK.draw(ui.painter(), hit.center(), 12.0, Color32::WHITE);
             }
-            if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name).clicked() {
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(name).clicked() {
                 self.color_project(&project, name);
             }
         }

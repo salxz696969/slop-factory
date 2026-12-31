@@ -153,6 +153,7 @@ pub const ACTIONS: &[Action] = &[
     action("thread.copyBranch", Open, "Copy branch", GIT_BRANCH, "copy other git", &[]),
     action("thread.copyPath", Open, "Copy path", FOLDER, "copy other folder", &[("alt+shift+c", HERE)]),
     action("thread.newBeside", Open, "New thread on this branch", MESSAGE_SQUARE_PLUS, "worktree folder", &[]),
+    action("thread.export", Open, "Save the chat as a file", DOWNLOAD, "thread export markdown text download", &[]),
     action("thread.pin", Open, "Pin or unpin", PIN, "thread keep top", &[("ctrl+alt+p", HERE)]),
     action(
         "thread.settle",
@@ -262,6 +263,14 @@ pub const ACTIONS: &[Action] = &[
         GIT_BRANCH,
         "git",
         &[("ctrl+shift+g", HERE)],
+    ),
+    action(
+        crate::dictation::COMMAND,
+        Message,
+        "Write by voice",
+        MIC,
+        "dictate speech microphone talk speak",
+        &[("ctrl+shift+y", HERE)],
     ),
     action("composer.attach", Message, "Attach files", PAPERCLIP, "picture image upload add", &[("ctrl+u", HERE)]),
     action(

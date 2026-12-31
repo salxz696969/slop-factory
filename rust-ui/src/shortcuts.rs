@@ -658,6 +658,10 @@ impl App {
             "thread.settle" => self.settle_open(),
             "thread.undo" => return self.undo_last(),
             "thread.pin" => self.toggle_pin(),
+            "thread.export" => match self.open.clone() {
+                Some(id) => self.save_chat(&id),
+                None => return false,
+            },
             "thread.copyReference" => match self.open.clone() {
                 Some(thread) => {
                     ui.copy_text(self.thread_link(&thread));
@@ -698,6 +702,7 @@ impl App {
                 self.question = Some(crate::actions::Question::DeleteThread { id, title });
             }
             "composer.attach" => self.choose_files(),
+            crate::dictation::COMMAND => self.toggle_dictation(),
             "file.selectNext" | "file.selectAllMatches" => {
                 return self.select_matches(command == "file.selectAllMatches");
             }

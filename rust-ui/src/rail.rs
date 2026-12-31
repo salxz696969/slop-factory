@@ -5,6 +5,7 @@ use crate::app::App;
 use crate::bar::{HOME, icon_control, square};
 use crate::pages::Sheet;
 use crate::peek::Keyed;
+use crate::reader::Hint;
 use crate::stored::ProjectTab;
 use crate::tab_drag::{ActiveCrossDrag, PendingDrop, WindowMetrics, to_screen_phys};
 use crate::theme::{self, icons, sm, tint, xs};
@@ -386,7 +387,7 @@ impl App {
         let (enabled, chosen, name) = (ui.is_enabled(), entry.chosen, entry.name.to_owned());
         response.widget_info(move || egui::WidgetInfo::selected(egui::Role::Tab, enabled, chosen, &name));
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-        if entry.id == "all" { response } else { response.on_hover_text(entry.about) }
+        if entry.id == "all" { response } else { response.hint(entry.about) }
     }
 
     /// Follows a project under the mouse, in this window and over the others.

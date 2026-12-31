@@ -4,6 +4,7 @@
 use crate::app::App;
 use crate::composer::PLACE_FOR_TIP;
 use crate::log::Answer;
+use crate::reader::Hint;
 use crate::theme::{self, icons, tint, xs};
 use eframe::egui::{self, Rect, Sense, Ui, Vec2, pos2, vec2};
 use serde::{Deserialize, Serialize};
@@ -337,7 +338,7 @@ impl App {
         if !same {
             return;
         }
-        if away.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Do not show this tip again").clicked() {
+        if away.on_hover_cursor(egui::CursorIcon::PointingHand).hint("Do not show this tip again").clicked() {
             let now = self.now;
             self.tips.shared.change(&self.stored.folder, |kept| {
                 kept.gone.insert(tip.command.clone());

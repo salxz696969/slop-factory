@@ -5,6 +5,7 @@ use crate::bar::{icon_control, square};
 use crate::composer::button;
 use crate::model::ModelSelection;
 use crate::order::{Act, Drawn, One, Page};
+use crate::reader::Hint;
 use crate::theme::{self, icons, sm, xs};
 use eframe::egui::{self, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -97,7 +98,7 @@ impl App {
             let spot = square(right_top.x - 24.0, right_top.y, 24.0);
             let words = format!("Take {} out of the order", self.config.account_name(&one.id));
             let cross = icon_control(ui, spot, &format!("{words} ({})", one.key), icons::X, 14.0, theme::muted());
-            if cross.on_hover_text(words).clicked() {
+            if cross.hint(words).clicked() {
                 drawn.act = Some(Act::Remove);
             }
             drawn.buttons.push(spot);

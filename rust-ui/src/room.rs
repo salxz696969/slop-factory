@@ -65,6 +65,7 @@ impl App {
         }
         let at = left + if self.has_list() { self.list_width() } else { 0.0 };
         let edge = ui.interact(crate::viewers::edge_at(at, area), id, Sense::click_and_drag());
+        crate::reader::name(&edge, "Width of the list");
         if let Some(mouse) = edge.interact_pointer_pos().filter(|_| edge.dragged()) {
             let wide = mouse.x - left;
             self.stored.sidebar_hidden = wide < CLOSES;

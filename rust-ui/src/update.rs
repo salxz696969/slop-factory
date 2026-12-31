@@ -10,6 +10,7 @@ use crate::app::App;
 use crate::clock;
 use crate::composer::{button, take_shortcut};
 use crate::model::Status;
+use crate::reader::Hint;
 use crate::theme::{self, icons, sm, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Sense, Ui, ViewportCommand, ViewportId, pos2, vec2};
 use serde_json::Value;
@@ -30,11 +31,19 @@ const LIST: &str = "https://api.github.com/repos/salxz696969/slop-factory/releas
 /// Served from `github.com`, so checking for updates does not use the 60/hour unauthenticated API quota.
 const LATEST: &str = if cfg!(target_os = "macos") {
     "https://github.com/salxz696969/slop-factory/releases/latest/download/VERSION-mac.txt"
+} else if cfg!(target_os = "linux") {
+    "https://github.com/salxz696969/slop-factory/releases/latest/download/VERSION-linux.txt"
 } else {
     "https://github.com/salxz696969/slop-factory/releases/latest/download/VERSION.txt"
 };
 /// The program for this computer among the files of a release.
-const FILE: &str = if cfg!(target_os = "macos") { "slop-factory-mac-arm64.zip" } else { "slop-factory.exe" };
+const FILE: &str = if cfg!(target_os = "macos") {
+    "slop-factory-mac.zip"
+} else if cfg!(target_os = "linux") {
+    "slop-factory-linux-x86_64"
+} else {
+    "slop-factory.exe"
+};
 /// Only files from here are started.
 const FILES: &str = "https://github.com/salxz696969/slop-factory/releases/download/";
 /// Names another list, to try an update before there is a release.
@@ -42,10 +51,8 @@ const TRIAL: &str = "SLOP_FACTORY_RELEASES";
 const CHECK_NOTICE_MS: i64 = 8_000;
 
 /// The names beside the program: what was downloaded, and the version before this one.
-#[cfg(any(not(target_os = "macos"), test))]
-const NEXT: &str = "slop-factory.download";
-#[cfg(any(not(target_os = "macos"), test))]
-const BEFORE: &str = "slop-factory-before.exe";
+pub const NEXT: &str = "slop-factory.download";
+pub const BEFORE: &str = if cfg!(windows) { "slop-factory-before.exe" } else { "slop-factory-before" };
 /// The same on a Mac, in a hidden folder beside the app, so that nobody sees the app twice.
 #[cfg(target_os = "macos")]
 const BESIDE: &str = ".slop-factory-update";
@@ -195,7 +202,7 @@ fn is_published() -> bool {
 
 fn can_update() -> bool {
     let released = is_published()
-        && cfg!(any(windows, all(target_os = "macos", target_arch = "aarch64")))
+        && cfg!(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))
         && cfg!(not(debug_assertions));
     released && place().is_ok() || std::env::var_os(TRIAL).is_some()
 }
@@ -240,7 +247,18 @@ fn file_in(program: &Path) -> PathBuf {
 
 /// Downloads the new program to where it waits.
 fn fetch(offer: &Offer, place: &Place, tell: impl Fn(u64)) -> Result<(), String> {
-    if cfg!(target_os = "macos") { fetch_app(offer, place, tell) } else { load(offer, &place.next, tell) }
+    if cfg!(target_os = "macos") {
+        return fetch_app(offer, place, tell);
+    }
+    load(offer, &place.next, tell)?;
+    let_run(&place.next).map_err(|error| format!("The new version could not be saved: {error}"))
+}
+
+/// On Linux a file is a program only when it is marked as one.
+pub fn let_run(_file: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    fs::set_permissions(_file, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+    Ok(())
 }
 
 /// Downloads the packed app and unpacks it. An app that was opened where it was downloaded runs from a place that
@@ -303,7 +321,7 @@ fn hash_of(file: &Path) -> io::Result<String> {
     Ok(hex(hash))
 }
 
-/// Reads the newest version and SHA-256 from `VERSION.txt`, or `VERSION-mac.txt`.
+/// Reads the newest version and SHA-256 from `VERSION.txt`, or the one for a Mac or Linux.
 fn parse_version_note(text: &str) -> Option<(Number, String)> {
     let number = text.lines().find_map(|line| {
         let rest = line.strip_prefix(FILE)?;
@@ -706,7 +724,7 @@ impl App {
                 self.update_at_once();
             }
         } else {
-            response.on_hover_text(self.with_keys(&about, "update.open"));
+            response.hint(self.with_keys(&about, "update.open"));
         }
     }
 

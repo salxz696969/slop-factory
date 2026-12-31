@@ -464,6 +464,10 @@ impl eframe::App for Windows {
             self.note();
         }
         self.main.has_closed_windows = !self.closed.is_empty();
+        if let Some(on) = crate::reader::chosen(&ctx) {
+            self.main.stored.screen_reader = on;
+        }
+        crate::reader::follow(&ctx, self.main.stored.screen_reader);
         self.main.window(ui);
         let mut reopen_window = std::mem::take(&mut self.main.wants_reopen_window);
         let new = std::mem::take(&mut self.main.wanted_windows);

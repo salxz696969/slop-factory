@@ -220,10 +220,20 @@ impl Program {
             .to_owned()
     }
 
-    /// Waits for the end of a program whose output has ended, and gives its exit code.
-    pub async fn exit_code(&self) -> Option<i32> {
+    /// The same once the program has said all: its output can end a moment before its problems arrive.
+    pub async fn last_complaint(&self) -> String {
+        self.has_said_all().await;
+        self.complaint()
+    }
+
+    async fn has_said_all(&self) {
         let mut ended = self.ended.clone();
         let _ = tokio::time::timeout(Duration::from_secs(1), ended.wait_for(Option::is_some)).await;
+    }
+
+    /// Waits for the end of a program whose output has ended, and gives its exit code.
+    pub async fn exit_code(&self) -> Option<i32> {
+        self.has_said_all().await;
         let mut child = self.child.lock().await;
         let waited = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
         let code = match waited {

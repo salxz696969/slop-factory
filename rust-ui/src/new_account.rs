@@ -8,6 +8,7 @@ use crate::composer::{brand, take_shortcut};
 use crate::keyboard::field_id;
 use crate::pages::Sheet;
 use crate::palette::sheet_frame;
+use crate::reader::Hint;
 use crate::signin::{Look, is_signed_in, line_field, wide_button};
 use crate::theme::{self, icons, sm, tint, xs};
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
@@ -397,7 +398,7 @@ impl App {
                 painter.circle_filled(mark, 9.0, theme::primary());
                 icons::CHECK.draw(&painter, mark, 11.0, theme::on_primary());
             }
-            let response = response.on_hover_text(agent.about);
+            let response = response.hint(agent.about);
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !new.saving {
                 (new.agent, new.tried) = (place, false);
             }

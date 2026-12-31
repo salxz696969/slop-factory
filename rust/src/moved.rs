@@ -1,6 +1,6 @@
 //! Folders that a person moved or renamed. An agent keeps its conversations by the path of their folder, and a project
-//! knows its folder by the path too, so without this both would be lost. On a Mac a folder that was seen before is
-//! found again by its number on the disk. Everywhere a person can say where it is now.
+//! knows its folder by the path too, so without this both would be lost. On a Mac and on Windows a folder that was seen
+//! before is found again by its number on the disk. Everywhere a person can say where it is now.
 
 use crate::App;
 use crate::core::{moves, projects};
@@ -46,14 +46,21 @@ impl Mark {
         })
     }
 
-    #[cfg(not(unix))]
-    fn of(_: &Path) -> Option<Self> {
-        None
+    #[cfg(windows)]
+    fn of(folder: &Path) -> Option<Self> {
+        let folder = winapi_util::Handle::from_path_any(folder).ok()?;
+        let about = winapi_util::file::information(&folder).ok()?;
+        let is_folder = about.file_attributes() & 0x10 != 0;
+        is_folder.then_some(Mark {
+            disk: about.volume_serial_number(),
+            number: about.file_index(),
+            made: about.creation_time()?,
+        })
     }
 
-    /// Where the folder is now. One in the trash is not moved but deleted.
+    /// Where the folder is now that was at `_old`. One in the trash is not moved but deleted.
     #[cfg(target_os = "macos")]
-    fn find(self) -> Option<PathBuf> {
+    fn find(self, _old: &Path) -> Option<PathBuf> {
         let door = format!("/.vol/{}/{}", self.disk, self.number);
         if Mark::of(Path::new(&door)) != Some(self) {
             return None;
@@ -72,8 +79,18 @@ impl Mark {
         (!thrown_away && Mark::of(&folder) == Some(self)).then_some(folder)
     }
 
-    #[cfg(not(target_os = "macos"))]
-    fn find(self) -> Option<PathBuf> {
+    #[cfg(windows)]
+    fn find(self, old: &Path) -> Option<PathBuf> {
+        let disk = old.ancestors().last()?;
+        let folder = crate::paths::plain(slop_factory_counters::folder_with(self.number, disk)?);
+        let thrown_away = folder
+            .iter()
+            .any(|part| part.eq_ignore_ascii_case("$Recycle.Bin"));
+        (!thrown_away && Mark::of(&folder) == Some(self)).then_some(folder)
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    fn find(self, _old: &Path) -> Option<PathBuf> {
         None
     }
 }
@@ -184,7 +201,7 @@ impl Moved {
                 (Some(mark), _) => marks.push((folder.clone(), mark)),
                 (None, Some(mark)) if !Path::new(&known.place(folder)).is_dir() => {
                     found.extend(
-                        mark.find()
+                        mark.find(Path::new(folder))
                             .map(|now| (folder.clone(), now.to_string_lossy().into_owned())),
                     );
                 }
@@ -349,7 +366,7 @@ mod tests {
     fn room() -> PathBuf {
         let room = std::env::temp_dir().join(time::uuid());
         std::fs::create_dir_all(&room).unwrap();
-        std::fs::canonicalize(room).unwrap()
+        crate::paths::plain(std::fs::canonicalize(room).unwrap())
     }
 
     #[test]
@@ -384,7 +401,7 @@ mod tests {
         std::fs::remove_dir_all(room).unwrap();
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn a_folder_that_was_seen_is_found_again() {
         let room = room();
@@ -400,11 +417,15 @@ mod tests {
         assert_eq!(moved.place(&text(&old)), text(&new));
         assert_eq!(moved.place(&text(&old.join("api"))), text(&new.join("api")));
         // One in the trash is not moved.
-        let trash = room.join(".Trash");
+        let trash = room.join(if cfg!(windows) {
+            "$Recycle.Bin"
+        } else {
+            ".Trash"
+        });
         std::fs::create_dir_all(&trash).unwrap();
         std::fs::rename(&new, trash.join("new")).unwrap();
         moved.look(&all);
-        assert!(!moved.place(&text(&old)).contains(".Trash"));
+        assert!(!Path::new(&moved.place(&text(&old))).starts_with(&trash));
         // A new folder at the old place is itself.
         std::fs::create_dir_all(&old).unwrap();
         moved.look(&all);

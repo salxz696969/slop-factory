@@ -11,6 +11,7 @@ use crate::model::{Conversation, Item, Run};
 use crate::motion;
 use crate::peek::Keyed;
 use crate::pictures::Picture;
+use crate::reader::Hint;
 use crate::replies::{small_button, split_reference};
 use crate::safe;
 use crate::spark::End;
@@ -1662,7 +1663,7 @@ impl App {
             let response = ui
                 .interact(place, ui.scope_id().with(&key), Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(name);
+                .hint(name);
             self.photo_menu(&response, &key, false);
             if response.clicked() {
                 self.open_chat_photo(key);
@@ -2176,7 +2177,7 @@ impl App {
         let ended = |run: &String| self.conversation.runs.get(run).is_none_or(|run| run.completed_at.is_some());
         if let Some(run) = run.filter(|run| !stopped && ended(run) && !self.is_outside_open()) {
             let fork = icon_control(ui, square(x, rect.top(), 24.0), "Fork", icons::GIT_FORK, 12.0, theme::muted());
-            if fork.on_hover_text("Fork from this response").clicked() {
+            if fork.hint("Fork from this response").clicked() {
                 self.fork_from(&run);
             }
             x += 32.0;

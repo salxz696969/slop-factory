@@ -451,7 +451,7 @@ fn prepare(center: &UNUserNotificationCenter) {
     center.requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert, &answered);
 }
 
-fn ns(text: &str) -> Retained<NSString> {
+pub(crate) fn ns(text: &str) -> Retained<NSString> {
     NSString::from_str(text)
 }
 

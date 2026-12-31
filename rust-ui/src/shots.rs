@@ -380,7 +380,7 @@ pub mod tests {
             app.open_welcome();
             app.welcome_step(step);
         }
-        let stops: [Stop; 34] = [
+        let stops: &[Stop] = &[
             ("welcome", |app| welcome(app, 0)),
             ("welcome-light", |app| welcome(app, 1)),
             ("welcome-agents", |app| welcome(app, 2)),
@@ -391,8 +391,23 @@ pub mod tests {
                 app.open_sheet(Sheet::Settings);
                 app.open_new_account();
             }),
-            ("thread", |_| {}),
+            ("tools", |app| {
+                app.new_account = None;
+                app.show_tool_servers(false);
+            }),
+            ("tools-add", |app| app.show_tool_servers(true)),
+            ("advanced", |app| {
+                app.show_tool_servers(false);
+                app.address = "http://127.0.0.1:1".into();
+                app.open_part(crate::pages::Part::Advanced);
+            }),
+            ("thread", |app| {
+                app.show_tool_servers(false);
+                app.sheet = None;
+            }),
+            ("dictating", |app| app.show_dictation(true)),
             ("shell", |app| {
+                app.show_dictation(false);
                 for key in ["group:i1", "i2", "r0"] {
                     app.timeline.opened.insert(key.into());
                 }
@@ -482,7 +497,7 @@ pub mod tests {
             }),
             ("signin", |app| app.page = crate::app::Page::SignIn { link: String::new(), problem: None, answer: None }),
         ];
-        for (name, go) in stops {
+        for (name, go) in stops.iter().copied() {
             if only.as_ref().is_some_and(|only| !only.split(',').any(|it| it == name)) {
                 continue;
             }

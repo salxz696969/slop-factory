@@ -5,6 +5,7 @@ use crate::app::{App, Topic, new_id};
 use crate::drafts::Unsent;
 use crate::model::{ModelSelection, Thread};
 use crate::motion;
+use crate::reader::Hint;
 use crate::theme::{self, icons, sm, xs};
 use eframe::egui::{self, CursorIcon, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -184,7 +185,7 @@ impl App {
                 self.find_moved_folder(&folder.group);
             }
         });
-        if response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(&folder.group).clicked()
+        if response.on_hover_cursor(CursorIcon::PointingHand).hint(&folder.group).clicked()
             && !self.stored.outside_closed.remove(&folder.group)
         {
             self.stored.outside_closed.insert(folder.group.clone());

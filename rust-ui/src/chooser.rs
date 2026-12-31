@@ -4,6 +4,7 @@ use crate::app::App;
 use crate::composer::button;
 use crate::keyboard::field_id;
 use crate::palette::{scrim, sheet_frame};
+use crate::reader::Hint;
 use crate::split::Side;
 use crate::theme::{self, icons, sm, xs};
 use eframe::egui::{self, Align2, CursorIcon, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
@@ -139,7 +140,7 @@ impl App {
                         let spot = crate::bar::square(end - 24.0, row.center().y - 14.0, 28.0);
                         let button =
                             crate::bar::icon_button(ui, spot, "Open beside", icons::COLUMNS_2, 15.0, theme::icon());
-                        if button.on_hover_text("Open beside").clicked() {
+                        if button.hint("Open beside").clicked() {
                             (chosen, beside) = (Some(choice.id.clone()), true);
                         }
                         end = spot.left() - 8.0;

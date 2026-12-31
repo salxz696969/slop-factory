@@ -69,10 +69,11 @@ fn bytes_of(hex: &str) -> Option<Vec<u8>> {
 /// From now on `seal` uses a key from the keychain, which is made the first time. Without this call, as in tests and
 /// for a window with a folder of its own, nothing touches the keychain.
 pub fn use_own_key() {
+    // Elsewhere the file itself is closed to others, see `stored.rs` of the window.
+    if !cfg!(target_os = "macos") {
+        return;
+    }
     KEY.get_or_init(|| {
-        if !cfg!(target_os = "macos") {
-            return None;
-        }
         let known = read(OWN).or_else(|| {
             let new = hex(&crate::time::random::<32>());
             // Read again, so that nothing is sealed with a key that was not kept.

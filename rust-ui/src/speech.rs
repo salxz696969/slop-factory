@@ -1,5 +1,6 @@
 //! The system synthesizes each reply into a seekable in-memory stream. Only the pipes carry text.
 use crate::motion;
+use crate::reader::Hint;
 use crate::theme::{self, Icon, icons, xs};
 use eframe::egui::{self, Painter, Pos2, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
 use std::io::{BufRead, BufReader, Write};
@@ -64,11 +65,59 @@ fn player() -> Command {
     command
 }
 
+/// The voices that the system has, for `voices::SYSTEM`. Asking takes a second or two.
+pub fn system_voices() -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    let answer = Command::new("/usr/bin/say").args(["-v", "?"]).stdin(Stdio::null()).output();
+    #[cfg(not(target_os = "macos"))]
+    let answer = {
+        let ask = |mut child: Child| {
+            writeln!(child.stdin.take().expect("piped input"), "voices")?;
+            child.wait_with_output()
+        };
+        player().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().and_then(ask)
+    };
+    let answer = answer.map(|answer| String::from_utf8_lossy(&answer.stdout).into_owned()).unwrap_or_default();
+    if cfg!(target_os = "macos") { mac_voices(&answer) } else { answer.lines().map(|it| it.trim().into()).collect() }
+}
+
+/// The English ones of a Mac, without those that are jokes and those that sound the same in every language.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn mac_voices(list: &str) -> Vec<String> {
+    const JOKES: [&str; 19] = [
+        "Albert",
+        "Bad News",
+        "Bahh",
+        "Bells",
+        "Boing",
+        "Bubbles",
+        "Cellos",
+        "Fred",
+        "Good News",
+        "Jester",
+        "Junior",
+        "Kathy",
+        "Organ",
+        "Ralph",
+        "Superstar",
+        "Trinoids",
+        "Whisper",
+        "Wobble",
+        "Zarvox",
+    ];
+    let voice = |line: &str| {
+        let (name, language) = line.split('#').next()?.trim_end().rsplit_once(' ')?;
+        let (name, plain) = (name.trim_end(), !name.contains("(English"));
+        (language.starts_with("en_") && plain && !JOKES.contains(&name)).then(|| name.to_owned())
+    };
+    list.lines().filter_map(voice).collect()
+}
+
 #[derive(Default)]
 pub struct Speech {
     player: Option<Player>,
     speed: Option<u16>,
-    /// One of `voices.rs`. Only a Mac has them to choose from.
+    /// One of `voices.rs`, or one of the system.
     pub voice: String,
     pub selection: Option<(Pos2, String, String)>,
 }
@@ -201,7 +250,7 @@ fn control(ui: &Ui, rect: Rect, name: &str, round: f32, draw: impl FnOnce(&Paint
     motion::press(ui, &response, since);
     let (enabled, label) = (ui.is_enabled(), name.to_owned());
     response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Button, enabled, &label));
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name)
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(name)
 }
 
 // Google Material Icons, recolored for the app. See assets/material-icons-LICENSE.txt.
@@ -374,5 +423,19 @@ impl Player {
         painter.circle_filled(pos2(end, track.center().y), 5.0 + 1.5 * near, theme::primary());
         xs(theme::muted()).at(painter, row.min, &stamp(at));
         painter.galley(pos2(row.right() - whole.size().x, row.top()), whole, theme::muted());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_mac_offers_the_voices_that_are_no_jokes() {
+        let list = "Albert              en_US    # Hello! My name is Albert.\n\
+            Alice               it_IT    # Ciao! Mi chiamo Alice.\n\
+            Ava (Premium)       en_US    # Hello! My name is Ava.\n\
+            Bad News            en_US    # Hello! My name is Bad News.\n\
+            Daniel              en_GB    # Hello! # My name is Daniel.\n\
+            Eddy (English (UK)) en_GB    # Hello! My name is Eddy.\n";
+        assert_eq!(super::mac_voices(list), ["Ava (Premium)", "Daniel"]);
     }
 }

@@ -44,6 +44,7 @@ fn install_cli(bundled: &[u8]) -> io::Result<Option<std::path::PathBuf>> {
     std::fs::create_dir_all(&folder)?;
     let temp = folder.join(format!("slop-{}.download", std::process::id()));
     std::fs::write(&temp, bundled)?;
+    crate::update::let_run(&temp)?;
     let result = std::fs::rename(&temp, cli);
     if result.is_err() {
         let _ = std::fs::remove_file(temp);

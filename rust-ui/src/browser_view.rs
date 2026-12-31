@@ -11,6 +11,7 @@ use crate::keyboard::{field_id, pressed_in};
 use crate::log::Area;
 use crate::motion;
 use crate::peek::Keyed;
+use crate::reader::Hint;
 use crate::strip::Strip;
 #[cfg(not(windows))]
 use crate::theme::rgb;
@@ -66,10 +67,10 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Option<&TextureHandle>, co
 fn small_button(ui: &Ui, rect: Rect, name: &str, icon: Icon, on: bool, hint: &str) -> bool {
     if !on {
         icon.draw(ui.painter(), rect.center(), 14.0, tint(theme::text(), 0.4));
-        ui.interact(rect, ui.scope_id().with(("disabled browser button", name)), Sense::hover()).on_hover_text(hint);
+        ui.interact(rect, ui.scope_id().with(("disabled browser button", name)), Sense::hover()).hint(hint);
         return false;
     }
-    icon_control(ui, rect, name, icon, 14.0, theme::text()).on_hover_text(hint).clicked()
+    icon_control(ui, rect, name, icon, 14.0, theme::text()).hint(hint).clicked()
 }
 
 fn line(ui: &mut Ui, text: &str, keys: &str, on: bool) -> bool {
@@ -84,7 +85,7 @@ fn line(ui: &mut Ui, text: &str, keys: &str, on: bool) -> bool {
     let keys = xs(theme::row_small(lit)).lay(ui.painter(), keys, 100.0);
     ui.painter().galley(pos2(rect.right() - 8.0 - keys.size().x, rect.top() + 6.0), keys, theme::muted());
     let clicked = response.clicked();
-    let response = response.on_hover_text(hint);
+    let response = response.hint(hint);
     if on {
         response.on_hover_cursor(egui::CursorIcon::PointingHand);
     }
@@ -178,8 +179,8 @@ impl App {
             painter.galley_with_override_text_color(tab.min + vec2(start, 4.0), words, color);
             let close = format!("Close {name}");
             let cross = tab_cross(ui, tab, ("browser tab", place), &close, color);
-            let cross = if on { cross.keys(self, &close, "rightPanel.close") } else { cross.on_hover_text(close) };
-            let response = response.on_hover_text(&name);
+            let cross = if on { cross.keys(self, &close, "rightPanel.close") } else { cross.hint(close) };
+            let response = response.hint(&name);
             if response.middle_clicked() || cross.middle_clicked() || cross.clicked() {
                 closes = Some(place);
             } else if response.clicked() {
@@ -401,7 +402,7 @@ impl App {
             let place = square(x, field.top() + 2.0, 24.0);
             let name = if bookmarked { "Remove bookmark" } else { "Bookmark this tab" };
             let color = if bookmarked { theme::primary() } else { theme::muted() };
-            if icon_button(ui, place, name, icons::STAR, 14.0, color).on_hover_text(name).clicked() {
+            if icon_button(ui, place, name, icons::STAR, 14.0, color).hint(name).clicked() {
                 let title = self.browser.tabs.get(id).map(|tab| tab.title.clone()).unwrap_or_default();
                 self.toggle_bookmark(url, &title);
             }
@@ -435,7 +436,7 @@ impl App {
             "{name} is using this tab{}",
             title.map(|it| format!(" for \u{201c}{it}\u{201d}")).unwrap_or_default()
         );
-        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint);
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(hint);
         let fill = if response.hovered() { theme::popup_active() } else { theme::composer() };
         theme::fill(ui.painter(), pill, 8.0, fill);
         ui.painter().rect_stroke(pill, 8.0, Stroke::new(1.0, color.gamma_multiply(0.55)), StrokeKind::Inside);
@@ -889,7 +890,7 @@ impl App {
             false => (icons::VOLUME_2, "Mute tab"),
         };
         let muted = tab.muted;
-        let response = icon_control(ui, rect, &format!("{name} {id}"), icon, 12.0, theme::text()).on_hover_text(name);
+        let response = icon_control(ui, rect, &format!("{name} {id}"), icon, 12.0, theme::text()).hint(name);
         if response.clicked() {
             self.act_on_page(id, Action::Mute(!muted));
         }

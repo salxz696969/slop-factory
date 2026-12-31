@@ -54,7 +54,7 @@ pub fn install(ctx: &Context) {
 }
 
 /// A text of the finished picture, where it stands on the screen.
-struct Words {
+pub struct Words {
     index: usize,
     at: Pos2,
     galley: Arc<Galley>,
@@ -64,7 +64,12 @@ struct Words {
 }
 
 impl Words {
-    fn rect(&self) -> Rect {
+    /// What it says, without the signs that are icons.
+    pub fn said(&self) -> Option<String> {
+        Some(crate::reader::plain(self.galley.text())).filter(|said| !said.is_empty())
+    }
+
+    pub fn rect(&self) -> Rect {
         self.to_screen.mul_rect(self.galley.rect.translate(self.at.to_vec2()).intersect(self.clip))
     }
 
@@ -164,6 +169,13 @@ fn texts(shapes: &[ClippedShape], floating: &[Rect]) -> (Vec<Words>, Vec<(usize,
         }
     }
     (words, covers)
+}
+
+/// The texts of a finished picture that a person can see.
+pub fn readable(shapes: &[ClippedShape]) -> Vec<Words> {
+    let (mut all, covers) = texts(shapes, &[]);
+    all.retain(|words| !hidden(words, words.rect().center(), &covers));
+    all
 }
 
 /// The place of all grounds in it that hide what is below them.

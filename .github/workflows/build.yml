@@ -1,5 +1,5 @@
-# Tests the Rust app and builds the Windows program, an artifact of the run. On `main` it becomes a release when everything
-# passed, and the app offers it.
+# Tests the Rust app and builds the programs for Windows, Mac and Linux, artifacts of the run. On `main` they become a
+# release when everything passed, and the app offers it.
 name: Build
 
 on:
@@ -137,6 +137,48 @@ jobs:
         # One after the other: a window that another test opens takes the keyboard away in the middle of this one.
         run: cargo test --locked --no-fail-fast -- --test-threads=1
 
+  # The look and the parts that only Windows has, such as its paths and its processes. It holds back no release.
+  windows-tests:
+    name: Tests on Windows (${{ matrix.part }})
+    runs-on: windows-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [rust, rust-ui]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          rustup toolchain install "$RUST" --profile minimal
+          rustup default "$RUST"
+          rustc --version
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ${{ matrix.part }}/target
+          key: windows-tests-v1-${{ matrix.part }}-${{ hashFiles('rust/Cargo.lock', 'rust-ui/Cargo.lock') }}
+          restore-keys: windows-tests-v1-${{ matrix.part }}-
+      - name: Tests
+        working-directory: ${{ matrix.part }}
+        run: cargo test --locked --no-fail-fast
+      - name: Pictures of the window
+        if: ${{ matrix.part == 'rust-ui' && !cancelled() }}
+        working-directory: rust-ui
+        run: SHOTS="$RUNNER_TEMP/shots" cargo test --locked shots -- --ignored
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ matrix.part == 'rust-ui' && !cancelled() }}
+        with:
+          name: slop-factory-windows-pictures
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: warn
+          retention-days: 14
+
   program:
     name: Program
     runs-on: ubuntu-24.04
@@ -206,6 +248,8 @@ jobs:
           P
           mkdir pack
           cp "$program" pack/
+          # Under this name it installs itself.
+          cp "$program" pack/slop-factory-setup.exe
           printf 'slop-factory.exe for Windows (x86_64), version %s\n\nSHA-256: %s\nCommit:  %s of %s\n' \
             "$VERSION" "$(sha256sum "$program" | cut -d' ' -f1)" "$GITHUB_SHA" "$GITHUB_REF_NAME" | tee pack/VERSION.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -245,11 +289,30 @@ jobs:
           & "pack/cli/$env:NUMBER/slop.exe" --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           exit 0
+      - name: Install and uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $home_of = "$env:LOCALAPPDATA/Programs/Slop Factory/slop-factory.exe"
+          $link = "$env:APPDATA/Microsoft/Windows/Start Menu/Programs/Slop Factory.lnk"
+          $key = "HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/SlopFactory"
+          # The second time it takes the place of the first.
+          foreach ($time in 1, 2) {
+            $setup = Start-Process pack/slop-factory-setup.exe -ArgumentList "--quiet" -PassThru -Wait
+            if ($setup.ExitCode -ne 0) { throw "The setup ended with $($setup.ExitCode)." }
+          }
+          foreach ($made in $home_of, $link, $key) { if (-not (Test-Path $made)) { throw "$made is missing." } }
+          if ((Get-FileHash $home_of).Hash -ne (Get-FileHash pack/slop-factory.exe).Hash) { throw "Another program." }
+          (Get-ItemProperty $key).DisplayVersion
+          $null = Start-Process $home_of -ArgumentList "uninstall --quiet" -PassThru -Wait
+          foreach ($wait in 1..20) { if (Test-Path $home_of) { Start-Sleep 1 } }
+          foreach ($made in $home_of, $link, $key) { if (Test-Path $made) { throw "$made is still there." } }
+          "It was installed and removed."
 
   mac:
     name: Program for a Mac
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -266,10 +329,10 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             rust-ui/target
-          key: mac-v1-${{ hashFiles('rust/Cargo.lock', 'rust-ui/Cargo.lock') }}-${{ hashFiles('rust/src/**', 'rust/Cargo.toml', 'rust-ui/patched/**') }}
+          key: mac-v2-${{ hashFiles('rust/Cargo.lock', 'rust-ui/Cargo.lock') }}-${{ hashFiles('rust/src/**', 'rust/Cargo.toml', 'rust-ui/patched/**') }}
           restore-keys: |
-            mac-v1-${{ hashFiles('rust/Cargo.lock', 'rust-ui/Cargo.lock') }}-
-            mac-v1-
+            mac-v2-${{ hashFiles('rust/Cargo.lock', 'rust-ui/Cargo.lock') }}-
+            mac-v2-
       - name: Restore file timestamps
         run: python3 rust-ui/tools/ci-mtimes.py restore rust-ui/target
       - name: Build
@@ -282,14 +345,17 @@ jobs:
       - name: Update
         working-directory: rust-ui
         run: |
-          cargo test --release --locked --bin slop-factory -- update::
+          cargo test --release --locked --target aarch64-apple-darwin --bin slop-factory -- update::
       - name: Start
         run: |
           mkdir "$RUNNER_TEMP/slop"
-          ditto -x -k rust-ui/target/mac/slop-factory-mac-arm64.zip "$RUNNER_TEMP/slop"
+          ditto -x -k rust-ui/target/mac/slop-factory-mac.zip "$RUNNER_TEMP/slop"
           app="$RUNNER_TEMP/slop/Slop Factory.app"
           codesign --verify --deep --strict "$app"
           "$app/Contents/MacOS/slop" --version
+          for name in slop-factory slop; do lipo "$app/Contents/MacOS/$name" -verify_arch arm64 x86_64; done
+          # The part for Intel runs here too where Rosetta is installed.
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then arch -x86_64 "$app/Contents/MacOS/slop" --version; fi
           "$app/Contents/MacOS/slop-factory" --data-dir "$RUNNER_TEMP/slop/userdata" --state-dir "$RUNNER_TEMP/slop/window" \
             --port 14093 &
           program=$!
@@ -306,18 +372,65 @@ jobs:
         with:
           name: slop-factory-mac
           path: |
+            rust-ui/target/mac/slop-factory-mac.zip
             rust-ui/target/mac/slop-factory-mac-arm64.zip
             rust-ui/target/mac/VERSION-mac.txt
           if-no-files-found: error
           retention-days: 30
 
-  # What goes wrong for a Mac does not hold back the program for Windows. Its app then waits for the next release.
+  # On an older Ubuntu, because a program for Linux starts only where the C library is as new as here.
+  linux:
+    name: Program for Linux
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          rustup toolchain install "$RUST" --profile minimal
+          rustup default "$RUST"
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends \
+            pkg-config libfontconfig1-dev libxkbcommon-dev libwayland-dev xvfb libgl1-mesa-dri libegl1 libxkbcommon-x11-0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust-ui/target
+          key: linux-v1-${{ hashFiles('rust/Cargo.lock', 'rust-ui/Cargo.lock') }}-${{ hashFiles('rust/src/**', 'rust/Cargo.toml', 'rust-ui/patched/**') }}
+          restore-keys: |
+            linux-v1-${{ hashFiles('rust/Cargo.lock', 'rust-ui/Cargo.lock') }}-
+            linux-v1-
+      - name: Restore file timestamps
+        run: python3 rust-ui/tools/ci-mtimes.py restore rust-ui/target
+      - name: Build
+        run: |
+          SLOP_FACTORY_NUMBER=$(rust-ui/tools/next-number.sh)
+          export SLOP_FACTORY_NUMBER
+          rust-ui/linux/package.sh
+      - name: Stamp cache timestamps
+        run: python3 rust-ui/tools/ci-mtimes.py stamp rust-ui/target
+      - name: Install, start and uninstall
+        run: rust-ui/linux/try.sh rust-ui/target/linux/slop-factory-linux-x86_64.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: slop-factory-linux
+          path: rust-ui/target/linux
+          if-no-files-found: error
+          retention-days: 30
+
+  # What goes wrong for a Mac or Linux does not hold back the program for Windows. Their apps then wait for the next
+  # release.
   release:
     name: Release
     if: >-
       ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.check.result == 'success'
       && needs.windows.result == 'success' && needs.program.result == 'success' && needs.start.result == 'success' }}
-    needs: [check, windows, program, start, mac]
+    needs: [check, windows, program, start, mac, linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -336,18 +449,23 @@ jobs:
         with:
           name: slop-factory-mac
           path: mac
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        if: ${{ needs.linux.result == 'success' }}
+        with:
+          name: slop-factory-linux
+          path: linux
       - name: Publish
         run: |
-          files=(pack/slop-factory.exe pack/VERSION.txt)
-          if grep -q ", version $NUMBER$" mac/VERSION-mac.txt 2>/dev/null; then
-            files+=(mac/slop-factory-mac-arm64.zip mac/VERSION-mac.txt)
-          fi
+          files=(pack/slop-factory-setup.exe pack/slop-factory.exe pack/VERSION.txt)
+          for system in mac linux; do
+            if grep -q ", version $NUMBER$" "$system/VERSION-$system.txt" 2>/dev/null; then files+=("$system"/*); fi
+          done
           last=$(gh release view --json tagName --jq .tagName)
           {
             gh api "repos/$GH_REPO/compare/$last...$GITHUB_SHA" \
               --jq '.commits | reverse | .[] | select(.parents | length == 1) | "- " + (.commit.message | split("\n")[0])' \
               || echo "Commit $GITHUB_SHA"
-            printf '\n```\n%s\n```\n' "$(cat pack/VERSION.txt mac/VERSION-mac.txt 2>/dev/null)"
+            printf '\n```\n%s\n```\n' "$(cat pack/VERSION.txt mac/VERSION-mac.txt linux/VERSION-linux.txt 2>/dev/null)"
           } > notes.md
           gh release create "rust-v$NUMBER" "${files[@]}" \
             --target "$GITHUB_SHA" --title "Slop Factory $NUMBER" --notes-file notes.md --latest

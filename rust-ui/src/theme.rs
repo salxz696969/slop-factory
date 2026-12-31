@@ -471,6 +471,7 @@ pub fn selectable(ui: &Ui, at: Pos2, galley: Arc<Galley>, color: Color32, id: eg
     let rect = galley.rect.translate(at.to_vec2());
     let response = ui.interact(rect, id, egui::Sense::click_and_drag());
     if rect.is_positive() && ui.is_rect_visible(rect) {
+        crate::reader::words(&response, galley.text());
         egui::text_selection::LabelSelectionState::label_text_selection(ui, &response, at, galley, color, Stroke::NONE);
     }
     response
@@ -534,6 +535,7 @@ pub mod icons {
         PENCIL '\u{e1f9}'
         COPY '\u{e09e}'
         GIT_FORK '\u{e28d}'
+        MIC '\u{e118}'
         PAPERCLIP '\u{e12d}'
         FOLDER_TREE '\u{e33c}'
         TEXT_WRAP '\u{e248}'

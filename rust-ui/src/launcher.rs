@@ -7,6 +7,7 @@ use crate::log::Area;
 use crate::motion;
 use crate::palette::key_cap;
 use crate::peek::Keyed;
+use crate::reader::Hint;
 use crate::theme::{self, Icon, icons, sm, tint};
 use crate::viewers::View;
 use eframe::egui::{self, Event, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
@@ -404,10 +405,10 @@ impl App {
             sm(look).at(&painter, row.min + vec2(36.0, 6.0), name);
             key_cap(ui, pos2(row.right() - 30.0, row.top() + 6.0), key, color);
             match missing {
-                Some(why) => drop(response.on_hover_text(why)),
+                Some(why) => drop(response.hint(why)),
                 None if response
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text(crate::shortcuts::key_hint(name, key))
+                    .hint(crate::shortcuts::key_hint(name, key))
                     .clicked() =>
                 {
                     chosen = Some(what)
