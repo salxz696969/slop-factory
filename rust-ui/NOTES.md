@@ -73,12 +73,19 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `memory.rs`        | What uses the memory, behind "RAM"; the server's part is `extra/memory.rs`                |
 | `meters.rs`        | RAM, CPU, GPU, network and disk in the bottom bar; `rust/src/meters.rs` asks the computer |
 | `log.rs`           | What goes into the activity log                                                           |
-| `notices.rs`       | Notifications of Windows; `webview/src/notices.rs` shows them                             |
+| `notices.rs`       | Notifications; `webview/src/notices.rs` shows them                                        |
 | `inside.rs`        | The server in the same program                                                            |
 | `theme.rs`         | Fonts, icons, text styles, and the names of the colors                                    |
-| `look.rs`          | The themes, light and dark, accents, keys and corners, and the colors that come of them   |
+| `look.rs`          | The themes, light and dark, the main button and corners, and the colors that come of them |
 | `look_page.rs`     | The settings: "Look"                                                                      |
-| `key.rs`           | Buttons as the caps of a keyboard                                                         |
+| `key.rs`           | Buttons. The main one is the cap of a keyboard                                            |
+| `rail.rs`          | The strip at the left edge: all agents, the projects, and what is for the whole window    |
+| `sidebar.rs`       | The list of agents beside it                                                              |
+| `heading.rs`       | The heading over the chat, with the buttons for what opens beside it                      |
+| `scene.rs`         | The pictures behind the chat, and how much of them the theme covers                       |
+| `pets.rs`          | A pet for each agent: which one, its name, its mood, and how it stands on the message box |
+| `sounds.rs`        | The sound of typing, and those for an agent that is done or needs the person              |
+| `menu_bar.rs`      | The menus of a Mac at the top of the screen; `webview/src/mac.rs` shows them              |
 | `mascot.rs`        | Sloppy, who stands on empty, loading and failed pages                                     |
 | `talk.rs`          | Live talk: what is worth saying while an agent works, and when; `speech.rs` says it       |
 | `mac.rs`           | What only a Mac needs: the PATH of the person when Finder starts the app                  |
@@ -204,7 +211,12 @@ A new pair of text and ground belongs in the test `text_can_be_read_on_every_gra
   one that cannot be read fails there.
 - `look::changes()` counts up when the look changes. What keeps laid out text or painted pictures compares it.
 - The choice stands with the other settings of the window. `slop_factory_server::provide_look` hands it to the phone page, whose `look.js` wears it.
-- `key.rs` paints a button that stands above its place and goes down while it is held. `Keys::Flat` paints them as plain ones.
+- `key.rs` paints the main button as the cap of a key that goes down while it is held. All other buttons are flat.
+- A theme has its own letters. `theme::letter` loads them; `Type::title` is the text style for titles, which some themes write in capitals.
+- `scene.rs` paints the picture behind the chat (`page`) and a blurred one behind the strips at the left (`panel`). Both are covered with the
+  ground of the theme until every word on it reaches 4.5 to 1. What stands on the page paints no ground of its own, or the picture ends there.
+- `assets/pets.txt` has the drawings of the pets, and `assets/scenes` the pictures. Both were drawn for this app.
+- A look from before the inbox layout is read as the usual one (`MADE`).
 - Sloppy is drawn in `mascot.rs`, out of parts that are colored by the theme. `rust/phone/sloppy.js` is written from there: run the test
   `the_phone_has_the_same_drawings` once with `WRITE=1` after a change. All limbs belong to the body.
 
@@ -212,7 +224,7 @@ A new pair of text and ground belongs in the test `text_can_be_read_on_every_gra
 
 `Shades` in `bar.rs` has every ground of the bars, and `App::shades` gives those of the project in front. Do not write such a number elsewhere.
 
-- The strip with the project tabs is `strip`. The second bar (Search, the tabs of the views, the title of the thread, the head of a side chat in its
+- The strip with the projects is `strip`. The second bar (the tabs of the views, the head of a side chat in its
   column) is `band` with the line `band_line`. The window paints it once over its whole width before anything else, so
   **what stands in it paints no ground of its own**. The bottom bar has the ground of the theme in every project, because the owner wanted it as in version 2 again. Only the thread list paints its part again, because it can lie over the chat.
 - `front` is the open tab, `on` a button that is on. Home and a new tab have the grays of the theme, and so has everything unless "Project color" is on under Look.

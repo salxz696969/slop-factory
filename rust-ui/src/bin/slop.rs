@@ -28,6 +28,9 @@ Usage: slop [--state-dir <folder>] [--window <id>] <command>
   desktop status|stop      See which thread controls the laptop's screen, or take it back
   voice [off|matters|live]
                           See or choose what the app says aloud while agents work
+  look [<part> <value>]    See how the app looks and what there is to choose, or change one part
+  pet <thread-id> [kind] [name]
+                          See the pet of an agent, or give it another one or a name
   input <json>             Send click, move, button, scroll, key, or text to the app
   --version               Print the release number";
 
@@ -79,6 +82,13 @@ fn action(args: &[String]) -> Result<Action, String> {
         [command, mode] if command == "voice" && ["off", "matters", "live"].contains(&&**mode) => {
             let patch = json!({ "patch": { "liveTalk": mode } });
             Action::Rpc { method: "server.updateSettings".into(), payload: patch, first: false }
+        }
+        [command] if command == "look" => Action::Look { part: None, value: None },
+        [command, part, value] if command == "look" => {
+            Action::Look { part: Some(part.clone()), value: Some(value.clone()) }
+        }
+        [command, thread, rest @ ..] if command == "pet" && rest.len() <= 2 => {
+            Action::Pet { thread: thread.clone(), kind: rest.first().cloned(), name: rest.get(1).cloned() }
         }
         [command, input] if command == "input" => Action::Input { input: parse::<Input>(input)? },
         [command] if command == "methods" => {

@@ -3,7 +3,7 @@
 use crate::app::App;
 use crate::bar::{icon_control, square};
 use crate::peek::Keyed;
-use crate::rail::RAIL;
+
 use crate::theme::{self, icons, tint, xs};
 use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
 
@@ -155,7 +155,8 @@ impl App {
     }
 
     /// Where the strips at the left end.
+    #[cfg(test)]
     pub fn left_room(&self) -> f32 {
-        RAIL + if self.has_list() { crate::app::SIDEBAR } else { 0.0 }
+        crate::rail::RAIL + if self.has_list() { crate::app::SIDEBAR } else { 0.0 }
     }
 }

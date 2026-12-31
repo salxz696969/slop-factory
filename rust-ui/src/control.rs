@@ -321,6 +321,8 @@ impl App {
                         .collect::<Vec<_>>()
                 )),
                 Action::Run { command } => self.cli_run(ui, &command),
+                Action::Look { part, value } => self.cli_look(part.as_deref(), value.as_deref()),
+                Action::Pet { thread, kind, name } => self.cli_pet(&thread, kind, name),
                 Action::OpenProject { path } => {
                     if !self.connected || self.is_covered(ui.ctx()) {
                         let _ = answer

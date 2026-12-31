@@ -18,6 +18,8 @@ pub enum Action {
     NewWindow,
     Commands,
     Run { command: String },
+    Look { part: Option<String>, value: Option<String> },
+    Pet { thread: String, kind: Option<String>, name: Option<String> },
     OpenProject { path: String },
     OpenThread { id: String },
     OpenFile { path: String },

@@ -904,6 +904,7 @@ impl App {
         self.load_ideas();
     }
 
+    #[cfg(test)]
     pub fn open_ideas(&mut self) {
         self.open_idea_box();
         self.idea.stays = true;

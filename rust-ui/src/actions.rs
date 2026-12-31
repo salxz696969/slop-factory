@@ -672,6 +672,8 @@ impl App {
                 return;
             }
         }
+        #[cfg(target_os = "macos")]
+        self.follow_menus(ui);
         self.run_shortcuts(ui);
         if self.sheet.is_some() {
             return;

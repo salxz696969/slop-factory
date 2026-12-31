@@ -490,6 +490,8 @@ pub struct App {
     pub closed_tabs: Vec<(usize, ProjectTab)>,
     /// Set by Ctrl+Shift+T when nothing is closed in this window and a closed window should reopen.
     pub wants_reopen_window: bool,
+    /// Commands from the menus of a Mac, for the next picture.
+    pub chosen_in_menus: Vec<String>,
     /// True when `Windows` has closed windows available to reopen.
     pub has_closed_windows: bool,
     /// The person closed this window.
@@ -692,6 +694,7 @@ impl App {
             cross_drag: Arc::new(Mutex::new(CrossDrag::default())),
             closed_tabs: Vec::new(),
             wants_reopen_window: false,
+            chosen_in_menus: Vec::new(),
             has_closed_windows: false,
             closed: false,
             is_guest: false,

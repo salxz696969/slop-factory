@@ -115,6 +115,8 @@ mod system {
         };
         let tray = made().map_err(|error| error.to_string())?;
         TRAY.with_borrow_mut(|slot| *slot = Some(tray));
+        #[cfg(target_os = "macos")]
+        crate::mac::show_status(title);
         Ok(())
     }
 
@@ -232,7 +234,7 @@ mod system {
     }
 }
 
-/// Keeps what would be shown, for the tests.
+/// Keeps what is shown, also for the tests. On a Mac an item in the menu bar shows it.
 #[cfg(not(windows))]
 mod system {
     use super::Action;
@@ -258,6 +260,8 @@ mod system {
 
     pub fn clear() {
         TRAY.with_borrow_mut(Option::take);
+        #[cfg(target_os = "macos")]
+        crate::mac::clear_status();
     }
 
     pub fn take() -> Vec<Action> {

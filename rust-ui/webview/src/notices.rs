@@ -1,4 +1,4 @@
-//! Notifications of Windows, and bringing a window to the front after a click on one. They are here because
+//! Notifications, and bringing a window to the front after a click on one. They are here because
 //! that needs `unsafe`. Everything belongs to the thread of the windows; only a click comes on another one.
 
 pub use system::*;
@@ -13,6 +13,16 @@ pub struct Notice<'a> {
     pub text: &'a str,
     /// A small line below.
     pub from: &'a str,
+    /// Whether it can be answered with Allow or No. Only a Mac has the buttons for it.
+    pub asks: bool,
+}
+
+/// What the person did with a notification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Open,
+    Allow,
+    No,
 }
 
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
@@ -43,7 +53,7 @@ fn plain(text: &str) -> String {
 
 #[cfg(windows)]
 mod system {
-    use super::{APP, Notice, xml};
+    use super::{APP, Choice, Notice, xml};
     use crate::wire::Window;
     use std::cell::RefCell;
     use std::collections::HashMap;
@@ -63,14 +73,14 @@ mod system {
         ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP))
     }
 
-    pub fn show(notice: &Notice, clicked: impl Fn() + Send + 'static) -> std::result::Result<(), String> {
+    pub fn show(notice: &Notice, clicked: impl Fn(Choice) + Send + 'static) -> std::result::Result<(), String> {
         hide(notice.key);
         let made = || -> Result<ToastNotification> {
             let document = XmlDocument::new()?;
             document.LoadXml(&HSTRING::from(xml(notice)))?;
             let toast = ToastNotification::CreateToastNotification(&document)?;
             toast.Activated(&TypedEventHandler::new(move |_, _| {
-                clicked();
+                clicked(Choice::Open);
                 Ok(())
             }))?;
             notifier()?.Show(&toast)?;
@@ -108,32 +118,39 @@ mod system {
     }
 }
 
-/// Keeps what would be shown, for the tests.
+/// Keeps what is shown, also for the tests. Only a Mac really shows it.
 #[cfg(not(windows))]
 mod system {
-    use super::Notice;
+    use super::{Choice, Notice};
     use crate::wire::Window;
     use std::cell::RefCell;
+    use std::sync::{Arc, Mutex, PoisonError};
 
-    type Shown = (String, String, Box<dyn Fn()>);
+    /// A Mac tells of a click on any thread.
+    pub type Clicked = Arc<Mutex<dyn Fn(Choice) + Send>>;
 
     thread_local! {
-        static SHOWN: RefCell<Vec<Shown>> = RefCell::default();
+        static SHOWN: RefCell<Vec<(String, String, Clicked)>> = RefCell::default();
     }
 
-    pub fn show(notice: &Notice, clicked: impl Fn() + Send + 'static) -> Result<(), String> {
+    pub fn show(notice: &Notice, clicked: impl Fn(Choice) + Send + 'static) -> Result<(), String> {
         hide(notice.key);
-        let one: Shown = (notice.key.to_owned(), notice.title.to_owned(), Box::new(clicked));
-        SHOWN.with_borrow_mut(|shown| shown.push(one));
+        let clicked: Clicked = Arc::new(Mutex::new(clicked));
+        #[cfg(target_os = "macos")]
+        crate::mac::show_notice(notice, clicked.clone());
+        SHOWN.with_borrow_mut(|shown| shown.push((notice.key.to_owned(), notice.title.to_owned(), clicked)));
         Ok(())
     }
 
     pub fn hide(key: &str) {
+        #[cfg(target_os = "macos")]
+        crate::mac::hide_notice(key);
         SHOWN.with_borrow_mut(|shown| shown.retain(|(known, ..)| known != key));
     }
 
     pub fn clear() {
-        SHOWN.with_borrow_mut(Vec::clear);
+        let keys: Vec<String> = SHOWN.with_borrow(|shown| shown.iter().map(|(key, ..)| key.clone()).collect());
+        keys.iter().for_each(|key| hide(key));
     }
 
     pub fn bring_to_front(_: Window) {}
@@ -143,8 +160,11 @@ mod system {
         SHOWN.with_borrow(|shown| shown.iter().map(|(key, title, _)| (key.clone(), title.clone())).collect())
     }
 
-    pub fn click(key: &str) {
-        SHOWN.with_borrow(|shown| shown.iter().filter(|(known, ..)| known == key).for_each(|(.., clicked)| clicked()));
+    pub fn click(key: &str, choice: Choice) {
+        let found = SHOWN.with_borrow(|shown| shown.iter().find(|(known, ..)| known == key).map(|it| it.2.clone()));
+        if let Some(clicked) = found {
+            clicked.lock().unwrap_or_else(PoisonError::into_inner)(choice);
+        }
     }
 }
 
@@ -154,7 +174,8 @@ mod tests {
 
     #[test]
     fn a_title_cannot_change_the_notification() {
-        let notice = Notice { key: "a", title: "Finished", text: "</text><b> & \u{1}ខ្មែរ", from: "p" };
+        let notice =
+            Notice { key: "a", title: "Finished", text: "</text><b> & \u{1}ខ្មែរ", from: "p", asks: false };
         assert!(xml(&notice).contains("<text>&lt;/text&gt;&lt;b&gt; &amp;  ខ្មែរ</text>"), "{}", xml(&notice));
     }
 }

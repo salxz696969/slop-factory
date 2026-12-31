@@ -7,6 +7,7 @@ use crate::notices::Notices;
 use crate::stored::Stored;
 use crate::tab_drag::{ActiveCrossDrag, PendingDrop, TabTransfer};
 use crate::theme::{self, icons, sm};
+use crate::webview::notices::Choice;
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -54,6 +55,8 @@ pub struct Windows {
     noted: i64,
     notices: Notices,
     talk: crate::talk::Talk,
+    #[cfg(target_os = "macos")]
+    menu_bar: crate::menu_bar::MenuBar,
 }
 
 impl Windows {
@@ -73,6 +76,8 @@ impl Windows {
             noted: 0,
             notices,
             talk: Default::default(),
+            #[cfg(target_os = "macos")]
+            menu_bar: Default::default(),
         }
     }
 
@@ -94,6 +99,7 @@ impl Windows {
         } else if let Some(near) = near {
             builder = builder.with_position(near.min + vec2(32.0, 32.0));
         }
+        let builder = crate::under_title_bar(builder);
         self.extras.push(Extra { id, number: self.count, builder, app: Arc::new(Mutex::new(app)) });
         ctx.request_repaint();
     }
@@ -173,8 +179,15 @@ impl Windows {
             crate::sounds::tell(asks(thread) || news.iter().any(|(id, _)| asks(id)));
         }
         self.talk(&news, ctx);
-        while let Some(thread) = self.notices.clicked() {
-            self.show_clicked(ctx, &thread);
+        while let Some((thread, asked, choice)) = self.notices.clicked() {
+            let request = self.main.shell.threads.get(&thread).and_then(|it| it.pending_runtime_request.as_ref());
+            let still_asks = request.is_some_and(|request| request.id == asked && !asked.is_empty());
+            match choice {
+                Choice::Allow if still_asks => self.main.decide_for(&thread, &asked, "accept"),
+                Choice::No if still_asks => self.main.decide_for(&thread, &asked, "decline"),
+                // Also when it was answered elsewhere: the person sees what became of it.
+                _ => self.show_clicked(ctx, &thread),
+            }
         }
     }
 
@@ -189,6 +202,24 @@ impl Windows {
             None => self.talk.follow(&mut self.main, ctx),
         }
         self.talk.tell_news(news, &self.main.shell, &self.main.config.settings);
+    }
+
+    /// What was chosen in the menus is for the window in front.
+    #[cfg(target_os = "macos")]
+    fn follow_menu_bar(&mut self, ctx: &egui::Context) {
+        let chosen = self.menu_bar.follow(&self.main, ctx);
+        if chosen.is_empty() {
+            return;
+        }
+        for extra in &self.extras {
+            let mut app = extra.app.lock().unwrap_or_else(PoisonError::into_inner);
+            if app.is_in_front(extra.id) {
+                app.chosen_in_menus.extend(chosen);
+                return ctx.request_repaint_of(extra.id);
+            }
+        }
+        self.main.chosen_in_menus.extend(chosen);
+        ctx.request_repaint_of(ViewportId::ROOT);
     }
 
     /// Handles clicks on the Windows tray icon, also while the window is minimized.
@@ -399,6 +430,8 @@ impl eframe::App for Windows {
         }
         self.notify(ctx);
         self.follow_tray(ctx);
+        #[cfg(target_os = "macos")]
+        self.follow_menu_bar(ctx);
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {

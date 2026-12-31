@@ -3,7 +3,7 @@
 //! comes back when they are put away.
 
 use crate::app::{App, SIDEBAR};
-use eframe::egui::{self, Context, Id, Order, Rect, Sense, Ui, Vec2, pos2, vec2};
+use eframe::egui::{self, Context, Id, Order, Rect, Sense, Ui, Vec2, vec2};
 
 pub const LIST: &str = "thread list over";
 /// The least width of the chat, alone or beside views.
@@ -180,6 +180,7 @@ mod tests {
     use super::*;
     use crate::app::fake;
     use crate::viewers::View;
+    use eframe::egui::pos2;
     use eframe::egui::{Event, Key, Modifiers, PointerButton, RawInput};
 
     fn draw(app: &mut App, size: Vec2, events: Vec<Event>) {

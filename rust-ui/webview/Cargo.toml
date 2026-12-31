@@ -8,6 +8,37 @@ description = "Web pages in the window of the Rust only version, with the WebVie
 [dependencies]
 url = "2"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+  "std",
+  "NSApplication",
+  "NSButton",
+  "NSCell",
+  "NSControl",
+  "NSDockTile",
+  "NSEvent",
+  "NSImage",
+  "NSMenu",
+  "NSMenuItem",
+  "NSResponder",
+  "NSStatusBar",
+  "NSStatusBarButton",
+  "NSStatusItem",
+  "NSView",
+  "objc2-core-foundation",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+  "std",
+  "NSArray",
+  "NSBundle",
+  "NSError",
+  "NSSet",
+  "NSString",
+] }
+objc2-user-notifications = "0.3"
+
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
 webview2-com = "0.39"

@@ -30,7 +30,8 @@ Privacy & Security. From then on it updates itself, without that question.
 
 `rust-ui/mac/package.sh --install` builds it here instead and puts it into `~/Applications`. Command does what Ctrl does on Windows. Live talk and "read aloud" use
 [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) when `~/.local/bin/pocket-tts` is there, and otherwise the voice of
-macOS. Missing: the browser tab, notifications, the tray icon, and agents that use the screen.
+macOS. The menus at the top of the screen have the main commands, the Dock icon says how many agents wait, and a
+notification that asks for permission has the buttons Allow and No. Missing: the browser tab, and agents that use the screen.
 
 ## What to look at there, because it could not be tried in the cloud
 

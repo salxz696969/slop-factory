@@ -63,6 +63,8 @@ mod markdown_edit;
 mod mascot;
 mod memory;
 mod menu;
+#[cfg(target_os = "macos")]
+mod menu_bar;
 mod meters;
 mod minimap;
 mod model;
@@ -261,8 +263,16 @@ fn window(size: [f32; 2], pos: Option<[f32; 2]>, full: bool, scale: f32) -> efra
     {
         viewport = viewport.with_position(egui::pos2(x * scale, y * scale));
     }
-    let viewport = viewport.with_maximized(full).with_icon(icon());
+    let viewport = under_title_bar(viewport.with_maximized(full).with_icon(icon()));
     eframe::NativeOptions { viewport: viewport.with_min_inner_size(least), ..Default::default() }
+}
+
+/// On a Mac the window reaches up to its upper edge, with the three lights over the strip of projects.
+pub fn under_title_bar(window: egui::ViewportBuilder) -> egui::ViewportBuilder {
+    if !cfg!(target_os = "macos") {
+        return window;
+    }
+    window.with_fullsize_content_view(true).with_title_shown(false).with_titlebar_shown(false)
 }
 
 /// The logo, for the window, the taskbar and notifications.

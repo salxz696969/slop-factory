@@ -2,7 +2,7 @@
 
 use crate::app::{App, Page};
 use crate::model::{Group, Shell, Status, Thread};
-use crate::webview::notices::{self, Notice};
+use crate::webview::notices::{self, Choice, Notice};
 use eframe::egui::{Context, ViewportId};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, mpsc};
@@ -45,13 +45,16 @@ struct Known {
     finished: Option<i64>,
 }
 
+/// The thread of a notification, the request that it asked about, and what the person did with it.
+pub type Clicked = (String, String, Choice);
+
 pub struct Notices {
     /// The state of the list that was looked at last.
     changes: Option<u64>,
     known: HashMap<String, Known>,
     shown: HashSet<String>,
-    send: mpsc::Sender<String>,
-    clicks: mpsc::Receiver<String>,
+    send: mpsc::Sender<Clicked>,
+    clicks: mpsc::Receiver<Clicked>,
     registered: bool,
 }
 
@@ -130,10 +133,14 @@ impl Notices {
                 register();
             }
             let from = shell.project(&thread.project_id).map_or("", |project| &project.title);
+            // Only a question of yes or no can be answered there. Any other needs the window.
+            let request = thread.pending_runtime_request.as_ref().filter(|_| thread.status() == Status::Approval);
+            let asked = request.map(|request| request.id.clone()).unwrap_or_default();
+            let asks = !asked.is_empty();
             let (send, ctx, clicked) = (self.send.clone(), ctx.clone(), id.clone());
-            let notice = Notice { key: &id, title, text: &thread.title, from };
-            let shown = notices::show(&notice, move || {
-                let _ = send.send(clicked.clone());
+            let notice = Notice { key: &id, title, text: &thread.title, from, asks };
+            let shown = notices::show(&notice, move |choice| {
+                let _ = send.send((clicked.clone(), asked.clone(), choice));
                 ctx.request_repaint_of(ViewportId::ROOT);
             });
             match shown {
@@ -144,7 +151,7 @@ impl Notices {
         news
     }
 
-    pub fn clicked(&mut self) -> Option<String> {
+    pub fn clicked(&mut self) -> Option<Clicked> {
         self.clicks.try_recv().ok()
     }
 }
@@ -356,9 +363,33 @@ mod tests {
         tell(windows.first(), "b", done(9));
         windows.notify(&ctx);
         assert_eq!(titles(), [is("b", "Finished")]);
-        click("b");
+        click("b", Choice::Open);
         windows.notify(&ctx);
         assert_eq!(windows.first().open.as_deref(), Some("b"));
         assert!(windows.first().sheet.is_none());
+    }
+
+    #[test]
+    fn a_request_can_be_answered_there_but_only_the_one_that_was_shown() {
+        clear();
+        let (mut app, mut wire) = fake::window();
+        let ctx = app.ctx.clone();
+        look(&ctx, false);
+        tell(&mut app, "b", working());
+        let mut windows = Windows::new(app);
+        windows.notify(&ctx);
+        tell(windows.first(), "b", asks("1"));
+        windows.notify(&ctx);
+        click("b", Choice::Allow);
+        windows.notify(&ctx);
+        let (_, sent) = wire.command();
+        assert_eq!((&sent["requestId"], &sent["decision"]), (&json!("1"), &json!("accept")));
+        assert_ne!(windows.first().open.as_deref(), Some("b"), "nothing comes to the front");
+        // The agent asks for something else by now, which the notification did not say.
+        tell(windows.first(), "b", asks("2"));
+        click("b", Choice::Allow);
+        windows.notify(&ctx);
+        assert!(!wire.has_asked("orchestration.dispatchCommand", "runtime-request.respond"));
+        assert_eq!(windows.first().open.as_deref(), Some("b"));
     }
 }

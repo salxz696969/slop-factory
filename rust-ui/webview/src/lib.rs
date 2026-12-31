@@ -7,6 +7,8 @@
 mod desktop;
 mod fingers;
 mod keyboard;
+#[cfg(target_os = "macos")]
+pub mod mac;
 pub mod notices;
 pub mod rules;
 pub mod tray;

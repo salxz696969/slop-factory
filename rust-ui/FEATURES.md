@@ -22,6 +22,14 @@ own (`cloud/rust-feat-*`); all of them are merged here, and their notes stand be
 | 9     | Small windows                                | Done                                            |
 | 5, 15 | The browser in two places                    | Postponed by the owner. Nothing of it was built |
 
+## The window as an inbox
+
+- The strip at the left edge has "All" and a button for each open project, with the number of agents that wait for an answer. Below stand the limits, the activity and the settings.
+- The list beside it has all agents like mails: who it is, the title, when, and what it does now. "Needs you", "Working" and "Done" show only those. A request can be answered there with "Allow" or "No".
+- Each agent has a pet with a name. It reads while the agent works, is glad when it is done and sleeps when nobody is there. In the open chat it stands on the message box; it can be patted and carried. The menu of a thread has "Pet" for another one or a name.
+- Under Look there are 17 themes with letters of their own, 18 pictures behind the chat, 18 sounds of typing, and sounds for an agent that is done or needs you. All of it can be turned off, also with `slop look`.
+- On a Mac the window has no bar for its title, and the commands are in the menus at the top of the screen.
+
 ## Editing and reading
 
 - In a Markdown file, the columns button shows a live preview beside the source, or below it in a narrow pane.

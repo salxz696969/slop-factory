@@ -31,6 +31,18 @@ The method registrations and handlers in the Rust server define the JSON fields.
 
 `slop voice live` lets the app say aloud what the agent of the open chat does while it works. With `slop voice matters` it only says which chat is finished, failed or needs you. `slop voice off` ends both, and `slop voice` shows what is chosen. The last line that was said is `lastSpokenLine` in `slop state`.
 
+## Look and pets
+
+`slop look` shows how the app looks now under `look`, and everything there is to choose under `options`. `slop look <part> <value>` changes one part in all windows at once. Use `on` or `off` for a switch, and `none` for no background, no typing sound or no hat.
+
+```powershell
+slop look theme angkor
+slop look scene rain
+slop look typing none
+```
+
+Each agent has a pet with a name. `slop pet <thread-id>` shows it, and `slop pet <thread-id> <kind> [name]` gives the agent another one. Verify both with the answer or with `slop screen look.png`.
+
 ## Phone step details and alerts
 
 Tap a work step to expand it. To read the same details from the CLI, get the thread's turn items with `orchestration.subscribeThread` above, then use the step's `id`.

@@ -7,7 +7,9 @@ use crate::mascot::{self, Scene};
 use crate::motion;
 use crate::pages::{Sheet, switch};
 use crate::theme::{self, Icon, icons, sm, tint, xs};
+use crate::{pets, scene, sounds};
 use eframe::egui::{self, Color32, CornerRadius, Painter, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
+use serde_json::{Value, json};
 
 const GAP: f32 = 12.0;
 /// The height of the name below the picture of a theme.
@@ -95,6 +97,26 @@ fn action(ui: &Ui, right: f32, top: f32, icon: Icon, words: &str, hint: &str) ->
     (response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint), rect.left())
 }
 
+/// What each part of the look can be.
+fn options() -> Value {
+    let ids = |all: Vec<&str>| json!(all);
+    let mut scenes = json!([null]);
+    scenes.as_array_mut().into_iter().for_each(|all| all.extend(scene::SCENES.map(|(id, _)| json!(id))));
+    let mut typing = json!([null]);
+    typing.as_array_mut().into_iter().for_each(|all| all.extend(sounds::SWITCHES.map(|(id, ..)| json!(id))));
+    let either = json!([true, false]);
+    json!({
+        "theme": ids(look::THEMES.iter().map(|theme| theme.id).collect()),
+        "mode": ["dark", "light", "system"],
+        "keys": ["caps", "low", "flat"],
+        "corners": ["theme", "square", "sharp", "round", "soft"],
+        "scene": scenes, "glass": either, "mascot": either, "pets": either,
+        "pet": ids(std::iter::once(pets::EACH).chain(pets::KINDS.iter().map(|kind| kind.id)).collect()),
+        "hat": ids(pets::HATS.iter().map(|(id, _)| *id).collect()),
+        "typing": typing, "sound_done": either, "sound_asks": either,
+    })
+}
+
 impl App {
     pub fn open_look_page(&mut self) {
         self.open_sheet(Sheet::Settings);
@@ -108,6 +130,49 @@ impl App {
             look::choose(choice);
             self.ctx.request_repaint();
         }
+    }
+
+    /// What `slop look` says, after changing one part when it names one.
+    pub fn cli_look(&mut self, part: Option<&str>, value: Option<&str>) -> Result<Value, String> {
+        let options = options();
+        if let (Some(part), Some(value)) = (part, value) {
+            let known = options.get(part).and_then(Value::as_array);
+            let known = known.ok_or_else(|| format!("There is no {part}. Run slop look to see what there is."))?;
+            let value = match value {
+                "true" | "on" => json!(true),
+                "false" | "off" => json!(false),
+                // No hat is an empty word, no picture and no sound are nothing.
+                "none" if part == "hat" => json!(""),
+                "none" => Value::Null,
+                value => json!(value),
+            };
+            if !known.contains(&value) {
+                return Err(format!("{part} cannot be that. Run slop look to see what there is."));
+            }
+            let mut choice = json!(self.stored.look);
+            choice[part] = value;
+            self.wear(serde_json::from_value(choice).map_err(|error| error.to_string())?);
+        }
+        Ok(json!({ "look": self.stored.look, "options": options }))
+    }
+
+    /// What `slop pet` says, after giving the agent another one when it names one.
+    pub fn cli_pet(&mut self, thread: &str, kind: Option<String>, name: Option<String>) -> Result<Value, String> {
+        if !self.shell.threads.contains_key(thread) {
+            return Err("The thread is unavailable in this window.".into());
+        }
+        let own = self.stored.pets.get(thread).cloned().unwrap_or_default();
+        if let Some(kind) = &kind
+            && !pets::KINDS.iter().any(|known| known.id == kind)
+        {
+            let all: Vec<_> = pets::KINDS.iter().map(|known| known.id).collect();
+            return Err(format!("There is no pet {kind}. There are {}.", all.join(", ")));
+        }
+        if kind.is_some() {
+            self.set_pet(thread, pets::Pet { kind: kind.unwrap_or_default(), name: name.unwrap_or(own.name) });
+        }
+        let pet = self.pet_of(thread);
+        Ok(json!({ "threadId": thread, "kind": pet.kind, "name": pet.name }))
     }
 
     /// From light to dark and back, whatever the computer has.
@@ -379,6 +444,31 @@ mod tests {
         assert_eq!((app.stored.look.mode, app.stored.look.theme.as_str()), (Mode::Light, "clay"));
         app.turn_light(&ctx);
         assert_eq!(app.stored.look.mode, Mode::Dark);
+    }
+
+    #[test]
+    fn an_agent_can_change_the_look_and_its_pet() {
+        let (mut app, _wire) = crate::app::fake::window();
+        for (part, value) in options().as_object().unwrap() {
+            for value in value.as_array().unwrap() {
+                let word = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
+                let word = if value.is_null() || word.is_empty() { "none".to_owned() } else { word };
+                let answer = app.cli_look(Some(part), Some(&word)).unwrap();
+                assert_eq!(&answer["look"][part], value, "{part}");
+            }
+        }
+        let before = app.stored.look.clone();
+        assert!(
+            app.cli_look(Some("theme"), Some("nothing")).is_err() && app.cli_look(Some("made"), Some("1")).is_err()
+        );
+        assert_eq!(app.stored.look, before);
+        let kind = pets::KINDS[3].id;
+        let answer = app.cli_pet("a", Some(kind.into()), Some("Dot".into())).unwrap();
+        assert_eq!((answer["kind"].as_str(), answer["name"].as_str()), (Some(kind), Some("Dot")));
+        assert_eq!(app.cli_pet("a", None, None).unwrap(), answer);
+        assert!(
+            app.cli_pet("a", Some("dragon of nothing".into()), None).is_err() && app.cli_pet("?", None, None).is_err()
+        );
     }
 
     #[test]
