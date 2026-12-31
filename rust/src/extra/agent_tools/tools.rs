@@ -90,10 +90,10 @@ static TOOLS: LazyLock<Vec<(&str, Tool)>> = LazyLock::new(|| {
 /// Whether an agent with this key gets to see a tool, and so to call it.
 fn offered(name: &str, caller: &Caller) -> bool {
     let browser = name.starts_with("preview_") || name.starts_with("t3_preview_");
-    // The screen is the person's own: only on Windows, and never for a helper of an agent.
+    // The screen is the person's own: only on Windows and a Mac, and never for a helper of an agent.
     let screen = name.starts_with("screen_");
     if screen {
-        return cfg!(windows) && !caller.subagent;
+        return slop_factory_screen::WORKS && !caller.subagent;
     }
     caller.browser || !(browser || name == "html_preview")
 }

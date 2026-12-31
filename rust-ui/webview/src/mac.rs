@@ -9,10 +9,10 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSCellImagePosition, NSEventModifierFlags, NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSStatusBar,
-    NSStatusItem,
+    NSApplication, NSCellImagePosition, NSEventModifierFlags, NSImage, NSMenu, NSMenuDelegate, NSMenuItem,
+    NSModalResponseOK, NSOpenPanel, NSStatusBar, NSStatusItem,
 };
-use objc2_foundation::{NSArray, NSBundle, NSSet, NSString, ns_string};
+use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSNumber, NSSet, NSString, NSURL, ns_string};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationAction,
     UNNotificationActionOptions, UNNotificationCategory, UNNotificationCategoryOptions,
@@ -21,8 +21,93 @@ use objc2_user_notifications::{
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+
+/// Has the other windows drawn again, such as while a tab is dragged over one.
+pub fn redraw_other_windows() {
+    let Some(main) = MainThreadMarker::new() else { return };
+    let app = NSApplication::sharedApplication(main);
+    let front = app.keyWindow();
+    for window in app.windows().iter().filter(|window| window.isVisible() && Some(window) != front.as_ref()) {
+        if let Some(view) = window.contentView() {
+            view.setNeedsDisplay(true);
+        }
+    }
+}
+
+/// Asks with the window of the system for files, or for one folder. The answer comes later, and is empty when the
+/// person chose none. Gives whether it could ask.
+pub fn choose(title: &str, start: Option<&Path>, folder: bool, then: impl Fn(Vec<PathBuf>) + 'static) -> bool {
+    let Some(main) = MainThreadMarker::new() else { return false };
+    let panel = NSOpenPanel::openPanel(main);
+    panel.setCanChooseFiles(!folder);
+    panel.setCanChooseDirectories(folder);
+    panel.setCanCreateDirectories(folder);
+    panel.setAllowsMultipleSelection(!folder);
+    panel.setMessage(Some(&ns(title)));
+    if let Some(start) = start {
+        panel.setDirectoryURL(Some(&NSURL::fileURLWithPath(&ns(&start.to_string_lossy()))));
+    }
+    let asked = panel.clone();
+    let done = RcBlock::new(move |answer: isize| {
+        let chosen = if answer == NSModalResponseOK { asked.URLs().to_vec() } else { Vec::new() };
+        then(chosen.iter().filter_map(|url| Some(PathBuf::from(url.path()?.to_string()))).collect());
+    });
+    match NSApplication::sharedApplication(main).keyWindow() {
+        Some(window) => panel.beginSheetModalForWindow_completionHandler(&window, &done),
+        None => panel.beginWithCompletionHandler(&done),
+    }
+    true
+}
+
+/// The keys that macOS itself uses, such as those of Spotlight.
+fn system_keys() -> Vec<crate::Chord> {
+    #[link(name = "Carbon", kind = "framework")]
+    unsafe extern "C" {
+        fn CopySymbolicHotKeys(list: *mut *mut NSArray<NSDictionary<NSString, NSNumber>>) -> i32;
+    }
+    let mut list = std::ptr::null_mut();
+    // SAFETY: it writes a list that belongs to us from then on, or nothing.
+    let list = unsafe {
+        CopySymbolicHotKeys(&mut list);
+        Retained::from_raw(list)
+    };
+    let chord = |entry: Retained<NSDictionary<NSString, NSNumber>>| {
+        let number = |name: &str| entry.objectForKey(&ns(name)).map(|number| number.as_i64());
+        let (code, held) = (number("kHISymbolicHotKeyCode")?, number("kHISymbolicHotKeyModifiers")?);
+        let on = number("kHISymbolicHotKeyEnabled")? != 0;
+        // The signs of the keys are those of the usual keyboard, and only those with Command can be one of ours.
+        const SIGNS: [(i64, char); 14] = [
+            (0, 'A'),
+            (2, 'D'),
+            (3, 'F'),
+            (4, 'H'),
+            (12, 'Q'),
+            (46, 'M'),
+            (45, 'N'),
+            (50, '`'),
+            (44, '/'),
+            (27, '-'),
+            (24, '='),
+            (43, ','),
+            (47, '.'),
+            (1, 'S'),
+        ];
+        let sign = SIGNS.iter().find(|(known, _)| *known == code).map(|(_, sign)| *sign);
+        let key = crate::system::number_of(u16::try_from(code).ok()?, sign)?;
+        let has = |bit: i64| held & bit != 0;
+        (on && has(0x100) && !has(0x1000)).then(|| crate::Chord { key, ctrl: true, alt: has(0x800), shift: has(0x200) })
+    };
+    list.map(|list| list.iter().filter_map(chord).collect()).unwrap_or_default()
+}
+
+/// Whether macOS holds these keys for itself, so that they never reach this window.
+pub fn held_elsewhere(chord: crate::Chord) -> bool {
+    static HELD: std::sync::LazyLock<Vec<crate::Chord>> = std::sync::LazyLock::new(system_keys);
+    HELD.contains(&chord)
+}
 
 /// The keys of a line as a Mac writes them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

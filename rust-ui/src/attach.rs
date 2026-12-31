@@ -407,7 +407,21 @@ fn copied_files(ui: &Ui, held: &mut f64, wanted: bool) -> Vec<PathBuf> {
     arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get().file_list()).unwrap_or_default()
 }
 
-#[cfg(not(windows))]
+/// Files that were copied in the Finder. It gives their names and pictures too, which are then not pasted.
+#[cfg(target_os = "macos")]
+fn copied_files(ui: &Ui, _: &mut f64, wanted: bool) -> Vec<PathBuf> {
+    let pastes = |event: &egui::Event| matches!(event, egui::Event::Paste(_) | egui::Event::PasteImage(_));
+    if cfg!(test) || !wanted || !ui.input(|input| input.events.iter().any(pastes)) {
+        return Vec::new();
+    }
+    let files = arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get().file_list()).unwrap_or_default();
+    if !files.is_empty() {
+        ui.input_mut(|input| input.events.retain(|event| !pastes(event)));
+    }
+    files
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn copied_files(_: &Ui, _: &mut f64, _: bool) -> Vec<PathBuf> {
     Vec::new()
 }
@@ -427,6 +441,17 @@ impl App {
                 let _ = send.send(News::Chosen(key, paths.unwrap_or_default()));
                 answered();
             });
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let (send, key, ctx) = (self.attachments.send.clone(), self.draft_key(), self.ctx.clone());
+            let asks = crate::webview::mac::choose("Attach files", None, false, move |paths| {
+                let _ = send.send(News::Chosen(key.clone(), paths));
+                ctx.request_repaint();
+            });
+            if asks {
+                return;
+            }
         }
         #[cfg(not(windows))]
         self.say("Drop the files on this window to attach them.");
@@ -691,6 +716,9 @@ impl App {
         }
         // What is pasted into another field or a terminal is not for the message.
         let pastes = self.box_takes_words(ui);
+        for path in copied_files(ui, &mut self.attachments.held, pastes) {
+            self.attach_path(&draft, path);
+        }
         let pasted: Vec<_> = ui.input(|input| {
             let pictures = input.events.iter().filter_map(|event| match event {
                 egui::Event::PasteImage(image) if pastes => Some(image.clone()),
@@ -700,9 +728,6 @@ impl App {
         });
         for image in pasted {
             self.attach_picture(&image);
-        }
-        for path in copied_files(ui, &mut self.attachments.held, pastes) {
-            self.attach_path(&draft, path);
         }
         if ui.input(|input| !input.raw.hovered_files.is_empty()) {
             let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("drop"));

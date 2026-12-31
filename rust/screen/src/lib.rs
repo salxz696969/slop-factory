@@ -1,6 +1,7 @@
-//! The screen itself, with the calls of Windows: pictures of it, the windows on it, the mouse and the keyboard. Other
-//! systems have none of it, and the tools say so.
+//! The screen itself, with the calls of Windows or macOS: pictures of it, the windows on it, the mouse and the keyboard.
+//! Other systems have none of it, and the tools say so.
 
+#[cfg(not(target_os = "macos"))]
 use serde_json::Value;
 
 /// The width of the pictures that agents get. Wider screens are made smaller.
@@ -18,7 +19,8 @@ pub struct Picture {
     pub scale: f64,
 }
 
-/// The numbers Windows has for keys, by name, as agents write them: `ctrl+shift+s`, `enter`, `f5`.
+/// The numbers Windows has for keys, by name, as agents write them: `ctrl+shift+s`, `enter`, `f5`. A Mac takes them from
+/// there, with Command in the place of the key of Windows.
 pub fn parse_keys(keys: &str) -> Result<Vec<u16>, String> {
     let named: &[(&str, u16)] = &[
         ("ctrl", 0x11),
@@ -27,6 +29,9 @@ pub fn parse_keys(keys: &str) -> Result<Vec<u16>, String> {
         ("alt", 0x12),
         ("win", 0x5b),
         ("meta", 0x5b),
+        ("cmd", 0x5b),
+        ("command", 0x5b),
+        ("option", 0x12),
         ("enter", 0x0d),
         ("return", 0x0d),
         ("tab", 0x09),
@@ -119,11 +124,19 @@ pub fn encode(
 #[cfg(windows)]
 pub use windows_screen::*;
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(target_os = "macos")]
+pub use mac::*;
+
+/// Whether this system lets a program use its screen at all.
+pub const WORKS: bool = cfg!(any(windows, target_os = "macos"));
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod elsewhere {
     use super::{Picture, Value};
 
-    const ONLY: &str = "Screen control works only on Windows.";
+    const ONLY: &str = "Screen control works only on Windows and on a Mac.";
 
     pub fn picture() -> Result<Picture, String> {
         Err(ONLY.into())
@@ -152,7 +165,7 @@ mod elsewhere {
     pub fn watch_for_escape() {}
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub use elsewhere::*;
 
 #[cfg(windows)]

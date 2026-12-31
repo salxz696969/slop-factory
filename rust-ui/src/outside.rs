@@ -232,7 +232,9 @@ mod tests {
             chat("new", "/shop", "2026-12-30T00:00:00Z", Some("p1")),
             chat("web", "/web", "2026-12-20T00:00:00Z", None),
         ];
+        assert!(app.shell.may_have("outside:claude:new"), "the list is still to come");
         app.shell.apply(json!({ "kind": "outside", "threads": chats, "removed": [] }));
+        assert!(app.shell.may_have("outside:claude:new") && !app.shell.may_have("outside:claude:none"));
         (app, wire)
     }
 

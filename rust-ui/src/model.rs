@@ -340,6 +340,8 @@ impl Thread {
 #[derive(Default)]
 pub struct Shell {
     pub loaded: bool,
+    /// The list of the chats from outside came. It takes a little longer than the other one.
+    pub outside_loaded: bool,
     pub projects: Vec<Project>,
     pub threads: HashMap<String, Thread>,
     /// How often the server told something new.
@@ -347,6 +349,11 @@ pub struct Shell {
 }
 
 impl Shell {
+    /// Whether there is such a thread, or could be.
+    pub fn may_have(&self, id: &str) -> bool {
+        self.threads.contains_key(id) || (!self.outside_loaded && id.starts_with("outside:"))
+    }
+
     /// The projects that were used last, at most eight.
     pub fn recent_projects(&self) -> Vec<String> {
         let mut latest: BTreeMap<&str, i64> = BTreeMap::new();
@@ -379,6 +386,7 @@ impl Shell {
                 self.loaded = true;
             }
             Some("outside") => {
+                self.outside_loaded = true;
                 for id in item["removed"].as_array().into_iter().flatten().filter_map(Value::as_str) {
                     self.threads.remove(id);
                 }

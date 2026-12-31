@@ -469,9 +469,8 @@ unsafe fn hear_own(id: PageId, webview: &ICoreWebView2) -> Result<()> {
     let said = WebMessageReceivedEventHandler::create(Box::new(move |_, arguments| {
         let Some(arguments) = arguments else { return Ok(()) };
         // SAFETY: called on the thread of the page with arguments that are alive.
-        let (from, words) = unsafe {
-            (text(|out| arguments.Source(out)), text(|out| arguments.TryGetWebMessageAsString(out)))
-        };
+        let (from, words) =
+            unsafe { (text(|out| arguments.Source(out)), text(|out| arguments.TryGetWebMessageAsString(out))) };
         if may_go(id, &from) {
             tell(id, Event::Said(words));
         }
@@ -1309,7 +1308,8 @@ unsafe fn take_key(id: PageId, arguments: &ICoreWebView2AcceleratorKeyPressedEve
         let writes = chord.ctrl && down(VK_RMENU.0);
         let system = down(VK_LWIN.0) || down(VK_RWIN.0);
         let own = with(id, |page| page.own.is_some()).unwrap_or(false);
-        let keys = |host: &mut Host| if own { host.own_keys.get(&chord).copied() } else { host.keys.get(&chord).copied() };
+        let keys =
+            |host: &mut Host| if own { host.own_keys.get(&chord).copied() } else { host.keys.get(&chord).copied() };
         let leaves = host(keys).filter(|_| !writes && !system);
         let Some(leaves) = leaves else { return Ok(()) };
         arguments.SetHandled(true)?;

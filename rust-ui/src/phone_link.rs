@@ -39,6 +39,14 @@ fn serve_status() -> std::io::Result<Output> {
         }
         Command::new("tailscale.exe").creation_flags(0x0800_0000).args(["serve", "status", "--json"]).output()
     }
+    // The app from the store of a Mac puts nothing on the path.
+    #[cfg(target_os = "macos")]
+    {
+        let app = std::path::Path::new("/Applications/Tailscale.app/Contents/MacOS/Tailscale");
+        if app.is_file() {
+            return Command::new(app).env("TAILSCALE_BE_CLI", "1").args(["serve", "status", "--json"]).output();
+        }
+    }
     #[cfg(not(windows))]
     Command::new("tailscale").args(["serve", "status", "--json"]).output()
 }

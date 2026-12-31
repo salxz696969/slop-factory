@@ -16,6 +16,9 @@ struct Meter {
     system: sysinfo::System,
     #[cfg(windows)]
     counters: Option<slop_factory_counters::Query>,
+    /// How long the disk had worked in all, in nanoseconds, and when that was read.
+    #[cfg(target_os = "macos")]
+    disk: Option<(u64, Instant)>,
     network: Option<Counted>,
     read: Option<Instant>,
     answer: Value,
@@ -27,7 +30,7 @@ struct Counted {
     at: Instant,
 }
 
-/// What only Windows says. A part without its counter is `None`.
+/// What only Windows and a Mac say. A part without its counter is `None`.
 #[derive(Default)]
 struct Asked {
     /// How fast the processors are, where 1 is their base speed.
@@ -53,6 +56,8 @@ impl Meter {
                 r"\GPU Engine(*)\Utilization Percentage",
                 r"\PhysicalDisk(*)\% Idle Time",
             ]),
+            #[cfg(target_os = "macos")]
+            disk: None,
             network: None,
             read: None,
             answer: Value::Null,
@@ -119,7 +124,7 @@ impl Meter {
             "sampledAt": crate::time::now_ms(),
             "cpuUtilization": f64::from(system.global_cpu_usage()) / 100.0,
             "cpuCount": cpus.len(),
-            "availableMemoryBytes": system.available_memory(),
+            "availableMemoryBytes": available(system),
             "totalMemoryBytes": system.total_memory(),
         });
         let asked = self.asked();
@@ -136,7 +141,12 @@ impl Meter {
         add("gpuUtilization", asked.gpu.map(Into::into));
         let disk = asked.disk.map(|share| {
             let drive = drive();
-            let free = fs4::available_space(format!("{drive}\\")).ok();
+            let place = if cfg!(windows) {
+                format!("{drive}\\")
+            } else {
+                "/".into()
+            };
+            let free = fs4::available_space(place).ok();
             json!({ "drive": drive, "utilization": share, "freeBytes": free })
         });
         add("systemDisk", disk);
@@ -159,14 +169,81 @@ impl Meter {
         }
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    fn asked(&mut self) -> Asked {
+        let gpu = registry("IOAccelerator").and_then(|text| gpu_use(&text));
+        let now = registry("IOBlockStorageDriver")
+            .and_then(|text| disk_time(&text))
+            .map(|busy| (busy, Instant::now()));
+        let before = std::mem::replace(&mut self.disk, now);
+        let disk = before.zip(now).and_then(|((before, from), (now, to))| {
+            let passed = (to - from).as_nanos() as f64;
+            (passed > 0.0).then(|| (now.saturating_sub(before) as f64 / passed).min(1.0))
+        });
+        Asked {
+            speed: None,
+            gpu,
+            // The first time there is nothing to compare with yet.
+            disk: disk.or_else(|| now.map(|_| 0.0)),
+        }
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
     fn asked(&mut self) -> Asked {
         Asked::default()
     }
 }
 
+/// The memory that programs could still have. The library takes away what a Mac pressed together from what is free,
+/// though that lies in what is used, and so says 0 there.
+fn available(system: &sysinfo::System) -> u64 {
+    if cfg!(target_os = "macos") {
+        return system.total_memory().saturating_sub(system.used_memory());
+    }
+    system.available_memory()
+}
+
+/// What macOS knows about the devices of a kind.
+#[cfg(target_os = "macos")]
+fn registry(kind: &str) -> Option<String> {
+    let mut command = std::process::Command::new("/usr/sbin/ioreg");
+    let asked = command.args(["-r", "-d", "1", "-w", "0", "-c", kind]);
+    let asked = asked.output().ok()?;
+    Some(String::from_utf8_lossy(&asked.stdout).into_owned())
+}
+
+/// The numbers after a name, such as `"Total Time (Read)"=1234`.
+#[cfg(any(target_os = "macos", test))]
+fn numbers<'a>(text: &'a str, name: &'a str) -> impl Iterator<Item = u64> + 'a {
+    text.split(name).skip(1).filter_map(|rest| {
+        let rest = rest.strip_prefix("\"=")?;
+        let end = rest.find(|sign: char| !sign.is_ascii_digit());
+        rest[..end.unwrap_or(rest.len())].parse().ok()
+    })
+}
+
+/// The use of the busiest graphics card, from 0 to 1.
+#[cfg(any(target_os = "macos", test))]
+fn gpu_use(text: &str) -> Option<f64> {
+    let most = numbers(text, "\"Device Utilization %").max()?;
+    Some((most as f64 / 100.0).min(1.0))
+}
+
+/// How long the disk that did the most has worked, in nanoseconds: that is the one of the system.
+#[cfg(any(target_os = "macos", test))]
+fn disk_time(text: &str) -> Option<u64> {
+    let read = numbers(text, "\"Total Time (Read)");
+    let written = numbers(text, "\"Total Time (Write)");
+    read.zip(written)
+        .map(|(read, written)| read + written)
+        .max()
+}
+
 /// The drive of Windows, such as `C:`.
 fn drive() -> String {
+    if cfg!(target_os = "macos") {
+        return "this Mac".into();
+    }
     std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into())
 }
 
@@ -221,12 +298,37 @@ fn rates(before: &Counted, now: &Counted) -> Option<(f64, f64)> {
 #[cfg(windows)]
 use slop_factory_counters::cards;
 
-/// Linux says what a card is only by its name, so without a known one nothing is said.
+/// Which card is the one for Wi-Fi. Only the name of the card tells it on Linux.
+#[cfg(target_os = "macos")]
+fn is_wifi(name: &str) -> bool {
+    static CARD: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| {
+        let mut command = std::process::Command::new("/usr/sbin/networksetup");
+        let asked = command.arg("-listallhardwareports").output().ok()?;
+        wifi_card(&String::from_utf8_lossy(&asked.stdout))
+    });
+    CARD.as_deref() == Some(name)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn wifi_card(text: &str) -> Option<String> {
+    let mut lines = text
+        .lines()
+        .skip_while(|line| *line != "Hardware Port: Wi-Fi");
+    let card = lines.nth(1)?.strip_prefix("Device: ")?;
+    Some(card.trim().to_owned())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn is_wifi(name: &str) -> bool {
+    name.starts_with("wl")
+}
+
+/// Without a known name nothing is said.
 #[cfg(not(windows))]
 fn cards() -> Option<Vec<Card>> {
     let networks = sysinfo::Networks::new_with_refreshed_list();
     let card = |(name, data): (&String, &sysinfo::NetworkData)| {
-        let is_wifi = name.starts_with("wl");
+        let is_wifi = is_wifi(name);
         let is_known = is_wifi || name.starts_with("en") || name.starts_with("eth");
         (is_known && !data.ip_networks().is_empty()).then(|| Card {
             id: name
@@ -262,6 +364,20 @@ mod tests {
         lines.push(line(12, 2, "0_engtype_3D", 90.0));
         assert_eq!(busiest_engine(&lines), Some(1.0));
         assert_eq!(busiest_engine(&[]), None);
+    }
+
+    #[test]
+    fn a_mac_tells_how_busy_it_is() {
+        let cards =
+            r#""PerformanceStatistics" = {"Tiler Utilization %"=7,"Device Utilization %"=39}"#;
+        assert_eq!(gpu_use(cards), Some(0.39));
+        assert_eq!(gpu_use("nothing"), None);
+        let disks = r#"{"Total Time (Read)"=0,"Total Time (Write)"=0}
+            {"Total Time (Read)"=500,"Bytes (Read)"=9,"Total Time (Write)"=70}"#;
+        assert_eq!(disk_time(disks), Some(570));
+        let ports = "\nHardware Port: Ethernet\nDevice: en4\n\nHardware Port: Wi-Fi\nDevice: en0\n";
+        assert_eq!(wifi_card(ports).as_deref(), Some("en0"));
+        assert_eq!(wifi_card("Hardware Port: Ethernet\nDevice: en4"), None);
     }
 
     #[test]
@@ -314,6 +430,7 @@ mod tests {
         let mut meter = Meter::new();
         let first = meter.look();
         assert!(first["totalMemoryBytes"].as_u64().unwrap() > 0);
+        assert!(first["availableMemoryBytes"].as_u64().unwrap() > 0);
         assert!(first["cpuUtilization"].is_number());
         assert_eq!(meter.look(), first);
         assert!(

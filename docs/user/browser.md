@@ -25,7 +25,7 @@ Configure defaults in **Settings → Browser**:
 
 ## Agent browser access
 
-Agents can open tabs, navigate, click, type, inspect accessibility snapshots, and take screenshots using Slop Factory's `preview_*` tools.
+Agents can open tabs, navigate, click, type, inspect accessibility snapshots, and take screenshots using Slop Factory's `preview_*` tools. This works on Windows and on a Mac. On a Mac keys, dragging and the wheel are made by scripts, so a page that only trusts real keys does not take them.
 
 - Toggle **Settings → Browser → Agent browser access** (per environment or project override; takes effect when the next agent session starts). When it is off, Slop Factory also stops turning on [Claude in Chrome](./providers-claude.md#claude-in-chrome) automatically. Your own Claude in Chrome settings, such as `--chrome`, still apply.
 - **Floating preview**: By default, agent-opened tabs float over chat, and closing the right panel floats its browser tab (**Settings → Browser → Auto-show floating preview**). Turn this off to open agent tabs in the right panel instead and to close the panel without a float.

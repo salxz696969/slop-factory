@@ -1,7 +1,7 @@
 //! The pages on a Mac: each is a WKWebView in a view of its own that lies over the view the app draws in. Tests and the
 //! cloud use the stand-in there too.
 
-pub use crate::stand_in::{Page, count, gets_keys, page, pretend, press, say, steal};
+pub use crate::stand_in::{Page, count, gets_keys, page, press, pretend, say, steal};
 
 use crate::keyboard::{Holder as Holds, Next, compare};
 use crate::wire::{Action, Area, Chord, Event, Hole, Nav, PageId, Place, Profile, State, Window, tell, wake_with};
@@ -12,8 +12,8 @@ use objc2::runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, available, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSApplication, NSBitmapImageFileType, NSBitmapImageRep, NSColor, NSEvent,
-    NSEventMask, NSEventModifierFlags, NSEventType, NSImage, NSModalResponseOK, NSOpenPanel,
-    NSPrintInfo, NSResponder, NSView, NSWorkspace,
+    NSEventMask, NSEventModifierFlags, NSEventType, NSImage, NSModalResponseOK, NSOpenPanel, NSPrintInfo, NSResponder,
+    NSView, NSWorkspace,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGMutablePath;
@@ -24,17 +24,19 @@ use objc2_foundation::{
 };
 use objc2_quartz_core::{CAShapeLayer, kCAFillRuleEvenOdd};
 use objc2_web_kit::{
-    WKAudiovisualMediaTypes, WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKDownload,
-    WKDownloadDelegate, WKFindConfiguration, WKFindResult, WKFrameInfo, WKMediaCaptureType, WKNavigation,
-    WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
-    WKNavigationResponsePolicy, WKNavigationType, WKOpenPanelParameters, WKPermissionDecision, WKScriptMessage,
-    WKScriptMessageHandler, WKSecurityOrigin, WKUIDelegate, WKUserContentController, WKWebView,
-    WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
+    WKAudiovisualMediaTypes, WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKDownload, WKDownloadDelegate,
+    WKFindConfiguration, WKFindResult, WKFrameInfo, WKMediaCaptureType, WKNavigation, WKNavigationAction,
+    WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse, WKNavigationResponsePolicy, WKNavigationType,
+    WKOpenPanelParameters, WKPermissionDecision, WKScriptMessage, WKScriptMessageHandler, WKSecurityOrigin,
+    WKUIDelegate, WKUserContentController, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::NonNull;
+
+#[path = "webkit_agent.rs"]
+mod agent;
 
 /// The name by which a page of the app itself talks with the window.
 const TALK: &str = "slop";
@@ -681,9 +683,8 @@ pub fn check_keyboard(window: Window) {
     if stand_in::pretends() {
         return stand_in::check_keyboard(window);
     }
-    let holds = holder(window).and_then(|page| {
-        with(page, |kept| Holds { page, seen: kept.place.shown && !kept.place.covered })
-    });
+    let holds = holder(window)
+        .and_then(|page| with(page, |kept| Holds { page, seen: kept.place.shown && !kept.place.covered }));
     match compare(host(|host| host.keyboard), holds) {
         Next::Nothing if holds.is_none() => host(|host| host.keyboard = None),
         Next::Nothing => {}
@@ -700,6 +701,18 @@ pub fn who_has_keyboard(window: Window) -> &'static str {
         return stand_in::who_has_keyboard(window);
     }
     if holder(window).is_some() { "page" } else { "app" }
+}
+
+/// Brings the window of the system that holds this one to the front.
+pub(crate) fn raise(window: Window) {
+    let Some(around) = canvas(window).and_then(|view| view.window()) else { return };
+    let app = NSApplication::sharedApplication(around.mtm());
+    #[allow(deprecated)]
+    app.activateIgnoringOtherApps(true);
+    if around.isMiniaturized() {
+        around.deminiaturize(None);
+    }
+    around.makeKeyAndOrderFront(None);
 }
 
 /// A line of the menu for editing, for the page that has the keyboard. Gives whether there is one.
@@ -781,17 +794,10 @@ fn takes(event: &NSEvent) -> bool {
     true
 }
 
-/// A key as Windows numbers it, with Command in the place of Ctrl.
-fn chord_of(event: &NSEvent) -> Option<Chord> {
-    let held = event.modifierFlags();
-    // Command and Tab are for the programs, so only this one is with Control, as everywhere on a Mac.
-    let tabs = event.keyCode() == 48 && !held.contains(NSEventModifierFlags::Command);
-    if held.contains(NSEventModifierFlags::Control) && !tabs {
-        return None;
-    }
-    let sign = event.charactersIgnoringModifiers().and_then(|signs| signs.to_string().chars().next());
+/// The number Windows has for a key, by its place on the keyboard of a Mac or by its sign.
+pub(crate) fn number_of(code: u16, sign: Option<char>) -> Option<u32> {
     let sign = sign.map(|sign| sign.to_ascii_uppercase());
-    let key = match event.keyCode() {
+    Some(match code {
         36 | 76 => 0x0d,
         48 => 0x09,
         49 => 0x20,
@@ -838,7 +844,19 @@ fn chord_of(event: &NSEvent) -> Option<Chord> {
             '\'' | '"' => 0xde,
             _ => return None,
         },
-    };
+    })
+}
+
+/// A key as Windows numbers it, with Command in the place of Ctrl.
+fn chord_of(event: &NSEvent) -> Option<Chord> {
+    let held = event.modifierFlags();
+    // Command and Tab are for the programs, so only this one is with Control, as everywhere on a Mac.
+    let tabs = event.keyCode() == 48 && !held.contains(NSEventModifierFlags::Command);
+    if held.contains(NSEventModifierFlags::Control) && !tabs {
+        return None;
+    }
+    let sign = event.charactersIgnoringModifiers().and_then(|signs| signs.to_string().chars().next());
+    let key = number_of(event.keyCode(), sign)?;
     Some(Chord {
         key,
         ctrl: held.contains(NSEventModifierFlags::Command) || held.contains(NSEventModifierFlags::Control),
@@ -971,6 +989,9 @@ pub fn open(window: Window, url: &str, profile: Profile, zoom: f64) -> PageId {
             configuration.setApplicationNameForUserAgent(Some(ns_string!("Version/18.3 Safari/605.1.15")));
             configuration.preferences().setElementFullscreenEnabled(true);
             configuration
+                .preferences()
+                .setValue_forKey(Some(&NSNumber::new_bool(true)), ns_string!("developerExtrasEnabled"));
+            configuration
         };
         make(id, window, &configuration, None, url, zoom)
     });
@@ -1020,9 +1041,8 @@ fn load(view: &WKWebView, url: &str) {
 fn blocked(closed: &[rules::Closed]) -> String {
     // A slash or nothing comes after the port in every address that WebKit asks about. It knows no "or" in a filter.
     let ends = |closed: &rules::Closed| ["/", "$"].map(|end| format!("{}{end}", closed.port()));
-    let rule = |end: String| {
-        format!(r#"{{"trigger":{{"url-filter":"^[a-z]+://[^/]*:{end}"}},"action":{{"type":"block"}}}}"#)
-    };
+    let rule =
+        |end: String| format!(r#"{{"trigger":{{"url-filter":"^[a-z]+://[^/]*:{end}"}},"action":{{"type":"block"}}}}"#);
     format!("[{}]", closed.iter().flat_map(ends).map(rule).collect::<Vec<_>>().join(","))
 }
 
@@ -1162,7 +1182,13 @@ pub fn act(id: PageId, action: Action) {
                     decide.call((if allowed { WKPermissionDecision::Grant } else { WKPermissionDecision::Deny },));
                 }
             }
-            // Safari has the tools for these pages, in its menu Develop.
+            // No header names these two, so they are only asked when they are there. Safari has the same tools.
+            Action::DevTools if view.respondsToSelector(sel!(_inspector)) => {
+                let tools: Option<Retained<NSObject>> = msg_send![&view, _inspector];
+                if let Some(tools) = tools.filter(|tools| tools.respondsToSelector(sel!(show))) {
+                    let () = msg_send![&tools, show];
+                }
+            }
             Action::DevTools => {}
             Action::Print => {
                 let operation = view.printOperationWithPrintInfo(&NSPrintInfo::sharedPrintInfo());
@@ -1185,10 +1211,7 @@ pub fn act(id: PageId, action: Action) {
                     view.evaluateJavaScript_completionHandler(&ns(&script), None);
                 }
             }
-            Action::Protocol { number, .. } => {
-                let outcome = Err("Agents can use pages only on Windows, as a Mac has no protocol for it.".into());
-                tell(id, Event::Answer { number, outcome });
-            }
+            Action::Protocol { number, method, parameters } => agent::act(id, number, &method, &parameters),
         }
     }
 }
@@ -1203,7 +1226,8 @@ fn png_of(picture: &NSImage) -> Option<Vec<u8>> {
 /// A name in the folder for downloads that no file has.
 fn free_place(name: &str) -> Option<String> {
     let folder = std::path::PathBuf::from(std::env::var_os("HOME")?).join("Downloads");
-    let clean: String = name.chars().map(|sign| if "/:\\".contains(sign) || sign.is_control() { '_' } else { sign }).collect();
+    let clean: String =
+        name.chars().map(|sign| if "/:\\".contains(sign) || sign.is_control() { '_' } else { sign }).collect();
     let clean = clean.trim_start_matches('.');
     let clean = if clean.is_empty() { "download" } else { clean };
     let (start, end) = clean.rsplit_once('.').map_or((clean, String::new()), |(start, end)| (start, format!(".{end}")));
@@ -1274,9 +1298,8 @@ fn find(id: PageId, view: &WKWebView, main: MainThreadMarker, words: String, bac
         return search();
     }
     let quoted: String = words.chars().map(|sign| format!("\\u{{{:x}}}", u32::from(sign))).collect();
-    let count = format!(
-        "return String(document.body.innerText.toLowerCase().split('{quoted}'.toLowerCase()).length - 1)"
-    );
+    let count =
+        format!("return String(document.body.innerText.toLowerCase().split('{quoted}'.toLowerCase()).length - 1)");
     run(id, &count, move |count| {
         with(id, |page| page.searched.2 = count.ok().and_then(|count| count.parse().ok()).unwrap_or(0));
         search();
@@ -1308,7 +1331,8 @@ fn apart(holes: &[Hole]) -> Vec<Hole> {
                     if left >= right || top >= bottom {
                         return vec![part];
                     }
-                    let area = |x: i32, y: i32, right: i32, bottom: i32| Area { x, y, width: right - x, height: bottom - y };
+                    let area =
+                        |x: i32, y: i32, right: i32, bottom: i32| Area { x, y, width: right - x, height: bottom - y };
                     let rest = [
                         area(it.x, it.y, it.right(), top),
                         area(it.x, bottom, it.right(), it.bottom()),

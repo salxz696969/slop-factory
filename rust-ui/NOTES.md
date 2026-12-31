@@ -130,6 +130,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `update.rs`        | A newer release: finding, downloading and changing to it, and going back if it fails      |
 | `upstream.rs`      | The page "T3 Code updates"; the server's part is `extra/upstream`                         |
 | `webview/`         | The pages themselves, with WebView2: a crate of its own, because of `unsafe`              |
+| `webview/src/webkit_agent.rs` | What agents do with a page on a Mac, as WebKit has no protocol for developers |
 
 Fonts: Inter (from the package the web app uses) and the font of Lucide icons, both made into `.ttf`.
 

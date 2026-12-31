@@ -215,7 +215,7 @@ impl App {
         for id in saved {
             if Some(&id) != open.as_ref()
                 && !self.extra_threads.contains(&id)
-                && (!self.shell.loaded || self.shell.threads.contains_key(&id))
+                && (!self.shell.loaded || self.shell.may_have(&id))
             {
                 self.extra_threads.push(id);
             }
@@ -226,8 +226,8 @@ impl App {
     /// Drops deleted or duplicate extra panes and promotes an extra pane if `self.open` became empty.
     pub fn settle_panes(&mut self) {
         if self.shell.loaded {
-            let known = &self.shell.threads;
-            self.extra_threads.retain(|id| known.contains_key(id));
+            let known = &self.shell;
+            self.extra_threads.retain(|id| known.may_have(id));
         }
         if let Some(open) = self.open.as_deref() {
             self.extra_threads.retain(|id| id != open);

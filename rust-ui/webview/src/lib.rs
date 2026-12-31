@@ -18,11 +18,11 @@ mod wire;
 mod loader;
 #[cfg(windows)]
 mod owner;
+#[cfg(not(windows))]
+mod stand_in;
 #[cfg(windows)]
 #[path = "webview2.rs"]
 mod system;
-#[cfg(not(windows))]
-mod stand_in;
 #[cfg(target_os = "macos")]
 #[path = "webkit.rs"]
 mod system;

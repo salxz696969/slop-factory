@@ -259,6 +259,8 @@ async fn look(app: &App) -> Result<HashMap<String, Value>, Failure> {
 pub async fn tell(app: &App, reply: &Reply) {
     let mut settings = app.settings.changes();
     let mut told: HashMap<String, Value> = HashMap::new();
+    // The app waits for the first list, also when there is nothing on it.
+    let mut is_first = true;
     loop {
         let on = is_on(&app.settings.get());
         let rows = if on {
@@ -278,7 +280,7 @@ pub async fn tell(app: &App, reply: &Reply) {
             .map(|(_, row)| row)
             .collect();
         let removed: Vec<&String> = told.keys().filter(|id| !rows.contains_key(*id)).collect();
-        if !(changed.is_empty() && removed.is_empty()) {
+        if std::mem::take(&mut is_first) || !(changed.is_empty() && removed.is_empty()) {
             let item = json!({ "kind": "outside", "threads": changed, "removed": removed });
             if !reply.chunk(&item.to_string()).await {
                 return;

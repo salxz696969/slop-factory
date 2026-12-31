@@ -40,7 +40,10 @@ own (`cloud/rust-feat-*`); all of them are merged here, and their notes stand be
 - In a Markdown file, the columns button shows a live preview beside the source, or below it in a narrow pane.
 - In a file the keys of VS Code work: Ctrl+D adds the next match, Ctrl+Shift+L all of them, Alt+click and Ctrl+Alt+Up or Down more cursors, Alt+Up and Down move a line, Ctrl+/ makes a comment, F1 lists all of it. Ctrl+Tab goes to the file used before, Ctrl+Shift+[ and ] to the one beside it. On a Mac Ctrl is Command, but not for Ctrl+Tab.
 - The terminal shows the picture behind the chat, or the color of the theme without one.
-- On a Mac the browser beside the chat uses the web engine of the system.
+- On a Mac the browser beside the chat uses the web engine of the system. Agents use its pages there as on Windows: they read, click, type, drag, upload and take pictures, without the pointer of the person.
+- Agents can use the whole screen of a Mac too, after your yes for each thread. macOS asks once for Screen Recording and Accessibility. Esc on the keyboard takes the screen back.
+- On a Mac files are attached with the dialog of the system, and files copied in the Finder can be pasted into the message.
+- On a Mac the meters show the graphics card, the disk, and Wi-Fi or cable too.
 - Files open in the Monaco editor, with colors for many languages and suggestions while you type. Suggestions come from the open files and the words of the language, not from the whole project.
 - Videos, sounds, 3D models, Word, Excel and PowerPoint files, tables, notebooks, diagrams, archives, fonts, books and maps open as a preview. For kinds that are also text, the eye button (`slop run file.togglePreview`) switches between preview and text.
 - Files that a finished reply names show as cards below it, with a first picture on a Mac. A click on a card or on a file you sent opens it beside the chat.

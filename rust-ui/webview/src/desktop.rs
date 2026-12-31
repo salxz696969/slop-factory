@@ -48,7 +48,10 @@ pub fn redraw_other_windows() {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub use crate::mac::redraw_other_windows;
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn redraw_other_windows() {}
 
 /// Use the file association without interpreting a command line.
@@ -101,7 +104,13 @@ pub fn notch() -> f32 {
     100.0
 }
 
-#[cfg(not(windows))]
+/// Whether things may move: not with "Reduce motion".
+#[cfg(target_os = "macos")]
+pub fn animations() -> bool {
+    !objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn animations() -> bool {
     true
 }
@@ -195,7 +204,10 @@ pub fn held_elsewhere(chord: crate::Chord) -> bool {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub use crate::mac::held_elsewhere;
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn held_elsewhere(_chord: crate::Chord) -> bool {
     false
 }

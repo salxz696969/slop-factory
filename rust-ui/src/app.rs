@@ -1528,9 +1528,9 @@ impl App {
             }
         }
         if self.shell.loaded {
-            self.stored.views.retain(|thread, _| self.shell.threads.contains_key(thread));
-            self.stored.beside.retain(|thread, _| self.shell.threads.contains_key(thread));
-            self.other_viewers.retain(|thread, _| self.shell.threads.contains_key(thread));
+            self.stored.views.retain(|thread, _| self.shell.may_have(thread));
+            self.stored.beside.retain(|thread, _| self.shell.may_have(thread));
+            self.other_viewers.retain(|thread, _| self.shell.may_have(thread));
         }
         if self.conversation.loaded
             && let Some(open) = &self.open

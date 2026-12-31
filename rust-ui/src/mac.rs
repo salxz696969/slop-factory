@@ -49,20 +49,6 @@ fn path_in(text: &str) -> Option<String> {
     path.starts_with('/').then(|| path.to_owned())
 }
 
-/// The dialog of the system for a folder. Nothing when the person closes it.
-pub fn choose_folder(start: &str) -> Option<std::path::PathBuf> {
-    const ASK: &str = "on run {start}
-        activate
-        return POSIX path of (choose folder with prompt \"Open folder\" default location (POSIX file start))
-    end run";
-    let start = if std::path::Path::new(start).is_dir() { start.into() } else { std::env::home_dir()? };
-    let asked = std::process::Command::new("/usr/bin/osascript").args(["-e", ASK]).arg(start).output().ok()?;
-    let folder = String::from_utf8(asked.stdout).ok()?;
-    let folder = folder.trim_end_matches('\n');
-    let folder = if folder.len() > 1 { folder.trim_end_matches('/') } else { folder };
-    (asked.status.success() && !folder.is_empty()).then(|| folder.into())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

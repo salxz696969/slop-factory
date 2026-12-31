@@ -166,10 +166,11 @@ const HAS_FOLDER_DIALOG: bool = cfg!(any(windows, all(target_os = "macos", not(t
 #[cfg(target_os = "macos")]
 fn ask_for_folder(ctx: &egui::Context, start: &str) -> std::sync::mpsc::Receiver<Option<std::path::PathBuf>> {
     let (send, receive) = std::sync::mpsc::channel();
-    let (start, answered) = (start.to_owned(), crate::windows::answered(ctx));
-    std::thread::spawn(move || {
-        let _ = send.send(crate::mac::choose_folder(&start));
-        answered();
+    let ctx = ctx.clone();
+    let start = Some(std::path::Path::new(start)).filter(|start| start.is_dir());
+    crate::webview::mac::choose("Open folder", start, true, move |chosen| {
+        let _ = send.send(chosen.into_iter().next());
+        ctx.request_repaint();
     });
     receive
 }

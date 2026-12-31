@@ -26,7 +26,7 @@ pub fn waker(ctx: &egui::Context) -> impl Fn() + Send + 'static {
 }
 
 /// The same after a dialog of Windows. Its window comes to the front, also when another one was used meanwhile.
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(windows)]
 pub fn answered(ctx: &egui::Context) -> impl Fn() + Send + 'static {
     let (ctx, window) = (ctx.clone(), ctx.viewport_id());
     move || ctx.send_viewport_cmd_to(window, ViewportCommand::Focus)

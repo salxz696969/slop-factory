@@ -10,9 +10,11 @@ url = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
+serde_json = "1"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [
   "std",
+  "NSAccessibility",
   "NSAlert",
   "NSApplication",
   "NSButton",
@@ -30,6 +32,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
   "NSPrintOperation",
   "NSBitmapImageRep",
   "NSGraphics",
+  "NSGraphicsContext",
   "NSImageRep",
   "NSResponder",
   "NSStatusBar",
@@ -50,11 +53,14 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
   "NSData",
   "NSDate",
   "NSDictionary",
+  "NSEnumerator",
   "NSError",
   "NSGeometry",
+  "NSJSONSerialization",
   "NSKeyValueCoding",
   "NSKeyValueObserving",
   "NSObject",
+  "NSProcessInfo",
   "NSSet",
   "NSString",
   "NSURL",

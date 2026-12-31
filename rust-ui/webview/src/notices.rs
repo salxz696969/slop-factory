@@ -153,7 +153,12 @@ mod system {
         keys.iter().for_each(|key| hide(key));
     }
 
-    pub fn bring_to_front(_: Window) {}
+    pub fn bring_to_front(window: Window) {
+        #[cfg(target_os = "macos")]
+        crate::system::raise(window);
+        #[cfg(not(target_os = "macos"))]
+        let _ = window;
+    }
 
     /// The keys and titles of what is shown.
     pub fn shown() -> Vec<(String, String)> {
