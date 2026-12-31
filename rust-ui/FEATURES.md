@@ -34,6 +34,9 @@ own (`cloud/rust-feat-*`); all of them are merged here, and their notes stand be
 - "+" opens a window with all projects over whatever is open. Typing finds one, Enter opens it, Cmd+Enter puts it beside.
 - On a Mac a project and its chats go along when their folder is moved or renamed. For older moves there is "Change folder..." in the menu of a project, and "Folder moved..." on a folder of chats from outside.
 - The answer to `/usage` is one line in the chat, and says when a limit is reached. A click shows all of it.
+- The ring at the limits has two layers: the week outside, the five hours inside with its number.
+- `/login`, `/logout`, `/new`, `/resume` and `/settings` belong to the window and are in the `/` list, as are the commands and skills in the project's own `.claude` folder (`projects.listCommands`). A sign-in opens its page in the browser by itself, once.
+- A dialog over the settings always comes to the front (`pages::to_front`). A quick tap brought both to the front together, and the settings hid it.
 - A picture opens with room around it, and a small one is not blown up.
 - Chats of agents that this app did not start (Claude Code, Codex and Copilot in a terminal or elsewhere) are among the agents of their project, or below the list by folder, when "Show chats from outside Slop Factory" is on in the settings. They can be read while they go on. A message starts an agent here that continues from a copy.
 - An agent dragged from the list over the chat splits it like the editor of VS Code: at the left, right, top or bottom, whichever is near the mouse, up to three in each direction. In the middle it opens there. The edges between them can be dragged, and a double click makes them even.

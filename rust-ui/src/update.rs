@@ -775,6 +775,7 @@ impl App {
         if ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape)) {
             pressed = Some("Later");
         }
+        crate::pages::to_front(ui.ctx(), "update");
         let modal = egui::Modal::new(egui::Id::unique("update")).frame(theme::frame(16));
         let wide = crate::room::width(ui.ctx(), 512.0);
         let shown = modal.backdrop_color(crate::palette::scrim()).show(ui.ctx(), |ui| {

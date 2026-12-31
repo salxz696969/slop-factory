@@ -610,7 +610,8 @@ async fn claude(
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|command| command["name"].is_string())
+        // Those with two lines before their name are for Claude Code itself.
+        .filter(|command| command["name"].as_str().is_some_and(|name| !name.starts_with("__")))
         .map(|command| {
             let mut out = json!({ "name": command["name"], "description": command["description"].as_str().unwrap_or_default() });
             if let Some(hint) = command["argumentHint"].as_str().filter(|hint| !hint.is_empty()) {

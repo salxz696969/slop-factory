@@ -350,6 +350,7 @@ impl App {
         if clears {
             picker.words.clear();
         }
+        crate::pages::to_front(ui.ctx(), "project icon");
         let modal = egui::Modal::new(egui::Id::unique("project icon")).frame(sheet_frame(16));
         let shown = modal.backdrop_color(crate::palette::scrim()).show(ui.ctx(), |ui| picker.show(ui, enter));
         match shown.inner {

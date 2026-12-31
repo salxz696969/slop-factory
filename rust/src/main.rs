@@ -11,6 +11,7 @@ mod core;
 mod db;
 mod extra;
 mod files;
+mod folder_commands;
 mod forge;
 mod git_actions;
 mod home;
@@ -114,6 +115,7 @@ fn modules(
     usage::register(registry);
     outside::register(registry);
     moved::register(registry, data_dir);
+    folder_commands::register(registry);
     Ok(())
 }
 

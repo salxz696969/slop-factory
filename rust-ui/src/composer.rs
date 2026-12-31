@@ -999,7 +999,8 @@ impl App {
             self.start_command(command.trim());
             return;
         }
-        if !outside && self.run_own_command(&text) {
+        let for_window = crate::side::command_in(&text).is_some_and(|(name, _)| crate::side::is_for_window(name));
+        if (!outside || for_window) && self.run_own_command(&text) {
             return;
         }
         let files = match self.files_to_send() {

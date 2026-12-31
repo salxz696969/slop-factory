@@ -171,6 +171,9 @@ Type `:skill-name` to use the same skill picker as a text expander on web, deskt
 
 - Skills also appear in the `/` menu unless you disable **Settings → Chat → Show skills in slash menu** (under Advanced).
 - Provider commands must start the message. `/model` and `$` skills work on any line.
+- `/login` shows the account of the chosen provider in **Settings → Providers** and starts its sign-in; the page opens in your browser. `/logout` signs out, after a question.
+- `/new` starts a thread, `/resume` searches your threads, and `/settings` opens the settings.
+- Commands and skills in the project's own `.claude/commands` and `.claude/skills` folders are listed too.
 - `/fork` opens a new thread with the conversation through the last completed agent reply.
 - `/compact` reduces context usage when supported by the provider. The **Compact** button in the context menu does the same.
 - `/clear` starts a fresh provider session in the same thread (earlier messages and diffs stay visible above a **New session** divider).

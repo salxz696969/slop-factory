@@ -28,11 +28,15 @@ struct SignIn {
     typed_for: String,
     /// A button was pressed and has no answer yet.
     pending: bool,
+    /// The page opens by itself as soon as it is known, because the person just asked to sign in.
+    opens: bool,
 }
 
 #[derive(Default)]
 pub struct SignIns {
     all: HashMap<String, SignIn>,
+    /// The account of `/login`, whose sign-in begins as soon as its state is known.
+    wanted: Option<String>,
 }
 
 impl SignIns {
@@ -221,7 +225,7 @@ impl App {
         match outcome {
             Ok(_) if took => sign_in.typed.clear(),
             Ok(_) => {}
-            Err(problem) => sign_in.problem = Some(problem),
+            Err(problem) => (sign_in.problem, sign_in.opens) = (Some(problem), false),
         }
     }
 
@@ -234,6 +238,41 @@ impl App {
         payload["instanceId"] = id.into();
         let took = matches!(what, "provider.auth.respond" | "provider.auth.complete");
         self.ask(what, payload, Topic::SignInAsked { id: id.to_owned(), took });
+    }
+
+    /// The account of the message box, when this app can sign in to it. Otherwise it says why not.
+    fn account_to_sign_in(&mut self) -> Option<String> {
+        let id = self.chosen_model().instance_id;
+        let can = self.config.provider(&id).map(|it| it["setup"]["canAuthenticate"] == true);
+        match can {
+            Some(true) => return Some(id),
+            Some(false) => {
+                let name = self.config.account_name(&id);
+                self.say(format!("{name} signs in with its own program, in a terminal."));
+            }
+            None => self.open_sheet(Sheet::Settings),
+        }
+        None
+    }
+
+    /// Begins to sign in to the account that the settings show, as soon as its state is known.
+    pub fn sign_in_soon(&mut self, id: &str) {
+        self.sign_ins.wanted = Some(id.to_owned());
+    }
+
+    /// Shows the account of the message box, and begins to sign in when nobody is. Somebody who is signed in chooses
+    /// there, because changing the account ends what its agents do now.
+    pub fn log_in(&mut self) {
+        let Some(id) = self.account_to_sign_in() else { return };
+        self.pages.account = Some(id.clone());
+        self.open_sheet(Sheet::Settings);
+        self.sign_in_soon(&id);
+    }
+
+    pub fn log_out(&mut self) {
+        let Some(id) = self.account_to_sign_in() else { return };
+        let title = format!("{} on {}", self.config.account_name(&id), self.machine_name());
+        self.question = Some(Question::SignOut { id, title });
     }
 
     pub fn sign_out(&mut self, id: &str) {
@@ -329,7 +368,10 @@ impl App {
             };
             let (clicked, next) = wide_button(ui, end, top, words, "sign in", Look::Outline, can);
             end = next - 6.0;
-            if clicked {
+            let settled = known && (can || signed_in);
+            let wanted = settled && self.sign_ins.wanted.take_if(|wanted| wanted == id).is_some();
+            if clicked || (wanted && can && !signed_in) {
+                self.sign_ins.all.entry(id.to_owned()).or_default().opens = true;
                 let here = if self.is_own_machine() { "server" } else { "client" };
                 let mut payload = json!({ "callbackMode": here });
                 if methods.iter().any(|one| one["id"] == method.as_str()) {
@@ -352,6 +394,15 @@ impl App {
                 }
                 end = place.left() - 6.0;
             }
+        }
+
+        if asked["type"] == "browser"
+            && asked["requiresConsent"] != true
+            && let Some(page) = page_of(&state)
+            && let Some(sign_in) = self.sign_ins.all.get_mut(id)
+            && std::mem::take(&mut sign_in.opens)
+        {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(page));
         }
 
         // The words, in what the buttons leave.
@@ -454,6 +505,95 @@ mod tests {
         app.open_sheet(Sheet::Settings);
         (0..2).for_each(|_| draw(&mut app));
         (app, wire)
+    }
+
+    fn drawn(app: &mut App) -> Vec<String> {
+        let ctx = app.ctx.clone();
+        let screen_rect = Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(1400.0, 900.0)));
+        let mut output = ctx.run_ui(RawInput { screen_rect, ..RawInput::default() }, |ui| app.window(ui));
+        output.textures_delta.clear();
+        let opened = output.platform_output.commands.into_iter().filter_map(|command| match command {
+            egui::OutputCommand::OpenUrl(link) => Some(link.url),
+            _ => None,
+        });
+        opened.collect()
+    }
+
+    #[test]
+    fn login_begins_at_once_and_opens_the_page_once() {
+        let (mut app, mut wire) = window();
+        app.sheet = None;
+        draw(&mut app);
+        let model = app.config.providers[0]["instanceId"].as_str().unwrap().to_owned();
+        app.pages.account = Some(model.clone());
+        app.open_sheet(Sheet::Settings);
+        app.sign_in_soon(&model);
+        draw(&mut app);
+        let stream = wire.asked("provider.auth.subscribe").0;
+        let idle = json!({ "phase": "idle", "flowId": null, "methods": [], "interaction": null });
+        app.take_event(crate::client::Event::Values(stream, vec![idle]));
+        draw(&mut app);
+        let (id, _) = wire.asked("provider.auth.start");
+        app.finish(id, Ok(Value::Null));
+        assert!(drawn(&mut app).is_empty());
+        let page = json!({ "phase": "waiting", "flowId": "one", "methods": [], "interaction": {
+            "type": "browser", "id": "browser", "url": "https://example.com/in", "acceptsCallback": false } });
+        app.take_event(crate::client::Event::Values(stream, vec![page]));
+        assert_eq!(drawn(&mut app), ["https://example.com/in"]);
+        assert!(drawn(&mut app).is_empty(), "only once");
+    }
+
+    /// Draws with these events and gives the middle of the words, when they stand somewhere.
+    fn place_of(app: &mut App, at: f64, words: &str, events: Vec<egui::Event>) -> Option<egui::Pos2> {
+        fn search(shape: &egui::Shape, words: &str) -> Option<egui::Pos2> {
+            match shape {
+                egui::Shape::Vec(all) => all.iter().find_map(|one| search(one, words)),
+                egui::Shape::Text(text) if text.galley.text() == words => Some(text.visual_bounding_rect().center()),
+                _ => None,
+            }
+        }
+        let ctx = app.ctx.clone();
+        let screen_rect = Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(1400.0, 900.0)));
+        let input = RawInput { screen_rect, events, time: Some(at), ..RawInput::default() };
+        let mut output = ctx.run_ui(input, |ui| app.window(ui));
+        output.textures_delta.clear();
+        output.shapes.iter().find_map(|shape| search(&shape.shape, words))
+    }
+
+    #[test]
+    fn sign_out_asks_each_time() {
+        let (mut app, mut wire) = window();
+        app.config.providers[0]["auth"] = json!({ "status": "authenticated", "email": "me@example.com" });
+        let stream = wire.asked("provider.auth.subscribe").0;
+        let idle = json!({ "phase": "idle", "flowId": null, "methods": [], "interaction": null });
+        app.take_event(crate::client::Event::Values(stream, vec![idle]));
+        let mut now = 10.0;
+        for turn in 0..3 {
+            let mut click = |app: &mut App, words: &str| {
+                let mut at = None;
+                for _ in 0..4 {
+                    now += 0.3;
+                    at = place_of(app, now, words, Vec::new());
+                }
+                let pos = at.unwrap_or_else(|| panic!("no {words} in turn {turn}"));
+                let button = egui::PointerButton::Primary;
+                let press =
+                    |pressed| egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
+                now += 0.05;
+                // As with a tap: both in one picture.
+                place_of(app, now, words, vec![egui::Event::PointerMoved(pos), press(true), press(false)]);
+            };
+            // This brings the settings to the front.
+            click(&mut app, "Setup");
+            click(&mut app, "Sign out");
+            assert!(app.question.is_some(), "turn {turn}");
+            click(&mut app, if turn == 0 { "Cancel" } else { "Confirm" });
+            assert!(app.question.is_none(), "turn {turn}");
+            if turn > 0 {
+                let (id, _) = wire.asked("provider.auth.logout");
+                app.finish(id, Ok(json!({})));
+            }
+        }
     }
 
     fn waits_for_a_key(flow: &str) -> Value {

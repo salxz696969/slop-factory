@@ -239,6 +239,8 @@ pub enum Topic {
     Restore(String, Value),
     /// Files whose name fits what follows the `@`.
     Mention(String),
+    /// The commands that Claude finds in this folder.
+    FolderCommands(String),
     /// Where a file of the message box goes.
     Upload(String),
     /// The order of the accounts, with the number of the change.
@@ -311,6 +313,7 @@ impl Topic {
             | Topic::Commits
             | Topic::Contents(_)
             | Topic::Mention(_)
+            | Topic::FolderCommands(_)
             | Topic::RepoOverview
             | Topic::RepoBoard
             | Topic::RepoPrDetail
@@ -1250,6 +1253,7 @@ impl App {
             (Some(Topic::PageReported(tab)), Err(_)) => self.tab_forgotten(&tab),
             (Some(Topic::Restore(draft, file)), outcome) => self.hear_restore(&draft, file, outcome),
             (Some(Topic::Mention(query)), outcome) => self.hear_mention(&query, outcome),
+            (Some(Topic::FolderCommands(folder)), outcome) => self.hear_folder_commands(folder, outcome),
             (Some(Topic::Continued { thread, from, unsent }), outcome) => {
                 self.hear_continued(thread, &from, unsent, outcome);
             }

@@ -1052,6 +1052,7 @@ impl App {
         let drawing_now = self.attachments.drawing.clone();
         let whole =
             egui::Modal::default_area(egui::Id::unique("enlarged")).anchor(egui::Align2::LEFT_TOP, vec2(0.0, 0.0));
+        crate::pages::to_front(ui.ctx(), "enlarged");
         let modal = egui::Modal::new(egui::Id::unique("enlarged")).frame(egui::Frame::NONE).area(whole);
         let shown = modal.backdrop_color(tint(Color32::BLACK, 0.72)).show(ui.ctx(), |ui| {
             let (rect, response) = ui.allocate_exact_size(area.size(), Sense::click());

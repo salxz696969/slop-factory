@@ -129,6 +129,14 @@ pub fn front(groups: &[Group]) -> Option<&Group> {
     groups.iter().find(is_gemini).or_else(|| groups.first())
 }
 
+/// What the two layers of the ring in the strip show: the long limit outside and the short one inside. An account with
+/// several pools shows the fullest of each, and one with a single limit has one ring.
+fn layers(groups: &[Group]) -> (Option<f32>, Option<f32>) {
+    let readings = || groups.iter().flat_map(|group| &group.readings);
+    let most = |short: bool| readings().filter(|it| it.is("session") == short).map(|it| it.used).reduce(f32::max);
+    (most(false), most(true))
+}
+
 /// Why an account shows no limits.
 fn notice(limits: &Value) -> &str {
     let given = limits["unavailable"]["message"].as_str();
@@ -184,7 +192,8 @@ fn arc_in(painter: &Painter, center: Pos2, radius: f32, used: f32, color: Color3
 }
 
 impl App {
-    /// How much of its limit the account of the message box used, as a ring in the strip at the left. It opens the usage page.
+    /// How much of its limit the account of the message box used, as a ring in the strip at the left: the
+    /// week outside, the five hours and their number inside. It opens the usage page.
     pub fn limits_button(&mut self, ui: &Ui, rect: Rect) {
         let painter = ui.painter();
         let mut unseen = painter.clone();
@@ -196,12 +205,17 @@ impl App {
         crate::keyboard::ring(painter, &response, 8.0);
         let provider = self.config.provider(&self.chosen_model().instance_id).map(|it| &it["usageLimits"]);
         let groups = provider.filter(|limits| !limits.is_null()).map(|limits| groups(limits, self.now));
-        let used = groups.iter().flatten().flat_map(|group| &group.readings).map(|reading| reading.used);
-        match used.max_by(|one, other| one.total_cmp(other)) {
-            Some(used) => {
-                wide_ring(painter, rect.center(), 11.5, used);
-                let look = xs(theme::text()).size(9.0, 11.0).weight(700.0);
-                let words = look.lay(painter, &format!("{used:.0}"), 24.0);
+        let (outer, inner) = layers(groups.as_deref().unwrap_or_default());
+        match outer.or(inner) {
+            Some(only) => {
+                wide_ring(painter, rect.center(), 13.0, only);
+                if let Some(inner) = inner.filter(|_| outer.is_some()) {
+                    wide_ring(painter, rect.center(), 9.5, inner);
+                }
+                let number = inner.unwrap_or(only);
+                let size = if number >= 99.5 { 6.5 } else { 8.0 };
+                let words = xs(theme::text()).size(size, 10.0).weight(700.0);
+                let words = words.lay(painter, &format!("{number:.0}"), 24.0);
                 painter.galley(rect.center() - words.size() / 2.0, words, theme::text());
             }
             None => icons::GAUGE.draw(painter, rect.center(), 18.0, theme::icon()),
@@ -635,6 +649,25 @@ mod tests {
         assert_eq!(notice(&json!({ "unavailable": { "reason": "probeFailed" } })), "Could not read limits.");
         let given = json!({ "unavailable": { "reason": "unsupported", "message": "Look there." } });
         assert_eq!(notice(&given), "Look there.");
+    }
+
+    #[test]
+    fn the_week_is_the_outer_layer_and_the_five_hours_the_inner_one() {
+        let of = |windows: Value| layers(&groups(&json!({ "windows": windows }), 0));
+        let five = json!({ "kind": "session", "label": "Session", "usedPercent": 30 });
+        let week = json!({ "kind": "weekly", "label": "Weekly", "usedPercent": 70 });
+        assert_eq!(of(json!([five, week])), (Some(70.0), Some(30.0)));
+        assert_eq!(of(json!([week])), (Some(70.0), None));
+        assert_eq!(of(json!([five])), (None, Some(30.0)));
+        assert_eq!(of(json!([])), (None, None));
+        let of_pool = |window: &Value, pool: &str, used: i64| {
+            let mut window = window.clone();
+            (window["group"], window["usedPercent"]) = (json!(pool), json!(used));
+            window
+        };
+        let pools =
+            json!([of_pool(&five, "A", 10), of_pool(&week, "A", 80), of_pool(&five, "B", 60), of_pool(&week, "B", 20)]);
+        assert_eq!(of(pools), (Some(80.0), Some(60.0)));
     }
 
     #[test]

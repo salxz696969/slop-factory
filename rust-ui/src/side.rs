@@ -14,12 +14,29 @@ use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
 /// The commands of this program at the start of a message, with their words in the web app.
-pub const COMMANDS: [(&str, &str); 4] = [
+pub const COMMANDS: [(&str, &str); 9] = [
     ("model", "Switch response model for this thread"),
+    ("login", "Sign in, or change the account"),
+    ("fork", "Fork from the last response"),
     ("side", "Ask a side question in a new side chat"),
     ("btw", "Same as /side"),
-    ("fork", "Fork from the last response"),
+    ("new", "Start a new thread"),
+    ("resume", "Search your threads"),
+    ("logout", "Sign out of this provider"),
+    ("settings", "Open the settings"),
 ];
+/// So many of them stand before the commands of the agent.
+pub const FIRST: usize = 4;
+
+/// Whether the command takes no words, so that choosing it is enough.
+pub fn is_alone(name: &str) -> bool {
+    matches!(name, "model" | "fork") || is_for_window(name)
+}
+
+/// Whether the command is about the window and not about the open thread.
+pub fn is_for_window(name: &str) -> bool {
+    matches!(name, "new" | "resume" | "login" | "logout" | "settings")
+}
 
 /// A command of this program and what stands behind it.
 pub fn command_in(text: &str) -> Option<(&'static str, &str)> {
@@ -33,11 +50,23 @@ impl App {
     pub fn run_own_command(&mut self, text: &str) -> bool {
         let Some((name, rest)) = command_in(text) else { return false };
         // These take no words, so with some they are a message to the agent.
-        if matches!(name, "model" | "fork") && !rest.is_empty() {
+        if is_alone(name) && !rest.is_empty() {
             return false;
         }
         match name {
             "model" => self.composer.show_models = true,
+            name if is_for_window(name) => {
+                // Before another chat is in front.
+                self.stored.drafts.remove(&self.draft_key());
+                match name {
+                    "new" => self.show_draft(),
+                    "resume" => self.open_search(),
+                    "settings" => self.open_sheet(crate::pages::Sheet::Settings),
+                    "login" => self.log_in(),
+                    _ => self.log_out(),
+                }
+                return true;
+            }
             // The words stay in the box, because they went nowhere.
             _ if self.is_side => {
                 self.say("Side chats cannot start side chats or forks.");

@@ -157,6 +157,7 @@ impl App {
         let mut close = ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape));
         let mut retry = false;
         let now = clock::now();
+        crate::pages::to_front(ui.ctx(), "connect iphone");
         let modal = egui::Modal::new(egui::Id::unique("connect iphone")).frame(sheet_frame(16));
         let shown = modal.backdrop_color(crate::palette::scrim()).show(ui.ctx(), |ui| {
             let wide = crate::room::width(ui.ctx(), 360.0);

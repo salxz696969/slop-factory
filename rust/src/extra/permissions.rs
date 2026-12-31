@@ -46,6 +46,7 @@ pub const METHODS: &[(&str, &[&str])] = &[
         &[
             "filesystem.browse",
             "filesystem.getMetadata",
+            "projects.listCommands",
             "projects.listEntries",
             "projects.listIgnoredFiles",
             "projects.readFile",
@@ -550,6 +551,6 @@ mod tests {
         let count = all.len();
         all.sort();
         all.dedup();
-        assert_eq!((all.len(), count), (284, 284));
+        assert_eq!((all.len(), count), (285, 285));
     }
 }

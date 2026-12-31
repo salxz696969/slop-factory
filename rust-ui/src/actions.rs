@@ -342,6 +342,7 @@ impl App {
         if ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape)) {
             answer = Some(false);
         }
+        crate::pages::to_front(ui.ctx(), "question");
         let modal = egui::Modal::new(egui::Id::unique("question")).frame(theme::frame(16));
         let wide = crate::room::width(ui.ctx(), 512.0);
         modal.backdrop_color(crate::palette::scrim()).show(ui.ctx(), |ui| {
@@ -378,6 +379,8 @@ impl App {
 
     /// Does what was asked, or leaves it.
     pub fn answer_question_of_app(&mut self, yes: bool) {
+        // One more picture without the question, or egui gives the next click to what is gone.
+        self.ctx.request_repaint();
         match self.question.take().filter(|_| yes) {
             Some(Question::UseReset { id, credit, .. }) => self.use_reset(&id, credit),
             Some(Question::DeleteThread { id, .. }) => self.delete_thread(&id),

@@ -180,6 +180,19 @@ pub fn switch(ui: &Ui, at: egui::Pos2, name: &str, on: bool) -> Response {
 }
 
 /// How large a page over the window is. A small window has no room for a wide edge around it.
+/// A dialog that opens over the settings comes to the front. With a quick tap the button is pressed and let go in one
+/// picture. egui then brings the settings and the dialog to the front together, and the dialog would stay behind.
+pub fn to_front(ctx: &egui::Context, dialog: &'static str) {
+    let layer = |name| egui::LayerId::new(egui::Order::Foreground, egui::Id::unique(name));
+    let top = ctx.memory(|memory| memory.top_modal_layer());
+    if top == Some(layer("sheet")) || (dialog == "question" && top == Some(layer("new account"))) {
+        ctx.move_to_top(layer(dialog));
+        // Its glass was made when the settings were not behind it.
+        crate::motion::look_behind(ctx);
+        ctx.request_repaint();
+    }
+}
+
 pub fn sheet_size(window: egui::Vec2) -> egui::Vec2 {
     let usual = (window - vec2(160.0, 80.0)).min(vec2(1120.0, 820.0));
     usual.max((window - vec2(32.0, 24.0)).min(vec2(760.0, 480.0)))

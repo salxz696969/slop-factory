@@ -694,6 +694,11 @@ impl Layer {
     }
 }
 
+/// What is behind the open dialogs is looked at again, in this picture and the next one.
+pub fn look_behind(ctx: &Context) {
+    moving(ctx).lock().recolors = 2;
+}
+
 /// Moves what opened, and draws what closed a little longer. Called once at the end of each picture.
 ///
 /// A web page lies above all that is drawn, with holes for menus. Something half transparent in such a hole would show

@@ -117,6 +117,7 @@ impl App {
         let top = room::list_top(ui.ctx());
         let area =
             egui::Modal::default_area(egui::Id::unique("file picker")).anchor(egui::Align2::CENTER_TOP, vec2(0.0, top));
+        crate::pages::to_front(ui.ctx(), "file picker");
         let modal = egui::Modal::new(egui::Id::unique("file picker")).frame(sheet_frame(12)).area(area);
         let shown = modal.backdrop_color(scrim()).show(ui.ctx(), |ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(sheet, list_height + 88.0), Sense::hover());

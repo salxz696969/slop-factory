@@ -188,8 +188,9 @@ impl App {
         match &mut self.new_account {
             Some(new) if sign_in => {
                 new.saving = false;
-                new.created = Some(id);
+                new.created = Some(id.clone());
                 new.go(2);
+                self.sign_in_soon(&id);
             }
             new => {
                 let agent = new.take().map_or("", |new| AGENTS[new.agent].1);
@@ -211,6 +212,7 @@ impl App {
         let problem = id_problem(&id, &taken);
         let mut create = None;
         let height = ui.ctx().data(|data| data.get_temp(egui::Id::unique("new account height"))).unwrap_or(420.0_f32);
+        crate::pages::to_front(ui.ctx(), "new account");
         let modal = egui::Modal::new(egui::Id::unique("new account")).frame(sheet_frame(16));
         let shown = modal.backdrop_color(crate::palette::scrim()).show(ui.ctx(), |ui| {
             let wide = WIDE.min(ui.ctx().content_rect().width() - 40.0);
