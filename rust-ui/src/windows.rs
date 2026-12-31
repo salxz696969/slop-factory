@@ -575,7 +575,7 @@ impl App {
             painter.galley(pos2(area.center().x - words.size().x / 2.0, top), words, look.color);
             top += down;
         };
-        let title = sm(theme::text()).size(30.0, 36.0).weight(850.0);
+        let title = theme::title(theme::text()).size(30.0, 36.0).weight(850.0);
         middle(title, "Which project", 36.0);
         middle(title, "is this tab for?", 40.0);
         for words in hint {

@@ -329,7 +329,8 @@ impl App {
         }
     }
 
-    /// Adds a thread as a new pane in the main chat area (or focuses it if already open).
+    /// Adds a thread as a new pane in the main chat area, or focuses it there.
+    #[cfg(test)]
     pub fn add_thread_pane(&mut self, id: &str) {
         let len = self.main_threads().len();
         self.insert_thread_pane(id, len, false);

@@ -621,15 +621,11 @@ mod tests {
         assert!(app.reveals_keys());
         let tag = app.peek.shown.iter().find(|tag| tag.command == "sidebar.toggle").copied().expect("sidebar tag");
         let count_at_250ms = app.peek.shown.len();
-        // The buttons of the heading share one horizontal strip.
-        let files = app.peek.shown.iter().find(|tag| tag.command == "layout.files").copied().expect("files tag");
-        let term = app.peek.shown.iter().find(|tag| tag.command == "terminal.toggle").copied().expect("terminal tag");
-        assert!((files.rect.top() - term.rect.top()).abs() < 0.5);
         let hint = |command| app.peek.shown.iter().find(|tag| tag.command == command).unwrap().rect;
-        let browser = hint("preview.toggle");
+        let panel = hint("rightPanel.toggle");
         let switch = hint(FOCUS_PAGE);
         let chat = hint(crate::to_box::COMMAND);
-        assert!(switch.top() > browser.bottom());
+        assert!(switch.top() > panel.bottom());
         assert_eq!(switch.top(), chat.top());
         assert!(!switch.intersects(chat));
         // Holding longer does not open a center popup sheet.

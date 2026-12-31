@@ -9,8 +9,6 @@ use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
 
 /// From one button to the next.
 const STEP: f32 = 34.0;
-/// The title keeps at least this much room.
-const TITLE: f32 = 170.0;
 
 impl App {
     pub fn header(&mut self, ui: &mut Ui, area: Rect) {
@@ -101,7 +99,7 @@ impl App {
         }
     }
 
-    /// The buttons at the right end. Those without room are behind the last one. Gives where they begin.
+    /// The buttons at the right end: the panel beside the chat, and a menu with the rest. Gives where they begin.
     fn header_tools(&mut self, ui: &mut Ui, area: Rect, left: f32) -> f32 {
         let folder = self.view_folder();
         if !folder.is_empty() && self.repo.folder != folder && self.connected {
@@ -109,26 +107,12 @@ impl App {
         }
         let top = area.top() + 12.0;
         let more = square(area.right() - 44.0, top, 28.0);
-        let room = more.left() - left - 48.0 - TITLE;
-        // Without room beside the chat this brings the views back.
-        let views = !self.viewers.shown() && !self.viewers.tabs.is_empty();
-        let shows_views = self.is_narrow() && (views || self.has_hidden_column());
-        let fits = ((room / STEP).floor().max(0.0) as usize).min(crate::launcher::HEADED);
-        let mut begin = more.left() - fits as f32 * STEP;
-        self.surface_buttons(ui, pos2(begin, top), STEP, fits);
-        if shows_views {
+        let mut begin = more.left();
+        // The head of the views has the same button. Where they have no room beside the chat, this brings them back.
+        let hidden = self.is_narrow() && (!self.viewers.tabs.is_empty() || self.has_hidden_column());
+        if (!self.viewers.shown() || hidden) && begin - left > 48.0 + STEP {
             begin -= STEP;
-            let place = square(begin, top, 28.0);
-            if icon_control(ui, place, "Show the views", icons::PANEL_RIGHT, 16.0, theme::muted())
-                .keys(self, "Show the views", "rightPanel.toggle")
-                .clicked()
-            {
-                self.log_command("rightPanel.toggle", None);
-                self.viewers.chat_first = false;
-                if views {
-                    self.viewers.show_empty_or_again();
-                }
-            }
+            self.panel_button(ui, square(begin, top, 28.0));
         }
         let response = icon_control(ui, more, "More", icons::ELLIPSIS, 17.0, theme::muted());
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
@@ -139,7 +123,7 @@ impl App {
         let menu = egui::Popup::menu(&response).frame(crate::title_menu::frame()).gap(4.0);
         menu.align(egui::RectAlign::BOTTOM_END).show(|ui| {
             ui.set_width(240.7);
-            self.surface_lines(ui, fits);
+            self.surface_lines(ui);
             self.talk_line(ui);
             crate::title_menu::divider(ui);
             if self.open_thread().is_some() {

@@ -1940,7 +1940,7 @@ impl App {
             wide if wide < 720.0 => sm(theme::text()).size(27.0, 34.0),
             _ => sm(theme::text()).size(34.0, 41.0),
         };
-        let big = big.weight(850.0);
+        let big = Type { title: true, ..big.weight(850.0) };
         let center = area.center().x;
         // Where the window is too low, there is only the box with what stands below it.
         let fits = |height: f32| frame.top() - height >= area.top() + 4.0;

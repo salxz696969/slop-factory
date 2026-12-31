@@ -3,7 +3,7 @@
 
 use crate::look;
 use crate::motion;
-use crate::theme::{self, body, mix, rgb, sm, tint};
+use crate::theme::{self, mix, rgb, sm, tint};
 use eframe::egui::{self, Color32, Id, Painter, Pos2, Rect, Ui, Vec2, pos2, vec2};
 use std::time::Duration;
 
@@ -292,7 +292,11 @@ pub fn state(ui: &Ui, area: Rect, of: Scene, title: &str, line: &str) -> f32 {
     let painter = ui.painter();
     let wide = (area.width() - 32.0).clamp(80.0, 380.0);
     let small = area.width() < 300.0 || area.height() < 200.0;
-    let look = if small { sm(theme::text()).weight(700.0) } else { body(theme::text()).size(20.0, 27.0).weight(820.0) };
+    let look = if small {
+        sm(theme::text()).weight(700.0)
+    } else {
+        theme::title(theme::text()).size(20.0, 27.0).weight(820.0)
+    };
     let centered = |look: theme::Type, words: &str| {
         let mut job = egui::text::LayoutJob::single_section(words.to_owned(), look.format());
         job.wrap.max_width = wide;

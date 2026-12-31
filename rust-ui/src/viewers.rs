@@ -931,6 +931,11 @@ impl App {
                     self.open_view(view);
                 }
             }
+            let keys = self.shortcuts.label("preview.toggle");
+            if crate::title_menu::line(ui, icons::GLOBE, "Browser", &keys, false) {
+                self.log_command("preview.toggle", None);
+                self.show_browser();
+            }
         });
         let right = area.right();
         let full = self.views_cover_chat();

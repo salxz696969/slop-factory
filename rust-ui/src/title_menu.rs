@@ -134,9 +134,6 @@ impl App {
             let command = json!({ "type": "thread.metadata.update", "threadId": thread.id, "regenerateTitle": true });
             self.command("The title was not made again", command);
         }
-        if thread.can_be_unread() && line(ui, icons::MAIL_OPEN, "Mark unread", "", false) {
-            self.mark_unread(&thread.id);
-        }
         divider(ui);
         if line(ui, icons::MESSAGE_SQUARE, "Copy link", &self.shortcuts.label("thread.copyReference"), false) {
             self.log_command("thread.copyReference", None);

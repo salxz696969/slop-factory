@@ -2,7 +2,7 @@
 //! beside the chat shows while nothing is open in it, each with a letter as its key.
 
 use crate::app::App;
-use crate::bar::{icon_control, square};
+use crate::bar::icon_control;
 use crate::log::Area;
 use crate::palette::key_cap;
 use crate::peek::Keyed;
@@ -30,13 +30,10 @@ const ALL: [(Opens, Icon, &str, &str); 5] = [
 ];
 const WIDTH: f32 = 320.0;
 
-/// So many of the buttons can stand in the heading. The rest is in its menu.
-pub const HEADED: usize = 5;
-/// The buttons, with the commands whose keys do the same.
-const BUTTONS: [(Opens, Icon, &str, &str); 6] = [
+/// What the menu in the heading opens, with the commands whose keys do the same.
+const LINES: [(Opens, Icon, &str, &str); 5] = [
     (Opens::Diff, icons::FILE_DIFF, "Changes", "diff.toggle"),
     (Opens::Files, icons::FOLDER, "Files", "layout.files"),
-    (Opens::Browser, icons::GLOBE, "Browser", "preview.toggle"),
     (Opens::Repo, icons::GIT_BRANCH, "Repo", "repo.toggle"),
     (Opens::Terminal, icons::SQUARE_TERMINAL, "Terminal", "terminal.toggle"),
     (Opens::Side, icons::MESSAGES_SQUARE, "Side chat", "side.toggle"),
@@ -125,37 +122,35 @@ impl App {
         self.open_surface(what);
     }
 
-    /// The first `count` buttons in the heading, from this corner on.
-    pub fn surface_buttons(&mut self, ui: &Ui, from: egui::Pos2, step: f32, count: usize) {
-        let mut pressed = None;
-        for (number, (what, icon, name, command)) in BUTTONS.into_iter().take(count).enumerate() {
-            let place = square(from.x + number as f32 * step, from.y, 28.0);
-            let (missing, on) = (self.is_missing(what), self.is_open_now(what));
-            if on {
-                theme::fill(ui.painter(), place, 8.0, tint(theme::text(), 0.13));
-            }
-            if let Some(why) = missing.filter(|_| !on) {
-                // It does not light up below the mouse, because a click does nothing.
-                icon.draw(ui.painter(), place.center(), 16.0, tint(theme::muted(), 0.5));
-                let response = ui.interact(place, ui.scope_id().with(("missing", name)), Sense::hover());
-                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, false, name));
-                response.on_hover_text(format!("{name}\n{why}"));
-                continue;
-            }
-            let color = if on { theme::text() } else { theme::muted() };
-            if icon_control(ui, place, name, icon, 16.0, color).keys(self, name, command).clicked() {
-                pressed = Some((what, command));
-            }
+    /// The one button for all that stands beside the chat. The panel then offers what there is, or has it again.
+    pub fn panel_button(&mut self, ui: &Ui, place: Rect) {
+        let on = self.browser_shown();
+        if on {
+            theme::fill(ui.painter(), place, 8.0, tint(theme::text(), 0.13));
         }
-        if let Some((what, command)) = pressed {
-            self.press_button(what, command);
+        let name = if on { "Hide the side panel" } else { "Show the side panel" };
+        let color = if on { theme::text() } else { theme::muted() };
+        let button = icon_control(ui, place, name, icons::PANEL_RIGHT, 16.0, color);
+        if button.keys(self, name, "rightPanel.toggle").clicked() {
+            self.log_command("rightPanel.toggle", None);
+            self.viewers.chat_first = false;
+            if on {
+                self.hide_browser();
+            } else if self.viewers.tabs.is_empty() && !self.browser.order.is_empty() {
+                self.show_browser();
+            } else if !self.viewers.shown() {
+                self.viewers.show_empty_or_again();
+            }
         }
     }
 
-    /// The other ones, as lines of a menu.
-    pub fn surface_lines(&mut self, ui: &mut Ui, from: usize) {
-        for (what, icon, name, command) in BUTTONS.into_iter().skip(from) {
-            if self.is_missing(what).is_none()
+    /// What does not stand in the side panel, as lines of a menu.
+    pub fn surface_lines(&mut self, ui: &mut Ui) {
+        // The browser has the place of the panel, so the views are offered here for as long.
+        let views = self.browser_shown() && !self.viewers.shown();
+        for (what, icon, name, command) in LINES {
+            if (views || matches!(what, Opens::Terminal | Opens::Side))
+                && self.is_missing(what).is_none()
                 && crate::title_menu::line(ui, icon, name, &self.shortcuts.label(command), false)
             {
                 self.press_button(what, command);
@@ -298,14 +293,13 @@ mod tests {
     }
 
     #[test]
-    fn a_button_of_the_heading_opens_and_puts_away() {
+    fn one_button_of_the_heading_opens_and_puts_away_the_panel() {
         let (mut app, _wire) = fake::window();
         crate::theme::install(&app.ctx);
         let ctx = app.ctx.clone();
         // `right` is where the chat ends.
-        let click = |app: &mut App, what: Opens, right: f32| {
-            let number = BUTTONS.iter().position(|it| it.0 == what).unwrap();
-            let at = pos2(right - 44.0 - (HEADED - number) as f32 * 34.0 + 14.0, 26.0);
+        let click = |app: &mut App, right: f32| {
+            let at = pos2(right - 44.0 - 34.0 + 14.0, 26.0);
             let press = |pressed| Event::PointerButton {
                 pos: at,
                 button: egui::PointerButton::Primary,
@@ -319,24 +313,25 @@ mod tests {
             }
         };
         app.stored.chat_width = Some(500.0);
-        let beside = app.left_room() + 500.0;
-        click(&mut app, Opens::Files, 1400.0);
-        assert!(app.is_open_now(Opens::Files) && app.viewers.tabs == [View::Files]);
+        click(&mut app, 1400.0);
+        assert!(app.viewers.is_launcher(), "it offers what there is");
         app.open_view(View::File("a.rs".into()));
-        click(&mut app, Opens::Terminal, beside);
-        assert!(app.terminals.shown && app.is_open_now(Opens::Files));
-        click(&mut app, Opens::Files, beside);
-        assert!(!app.viewers.shown() && app.terminals.shown);
-        // The file is there again, and not only the tree.
-        click(&mut app, Opens::Files, 1400.0);
-        assert_eq!((app.viewers.shown(), app.viewers.tabs.as_slice()), (true, [View::File("a.rs".into())].as_slice()));
-        click(&mut app, Opens::Terminal, beside);
-        assert!(!app.terminals.shown);
-        // The browser opens independently of the file views.
         app.close_views();
-        click(&mut app, Opens::Browser, 1400.0);
-        assert!(app.is_open_now(Opens::Browser) && app.browser.order.len() == 1 && !app.viewers.shown());
-        click(&mut app, Opens::Files, beside);
-        assert!(app.is_open_now(Opens::Files) && app.is_open_now(Opens::Browser) && app.viewers.tabs.len() == 1);
+        // The file is there again.
+        click(&mut app, 1400.0);
+        assert_eq!((app.viewers.shown(), app.viewers.tabs.as_slice()), (true, [View::File("a.rs".into())].as_slice()));
+        app.press_button(Opens::Terminal, "terminal.toggle");
+        assert!(app.terminals.shown && app.viewers.shown());
+        app.press_button(Opens::Terminal, "terminal.toggle");
+        assert!(!app.terminals.shown);
+        // The browser goes and comes with it when there is nothing else.
+        app.close_views();
+        app.viewers.tabs.clear();
+        app.show_browser();
+        let beside = app.left_room() + 500.0;
+        click(&mut app, beside);
+        assert!(!app.browser_shown() && app.browser.order.len() == 1);
+        click(&mut app, 1400.0);
+        assert!(app.browser_shown() && !app.viewers.shown());
     }
 }

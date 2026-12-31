@@ -176,12 +176,6 @@ impl App {
             self.log_command("thread.settle", None);
             self.set_settled(id, !settled);
         }
-        if thread.can_be_unread() && choice(ui, "Mark unread", theme::text()).clicked() {
-            self.mark_unread(id);
-        }
-        if !self.is_thread_in_main(id) && choice(ui, "Add to main chat", theme::text()).clicked() {
-            self.add_thread_pane(id);
-        }
         divider(ui);
         if choice_with_keys(ui, "Rename…", &rename).clicked() {
             self.renaming =
