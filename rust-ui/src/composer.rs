@@ -186,7 +186,7 @@ pub fn brand(driver: &str) -> Option<(Icon, Color32)> {
 /// The logo of a provider beside the name of a model, without the color of an account.
 pub fn provider_logo(painter: &egui::Painter, center: egui::Pos2, driver: &str) {
     let (icon, color) = brand(driver).unwrap_or((icons::BOT, MUTED));
-    icon.brand_or_icon(painter, center, 16.0, if color == TEXT { ICON } else { color });
+    icon.brand_or_icon(painter, center, 16.0, if driver == "cursor" { ICON } else { color });
 }
 
 impl App {
@@ -1463,11 +1463,11 @@ impl App {
         }
     }
 
-    /// Beside the name of a model a white mark is as quiet as other icons.
+    /// Keep Cursor subdued beside model names and preserve the other provider colors.
     pub fn quiet_mark(&self, painter: &egui::Painter, center: egui::Pos2, size: f32, instance: &str) {
         let driver = self.config.provider(instance).and_then(|provider| provider["driver"].as_str()).unwrap_or("");
         match brand(driver) {
-            Some((icon, TEXT)) => icon.brand_or_icon(painter, center, size, ICON),
+            Some((icon, _)) if driver == "cursor" => icon.brand_or_icon(painter, center, size, ICON),
             _ => return self.provider_mark(painter, center, size, instance, false),
         }
         if let Some(color) = self.account_color(instance) {
