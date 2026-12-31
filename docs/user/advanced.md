@@ -9,6 +9,7 @@ These are in **Settings → Advanced**.
 - **Get new commits for projects**: **Check** looks every ten minutes for what is new. **Check and pull** also brings it in, but only
   when nothing is changed and no agent works there.
 - **Remove the worktrees of deleted chats**: their folders go too, unless something in them is not committed. The branch stays.
+  Files that Git ignores, such as `.env`, go with the folder.
 
 ## Backup
 
