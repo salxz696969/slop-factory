@@ -1612,6 +1612,7 @@ mod tests {
         let page = Page {
             window: place,
             frame,
+            own: None,
             live: None,
             profile: Profile { name: "test".into(), private: true },
             waiting_url: None,

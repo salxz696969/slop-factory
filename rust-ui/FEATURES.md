@@ -47,6 +47,17 @@ own (`cloud/rust-feat-*`); all of them are merged here, and their notes stand be
 - Under Look there are 16 themes with letters of their own, 18 pictures behind the chat, 18 sounds of typing, and sounds for an agent that is done or needs you. All of it can be turned off, also with `slop look`.
 - On a Mac the window has no bar for its title, and the commands are in the menus at the top of the screen.
 
+## On every computer (January 2027)
+
+- One app for a Mac with Apple silicon or Intel, a setup for Windows, and a program for Linux. All update themselves.
+- Settings, MCP servers: tools that every agent gets, as a command or an address, with "Try" to see what they offer. Also `slop mcp`.
+- Settings, Advanced: the computer stays awake while agents work, projects can look for new commits, worktrees of deleted chats can go. All
+  chats and settings fit in one file with "Back up", and come back with "Restore...". Also `slop backup` and `slop restore`.
+- "Save as a file" in the menu of a chat, or `slop export`, writes it as Markdown.
+- The microphone in the message box writes what is said (Ctrl+Shift+Y), on a Mac and Windows. The sound stays on the computer.
+- "Screen reader support" under Advanced gives every button, field and text a name for VoiceOver, Narrator and Orca. Off at first.
+- On Windows a moved project folder is found again as on a Mac, and its voices can be chosen.
+
 ## Editing and reading
 
 - In a Markdown file, the columns button shows a live preview beside the source, or below it in a narrow pane.

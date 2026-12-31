@@ -6,6 +6,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 pub const COMMAND: &str = "composer.dictate";
 
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 pub enum Heard {
     /// All words since the last ones that were complete.
     Words {

@@ -12,7 +12,7 @@ clients read declared capabilities, never provider names.
   to a provider instance so two accounts on the same driver cannot share mutable state. Strip
   ambient credentials the instance did not configure.
 - **Strict ACP compliance for non-first-party agents.** Generic
-  [ACP Registry](../user/providers-acp.md) and local ACP commands follow the ACP specification
+  ACP Registry and local ACP commands follow the ACP specification
   strictly—never deviate from the spec or add agent-id checks, vendor extensions, or
   driver-specific workarounds in the shared ACP adapter for non-first-party agents. If an upstream
   ACP agent deviates from or lacks part of the spec, let orchestration degrade through capabilities

@@ -1,6 +1,6 @@
-# Slop Factory CLI
+# Command line
 
-Run `slop --help` to control the running Slop Factory desktop app. `slop.exe` is bundled inside `slop-factory.exe` and extracted to `cli/<version>/slop.exe` beside the app on startup; agents started by Slop Factory already have it on their path. For a separate terminal, add that folder to your path. Use `--state-dir <folder>` before the command if your desktop app uses a separate window state directory.
+`slop` controls the running app from a terminal, and `slop --help` lists all of it. Agents that Slop Factory started already have it on their path. For your own terminal, add its folder to your path: on Windows and Linux `cli/<version>` beside the app, on a Mac `Slop Factory.app/Contents/MacOS`. Use `--state-dir <folder>` before the command if your desktop app uses a separate window state directory.
 
 ```powershell
 slop app 'D:\UserData\Coding\snapkh'
@@ -18,6 +18,31 @@ slop file 'D:\UserData\Coding\snapkh\README.md'
 
 Use `slop run modelPicker.toggle` to choose a model and `slop run composer.effort` to open the same list with the keyboard on its effort slider. `slop run composer.compact` has the agent of the open chat summarize it. Use `slop run composer.increaseEffort` or `slop run composer.decreaseEffort` for one step. Verify the level with `slop screen effort.png`. The commands are disabled for models without adjustable effort.
 
+## Agents
+
+`slop agents` lists all agents, and which of them are on this computer and signed in. `slop agents install <id>` installs one with the command of its maker. Signing in needs a person: `slop run settings.open` opens the settings, where **Providers** has the button. `slop run welcome.open` shows the welcome window again.
+
+## MCP servers
+
+`slop mcp` lists the servers that every agent gets.
+
+```sh
+slop mcp add tests npx -y @playwright/mcp@latest
+slop mcp add notes https://example.com/mcp
+slop mcp check tests
+slop mcp off tests
+slop mcp on tests
+slop mcp remove tests
+```
+
+`check` starts the server and prints its tools. A change counts for agents that start afterwards; `slop run thread.restart` restarts the one of the open chat. See [MCP servers](./tools.md).
+
+## Backup and export
+
+`slop backup <file>` writes all chats and settings into one new file, without passwords, sign-ins and MCP servers. `slop restore <file>` puts it back at the next start of the app, and keeps what was there before in a folder beside it.
+
+`slop export <thread-id> [file]` writes one chat as Markdown, or prints it without a file.
+
 ## App services
 
 `slop methods` lists methods available to the signed-in app session. `slop rpc <method> [json]` calls a method with that session's permissions. Use `--first` to get the initial batch from a subscription. Use `-` as the JSON argument to read JSON from standard input.
@@ -32,7 +57,7 @@ The method registrations and handlers in the Rust server define the JSON fields.
 
 ## Live talk
 
-`slop voice live` lets the app say aloud what the agent of the open chat does while it works. With `slop voice matters` it only says which chat is finished, failed or needs you. `slop voice off` ends both, and `slop voice` shows what is chosen. `slop voice conversational` lets it think out loud like a coworker, `slop voice calm` keeps it to one short sentence. On a Mac with the voice engine a name such as `slop voice paul` chooses who speaks, also when a reply is read aloud, and `slop voice mac` takes the voice of the Mac. The last line that was said is `lastSpokenLine` in `slop state`.
+`slop voice live` lets the app say aloud what the agent of the open chat does while it works. With `slop voice matters` it only says which chat is finished, failed or needs you. `slop voice off` ends both, and `slop voice` shows what is chosen. `slop voice conversational` lets it think out loud like a coworker, `slop voice calm` keeps it to one short sentence. On a Mac with the voice engine a name such as `slop voice paul` chooses who speaks, also when a reply is read aloud, and `slop voice mac` takes the voice of the Mac. `slop voice system:<name>` takes one of the voices of the computer, on a Mac and on Windows. The last line that was said is `lastSpokenLine` in `slop state`.
 
 ## Chats from outside
 
@@ -40,7 +65,7 @@ The method registrations and handlers in the Rust server define the JSON fields.
 
 ## Folders that moved
 
-On a Mac a project and its chats go along when you move or rename their folder. For one that moved before the app knew it, or to another disk, `slop moved <old folder> <new folder>` says where it is now. It also works when something is left at the old place. `slop moved <old folder> back` takes that back. No file is changed.
+On a Mac and Windows a project and its chats go along when you move or rename their folder. For one that moved before the app knew it, or to another disk, `slop moved <old folder> <new folder>` says where it is now. It also works when something is left at the old place. `slop moved <old folder> back` takes that back. No file is changed.
 
 ## Look and pets
 

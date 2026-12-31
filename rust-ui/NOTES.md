@@ -65,6 +65,13 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `priority.rs`      | The settings: "Account priority", an order of the accounts that is only for the eye       |
 | `warnings.rs`      | The triangle below the threads, and the note above a chat about its agent                 |
 | `machine.rs`       | The settings: version, clients, pairing links; the choice of a color                      |
+| `tool_servers.rs`  | The settings: MCP servers for all agents; `rust/src/mcp_servers.rs` keeps them            |
+| `advanced.rs`      | The settings: work in the background, backups, screen readers; saving one chat            |
+| `reader.rs`        | What a screen reader hears: `.hint(...)` names a button, else its painted words do        |
+| `dictation.rs`     | Writing by voice; `webview/src/ears.rs` hears on a Mac, `dictation.ps1` on Windows        |
+| `welcome.rs`       | The welcome of the first start                                                            |
+| `install.rs`       | Where the program lives on Windows and Linux; `setup.rs` is the window that asks          |
+| `voices.rs`        | The voices of the computer                                                                |
 | `activity.rs`      | The activity page                                                                         |
 | `light.rs`         | The light over the words of what runs now                                                 |
 | `spark.rs`         | The star, the words and the colors of work                                                |
@@ -418,12 +425,16 @@ Nothing is downloaded before the person asks for it.
   in the folder of the window away when it is connected. If that takes more than 90 seconds, or it ends with an error, the old
   one opens again. The threads are not put back by itself, because work may have gone on in them.
 - **Trying it without a release:** set `SLOP_FACTORY_RELEASES` to the address of a list like that of GitHub. Without it only
-  files of this repo are taken. Programs that are not for Windows or a Mac with Apple silicon, or not built for release, never look.
-- **On a Mac** the program is the folder `Slop Factory.app`. A release has it as `slop-factory-mac-arm64.zip` with
-  `VERSION-mac.txt`, made by `mac/package.sh --pack` in the job "Program for a Mac". It is unpacked, its signature is checked, and
+  files of this repo are taken. Programs that nobody published, such as one built here, never look and show no arrow.
+- **On a Mac** the program is the folder `Slop Factory.app`. A release has it as `slop-factory-mac.zip` for both processors with
+  `VERSION-mac.txt` (the same file is there as `slop-factory-mac-arm64.zip`, for which older apps look), made by `mac/package.sh --pack` in the job "Program for a Mac". It is unpacked, its signature is checked, and
   the apps change places in the hidden folder `.slop-factory-update` beside the app. An app outside of a folder that can be
   written, such as one opened right where it was downloaded, says to move it to Applications. When that job fails, the
   release comes without these files, and the app for a Mac waits for the next one.
+- **On Linux** a release has `slop-factory-linux-x86_64`, which the app takes, and `slop-factory-linux-x86_64.tar.gz` with the same program
+  as `slop-factory-setup`, both with `VERSION-linux.txt`. `linux/package.sh` makes them and `linux/try.sh` installs, starts and removes them.
+- **A program whose name has "setup" in it** asks to install itself (`setup.rs`). On Windows it goes to `%LOCALAPPDATA%\Programs\Slop Factory`, on
+  Linux to `~/.local/share/slop-factory`. `install --quiet` and `uninstall --quiet` ask nothing.
 - To try on real Windows: a minimized window, two windows, and a page of the browser that is open.
 
 ## Speed and memory
