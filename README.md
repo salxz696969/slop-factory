@@ -10,7 +10,7 @@ A personal control panel for coding agents such as Claude Code and Codex. Agents
 
 ## The Rust app
 
-`slop-factory.exe` on the [Releases page](https://github.com/salxz696969/slop-factory/releases) is one Windows program with its own Rust window and server. Its code is in [rust-ui](./rust-ui/README.md) and [rust](./rust/README.md).
+`slop-factory.exe` on the [Releases page](https://github.com/salxz696969/slop-factory/releases) is one Windows program with its own Rust window and server. `slop-factory-mac-arm64.zip` beside it is the same for a Mac with Apple silicon: [how to open it](./rust-ui/README.md#on-a-mac). Its code is in [rust-ui](./rust-ui/README.md) and [rust](./rust/README.md).
 
 ### Use it from an iPhone
 

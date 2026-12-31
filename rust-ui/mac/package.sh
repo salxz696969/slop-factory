@@ -1,6 +1,7 @@
 #!/bin/sh
 # Makes "Slop Factory.app" for this Mac in rust-ui/target/mac. With --install it also goes to ~/Applications.
-# The app is signed for this Mac only: another one refuses it until it is signed with an Apple certificate.
+# With --pack it is packed for a release too, as slop-factory-mac-arm64.zip beside VERSION-mac.txt, which update.rs reads.
+# The app has no Apple certificate: a Mac that downloaded it opens it only after "Open Anyway" in the settings of macOS.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -33,5 +34,10 @@ if [ "${1:-}" = --install ]; then
   rm -rf "$installed"
   cp -R "$app" "$installed"
   app=$installed
+elif [ "${1:-}" = --pack ]; then
+  file=slop-factory-mac-$(uname -m).zip
+  ditto -c -k --keepParent "$app" "$built/mac/$file"
+  printf '%s for Mac (Apple silicon), version %s\n\nSHA-256: %s\nCommit:  %s\n' "$file" "$version" \
+    "$(shasum -a 256 "$built/mac/$file" | cut -d' ' -f1)" "$(git rev-parse HEAD)" | tee "$built/mac/VERSION-mac.txt"
 fi
 echo "$app"

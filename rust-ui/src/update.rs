@@ -3,6 +3,8 @@
 //! Windows does not let a program that runs be written over, but it may get another name. So the windows close as
 //! always, which ends the agents and writes everything down. Then this program, without a window, puts the new one
 //! in its place, starts it and waits until it is connected. If that does not happen, the old one opens again.
+//!
+//! On a Mac the program is the whole folder `Slop Factory.app`, and a release has it packed.
 
 use crate::app::App;
 use crate::clock;
@@ -16,7 +18,7 @@ use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -26,7 +28,13 @@ pub const RELEASE: &str = env!("SLOP_FACTORY_RELEASE");
 
 const LIST: &str = "https://api.github.com/repos/salxz696969/slop-factory/releases?per_page=20";
 /// Served from `github.com`, so checking for updates does not use the 60/hour unauthenticated API quota.
-const LATEST: &str = "https://github.com/salxz696969/slop-factory/releases/latest/download/VERSION.txt";
+const LATEST: &str = if cfg!(target_os = "macos") {
+    "https://github.com/salxz696969/slop-factory/releases/latest/download/VERSION-mac.txt"
+} else {
+    "https://github.com/salxz696969/slop-factory/releases/latest/download/VERSION.txt"
+};
+/// The program for this computer among the files of a release.
+const FILE: &str = if cfg!(target_os = "macos") { "slop-factory-mac-arm64.zip" } else { "slop-factory.exe" };
 /// Only files from here are started.
 const FILES: &str = "https://github.com/salxz696969/slop-factory/releases/download/";
 /// Names another list, to try an update before there is a release.
@@ -34,8 +42,13 @@ const TRIAL: &str = "SLOP_FACTORY_RELEASES";
 const CHECK_NOTICE_MS: i64 = 8_000;
 
 /// The names beside the program: what was downloaded, and the version before this one.
+#[cfg(any(not(target_os = "macos"), test))]
 const NEXT: &str = "slop-factory.download";
+#[cfg(any(not(target_os = "macos"), test))]
 const BEFORE: &str = "slop-factory-before.exe";
+/// The same on a Mac, in a hidden folder beside the app, so that nobody sees the app twice.
+#[cfg(target_os = "macos")]
+const BESIDE: &str = ".slop-factory-update";
 /// A file in the folder of the window while a program that was just started has not connected yet.
 const NOTE: &str = "updating";
 
@@ -171,7 +184,82 @@ impl Updates {
 }
 
 fn can_update() -> bool {
-    cfg!(all(windows, not(debug_assertions))) || std::env::var_os(TRIAL).is_some()
+    let released = cfg!(any(windows, all(target_os = "macos", target_arch = "aarch64"))) && cfg!(not(debug_assertions));
+    released && place().is_ok() || std::env::var_os(TRIAL).is_some()
+}
+
+/// Where the program is, where a new one waits, and where the one before it goes. All in one folder of the disk,
+/// so that each only gets another name.
+#[derive(Clone, Debug, PartialEq)]
+struct Place {
+    own: PathBuf,
+    next: PathBuf,
+    before: PathBuf,
+}
+
+impl Place {
+    #[cfg(any(not(target_os = "macos"), test))]
+    fn beside(own: PathBuf) -> Self {
+        Place { next: own.with_file_name(NEXT), before: own.with_file_name(BEFORE), own }
+    }
+
+    /// The app around the program that runs in it.
+    #[cfg(target_os = "macos")]
+    fn around(program: &Path) -> Result<Self, String> {
+        let app = program.ancestors().nth(3).filter(|app| app.extension().is_some_and(|end| end == "app"));
+        let app = app.ok_or("Only the app can update itself.")?;
+        let beside = app.with_file_name(BESIDE);
+        Ok(Place { own: app.to_owned(), next: beside.join("next.app"), before: beside.join("before.app") })
+    }
+}
+
+fn place() -> Result<Place, String> {
+    let program = std::env::current_exe().map_err(|error| error.to_string())?;
+    #[cfg(target_os = "macos")]
+    return Place::around(&program);
+    #[cfg(not(target_os = "macos"))]
+    Ok(Place::beside(program))
+}
+
+/// What is started of a program: on a Mac the file in the app.
+fn file_in(program: &Path) -> PathBuf {
+    if cfg!(target_os = "macos") { program.join("Contents/MacOS/slop-factory") } else { program.to_owned() }
+}
+
+/// Downloads the new program to where it waits.
+fn fetch(offer: &Offer, place: &Place, tell: impl Fn(u64)) -> Result<(), String> {
+    if cfg!(target_os = "macos") { fetch_app(offer, place, tell) } else { load(offer, &place.next, tell) }
+}
+
+/// Downloads the packed app and unpacks it. An app that was opened where it was downloaded runs from a place that
+/// cannot be written.
+fn fetch_app(offer: &Offer, place: &Place, tell: impl Fn(u64)) -> Result<(), String> {
+    let beside = place.next.parent().ok_or("The app has no folder around it.")?;
+    fs::create_dir_all(beside).map_err(|_| "Move Slop Factory to the Applications folder, so that it can update.")?;
+    let (packed, fresh) = (beside.join("next.zip"), beside.join("new"));
+    load(offer, &packed, tell)?;
+    let unpacked = unpack(&packed, &fresh, &place.next);
+    let _ = (fs::remove_file(&packed), fs::remove_dir_all(&fresh));
+    unpacked.map_err(|error| format!("The new version could not be unpacked: {error}"))
+}
+
+fn unpack(packed: &Path, fresh: &Path, next: &Path) -> io::Result<()> {
+    let done = |command: &mut Command| match command.output()? {
+        output if output.status.success() => Ok(()),
+        output => Err(io::Error::other(String::from_utf8_lossy(&output.stderr).trim().to_owned())),
+    };
+    remove(fresh)?;
+    done(Command::new("/usr/bin/ditto").args(["-x", "-k"]).arg(packed).arg(fresh))?;
+    let app = fresh.join("Slop Factory.app");
+    done(Command::new("/usr/bin/codesign").args(["--verify", "--deep", "--strict"]).arg(&app))?;
+    remove(next)?;
+    fs::rename(app, next)
+}
+
+/// Removes a program that may not be there.
+fn remove(program: &Path) -> io::Result<()> {
+    let removed = if program.is_dir() { fs::remove_dir_all(program) } else { fs::remove_file(program) };
+    removed.or_else(|error| if error.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(error) })
 }
 
 fn agent(limit: Duration) -> ureq::Agent {
@@ -183,7 +271,7 @@ fn agent(limit: Duration) -> ureq::Agent {
 fn newest(list: &Value, own: Number, files: &str) -> Option<Offer> {
     let offer = |release: &Value| {
         let number = Number::read(release["tag_name"].as_str()?.strip_prefix("rust-v")?)?;
-        let file = release["assets"].as_array()?.iter().find(|file| file["name"] == "slop-factory.exe")?;
+        let file = release["assets"].as_array()?.iter().find(|file| file["name"] == FILE)?;
         let address = file["browser_download_url"].as_str()?.to_owned();
         let sha = file["digest"].as_str()?.strip_prefix("sha256:")?.to_lowercase();
         let fits = number > own && address.starts_with(files) && sha.len() == 64;
@@ -203,10 +291,10 @@ fn hash_of(file: &Path) -> io::Result<String> {
     Ok(hex(hash))
 }
 
-/// Reads the newest version and SHA-256 from `VERSION.txt`.
+/// Reads the newest version and SHA-256 from `VERSION.txt`, or `VERSION-mac.txt`.
 fn parse_version_note(text: &str) -> Option<(Number, String)> {
     let number = text.lines().find_map(|line| {
-        let rest = line.strip_prefix("slop-factory.exe")?;
+        let rest = line.strip_prefix(FILE)?;
         let (_, version) = rest.split_once(", version ")?;
         Number::read(version.trim())
     })?;
@@ -224,7 +312,7 @@ fn look_latest(latest: &str, files: &str, own: Number) -> Result<Option<Offer>, 
     if number <= own {
         return Ok(None);
     }
-    let address = format!("{files}rust-v{number}/slop-factory.exe");
+    let address = format!("{files}rust-v{number}/{FILE}");
     if !address.starts_with(files) {
         return Ok(None);
     }
@@ -336,10 +424,11 @@ fn comes_up(child: &mut Child, note: &Path, limit: Duration) -> bool {
 }
 
 /// Puts the new program in the place of this one and starts it. When this fails, the old one is in its place again.
-fn change(own: &Path, note: &Path, limit: Duration, start: impl Fn(&Path) -> io::Result<Child>) -> io::Result<()> {
-    let (next, before) = (own.with_file_name(NEXT), own.with_file_name(BEFORE));
-    patiently(|| fs::rename(own, &before))?;
-    let started = patiently(|| fs::rename(&next, own)).and_then(|()| fs::write(note, "new")).and_then(|()| start(own));
+fn change(place: &Place, note: &Path, limit: Duration, start: impl Fn(&Path) -> io::Result<Child>) -> io::Result<()> {
+    let Place { own, next, before } = place;
+    patiently(|| remove(before))?;
+    patiently(|| fs::rename(own, before))?;
+    let started = patiently(|| fs::rename(next, own)).and_then(|()| fs::write(note, "new")).and_then(|()| start(own));
     let problem = match started {
         Ok(mut child) => {
             if comes_up(&mut child, note, limit) {
@@ -349,7 +438,8 @@ fn change(own: &Path, note: &Path, limit: Duration, start: impl Fn(&Path) -> io:
         }
         Err(error) => error,
     };
-    patiently(|| fs::rename(&before, own))?;
+    patiently(|| remove(own))?;
+    patiently(|| fs::rename(before, own))?;
     Err(problem)
 }
 
@@ -358,13 +448,13 @@ pub fn finish(data: &Path, state: &Path) {
     if !std::mem::take(&mut *lock(&CHANGES)) {
         return;
     }
-    let Ok(own) = std::env::current_exe() else { return };
+    let Ok(place) = place() else { return };
     let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
-    let start = |program: &Path| Command::new(program).args(&arguments).spawn();
+    let start = |program: &Path| Command::new(file_in(program)).args(&arguments).spawn();
     let note = state.join(NOTE);
-    if let Err(problem) = back_up(data).and_then(|()| change(&own, &note, LONGEST_START, start)) {
+    if let Err(problem) = back_up(data).and_then(|()| change(&place, &note, LONGEST_START, start)) {
         let _ = fs::write(&note, format!("old\n{problem}"));
-        let _ = start(&own).or_else(|_| start(&own.with_file_name(BEFORE)));
+        let _ = start(&place.own).or_else(|_| start(&place.before));
     }
 }
 
@@ -501,10 +591,8 @@ impl App {
             return;
         }
         std::thread::spawn(move || {
-            let own = std::env::current_exe().map_err(|error| error.to_string());
-            let loaded = own.and_then(|own| {
-                load(&offer, &own.with_file_name(NEXT), |done| lock(&shared).stage = Stage::Loading(done))
-            });
+            let tell = |done| lock(&shared).stage = Stage::Loading(done);
+            let loaded = place().and_then(|place| fetch(&offer, &place, tell));
             let mut state = lock(&shared);
             match loaded {
                 Ok(()) => state.stage = Stage::Ready,
@@ -736,7 +824,6 @@ impl App {
 mod tests {
     use super::*;
     use serde_json::json;
-    use std::path::PathBuf;
 
     fn folder(name: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!("slop-factory-{name}-{}", std::process::id()));
@@ -749,8 +836,8 @@ mod tests {
     fn only_a_newer_release_of_this_program_is_offered() {
         let release = |tag: &str, address: &str| {
             json!({ "tag_name": tag, "draft": false, "prerelease": false, "assets": [{
-                "name": "slop-factory.exe", "size": 5, "digest": format!("sha256:{}", "A".repeat(64)),
-                "browser_download_url": format!("{address}{tag}/slop-factory.exe"),
+                "name": FILE, "size": 5, "digest": format!("sha256:{}", "A".repeat(64)),
+                "browser_download_url": format!("{address}{tag}/{FILE}"),
             }] })
         };
         let mut trial = release("rust-v12", FILES);
@@ -780,7 +867,7 @@ mod tests {
         let sha = "a".repeat(64);
         let cli_sha = "b".repeat(64);
         let note = format!(
-            "slop-factory.exe for Windows (x86_64), version 5.18\n\n\
+            "{FILE} for this computer, version 5.18\n\n\
              SHA-256: {sha}\nCommit: 1102bb0d of main\n\nslop.exe SHA-256: {cli_sha}\n"
         );
         assert_eq!(parse_version_note(&note), Some((Number(5, 18), sha.clone())));
@@ -804,7 +891,7 @@ mod tests {
             }
         });
         let offer = look_latest(&latest, &base, Number(5, 16)).unwrap().unwrap();
-        let address = format!("{base}rust-v5.18/slop-factory.exe");
+        let address = format!("{base}rust-v5.18/{FILE}");
         assert_eq!(offer, Offer { number: Number(5, 18), address, sha, size: 5 });
         assert_eq!(look_latest(&latest, &base, Number(5, 18)), Ok(None));
     }
@@ -843,10 +930,59 @@ mod tests {
         for (script, works) in [("exit 1".to_owned(), false), ("exec sleep 30".to_owned(), false), (opens, true)] {
             fs::write(&own, "old").unwrap();
             fs::write(folder.join(NEXT), "new").unwrap();
-            assert_eq!(change(&own, &note, limit, run(script)).is_ok(), works);
+            assert_eq!(change(&Place::beside(own.clone()), &note, limit, run(script)).is_ok(), works);
             assert_eq!(read("slop-factory.exe"), if works { "new" } else { "old" });
         }
         assert_eq!(read(BEFORE), "old");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_app_is_unpacked_and_takes_the_place_of_the_old_one() {
+        let folder = folder("app");
+        let make = |app: &Path, words: &str| {
+            fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+            fs::copy("/bin/echo", app.join("Contents/MacOS/slop-factory")).unwrap();
+            let about = format!(
+                "<plist version=\"1.0\"><dict><key>CFBundleExecutable</key><string>slop-factory</string>\
+                 <key>CFBundleIdentifier</key><string>test.{words}</string></dict></plist>"
+            );
+            fs::write(app.join("Contents/Info.plist"), about).unwrap();
+            let signed = Command::new("/usr/bin/codesign").args(["--force", "--sign", "-"]).arg(app).output().unwrap();
+            assert!(signed.status.success(), "{}", String::from_utf8_lossy(&signed.stderr));
+        };
+        let about = |app: &Path| fs::read_to_string(app.join("Contents/Info.plist")).unwrap();
+        let (fresh, packed) = (folder.join("made/Slop Factory.app"), folder.join("packed.zip"));
+        make(&fresh, "new");
+        let zip = |from: &Path| {
+            let pack =
+                Command::new("/usr/bin/ditto").args(["-c", "-k", "--keepParent"]).arg(from).arg(&packed).status();
+            assert!(pack.unwrap().success());
+        };
+        zip(&fresh);
+
+        // Its name and its folder are those that the person gave.
+        let own = folder.join("My apps/Slop.app");
+        make(&own, "old");
+        let place = Place::around(&file_in(&own)).unwrap();
+        assert_eq!(place.own, own);
+        assert!(Place::around(Path::new("/usr/local/bin/slop-factory")).is_err());
+        let note = folder.join(NOTE);
+        let run = |script: String| move |_: &Path| Command::new("sh").args(["-c", &script]).spawn();
+        let limit = Duration::from_millis(600);
+        let opens = format!("rm '{}'", note.display());
+        for (script, now) in [("exit 1".to_owned(), "test.old"), (opens.clone(), "test.new"), (opens, "test.new")] {
+            unpack(&packed, &place.next.with_file_name("new"), &place.next).unwrap();
+            let _ = change(&place, &note, limit, run(script));
+            assert!(about(&own).contains(now));
+        }
+
+        // An app that was changed after it was signed does not take the place.
+        fs::write(fresh.join("Contents/Info.plist"), "other").unwrap();
+        zip(&fresh);
+        assert!(unpack(&packed, &place.next.with_file_name("new"), &place.next).is_err());
+        assert!(!place.next.exists());
         fs::remove_dir_all(folder).unwrap();
     }
 

@@ -401,7 +401,12 @@ Nothing is downloaded before the person asks for it.
   in the folder of the window away when it is connected. If that takes more than 90 seconds, or it ends with an error, the old
   one opens again. The threads are not put back by itself, because work may have gone on in them.
 - **Trying it without a release:** set `SLOP_FACTORY_RELEASES` to the address of a list like that of GitHub. Without it only
-  files of this repo are taken. Programs that are not for Windows or not built for release never look.
+  files of this repo are taken. Programs that are not for Windows or a Mac with Apple silicon, or not built for release, never look.
+- **On a Mac** the program is the folder `Slop Factory.app`. A release has it as `slop-factory-mac-arm64.zip` with
+  `VERSION-mac.txt`, made by `mac/package.sh --pack` in the job "Program for a Mac". It is unpacked, its signature is checked, and
+  the apps change places in the hidden folder `.slop-factory-update` beside the app. An app outside of a folder that can be
+  written, such as one opened right where it was downloaded, says to move it to Applications. When that job fails, the
+  release comes without these files, and the app for a Mac waits for the next one.
 - To try on real Windows: a minimized window, two windows, and a page of the browser that is open.
 
 ## Speed and memory

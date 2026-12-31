@@ -24,8 +24,11 @@ its pairing link. `--state-dir` and `--size <width>x<height>` are for tests.
 
 ## On a Mac
 
-`rust-ui/mac/package.sh --install` builds the app for this Mac and puts it into `~/Applications`. It is signed for this Mac
-only and does not update itself. Command does what Ctrl does on Windows. Live talk and "read aloud" use
+Take `slop-factory-mac-arm64.zip` from the Releases page (Apple silicon, macOS 12 or later), open it and move the app to
+Applications. It has no Apple certificate, so macOS refuses it the first time: choose "Open Anyway" in System Settings under
+Privacy & Security. From then on it updates itself, without that question.
+
+`rust-ui/mac/package.sh --install` builds it here instead and puts it into `~/Applications`. Command does what Ctrl does on Windows. Live talk and "read aloud" use
 [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) when `~/.local/bin/pocket-tts` is there, and otherwise the voice of
 macOS. Missing: the browser tab, notifications, the tray icon, and agents that use the screen.
 
