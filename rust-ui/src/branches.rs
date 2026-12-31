@@ -3,6 +3,7 @@
 use crate::app::{App, Topic};
 use crate::bar::{menu_choice, menu_words};
 use crate::keyboard::{field_id, list_keys};
+use crate::mascot::Scene;
 use crate::peek::Keyed;
 use crate::theme::{self, Icon, Type, icons, sm, tint, xs};
 use crate::title_menu;
@@ -109,6 +110,30 @@ impl App {
     /// Whether the open folder has changes to show. As long as nobody knows, it does.
     pub fn has_git(&self) -> bool {
         !(self.branches.no_git && self.branches.folder == self.view_folder())
+    }
+
+    /// What Changes and Repo show in a folder without Git, with a button that begins it.
+    pub fn no_git_page(&mut self, ui: &mut Ui, area: Rect) {
+        let words = "Changes and Repo need Git in this folder.";
+        let end =
+            crate::mascot::state(ui, area.with_max_y(area.bottom() - 48.0), Scene::Folder, "No Git here yet", words);
+        let place = Rect::from_min_size(pos2(area.center().x - 70.0, end + 16.0), vec2(140.0, 32.0));
+        if crate::composer::button(ui, place, "Start Git here", "start git", true).clicked() {
+            let folder = self.view_folder();
+            self.ask("vcs.init", json!({ "cwd": folder }), Topic::GitInit(folder.clone()));
+        }
+    }
+
+    pub fn hear_git_init(&mut self, folder: &str, outcome: Result<Value, String>) {
+        if let Err(problem) = outcome {
+            return self.say(format!("Git did not start here. {problem}"));
+        }
+        if folder == self.view_folder() {
+            self.branches.folder = folder.to_owned();
+            self.look_for_branches();
+            self.load_changes();
+            self.inspect_repo();
+        }
     }
 
     pub fn look_for_branches(&mut self) {

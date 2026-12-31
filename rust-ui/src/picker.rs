@@ -246,7 +246,8 @@ impl App {
             0
         };
         let rows = groups as f32 * GROUP + count.max(1) as f32 * LINE;
-        let tall = (104.0 + rows + 52.0).min(window.y.min(600.0)).max(240.0);
+        let effort = if self.has_effort() { crate::composer::EFFORT_LINE } else { 0.0 };
+        let tall = (104.0 + rows + 52.0 + effort).min(window.y.min(600.0)).max(240.0 + effort);
         let (area, _) = ui.allocate_exact_size(vec2(WIDE.min(window.x), tall), Sense::hover());
         let painter = ui.painter().clone();
         let foot = area.bottom() - 46.0;
@@ -298,7 +299,7 @@ impl App {
         painter.hline(area.x_range(), tabs_top + 27.0, stroke);
 
         // The lines, with what needs a newer agent below them.
-        let below = self.newer_models(ui, all, &wanted, area.left() + 14.0, area.right() - 14.0, foot);
+        let below = self.newer_models(ui, all, &wanted, area.left() + 14.0, area.right() - 14.0, foot - effort);
         let place = Rect::from_min_max(pos2(area.left() + 6.0, tabs_top + 32.0), pos2(area.right() - 6.0, below - 4.0));
         let mut items = Vec::new();
         let mut last = "";
@@ -325,7 +326,8 @@ impl App {
             }
         }
 
-        // At the end: the switches of the model, the keys and the access.
+        // At the end: the effort, the switches of the model, the keys and the access.
+        self.effort_in_picker(ui, area, foot);
         painter.hline(area.x_range(), foot, stroke);
         let choice = self.chosen_model();
         let end = self.toggles_in_picker(ui, &choice, pos2(area.left() + 12.0, foot + 9.0));

@@ -45,9 +45,10 @@ impl App {
     /// Why something cannot be opened now.
     fn is_missing(&self, what: Opens) -> Option<&'static str> {
         match what {
-            Opens::Files if self.view_folder().is_empty() => Some("Available when a project is open."),
-            Opens::Diff if self.view_folder().is_empty() || !self.has_git() => Some("Available for Git repositories."),
-            Opens::Repo if !self.has_repo_remote() => Some("Available for Git repositories with a remote URL."),
+            // Changes and Repo say themselves what a folder without Git needs.
+            Opens::Files | Opens::Diff | Opens::Repo if self.view_folder().is_empty() => {
+                Some("Available when a project is open.")
+            }
             Opens::Side if self.open.is_none() => Some("Available after the first message."),
             _ => None,
         }
@@ -218,11 +219,7 @@ impl App {
             self.new_page_button(ui, place);
         }
 
-        let there: Vec<_> = LINES
-            .iter()
-            .filter(|it| !matches!(it.0, Opens::Terminal | Opens::Side))
-            .filter(|it| self.is_missing(it.0).is_none() || self.is_open_now(it.0))
-            .collect();
+        let there: Vec<_> = LINES.iter().filter(|it| !matches!(it.0, Opens::Terminal | Opens::Side)).collect();
         let look = sm(theme::text()).weight(550.0);
         let widths: Vec<f32> = there.iter().map(|it| look.lay(&painter, it.2, 120.0).size().x + 42.0).collect();
         let left = area.left() + 12.0;

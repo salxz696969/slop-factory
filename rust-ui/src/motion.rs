@@ -91,7 +91,6 @@ pub const ROOM: Motion = motion(130, POPUP);
 /// The effort thumb settles on a stop after a click or drag.
 const GLIDE: Curve = Curve(0.2, 0.0, 0.0, 1.0);
 pub const EFFORT: Motion = motion(300, GLIDE);
-pub const CHEVRON: Motion = motion(200, GLIDE);
 /// Words that say something for some seconds.
 pub const NOTE: Motion = motion(200, TAILWIND_OUT);
 /// Panes of the main chat making room for a thread that is dragged in, and settling where it was let go.
@@ -156,7 +155,6 @@ impl Glide {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
     Popup,
-    Effort,
     Rise,
     Media,
     Tooltip,
@@ -202,7 +200,6 @@ struct Layer {
 
 #[derive(Default)]
 struct Moving {
-    effort: Option<LayerId>,
     values: HashMap<Id, (Glide, f64)>,
     layers: HashMap<LayerId, Layer>,
     passing: HashMap<Id, Passing>,
@@ -254,10 +251,6 @@ fn value(ctx: &Context, id: Id, first: Option<f32>, goal: f32, motion: Motion) -
         ctx.request_repaint();
     }
     value
-}
-
-pub fn effort_popup(ui: &Ui) {
-    moving(ui.ctx()).lock().effort = Some(ui.layer_id());
 }
 
 /// A value that starts at its goal, as a thing in the web app that was just made.
@@ -626,7 +619,6 @@ impl Layer {
 
     fn timing(kind: Kind, open: bool) -> Motion {
         match (kind, open) {
-            (Kind::Effort, _) => motion(130, GLIDE),
             (Kind::Popup, true) => OPEN,
             (Kind::Popup, false) => CLOSE,
             (Kind::Rise, true) => ROOM,
@@ -656,10 +648,6 @@ impl Layer {
     fn change(&self, now: f64, screen: Rect, scale: f32) -> (TSTransform, f32) {
         let shown = self.shown.value(now);
         match self.kind {
-            Kind::Effort => {
-                let lift = TSTransform::from_translation(vec2(0.0, 4.0 * (1.0 - shown)));
-                (lift * about(self.origin, 0.985 + 0.015 * shown), shown)
-            }
             Kind::Popup | Kind::Media => {
                 let least = match (self.kind, self.closing) {
                     (Kind::Popup, false) => 0.97,
@@ -737,9 +725,6 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
     });
     let mut kinds: HashMap<LayerId, Kind> = known.collect();
     kinds.extend(loose());
-    if let Some(layer) = moving.effort.take() {
-        kinds.insert(layer, Kind::Effort);
-    }
     let pressed = moving.pressed.filter(|(_, at)| now - at < 0.5).map(|(pos, _)| pos);
     let mut again = passed(ctx, &mut moving, now);
     let (ctx_window, scale) = (ctx.viewport_id(), ctx.pixels_per_point());

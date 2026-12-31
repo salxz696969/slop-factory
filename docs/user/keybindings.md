@@ -17,7 +17,7 @@ To free a default shortcut, choose **Unassign** from its row menu (**Reset to de
 | Send first queued message   | `Ctrl+Enter`    | Empty or unfocused composer on Windows/Linux; `mod+Shift+Enter` also works while typing. Steers if running, or starts a turn if stopped. |
 | Pick model                  | `mod+shift+m`   | Type to search models and accounts.                                                                                |
 | Pick host / environment     | `mod+shift+h`   | Bind **Composer: Cycle Host** to step without a menu.                                                                                    |
-| Change effort               | `ctrl+shift+,` and `ctrl+shift+.` | Decrease or increase effort. Open the effort button for a slider with arrow keys, Home and End. |
+| Change effort               | `ctrl+shift+,` and `ctrl+shift+.` | Decrease or increase effort. `ctrl+shift+e` opens the list of models on its effort slider, which takes the arrow keys, Home and End. |
 | Pick permissions            | `mod+shift+a`   |                                                                                                                                          |
 | Pick workspace mode         | `mod+shift+x`   | `mod+shift+l` reuses the previous worktree directly.                                                                                     |
 | Pick Git branch             | `mod+shift+g`   |                                                                                                                                          |

@@ -124,7 +124,7 @@ of its own, `/api/ideas`, because a phone may not read the activity log that `/a
   list of accounts, and a field below its words.
 - In a low window the message box scrolls after fewer lines, a question with its answers scrolls above the box, and the page for a
   new thread leaves out its heading.
-- The effort button shrinks to a gauge before the model name is cut.
+- The effort is a part of the button for the model: a bar for each level beside the name, and the slider at the end of the list of models.
 - The buttons over changes get a row of their own. The tree beside a file goes; the view "Files" has it too.
 
 Filmed afterwards at 480x320, 640x480 and 960x600: the message box still glides when it grows and is emptied, and a reply is still written out.

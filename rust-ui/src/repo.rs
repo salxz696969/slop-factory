@@ -727,6 +727,9 @@ impl App {
     // -----------------------------------------------------------------------
 
     pub fn repo_view(&mut self, ui: &mut Ui, area: Rect) {
+        if !self.has_git() {
+            return self.no_git_page(ui, area);
+        }
         let folder = self.view_folder();
         if self.repo.folder != folder && !folder.is_empty() && self.connected {
             self.inspect_repo();
@@ -785,8 +788,8 @@ impl App {
         empty_state(
             ui,
             Scene::Folder,
-            "No Git remote configured",
-            "Add an origin remote (GitHub, GitLab, Gitea/Forgejo, or self-hosted Git) to use the Repo workplace.",
+            "Not online yet",
+            "Add an origin remote, such as one on GitHub, to see issues, pull requests and builds here.",
             None,
         );
     }

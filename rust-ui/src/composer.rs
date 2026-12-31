@@ -52,6 +52,8 @@ pub struct Composer {
     pub own_size: String,
     /// The menu of the box that a key asked for: "mode", "context", "workspace" or "branch".
     pub opens: Option<&'static str>,
+    /// The list of models opens with the keyboard on the slider of the effort.
+    takes_effort: bool,
     /// The menu that a key opened begins at the line that is chosen now.
     marks: bool,
     /// The next new thread starts behind the page for new ones.
@@ -144,17 +146,20 @@ impl Composer {
     }
 }
 
-fn effort_slider(ui: &mut Ui, levels: &[&Value], at: usize) -> usize {
+/// The line under the list of models that sets the effort: its name, the slider, and the level. Gives the level that
+/// is chosen now. `take` gives it the keyboard.
+fn effort_slider(ui: &mut Ui, area: Rect, levels: &[&Value], at: usize, take: bool) -> usize {
     use crate::motion;
-    motion::effort_popup(ui);
-    let width = (ui.ctx().content_rect().width() - 26.0).clamp(90.0, 300.0);
-    ui.set_width(width);
-    let (card, _) = ui.allocate_exact_size(vec2(width, 90.0), Sense::hover());
-    let center = card.center() + vec2(0.0, 20.0);
-    let track = Rect::from_center_size(center, vec2(width - 22.0, 26.0));
+    let painter = ui.painter().clone();
+    let middle = area.center().y;
+    icons::GAUGE.draw(&painter, pos2(area.left() + 21.0, middle), 15.0, theme::muted());
+    let named = sm(theme::muted()).weight(500.0).lay(&painter, "Effort", 80.0);
+    let name_end = area.left() + 34.0 + named.size().x;
+    painter.galley(pos2(area.left() + 34.0, middle - named.size().y / 2.0), named, theme::muted());
+    let track = Rect::from_min_max(pos2(name_end + 18.0, middle - 11.0), pos2(area.right() - 104.0, middle + 11.0));
     let id = ui.scope_id().with("effort slider");
-    let response = ui.interact(track.expand2(vec2(5.0, 9.0)), id, Sense::click_and_drag());
-    if !response.has_focus() && !ui.input(|input| input.key_pressed(Key::Tab)) {
+    let response = ui.interact(track.expand2(vec2(5.0, 7.0)), id, Sense::click_and_drag());
+    if take {
         response.request_focus();
     }
     let last = levels.len() - 1;
@@ -183,35 +188,44 @@ fn effort_slider(ui: &mut Ui, levels: &[&Value], at: usize) -> usize {
             ui.close();
         }
     }
-    let start = track.left() + 13.0;
-    let travel = track.width() - 26.0;
+    let start = track.left() + 11.0;
+    let travel = track.width() - 22.0;
     if (response.is_pointer_button_down_on() || response.clicked() || response.drag_stopped())
         && let Some(pos) = response.interact_pointer_pos()
     {
         response.request_focus();
         next = (((pos.x - start) / travel).clamp(0.0, 1.0) * last as f32).round() as usize;
     }
-    response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    let painter = ui.painter();
     let label = levels[next]["label"].as_str().or_else(|| levels[next]["id"].as_str()).unwrap_or_default();
-    let words = sm(theme::text()).size(15.0, 20.0).weight(600.0).lay(painter, label, track.width());
-    painter.galley(card.center() - vec2(0.0, 21.0) - words.size() / 2.0, words, theme::text());
+    let enabled = ui.is_enabled();
+    response.widget_info(|| egui::WidgetInfo::slider(enabled, next as f64, format!("Effort: {label}")));
+    crate::keyboard::ring(&painter, &response, 11.0);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let words = sm(theme::text()).weight(600.0).lay(&painter, label, 88.0);
+    painter.galley(pos2(area.right() - 14.0 - words.size().x, middle - words.size().y / 2.0), words, theme::text());
     let part = motion::toward(ui.ctx(), id.with("thumb"), next as f32 / last as f32, motion::EFFORT);
-    let thumb = pos2(start + travel * part, center.y);
-    theme::fill(painter, track, 13.0, theme::popup_control());
-    theme::fill(painter, track.with_max_x(thumb.x + 13.0), 13.0, theme::primary());
-    theme::outline(painter, track, 13.0, tint(theme::text(), 0.08));
+    let thumb = pos2(start + travel * part, middle);
+    theme::fill(&painter, track, 11.0, theme::popup_control());
+    theme::fill(&painter, track.with_max_x(thumb.x + 11.0), 11.0, theme::primary());
+    theme::outline(&painter, track, 11.0, tint(theme::text(), 0.08));
     for i in 0..=last {
         let x = start + travel * i as f32 / last as f32;
-        painter.circle_filled(
-            pos2(x, center.y),
-            2.0,
-            if x < thumb.x { tint(theme::on_primary(), 0.55) } else { tint(theme::text(), 0.3) },
-        );
+        let color = if x < thumb.x { tint(theme::on_primary(), 0.55) } else { tint(theme::text(), 0.3) };
+        painter.circle_filled(pos2(x, middle), 2.0, color);
     }
-    painter.circle_filled(thumb + vec2(0.0, 1.0), 10.5, tint(Color32::BLACK, 0.18));
-    painter.circle_filled(thumb, 10.0, theme::on_primary());
+    painter.circle_filled(thumb + vec2(0.0, 1.0), 8.8, tint(Color32::BLACK, 0.18));
+    painter.circle_filled(thumb, 8.3, theme::on_primary());
     next
+}
+
+/// How high the line of the effort is in the list of models.
+pub const EFFORT_LINE: f32 = 46.0;
+/// A bar for each level of the effort beside the name of the model, and the step from one to the next.
+const BAR: (f32, f32) = (3.0, 5.0);
+
+/// How wide the bars of so many levels are, with the space before them.
+fn bars_width(levels: usize) -> f32 {
+    if levels == 0 { 0.0 } else { 7.0 + levels as f32 * BAR.1 }
 }
 
 fn text_of(value: &Value) -> String {
@@ -1495,10 +1509,10 @@ impl App {
     /// How wide the button of the model is when nothing of it is cut.
     fn model_width(&self, ui: &Ui) -> f32 {
         let choice = self.chosen_model();
-        let (name, effort) = self.model_button_parts(&choice);
+        let (name, _) = self.model_button_parts(&choice);
         let wide = |words: &str| sm(theme::text()).weight(500.0).lay(ui.painter(), words, 260.0).size().x;
-        let extra = if effort.is_empty() { 0.0 } else { 30.0 + wide(&effort) };
-        40.0 + wide(&name) + extra + self.toggles(&choice).iter().filter(|(.., on)| *on).count() as f32 * 18.0
+        let bars = bars_width(self.effort_levels(&choice).map_or(0, |(_, levels, _)| levels.len()));
+        40.0 + wide(&name) + bars + self.toggles(&choice).iter().filter(|(.., on)| *on).count() as f32 * 18.0
     }
 
     /// The options of a model that are on or off: the id, the name and whether it is on.
@@ -1518,15 +1532,16 @@ impl App {
         let (name, effort) = self.model_button_parts(&choice);
         let painter = ui.painter().clone();
         let ultra = |id: &str, on: bool| id == "ultracode" && on;
-        let end = self.effort_button(ui, &choice, &effort, right, line, room);
-        let room = room - (right - end);
-        let right = end;
+        // The effort is a part of this button: a bar for each level, lit up to the chosen one.
+        let effort_at = self.effort_levels(&choice).map(|(_, levels, at)| (levels.len(), at));
+        let bars = bars_width(effort_at.map_or(0, |(levels, _)| levels));
         let ultracode = self.toggles(&choice).iter().any(|(id, _, on)| ultra(id, *on));
         let more = if ultracode { 18.0 } else { 0.0 };
-        let space = (room - 40.0 - more).clamp(0.0, 260.0);
+        let space = (room - 40.0 - more - bars).clamp(0.0, 260.0);
         let label = if choice.model.is_empty() { "No agent found" } else { &name };
         let name = sm(theme::text()).weight(500.0).lay(&painter, label, space);
-        let width = 40.0 + name.size().x + more;
+        let bars_left = 31.0 + name.size().x + 7.0;
+        let width = 40.0 + name.size().x + bars + more;
         let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
         let response = ui.interact(rect, ui.scope_id().with("model"), Sense::click());
         // With full access the choice of it is only there.
@@ -1534,10 +1549,17 @@ impl App {
         if mode {
             self.composer.opens = None;
         }
+        // The key for the effort opens the list with the slider in hand.
+        let effort_key = self.composer.opens == Some("effort");
+        if effort_key {
+            self.composer.opens = None;
+            self.composer.takes_effort = effort_at.is_some();
+        }
+        let effort_key = effort_key && effort_at.is_some();
         let is_open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
-        if std::mem::take(&mut self.composer.show_models) || mode {
+        if std::mem::take(&mut self.composer.show_models) || mode || effort_key {
             self.composer.picks_mode = mode;
-            if is_open && !mode {
+            if is_open && !mode && !effort_key {
                 egui::Popup::close_all(ui.ctx());
             } else {
                 self.open_popup(&response);
@@ -1550,6 +1572,17 @@ impl App {
         let driver = self.driver_of(&choice.instance_id).unwrap_or_default();
         provider_logo(&painter, pos2(rect.left() + 17.0, line + 14.0), &driver);
         painter.galley(rect.min + vec2(31.0, 4.0), name, theme::text());
+        if let Some((levels, at)) = effort_at {
+            let lit = crate::motion::toward(ui.ctx(), response.id.with("bars"), at as f32, crate::motion::EFFORT);
+            for level in 0..levels {
+                let high = 4.0 + 8.0 * (level as f32 + 1.0) / levels as f32;
+                let left = rect.left() + bars_left + level as f32 * BAR.1;
+                let bar = Rect::from_min_max(pos2(left, line + 20.0 - high), pos2(left + BAR.0, line + 20.0));
+                let part = (lit - level as f32 + 1.0).clamp(0.0, 1.0);
+                let color = crate::motion::blend(tint(theme::text(), 0.24), theme::text(), part);
+                theme::fill(&painter, bar, 1.5, color);
+            }
+        }
         if ultracode {
             icons::WORKFLOW.draw(&painter, pos2(rect.right() - 15.0, line + 14.0), 12.0, theme::muted());
         }
@@ -1559,8 +1592,13 @@ impl App {
             .frame(theme::frame(12))
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| self.model_picker(ui, &choice));
-        let hint = "Choose the model";
-        if response.on_hover_cursor(egui::CursorIcon::PointingHand).keys(self, hint, "modelPicker.toggle").clicked() {
+        let hint = if effort.is_empty() {
+            "Choose the model".to_owned()
+        } else {
+            format!("Choose the model and the effort ({effort})")
+        };
+        self.peek.record(rect, "composer.effort");
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).keys(self, &hint, "modelPicker.toggle").clicked() {
             self.log_command("modelPicker.toggle", None);
         }
         rect.left()
@@ -1628,62 +1666,17 @@ impl App {
         true
     }
 
-    fn effort_button(
-        &mut self,
-        ui: &mut Ui,
-        choice: &ModelSelection,
-        label: &str,
-        right: f32,
-        line: f32,
-        room: f32,
-    ) -> f32 {
-        use crate::motion;
-        if self.effort_levels(choice).is_none() {
-            if self.composer.opens == Some("effort") {
-                self.composer.opens = None;
-            }
-            return right;
+    /// The effort of the chosen model at the end of its list, in a line above `foot`.
+    pub fn effort_in_picker(&mut self, ui: &mut Ui, area: Rect, foot: f32) {
+        let choice = self.chosen_model();
+        let take = std::mem::take(&mut self.composer.takes_effort);
+        let Some((option, levels, at)) = self.effort_levels(&choice) else { return };
+        let line = Rect::from_min_max(pos2(area.left(), foot - EFFORT_LINE), pos2(area.right(), foot));
+        ui.painter().hline(line.x_range(), line.top(), egui::Stroke::new(1.0, theme::border()));
+        let next = effort_slider(ui, line, &levels, at, take);
+        if next != at {
+            self.choose_option(&choice, &option.clone(), levels[next]["id"].clone());
         }
-        let label = if label.is_empty() { "Effort" } else { label };
-        let painter = ui.painter();
-        let words = sm(theme::text()).weight(500.0).lay(painter, label, 120.0);
-        let compact = room < 140.0 + words.size().x;
-        let width = if compact { 28.0 } else { words.size().x + 30.0 };
-        let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
-        let response = ui.interact(rect, ui.scope_id().with("effort"), Sense::click());
-        self.open_menu(&response, "effort");
-        let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
-        let near = motion::lit(ui, &response, response.hovered() || open);
-        theme::fill(painter, rect, 14.0, tint(theme::composer_hover(), near));
-        if compact {
-            icons::GAUGE.draw(painter, rect.center(), 16.0, theme::text());
-        } else {
-            painter.galley(rect.min + vec2(8.0, 4.0), words, theme::text());
-            let turn = motion::shows(ui.ctx(), response.id.with("turn"), open, motion::CHEVRON);
-            let center = pos2(rect.right() - 12.0, rect.center().y);
-            let rotate = egui::emath::Rot2::from_angle(turn * std::f32::consts::PI);
-            let points = [vec2(-3.2, -1.6), vec2(0.0, 1.6), vec2(3.2, -1.6)].map(|p| center + rotate * p);
-            painter.line(points.to_vec(), egui::Stroke::new(1.5, theme::text()));
-        }
-        let hint = format!("Choose effort ({label})");
-        crate::keyboard::named(ui, &response, &hint);
-        crate::keyboard::ring(painter, &response, 14.0);
-        egui::Popup::menu(&response)
-            .align(egui::RectAlign::TOP_END)
-            .gap(6.0)
-            .frame(theme::frame(18))
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| {
-                let Some((option, levels, at)) = self.effort_levels(choice) else { return };
-                let next = effort_slider(ui, &levels, at);
-                if next != at {
-                    self.choose_option(choice, &option.clone(), levels[next]["id"].clone());
-                }
-            });
-        if response.on_hover_cursor(egui::CursorIcon::PointingHand).keys(self, &hint, "composer.effort").clicked() {
-            self.log_command("composer.effort", None);
-        }
-        rect.left()
     }
 
     /// Opens the menu of this button if a key asked for it.

@@ -825,14 +825,7 @@ impl App {
             "composer.workspace" | "composer.branch" => {
                 new_only().or_else(|| no(!self.has_git(), "The project has no Git repository"))
             }
-            "diff.toggle" => {
-                let shown = self.viewers.tabs.contains(&View::Changes);
-                no(!self.has_git() && !shown, "The project has no Git repository")
-            }
-            "repo.toggle" => {
-                let shown = self.viewers.tabs.contains(&View::Repo);
-                no(!self.has_repo_remote() && !shown, "The repository has no remote URL")
-            }
+            "diff.toggle" | "repo.toggle" => no(self.view_folder().is_empty(), "No project is open"),
             "layout.files" | "filePicker.toggle" | "projectSearch.toggle" => {
                 no(self.view_folder().is_empty(), "No project is open")
             }

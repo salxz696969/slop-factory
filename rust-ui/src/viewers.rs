@@ -1221,6 +1221,9 @@ impl App {
     }
 
     fn change_list(&mut self, ui: &mut Ui, area: Rect) {
+        if !self.has_git() {
+            return self.no_git_page(ui, area);
+        }
         let painter = ui.painter().clone();
         // Three buttons stand behind those that are drawn from here to the left.
         let right = area.right() - 90.0;

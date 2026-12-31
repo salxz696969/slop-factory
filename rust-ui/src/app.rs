@@ -59,6 +59,8 @@ pub fn notice_rect(area: Rect, bottom: f32, size: egui::Vec2) -> Rect {
 
 /// What an answer of the server is about.
 pub enum Topic {
+    /// Git begins in this folder.
+    GitInit(String),
     Shell,
     Config,
     Laptop,
@@ -1138,6 +1140,7 @@ impl App {
                 self.hear_spend(asked, days, periods, again, outcome);
             }
             (Some(Topic::Commits), outcome) => self.hear_commits(outcome),
+            (Some(Topic::GitInit(folder)), outcome) => self.hear_git_init(&folder, outcome),
             (Some(Topic::Branches(folder)), outcome) => self.hear_branches(&folder, outcome),
             (Some(Topic::SwitchedBranch(folder)), outcome) => self.hear_switched_branch(&folder, outcome),
             (Some(Topic::Folders(path)), outcome) => self.hear_folders(&path, outcome),
