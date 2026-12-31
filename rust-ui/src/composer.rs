@@ -251,7 +251,7 @@ pub fn brand(driver: &str) -> Option<(Icon, Color32)> {
 /// The logo of a provider beside the name of a model, without the color of an account.
 pub fn provider_logo(painter: &egui::Painter, center: egui::Pos2, driver: &str) {
     let (icon, color) = brand(driver).unwrap_or((icons::BOT, MUTED));
-    icon.brand_or_icon(painter, center, 16.0, if color == TEXT { ICON } else { color });
+    icon.brand_or_icon(painter, center, 16.0, if driver == "cursor" { ICON } else { color });
 }
 
 impl App {
@@ -280,9 +280,22 @@ impl App {
     }
 
     pub fn chosen_model(&self) -> ModelSelection {
-        let own = || self.open_thread().map(|thread| thread.model_selection.clone());
-        let chosen = self.composer.models.get(&self.draft_key()).cloned();
-        chosen.or_else(own).unwrap_or_else(|| self.new_model())
+        let key = self.draft_key();
+        if let Some(choice) = self.composer.models.get(&key) {
+            return choice.clone();
+        }
+        if let Some(thread) = self.open_thread() {
+            return thread.model_selection.clone();
+        }
+        // The conversation can appear before the new thread reaches the sidebar.
+        let current = &self.conversation.thread;
+        let id = self.open.as_ref().or_else(|| {
+            self.composer.launching.as_ref().filter(|launch| launch.draft == key).map(|launch| &launch.thread)
+        });
+        if id == Some(&current.id) && !current.model_selection.model.is_empty() {
+            return current.model_selection.clone();
+        }
+        self.new_model()
     }
 
     pub fn chosen_mode(&self) -> String {
@@ -1529,11 +1542,11 @@ impl App {
         }
     }
 
-    /// Beside the name of a model a white mark is as quiet as other icons.
+    /// Keep Cursor subdued beside model names and preserve the other provider colors.
     pub fn quiet_mark(&self, painter: &egui::Painter, center: egui::Pos2, size: f32, instance: &str) {
         let driver = self.config.provider(instance).and_then(|provider| provider["driver"].as_str()).unwrap_or("");
         match brand(driver) {
-            Some((icon, TEXT)) => icon.brand_or_icon(painter, center, size, ICON),
+            Some((icon, _)) if driver == "cursor" => icon.brand_or_icon(painter, center, size, ICON),
             _ => return self.provider_mark(painter, center, size, instance, false),
         }
         if let Some(color) = self.account_color(instance) {
@@ -2415,6 +2428,9 @@ mod tests {
             app.ctx.clone().run_ui(input, |ui| app.room = app.composer(ui, area)).textures_delta.clear();
         };
         let key = app.draft_key();
+        let mut choice = app.new_model();
+        choice.model = "selected-for-first-message".into();
+        app.composer.models.insert(key.clone(), choice.clone());
         app.composer.focus = true;
         app.stored.set_draft(&key, "hello from first chat".into());
         for step in 0..5 {
@@ -2438,13 +2454,15 @@ mod tests {
         assert!(app.ui_busy());
         // On the very next frame, before the server replies, the box is already gliding down toward the bottom.
         draw(&mut app, 1.016, vec![]);
+        assert_eq!(sent["modelSelection"], json!(choice));
+        assert_eq!(app.chosen_model(), choice);
         let moving = app.room;
         assert!(moving < middle - 30.0, "box should move right after Enter: {middle} {moving}");
         // Server confirms with a projection: handoff keeps the open thread ready and continues gliding smoothly.
         let thread = sent["threadId"].as_str().unwrap().to_owned();
         let msg = sent["initialMessage"]["messageId"].clone();
         let projection = json!({
-            "thread": { "id": thread, "projectId": "p", "title": "hello from first chat", "lineage": {} },
+            "thread": { "id": thread, "projectId": "p", "title": "hello from first chat", "lineage": {}, "modelSelection": choice },
             "runs": [{ "id": "r1", "ordinal": 1, "status": "running", "userMessageId": msg }],
             "turnItems": [{
                 "id": "item1", "runId": "r1", "ordinal": 1, "status": "completed",
@@ -2454,6 +2472,7 @@ mod tests {
         app.finish(id, Ok(json!({ "threadId": thread, "sequence": 2, "projection": projection })));
         assert!(!app.is_launching());
         assert_eq!(app.open.as_deref(), Some(thread.as_str()));
+        assert_eq!(app.chosen_model(), choice);
         assert!(!app.settles());
         assert!(app.conversation.loaded);
         assert_eq!(app.conversation.items[0].id, "item1");
