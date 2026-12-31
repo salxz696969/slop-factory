@@ -30,6 +30,8 @@
   "agentBrowserPlace": "app",
   "agentScreenControl": "ask",
   "liveTalk": "off",
+  "liveTalkVoice": "azelma",
+  "liveTalkTone": "conversational",
   "outsideChats": false,
   "threadAgentBrowserPlace": {},
   "enablePreviewTunnel": true,

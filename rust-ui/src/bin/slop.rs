@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 use slop_factory::cli_wire::{self, Action, Input};
+use slop_factory::voices;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -28,7 +29,7 @@ Usage: slop [--state-dir <folder>] [--window <id>] <command>
                           Pass - as JSON to read the payload from standard input
   screen <png-path>        Capture the app window and print its scale
   desktop status|stop      See which thread controls the laptop's screen, or take it back
-  voice [off|matters|live]
+  voice [off|matters|live|calm|conversational|<name>]
                           See or choose what the app says aloud while agents work
   outside <on|off>        List the chats of agents that this app did not start
   look [<part> <value>]    See how the app looks and what there is to choose, or change one part
@@ -83,6 +84,14 @@ fn action(args: &[String]) -> Result<Action, String> {
         }
         [command, mode] if command == "voice" && ["off", "matters", "live"].contains(&&**mode) => {
             let patch = json!({ "patch": { "liveTalk": mode } });
+            Action::Rpc { method: "server.updateSettings".into(), payload: patch, first: false }
+        }
+        [command, tone] if command == "voice" && voices::TONES.contains(&&**tone) => {
+            let patch = json!({ "patch": { "liveTalkTone": tone } });
+            Action::Rpc { method: "server.updateSettings".into(), payload: patch, first: false }
+        }
+        [command, voice] if command == "voice" && (voice == "mac" || voices::VOICES.contains(&&**voice)) => {
+            let patch = json!({ "patch": { "liveTalkVoice": if voice == "mac" { "" } else { voice } } });
             Action::Rpc { method: "server.updateSettings".into(), payload: patch, first: false }
         }
         [command, on] if command == "outside" && (on == "on" || on == "off") => {

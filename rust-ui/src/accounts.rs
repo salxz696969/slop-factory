@@ -150,8 +150,6 @@ impl App {
         let top = area.top() + 38.0;
         let card = Rect::from_min_size(pos2(left, top), vec2(width, 0.0));
         let end = (area.bottom() - 6.0).max(top + 83.0 * providers.len() as f32 + 48.0).max(top + 240.0);
-        // The frame lies below the rest, and its height is known at the end.
-        let frame = [painter.add(egui::Shape::Noop), painter.add(egui::Shape::Noop), painter.add(egui::Shape::Noop)];
         let mut y = top + 1.0;
         for (place, provider) in providers.iter().enumerate() {
             let id = provider["instanceId"].as_str().unwrap_or_default().to_owned();
@@ -161,8 +159,7 @@ impl App {
             let row = Rect::from_min_size(pos2(card.left() + 1.0, y), vec2(side, 83.0));
             let response = ui.interact(row, ui.scope_id().with(("account", &id)), Sense::click());
             if chosen.as_ref() == Some(&id) {
-                let round = egui::CornerRadius { nw: if y < top + 2.0 { 11 } else { 0 }, ..Default::default() };
-                painter.rect_filled(row, round, theme::popup_row());
+                theme::fill(&painter, row.shrink2(vec2(4.0, 4.0)).translate(vec2(0.0, -0.5)), 10.0, theme::popup_row());
             }
             let (icon, color) =
                 brand(provider["driver"].as_str().unwrap_or_default()).unwrap_or((icons::BOT, theme::muted()));
@@ -255,14 +252,13 @@ impl App {
             });
         }
         let card = card.with_max_y(end);
-        painter.set(frame[0], egui::epaint::RectShape::filled(card, 12.0, theme::popup_card()));
         let stroke = egui::Stroke::new(1.0, theme::border());
         let line = if below {
             egui::Shape::hline(card.x_range(), middle, stroke)
         } else {
             egui::Shape::vline(card.left() + 272.0, card.y_range(), stroke)
         };
-        painter.set(frame[1], line);
+        painter.add(line);
         card.bottom()
     }
 

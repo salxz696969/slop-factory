@@ -10,6 +10,9 @@ use std::time::Duration;
 /// The layer of the player, which `motion.rs` lets come and go.
 pub const LAYER: &str = "audio player";
 
+/// What is played to choose a voice.
+const SAMPLE: &str = "sample";
+
 struct Player {
     id: String,
     file: bool,
@@ -65,6 +68,8 @@ fn player() -> Command {
 pub struct Speech {
     player: Option<Player>,
     speed: Option<u16>,
+    /// One of `voices.rs`. Only a Mac has them to choose from.
+    pub voice: String,
     pub selection: Option<(Pos2, String, String)>,
 }
 
@@ -92,6 +97,11 @@ impl Speech {
         self.start("line", line)
     }
 
+    /// Lets a voice be heard. The engine may still be starting, and the voice waits for it.
+    pub fn sample(&mut self, line: &str) -> std::io::Result<()> {
+        self.start(SAMPLE, line)
+    }
+
     pub fn toggle(&mut self, id: &str, text: &str) -> std::io::Result<()> {
         if self.playing(id) {
             self.player = None;
@@ -111,7 +121,12 @@ impl Speech {
 
     fn launch(&mut self, id: &str, kind: &'static str, value: &str) -> std::io::Result<()> {
         self.player = None;
-        let mut child = player().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+        let mut program = player();
+        program.env("SLOP_VOICE", &self.voice);
+        if id == SAMPLE {
+            program.env("SLOP_VOICE_WAITS", "1");
+        }
+        let mut child = program.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
         let mut pipe = child.stdin.take().expect("piped input");
         let lines = BufReader::new(child.stdout.take().expect("piped output"));
         let words = serde_json::to_string(value)?;

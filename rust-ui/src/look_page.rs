@@ -455,8 +455,8 @@ impl App {
             theme::fill(&painter, card, 12.0, theme::popup_card());
             let face = if next.mascot { Scene::Hello } else { Scene::Sleep };
             mascot::paint(ui, card.min + vec2(46.0, 40.0), 62.0, face);
-            sm(theme::text()).weight(580.0).label(ui, pos2(left + 88.0, y + 29.0), "Sloppy");
-            if switch(ui, pos2(card.right() - 46.0, card.top() + 29.0), "Sloppy", next.mascot).clicked() {
+            sm(theme::text()).weight(580.0).label(ui, pos2(left + 88.0, y + 29.0), "Stack");
+            if switch(ui, pos2(card.right() - 46.0, card.top() + 29.0), "Stack", next.mascot).clicked() {
                 next.mascot ^= true;
             }
             let end = pos2(area.right() - 16.0, card.bottom() + 28.0);

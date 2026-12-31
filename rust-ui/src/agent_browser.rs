@@ -14,9 +14,7 @@ const USING: i64 = 8_000;
 const ABOUT: &str = "In the app you can watch them. Outside the app, Claude uses your own Chrome through Claude in \
                      Chrome.";
 
-const SCREEN: &str = "On Windows, any agent can see your screen, click and type, for desktop programs and for your own \
-                      browser. Each thread asks you first, only one thread holds the screen at a time, and Esc on the \
-                      keyboard stops it.";
+const SCREEN: &str = "Each thread asks you first. Esc on the keyboard stops it.";
 
 impl App {
     /// Whether agents use a browser outside the app when a thread chose nothing of its own.

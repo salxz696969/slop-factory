@@ -66,7 +66,7 @@ async fn serve(http: Http) -> Response {
         "/phone/icons.js" => ("text/javascript", include_bytes!("../phone/icons.js")),
         "/phone/model.js" => ("text/javascript", include_bytes!("../phone/model.js")),
         "/phone/look.js" => ("text/javascript", include_bytes!("../phone/look.js")),
-        "/phone/sloppy.js" => ("text/javascript", include_bytes!("../phone/sloppy.js")),
+        "/phone/mascot.js" => ("text/javascript", include_bytes!("../phone/mascot.js")),
         "/phone/net.js" => ("text/javascript", include_bytes!("../phone/net.js")),
         "/phone/writing.js" => ("text/javascript", include_bytes!("../phone/writing.js")),
         "/phone/words.js" => ("text/javascript", include_bytes!("../phone/words.js")),

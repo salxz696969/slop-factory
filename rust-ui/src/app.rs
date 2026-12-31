@@ -570,6 +570,8 @@ pub struct App {
     pub speech: crate::speech::Speech,
     /// The line that live talk asked for last, by its number. Nothing when there is none worth saying.
     pub talk_answer: Option<(u64, Option<String>)>,
+    /// A voice and the place of a tone that were just chosen, to be heard once.
+    pub voice_sample: Option<(&'static str, usize)>,
     /// What live talk said last while this window was in front, for `slop state`.
     pub last_spoken: Option<String>,
     pub find: Option<Find>,
@@ -757,6 +759,7 @@ impl App {
             idea: IdeaBox::default(),
             speech: Default::default(),
             talk_answer: None,
+            voice_sample: None,
             last_spoken: None,
             find: None,
             new_project: None,

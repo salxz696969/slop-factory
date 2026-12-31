@@ -47,10 +47,8 @@ tokens! {
     primary_hover
     /// Words and icons on `primary`.
     on_primary
-    /// The other color of the theme: the hat of the mascot, small highlights.
+    /// The other color of the theme, for small highlights.
     second
-    /// The body of the mascot: as bright on a light window as on a dark one.
-    slime
     /// The ground of a box for words that stands alone.
     typing
     /// Meters that are nearly full. Nothing is read on them, so they are bright on every window.
@@ -123,18 +121,10 @@ pub struct Side {
     pub ink: Color32,
     pub accent: Color32,
     pub second: Color32,
-    pub slime: Color32,
 }
 
 const fn side(ground: u32, paper: u32, ink: u32, accent: u32, second: u32) -> Side {
-    Side {
-        ground: rgb(ground),
-        paper: rgb(paper),
-        ink: rgb(ink),
-        accent: rgb(accent),
-        second: rgb(second),
-        slime: rgb(0x9be33c),
-    }
+    Side { ground: rgb(ground), paper: rgb(paper), ink: rgb(ink), accent: rgb(accent), second: rgb(second) }
 }
 
 /// The letters of a theme. `theme.rs` has their files.
@@ -498,7 +488,6 @@ pub fn for_phone(choice: &Choice) -> serde_json::Value {
             ("on", colors.on_primary),
             ("focus", colors.focus_line),
             ("second", colors.second),
-            ("slime", colors.slime),
             ("bubble", colors.message),
             ("sheet", colors.popup),
             ("composer", colors.composer),
@@ -531,7 +520,7 @@ pub fn for_phone(choice: &Choice) -> serde_json::Value {
 
 impl Palette {
     pub fn of(side: Side, dark: bool) -> Self {
-        let Side { ground, paper, ink, accent, second, slime } = side;
+        let Side { ground, paper, ink, accent, second } = side;
         // A step from the page towards the words.
         let step = |part: f32| mix(ink, part, paper);
         let pick = |on_dark: f32, on_light: f32| if dark { on_dark } else { on_light };
@@ -595,7 +584,6 @@ impl Palette {
             ),
             on_primary: on(accent),
             second,
-            slime,
             ink: if dark { mix(ground, 0.45, Color32::BLACK) } else { mix(ink, 0.92, paper) },
             message,
             composer: if dark { step(0.075) } else { paper },

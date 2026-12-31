@@ -1,5 +1,5 @@
-//! Sloppy, the slime that works in the factory, and what a place shows while it has nothing else to show: nothing here
-//! yet, nothing found, something went wrong, still loading. All of it is drawn here and wears the colors of the theme.
+//! Stack, the small factory of the logo, and what a place shows while it has nothing else to show: nothing here
+//! yet, nothing found, something went wrong, still loading. All of it is drawn here, in the same violet in every theme.
 
 use crate::look;
 use crate::motion;
@@ -7,7 +7,7 @@ use crate::theme::{self, mix, rgb, sm, tint};
 use eframe::egui::{self, Color32, Id, Painter, Pos2, Rect, Ui, Vec2, pos2, vec2};
 use std::time::Duration;
 
-/// What Sloppy does.
+/// What Stack does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Scene {
     Hello,
@@ -100,18 +100,20 @@ const SIDE: f32 = 240.0;
 /// How wide and high the drawings are. They begin 6 to the left.
 const WIDE: f32 = 252.0;
 
-/// The body with its drips. The arms begin behind it, so that they belong to it.
-const BODY: &str = r##"<path d="M120 66C88 66 70 92 66 126C63 150 48 158 48 176C48 189 61 191 70 186C78 182 82 189 91 191C101 193 106 184 116 186C126 188 131 195 141 191C150 188 155 186 163 189C176 194 193 190 193 176C193 158 177 150 174 126C170 92 152 66 120 66Z" fill="{B}" stroke="{K}" stroke-width="7" stroke-linejoin="round"/>
-<path d="M170 130C173 152 186 160 188 175C188 185 175 188 163 184C155 182 150 184 141 187C158 176 166 156 163 128C161 110 157 98 150 88C162 96 168 112 170 130Z" fill="{D}"/>
-<path d="M84 112C87 98 93 89 101 84" fill="none" stroke="{W}" stroke-opacity=".75" stroke-width="7" stroke-linecap="round"/>
-<circle cx="80" cy="126" r="4" fill="{W}" fill-opacity=".75"/>
-<circle cx="78" cy="168" r="6" fill="{D}"/><circle cx="96" cy="175" r="3.5" fill="{D}"/>"##;
+/// A small factory, with the outline of the logo: a roof like a saw, the tall chimney and a short pipe beside it. The
+/// arms begin behind it, so that they belong to it.
+const BODY: &str = r##"<rect x="78" y="184" width="27" height="19" rx="8" fill="{D}" stroke="{K}" stroke-width="7"/><rect x="137" y="184" width="27" height="19" rx="8" fill="{D}" stroke="{K}" stroke-width="7"/>
+<path d="M61 184V75L88 94V75L115 94V75L133 87V38H158V84C158 91 166 91 166 84V77C166 66 181 66 181 77V184Q181 192 173 192H69Q61 192 61 184Z" fill="{B}" stroke="{K}" stroke-width="7" stroke-linejoin="round"/>
+<path d="M177.500 84V184Q177.500 188.500 173 188.500H69Q64.500 188.500 64.500 184V178C100 182 146 180 160 162C171 147 170 116 177.500 84Z" fill="{D}"/>
+<rect x="136.500" y="52" width="18" height="11" fill="{H}"/><rect x="128" y="29" width="35" height="14" rx="6" fill="{S}" stroke="{K}" stroke-width="7"/>
+<path d="M69 122V91" fill="none" stroke="{W}" stroke-opacity=".7" stroke-width="6" stroke-linecap="round"/>
+<g fill="{H}"><rect x="75" y="163" width="15" height="13" rx="3.500"/><rect x="96" y="163" width="15" height="13" rx="3.500"/><rect x="131" y="163" width="15" height="13" rx="3.500"/></g>"##;
 
-const HAT: &str = r##"<g transform="rotate(-5 120 70)"><path d="M80 74C80 44 97 28 120 28C143 28 160 44 160 74Z" fill="{H}" stroke="{K}" stroke-width="7" stroke-linejoin="round"/>
-<path d="M145 37C153 45 157 57 157 71L143 71C144 57 143 45 137 34Z" fill="{K}" fill-opacity=".16"/>
-<path d="M92 58C94 48 98 43 103 40" fill="none" stroke="{W}" stroke-opacity=".8" stroke-width="6" stroke-linecap="round"/>
-<path d="M111 27C111 21 129 21 129 27L130 62L110 62Z" fill="{H}" stroke="{K}" stroke-width="6" stroke-linejoin="round"/>
-<rect x="66" y="66" width="108" height="15" rx="7.5" fill="{H}" stroke="{K}" stroke-width="7"/></g>"##;
+/// Two clouds out of the chimney.
+const SMOKE: [&str; 2] = [
+    r##"<circle cx="147" cy="16" r="8" fill="{S}" fill-opacity=".9"/>"##,
+    r##"<circle cx="158" cy="11" r="6" fill="{S}" fill-opacity=".7"/>"##,
+];
 
 const EYES: &str = r##"<ellipse cx="103" cy="118" rx="8" ry="11" fill="{K}"/><ellipse cx="139" cy="118" rx="8" ry="11" fill="{K}"/>
 <circle cx="106" cy="113" r="3.2" fill="{W}"/><circle cx="142" cy="113" r="3.2" fill="{W}"/>"##;
@@ -133,7 +135,15 @@ fn scene(of: Scene) -> Drawn {
     let left = || (arm("M76 136C58 140 44 150 40 162C37 173 50 178 57 169C62 161 74 158 84 158Z"), LEFT);
     let right = || (arm("M164 136C182 140 196 150 200 162C203 173 190 178 183 169C178 161 166 158 156 158Z"), RIGHT);
     let one = |drawing: &str, moves: Move| (drawing.to_owned(), moves);
-    let drawn = |back: Vec<Piece>, face: &'static str, front: Vec<Piece>| Drawn { back, face, front };
+    let drawn = |mut back: Vec<Piece>, face: &'static str, front: Vec<Piece>| {
+        // It rests while it sleeps and without power.
+        if !matches!(of, Scene::Sleep | Scene::Offline) {
+            for (cloud, late) in SMOKE.into_iter().zip([0.0, 0.45]) {
+                back.push((cloud.into(), Move { rises: true, goes: vec2(6.0, -14.0), pace: 0.3, late, ..REST }));
+            }
+        }
+        Drawn { back, face, front }
+    };
     match of {
         Scene::Hello => {
             let waves = Move { turns: 10.0, pace: 1.1, ..RIGHT };
@@ -158,11 +168,11 @@ fn scene(of: Scene) -> Drawn {
                     left(),
                     right(),
                     one(
-                        r##"<path d="M176 74H190L176 90H190" fill="none" stroke="{A}" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>"##,
+                        r##"<path d="M192 78H206L192 94H206" fill="none" stroke="{A}" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>"##,
                         floats,
                     ),
                     one(
-                        r##"<path d="M200 42H221L200 64H221" fill="none" stroke="{A}" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>"##,
+                        r##"<path d="M210 44H231L210 66H231" fill="none" stroke="{A}" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>"##,
                         Move { late: 0.5, ..floats },
                     ),
                 ],
@@ -177,7 +187,7 @@ fn scene(of: Scene) -> Drawn {
                 r##"<path d="M106 142Q113 136 120 142" fill="none" stroke="{K}" stroke-width="6" stroke-linecap="round"/>"##,
                 vec![one(
                     r##"<path d="M160 146L184 176" stroke="{K}" stroke-width="19" stroke-linecap="round"/><path d="M162 148L183 175" stroke="{H}" stroke-width="8" stroke-linecap="round"/>
-<path d="M156 178C168 170 180 166 190 158C200 152 209 163 201 172C192 182 178 190 164 192Z" fill="{B}" stroke="{K}" stroke-width="7" stroke-linejoin="round"/>
+<path d="M160 180C172 172 180 166 190 158C200 152 209 163 201 172C194 181 182 187 170 188Z" fill="{B}"/><path d="M178 167C183 164 187 161 190 158C200 152 209 163 201 172C196 178 189 183 181 185" fill="none" stroke="{K}" stroke-width="7" stroke-linecap="round"/>
 <circle cx="143" cy="120" r="27" fill="{W}" stroke="{K}" stroke-width="8"/><circle cx="143" cy="120" r="21" fill="{A}" fill-opacity=".28"/>
 <ellipse cx="143" cy="121" rx="11" ry="14" fill="{K}"/><circle cx="147" cy="114" r="4.4" fill="{W}"/>
 <path d="M126 113C128 106 133 102 138 100" fill="none" stroke="{W}" stroke-width="5" stroke-linecap="round"/>"##,
@@ -348,7 +358,7 @@ fn drawing(of: Scene, part: Part) -> String {
         Part::Shadow => r##"<ellipse cx="120" cy="206" rx="78" ry="9" fill="{K}" fill-opacity=".18"/>"##.into(),
         Part::Back(at) => piece(scene(of).back, at),
         Part::Front(at) => piece(scene(of).front, at),
-        Part::Body => format!("{BODY}{HAT}{CHEEKS}{}", scene(of).face),
+        Part::Body => format!("{BODY}{CHEEKS}{}", scene(of).face),
         // Behind the glass there is a large eye, and the other one looks along.
         Part::Eyes | Part::Shut if of == Scene::Search => {
             r##"<ellipse cx="99" cy="118" rx="7" ry="10" fill="{K}"/><circle cx="102" cy="113" r="3" fill="{W}"/>"##
@@ -362,12 +372,12 @@ fn drawing(of: Scene, part: Part) -> String {
 
 /// The colors by the letter that the drawings have for them.
 fn colors() -> [(char, Color32); 11] {
-    let slime = theme::slime();
+    let violet = rgb(0x8f6dff);
     let night = rgb(0x10203c);
     [
-        ('B', slime),
-        ('D', mix(slime, 0.76, night)),
-        ('H', theme::second()),
+        ('B', violet),
+        ('D', mix(violet, 0.76, night)),
+        ('H', rgb(0xffcf4a)),
         ('K', night),
         ('W', Color32::WHITE),
         ('A', rgb(0x5ea8ff)),
@@ -375,7 +385,7 @@ fn colors() -> [(char, Color32); 11] {
         ('P', rgb(0xffd9b8)),
         ('T', rgb(0xc9d3e6)),
         ('G', rgb(0x9aa9c4)),
-        ('S', mix(slime, 0.5, Color32::WHITE)),
+        ('S', mix(violet, 0.5, Color32::WHITE)),
     ]
 }
 
@@ -441,10 +451,10 @@ fn draw(painter: &Painter, side: f32, of: Scene, part: Part, shown: f32, place: 
     painter.add(mesh);
 }
 
-/// Sloppy moves for so many seconds after coming, and after the mouse or a key moved. Then the window rests, as it
+/// Stack moves for so many seconds after coming, and after the mouse or a key moved. Then the window rests, as it
 /// draws only when something happens.
 const LIVELY: f64 = 8.0;
-/// Smaller than this Sloppy is a mark and not a picture, and holds still.
+/// Smaller than this Stack is a mark and not a picture, and holds still.
 const MARK: f32 = 70.0;
 const BLINK: f64 = 0.12;
 
@@ -487,7 +497,7 @@ impl Life {
     }
 }
 
-/// Sloppy with the feet in the middle of the lower edge of a square of `side`.
+/// Stack with the feet in the middle of the lower edge of a square of `side`.
 pub fn paint(ui: &Ui, center: Pos2, side: f32, of: Scene) {
     let ctx = ui.ctx();
     let id = ui.scope_id().with(("mascot", of));
@@ -531,7 +541,7 @@ pub fn paint(ui: &Ui, center: Pos2, side: f32, of: Scene) {
     }
 }
 
-/// How large Sloppy can be above words that are `words` high, or nothing where there is no room.
+/// How large Stack can be above words that are `words` high, or nothing where there is no room.
 fn side_in(area: Rect, words: f32) -> f32 {
     if !look::current().mascot {
         return 0.0;
@@ -540,7 +550,7 @@ fn side_in(area: Rect, words: f32) -> f32 {
     if side < 76.0 { 0.0 } else { side.round() }
 }
 
-/// What a place shows in its middle while it has nothing else: Sloppy, a title and a line about it. Gives where that
+/// What a place shows in its middle while it has nothing else: Stack, a title and a line about it. Gives where that
 /// ends.
 pub fn state(ui: &Ui, area: Rect, of: Scene, title: &str, line: &str) -> f32 {
     let painter = ui.painter();
@@ -593,7 +603,7 @@ pub fn state(ui: &Ui, area: Rect, of: Scene, title: &str, line: &str) -> f32 {
     top
 }
 
-/// Sloppy at work over words in the middle of `area`, once the wait is long enough to be seen. Gives how far the words
+/// Stack at work over words in the middle of `area`, once the wait is long enough to be seen. Gives how far the words
 /// move down for it, which does not change later.
 pub fn waits(ui: &Ui, area: Rect, words: f32) -> f32 {
     let side = side_in(area, words).min(132.0);
@@ -614,7 +624,7 @@ pub fn waits(ui: &Ui, area: Rect, words: f32) -> f32 {
     side / 2.0 + 4.0
 }
 
-/// Sloppy says hello over the first words of a page, whose upper middle is `at`.
+/// Stack says hello over the first words of a page, whose upper middle is `at`.
 pub fn greet(ui: &Ui, at: Pos2, top: f32) {
     let side = (at.y - top - 16.0).min(176.0);
     if look::current().mascot && side >= 84.0 {
@@ -632,7 +642,7 @@ pub fn state_band(ui: &mut Ui, height: f32, of: Scene, title: &str, line: &str) 
 mod tests {
     use super::*;
 
-    /// The phone page draws the same Sloppy, with the colors as CSS variables. `WRITE=1` writes it anew.
+    /// The phone page draws the same Stack, with the colors as CSS variables. `WRITE=1` writes it anew.
     #[test]
     fn the_phone_has_the_same_drawings() {
         let of_the_phone = |drawing: &str| {
@@ -641,9 +651,9 @@ mod tests {
             })
         };
         let mut text = String::from(
-            "// Sloppy, the mascot. Written by `the_phone_has_the_same_drawings` in rust-ui/src/mascot.rs.\n",
+            "// Stack, the mascot. Written by `the_phone_has_the_same_drawings` in rust-ui/src/mascot.rs.\n",
         );
-        for (name, part) in [("BODY", format!("{BODY}{HAT}{CHEEKS}")), ("EYES", EYES.into()), ("SHUT", SHUT.into())] {
+        for (name, part) in [("BODY", format!("{BODY}{CHEEKS}")), ("EYES", EYES.into()), ("SHUT", SHUT.into())] {
             text += &format!("const {name} = `{}`;\n", of_the_phone(&part));
         }
         text += "// What lies behind the body, the face without its eyes, and what lies before it.\nconst SCENES = {\n";
@@ -667,13 +677,13 @@ mod tests {
         }
         text += r#"};
 
-/** A picture of Sloppy, `side` points wide and high. */
-export function sloppy(scene, side = 132) {
+/** A picture of Stack, `side` points wide and high. */
+export function mascot(scene, side = 132) {
   const [back, face, front, eyes] = SCENES[scene];
-  return `<svg class="sloppy" width="${side}" height="${side}" viewBox="-6 0 252 252" fill="none" aria-hidden="true"><ellipse cx="120" cy="206" rx="78" ry="9" fill="var(--sl-k)" fill-opacity=".18"/>${back}${BODY}${face}<g class="sl-eyes">${eyes}</g>${front}</svg>`;
+  return `<svg class="mascot" width="${side}" height="${side}" viewBox="-6 0 252 252" fill="none" aria-hidden="true"><ellipse cx="120" cy="206" rx="78" ry="9" fill="var(--sl-k)" fill-opacity=".18"/>${back}${BODY}${face}<g class="sl-eyes">${eyes}</g>${front}</svg>`;
 }
 "#;
-        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../rust/phone/sloppy.js");
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../rust/phone/mascot.js");
         if std::env::var("WRITE").is_ok() {
             std::fs::write(file, &text).unwrap();
         }

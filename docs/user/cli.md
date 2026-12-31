@@ -30,7 +30,7 @@ The method registrations and handlers in the Rust server define the JSON fields.
 
 ## Live talk
 
-`slop voice live` lets the app say aloud what the agent of the open chat does while it works. With `slop voice matters` it only says which chat is finished, failed or needs you. `slop voice off` ends both, and `slop voice` shows what is chosen. The last line that was said is `lastSpokenLine` in `slop state`.
+`slop voice live` lets the app say aloud what the agent of the open chat does while it works. With `slop voice matters` it only says which chat is finished, failed or needs you. `slop voice off` ends both, and `slop voice` shows what is chosen. `slop voice conversational` lets it think out loud like a coworker, `slop voice calm` keeps it to one short sentence. On a Mac with the voice engine a name such as `slop voice paul` chooses who speaks, also when a reply is read aloud, and `slop voice mac` takes the voice of the Mac. The last line that was said is `lastSpokenLine` in `slop state`.
 
 ## Chats from outside
 

@@ -48,7 +48,7 @@ own (`cloud/rust-feat-*`); all of them are merged here, and their notes stand be
 - Videos, sounds, 3D models, Word, Excel and PowerPoint files, tables, notebooks, diagrams, archives, fonts, books and maps open as a preview. For kinds that are also text, the eye button (`slop run file.togglePreview`) switches between preview and text.
 - Files that a finished reply names show as cards below it, with a first picture on a Mac. A click on a card or on a file you sent opens it beside the chat.
 - Hover over an assistant reply and click the speaker to read it aloud using the voice of the computer. Click again to stop.
-- Live talk says aloud what the agent of the open chat does while it works, in plain words, and sums up its reply. Other chats only say when they are finished, failed or need you. Turn it on with the speaker in the heading of a chat, with Ctrl+Alt+T, in the settings, or with `slop voice live`. It is off at first. Each line is a short question to the model for small texts, and none is asked when little is left of the plan.
+- Live talk says aloud what the agent of the open chat does while it works, in plain words, and sums up its reply. Other chats only say when they are finished, failed or need you. Turn it on with the speaker in the heading of a chat, with Ctrl+Alt+T, in the settings, or with `slop voice live`. It is off at first. In the settings you choose how it talks, calm or conversational, and on a Mac with the voice engine one of 17 voices, which you hear as you choose. The same voice reads replies aloud. Each line is a short question to the model for small texts, and none is asked when little is left of the plan.
 - Choose the destination project in the Ideas popup or full page before saving.
 
 ## New shortcuts

@@ -19,7 +19,7 @@ const GAP: f32 = 5.0;
 /// The buttons at the lower end.
 const FOOT: f32 = 128.0;
 
-/// What stands above the first button: the three lights of a Mac, or Sloppy.
+/// What stands above the first button: the three lights of a Mac, or Stack.
 pub const TOP: f32 = if cfg!(target_os = "macos") { 46.0 } else { 56.0 };
 
 struct Entry<'a> {
@@ -82,7 +82,7 @@ impl App {
             .show(&mut inside, |ui| self.projects(ui, area, room));
     }
 
-    /// Without a menu bar the menu of the program is behind Sloppy.
+    /// Without a menu bar the menu of the program is behind Stack.
     pub fn app_button(&mut self, ui: &mut Ui, rect: Rect) {
         let response = ui.interact(rect, ui.scope_id().with("app menu"), Sense::click());
         crate::keyboard::named(ui, &response, "Menu");

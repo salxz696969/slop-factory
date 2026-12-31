@@ -33,7 +33,6 @@
   --on: #ffffff;
   --focus: #146ede;
   --second: #0a84ff;
-  --slime: #9be33c;
   --bubble: #0f4e9d;
   --sheet: #272729;
   --composer: #2d2d2f;
@@ -67,18 +66,18 @@
   --unlit: rgb(255 255 255 / 0.12);
   --cap: var(--control);
 
-  /* Sloppy (rust-ui/src/mascot.rs) */
-  --sl-b: var(--slime);
+  /* Stack (rust-ui/src/mascot.rs) */
+  --sl-b: #8f6dff;
   --sl-k: #10203c;
-  --sl-d: color-mix(in srgb, var(--slime) 76%, var(--sl-k));
-  --sl-h: var(--second);
+  --sl-d: color-mix(in srgb, var(--sl-b) 76%, var(--sl-k));
+  --sl-h: #ffcf4a;
   --sl-w: #fff;
   --sl-a: #5ea8ff;
   --sl-r: #ff7b86;
   --sl-p: #ffd9b8;
   --sl-t: #c9d3e6;
   --sl-g: #9aa9c4;
-  --sl-s: color-mix(in srgb, var(--slime) 50%, #fff);
+  --sl-s: color-mix(in srgb, var(--sl-b) 50%, #fff);
 
   /* Hairlines */
   --hair: 0.5px;
@@ -1133,7 +1132,7 @@ img.brand {
   padding: 56px 32px 40px;
   gap: 8px;
 }
-.empty-state .sloppy {
+.empty-state .mascot {
   margin-bottom: 8px;
 }
 .empty-state b {
@@ -4867,13 +4866,13 @@ img.brand {
   border-radius: var(--r-md);
 }
 
-/* ---------- Sloppy ---------- */
+/* ---------- Stack ---------- */
 
-.sloppy {
+.mascot {
   display: block;
   flex: none;
 }
-.no-sloppy .sloppy {
+.no-mascot .mascot {
   display: none;
 }
 @media (prefers-reduced-motion: no-preference) {

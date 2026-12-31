@@ -86,7 +86,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `pets.rs`          | A pet for each agent: which one, its name, its mood, and how it stands on the message box |
 | `sounds.rs`        | The sound of typing, and those for an agent that is done or needs the person              |
 | `menu_bar.rs`      | The menus of a Mac at the top of the screen; `webview/src/mac.rs` shows them              |
-| `mascot.rs`        | Sloppy, who stands on empty, loading and failed pages                                     |
+| `mascot.rs`        | Stack, who stands on empty, loading and failed pages                                     |
 | `talk.rs`          | Live talk: what is worth saying while an agent works, and when; `speech.rs` says it       |
 | `mac.rs`           | What only a Mac needs: the PATH of the person when Finder starts the app                  |
 | `safe.rs`          | What keeps a text that cannot be drawn from ending the program                            |
@@ -222,7 +222,7 @@ A new pair of text and ground belongs in the test `text_can_be_read_on_every_gra
   ground of the theme until every word on it reaches 4.5 to 1. What stands on the page paints no ground of its own, or the picture ends there.
 - `assets/pets.txt` has the drawings of the pets, and `assets/scenes` the pictures. Both were drawn for this app.
 - A look from before the inbox layout is read as the usual one (`MADE`).
-- Sloppy is drawn in `mascot.rs`, out of parts that are colored by the theme. `rust/phone/sloppy.js` is written from there: run the test
+- Stack is drawn in `mascot.rs`, out of parts that are colored by the theme. `rust/phone/mascot.js` is written from there: run the test
   `the_phone_has_the_same_drawings` once with `WRITE=1` after a change. All limbs belong to the body.
 
 ## The bars in the color of the project
