@@ -16,7 +16,7 @@ use std::collections::HashMap;
 /// The web app writes its usual keys into the file, so they are no choice of the person. Where this app has other usual
 /// keys for the same command, such entries do not count. The settings write "ctrl" and never "mod", so what is chosen
 /// there always counts. Nor can Ctrl+Enter be chosen there, which the message box has for itself.
-const OF_WEB_APP: [(&str, &[&str]); 13] = [
+const OF_WEB_APP: [(&str, &[&str]); 15] = [
     ("chat.new", &["ctrl+n", "ctrl+shift+o"]),
     ("composer.effort", &["ctrl+shift+e"]),
     ("navigation.back", &["ctrl+["]),
@@ -30,6 +30,8 @@ const OF_WEB_APP: [(&str, &[&str]); 13] = [
     ("preview.zoomIn", &["ctrl+=", "ctrl++"]),
     ("rightPanel.toggleMaximized", &["ctrl+alt+e"]),
     ("thread.steerQueuedMessage", &["ctrl+shift+enter", "ctrl+enter"]),
+    ("thread.next", &["ctrl+tab"]),
+    ("thread.previous", &["ctrl+shift+tab"]),
 ];
 
 /// The condition of an entry that takes all keys from its command. The web app knows it too.
@@ -235,7 +237,7 @@ impl Shortcuts {
         let mut own: Vec<Rule> = rules.as_array().into_iter().flatten().filter_map(own_rule).collect();
         let from_web = |rule: &Rule| {
             let known = OF_WEB_APP.iter().find(|(command, _)| *command == rule.command);
-            let from_web = rule.is_mod || rule.chord.text() == "ctrl+enter";
+            let from_web = rule.is_mod || matches!(&*rule.chord.text(), "ctrl+enter" | "ctrl+tab" | "ctrl+shift+tab");
             from_web && known.is_some_and(|(_, keys)| keys.contains(&&*rule.chord.text()))
         };
         let chosen: Vec<String> = own.iter().filter(|rule| !from_web(rule)).map(|rule| rule.command.clone()).collect();
@@ -726,6 +728,7 @@ impl App {
             "activity.open" => self.open_sheet(Sheet::Activity),
             "settings.open" => self.open_sheet(Sheet::Settings),
             "look.open" => self.open_look_page(),
+            "welcome.open" => self.open_welcome(),
             "look.light" => self.turn_light(ui.ctx()),
             "shortcuts.open" => self.open_shortcut_page(),
             "upstream.open" => self.open_sheet(Sheet::Upstream),

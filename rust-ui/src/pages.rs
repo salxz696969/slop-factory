@@ -185,7 +185,8 @@ pub fn switch(ui: &Ui, at: egui::Pos2, name: &str, on: bool) -> Response {
 pub fn to_front(ctx: &egui::Context, dialog: &'static str) {
     let layer = |name| egui::LayerId::new(egui::Order::Foreground, egui::Id::unique(name));
     let top = ctx.memory(|memory| memory.top_modal_layer());
-    if top == Some(layer("sheet")) || (dialog == "question" && top == Some(layer("new account"))) {
+    let below = |name| dialog == "question" && top == Some(layer(name));
+    if top == Some(layer("sheet")) || below("new account") || below("welcome") {
         ctx.move_to_top(layer(dialog));
         // Its glass was made when the settings were not behind it.
         crate::motion::look_behind(ctx);
@@ -371,7 +372,6 @@ impl App {
 
     pub fn sheet_window(&mut self, ui: &mut Ui) {
         self.follow_access();
-        self.follow_sign_in();
         self.link_window(ui);
         self.phone_window(ui);
         self.new_account_window(ui);

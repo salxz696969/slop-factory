@@ -598,6 +598,7 @@ impl App {
             || self.file_picker.open
             || self.idea.open
             || self.new_project.is_some()
+            || self.welcome.is_some()
             || self.icon_picker.is_some()
             || self.update.open
             || self.enlarged.is_some()

@@ -16,7 +16,7 @@ const GAP: f32 = 12.0;
 const NAME: f32 = 34.0;
 
 /// A small window in the colors of a theme.
-fn window(painter: &Painter, rect: Rect, colors: &Palette, bend: f32) {
+pub fn window(painter: &Painter, rect: Rect, colors: &Palette, bend: f32) {
     let one = |rect: Rect, round: f32, color: Color32| {
         painter.rect_filled(rect, CornerRadius::same((round * bend).round() as u8), color);
     };
@@ -89,7 +89,7 @@ fn layout(painter: &Painter, rect: Rect, kind: Layout, on: bool) {
 }
 
 /// Something that can be chosen: its ground, its ring, and that it can be pressed.
-fn tile(ui: &Ui, rect: Rect, name: &str, on: bool) -> Response {
+pub fn tile(ui: &Ui, rect: Rect, name: &str, on: bool) -> Response {
     let response = ui.interact(rect, ui.scope_id().with(("look", name)), Sense::click());
     let near = motion::lit(ui, &response, response.hovered());
     let painter = ui.painter();
@@ -103,7 +103,7 @@ fn tile(ui: &Ui, rect: Rect, name: &str, on: bool) -> Response {
 }
 
 /// The words below a picture, in the middle of the tile.
-fn name(painter: &Painter, rect: Rect, words: &str, on: bool) {
+pub fn name(painter: &Painter, rect: Rect, words: &str, on: bool) {
     let color = if on { theme::text() } else { theme::muted() };
     let words = sm(color).weight(if on { 730.0 } else { 560.0 }).lay(painter, words, rect.width() - 8.0);
     let at = pos2(rect.center().x - words.size().x / 2.0, rect.bottom() - NAME / 2.0 - words.size().y / 2.0);

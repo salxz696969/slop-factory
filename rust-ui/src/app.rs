@@ -153,6 +153,10 @@ pub enum Topic {
         id: String,
         sign_in: bool,
     },
+    /// Which agents the computer has.
+    Agents,
+    /// An agent that is being installed.
+    AgentInstalled(&'static str),
     /// What happens to the tabs of the browser elsewhere.
     PageEvents,
     /// What agents want from the pages of this window.
@@ -596,6 +600,9 @@ pub struct App {
     pub machine: crate::machine::Machine,
     pub sign_ins: crate::signin::SignIns,
     pub new_account: Option<crate::new_account::NewAccount>,
+    pub agents: crate::agent_list::AgentList,
+    /// What somebody new sees first.
+    pub welcome: Option<crate::welcome::Welcome>,
     /// The copies of repositories that are being made, as the server tells them.
     pub clones: Vec<Value>,
     /// The ones whose card the person closed: the project and when it began.
@@ -790,6 +797,8 @@ impl App {
             machine: Default::default(),
             sign_ins: Default::default(),
             new_account: None,
+            agents: Default::default(),
+            welcome: None,
             seen_notes: HashSet::new(),
             note_height: 0.0,
             clones: Vec::new(),
@@ -1236,6 +1245,8 @@ impl App {
             (Some(Topic::Clients), _) => self.access_ended(),
             (Some(Topic::SignIn(id)), outcome) => self.sign_in_ended(id, outcome),
             (Some(Topic::SignInAsked { id, took }), outcome) => self.hear_sign_in_asked(&id, took, outcome),
+            (Some(Topic::Agents), outcome) => self.hear_agents(outcome),
+            (Some(Topic::AgentInstalled(driver)), outcome) => self.hear_agent_installed(driver, outcome),
             (Some(Topic::AccountAdded { id, sign_in }), outcome) => self.hear_new_account(id, sign_in, outcome),
             (Some(Topic::Ordered(number)), outcome) => self.hear_order(number, outcome),
             (Some(Topic::Reset(id)), outcome) => self.hear_reset(&id, outcome),
@@ -1288,14 +1299,18 @@ impl App {
     }
 
     /// Tabs of projects that are gone close, and the first list opens what was open last time.
-    fn settle_tabs(&mut self) {
+    pub fn settle_tabs(&mut self) {
         if !self.shell.loaded {
             return;
         }
+        let laptop = self.laptop.clone();
         if !std::mem::replace(&mut self.stored.started, true) && self.stored.tabs.is_empty() {
             self.stored.tabs = self.shell.recent_projects().into_iter().map(ProjectTab::of).collect();
+            let used = self.shell.projects.iter().any(|project| Some(&project.id) != laptop.as_ref());
+            if !used && self.stored.tabs.is_empty() && self.is_own_machine() {
+                self.open_welcome();
+            }
         }
-        let laptop = self.laptop.clone();
         let known = |id: &String| self.shell.project(id).is_some() && Some(id) != laptop.as_ref();
         self.stored.tabs.retain(|tab| known(&tab.project));
         if self.stored.active.as_ref().is_some_and(|active| self.stored.tab(active).is_none()) {
@@ -1967,6 +1982,7 @@ impl App {
             2 => {
                 (self.sheet, self.find, self.enlarged, self.icon_picker) = (None, None, None, None);
                 (self.new_project, self.question, self.rewind, self.renaming) = (None, None, None, None);
+                self.welcome = None;
                 self.palette = Palette::default();
                 self.switcher = None;
                 self.update.open = false;
@@ -2213,7 +2229,9 @@ impl App {
         self.zoom_notice(ui, area, above_notice);
         self.screen_card(ui, area);
         self.find_bar(ui, content);
+        self.follow_sign_in();
         self.sheet_window(ui);
+        self.welcome_window(ui);
         self.choose_project(ui);
         self.palette_window(ui);
         self.file_picker_window(ui);

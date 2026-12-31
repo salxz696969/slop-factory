@@ -79,8 +79,7 @@ fn drivers(list: &[ModelSelection], providers: &[Value], settings: &Value) -> Ve
             model if model.starts_with("gpt") || model.contains("codex") => Some("codex"),
             _ => None,
         };
-        let usual = crate::new_account::AGENTS.iter().map(|(driver, _)| *driver);
-        let usual = || usual.clone().find(|driver| *driver == one.instance_id);
+        let usual = || slop_factory_server::agents::of(&one.instance_id).map(|agent| agent.driver);
         driver.or_else(usual).or_else(by_model).map(str::to_owned)
     };
     let known: Vec<Option<String>> = list.iter().map(known).collect();
@@ -385,10 +384,7 @@ fn mark_of_grip(ui: &Ui, center: Pos2, response: &Response) {
 
 /// The name of a provider.
 pub fn name_of(driver: &str) -> &str {
-    if driver == "antigravity" {
-        return "Google";
-    }
-    crate::new_account::AGENTS.iter().find(|(known, _)| *known == driver).map_or(driver, |(_, name)| name)
+    slop_factory_server::agents::of(driver).map_or(driver, |agent| agent.name)
 }
 
 impl App {

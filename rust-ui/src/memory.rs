@@ -5,6 +5,7 @@ use crate::composer::brand;
 use crate::theme::{self, Icon, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
+use slop_factory_server::agents::{self, Agent};
 
 const GIGABYTE: f64 = 1024.0 * 1024.0 * 1024.0;
 const SHOWN_PROGRAMS: usize = 4;
@@ -94,17 +95,14 @@ fn size(bytes: f64) -> String {
     text
 }
 
+/// The agent that this program belongs to.
+fn agent_of(program: &str) -> Option<&'static Agent> {
+    agents::ALL.iter().find(|agent| agent.binary == program)
+}
+
 impl Part {
     fn label(&self, inside: bool) -> String {
-        let agent = |name| match name {
-            "claude" => "Claude",
-            "codex" => "Codex",
-            "agy" => "Google",
-            "cursor-agent" => "Cursor",
-            "opencode" => "OpenCode",
-            "kiro-cli" => "Kiro",
-            other => other,
-        };
+        let agent = |name| agent_of(name).map_or(name, |agent| agent.name);
         match (self.kind, self.name.as_str()) {
             (Kind::Agent, name) => format!("{} agents", agent(name)),
             (Kind::Server, _) if inside => "Window and server".into(),
@@ -130,11 +128,7 @@ impl Part {
         let shades = [theme::primary(), theme::icon(), theme::second(), theme::info_text()];
         let look = match (self.kind, self.name.to_lowercase().as_str()) {
             (Kind::Agent, name) => {
-                let driver = match name {
-                    "claude" => "claudeAgent",
-                    "agy" => "antigravity",
-                    other => other,
-                };
+                let driver = agent_of(name).map_or(name, |agent| agent.driver);
                 Sign(brand(driver).map_or(icons::BOT, |(icon, _)| icon))
             }
             (Kind::Server, _) => return (Sign(icons::SERVER), theme::primary()),

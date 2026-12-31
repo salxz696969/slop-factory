@@ -197,6 +197,7 @@ impl App {
             || self.rewind.is_some()
             || self.update.open
             || self.new_project.is_some()
+            || self.welcome.is_some()
             || self.choosing
             || self.icon_picker.is_some()
             || self.sheet.is_some()

@@ -88,6 +88,7 @@ fn description(state: &Value, signed_in: bool, machine: &str) -> String {
             None => own.unwrap_or("Checking your account…"),
             Some("credentials") => "Enter your credentials below.",
             Some(_) if state["phase"] == "verifying" => "Checking your account…",
+            Some("terminal") => "Finish signing in in the terminal.",
             Some(_) => "Finish signing in in your browser.",
         },
         _ if signed_in => "Signed in.",
@@ -181,9 +182,11 @@ impl App {
 
     /// Follows the sign-in of the account that the settings show, and of no other one.
     pub fn follow_sign_in(&mut self) {
-        let wanted = if self.sheet == Some(Sheet::Settings) && self.connected {
+        let welcomed = self.welcome_account();
+        let shown = self.sheet == Some(Sheet::Settings) || welcomed.is_some();
+        let wanted = if shown && self.connected {
             let new = self.new_account.as_ref().and_then(|new| new.created.clone());
-            let id = new.or_else(|| self.pages.account.clone());
+            let id = welcomed.or(new).or_else(|| self.pages.account.clone());
             id.filter(|id| self.config.provider(id).is_some_and(|it| it["setup"]["canAuthenticate"] == true))
         } else {
             None
@@ -198,7 +201,7 @@ impl App {
             self.stop_topics(|topic| matches!(topic, Topic::SignIn(id) if Some(id) != wanted.as_ref()));
         }
         // What was typed for another account, or before the settings closed, goes.
-        if self.sheet != Some(Sheet::Settings) {
+        if !shown {
             self.sign_ins = SignIns::default();
         } else {
             self.sign_ins.all.retain(|id, sign_in| Some(id) == wanted.as_ref() || sign_in.pending);
@@ -418,6 +421,7 @@ impl App {
 
         if asked["type"] == "browser"
             && asked["requiresConsent"] != true
+            && asked["opensItself"] != true
             && let Some(page) = page_of(&state)
             && let Some(sign_in) = self.sign_ins.all.get_mut(id)
             && std::mem::take(&mut sign_in.opens)
@@ -452,18 +456,42 @@ impl App {
             sm(theme::muted()).label(ui, pos2(place.right(), bottom + 8.0), " in your browser.");
             bottom += 36.0;
         }
+        if asked["type"] == "terminal" {
+            // Its terminal is open already, unless this computer has none that the app knows.
+            if asked["opened"] != true {
+                sm(theme::text()).label(ui, pos2(left, bottom + 9.0), "Run this in a terminal");
+                let place = Rect::from_min_max(pos2(left, bottom + 35.0), pos2(right, bottom + 63.0));
+                theme::fill(&painter, place, 8.0, theme::popup_field());
+                let command = part(&asked, "command");
+                let look = sm(theme::text()).mono().size(12.0, 18.0);
+                look.fit(ui, place.min + vec2(10.0, 5.0), command, place.width() - 46.0);
+                let copy = Rect::from_min_size(pos2(place.right() - 28.0, place.top()), vec2(28.0, 28.0));
+                if crate::bar::icon_button(ui, copy, "Copy", icons::COPY, 14.0, theme::muted()).clicked() {
+                    ui.copy_text(command.to_owned());
+                }
+                bottom += 63.0;
+            }
+            let words = "I'm signed in";
+            let width = sm(theme::text()).weight(500.0).lay(&painter, words, 200.0).size().x + 22.0;
+            if wide_button(ui, left + width, bottom + 10.0, words, "signed in there", Look::Outline, ready).0 {
+                let answer = json!({ "type": "terminal" });
+                let answer = json!({ "flowId": flow, "interactionId": asked["id"], "response": answer });
+                act = Some(("provider.auth.respond", answer));
+            }
+            bottom += 38.0;
+        }
         let key = &asked["fields"][0];
         let asks_key = asked["type"] == "credentials" && key.is_object();
         if asks_key || takes_code(&state) {
-            let claude = provider["driver"] == "claudeAgent";
-            let title = match (asks_key, claude) {
+            let gives_code = provider["driver"] == "claudeAgent" || asked["callbackKind"] == "code";
+            let title = match (asks_key, gives_code) {
                 (true, _) => part(key, "label"),
                 (false, true) => "Paste the code",
                 (false, false) => "If the final localhost page does not load, paste its full URL here.",
             };
             sm(theme::text()).label(ui, pos2(left, bottom + 9.0), title);
             let place = Rect::from_min_max(pos2(left, bottom + 33.0), pos2(right, bottom + 61.0));
-            let secret = if asks_key { key["secret"] != false } else { claude };
+            let secret = if asks_key { key["secret"] != false } else { gives_code };
             let mut typed = std::mem::take(&mut self.sign_ins.all.entry(id.to_owned()).or_default().typed);
             let edit = line_field(ui, place, field, &mut typed, "", secret);
             let enter = edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));

@@ -262,7 +262,7 @@ pub fn brand(driver: &str) -> Option<(Icon, Color32)> {
         "codex" => Some((Icon('\u{e000}'), theme::text())),
         "antigravity" => Some((Icon('\u{e003}'), rgb(0x78a9ff))),
         "cursor" => Some((Icon('\u{e002}'), theme::text())),
-        _ => None,
+        driver => theme::agent_mark(driver).map(|icon| (icon, theme::text())),
     }
 }
 
@@ -2200,6 +2200,7 @@ fn newer_notice(provider: &Value, wanted: &str) -> Option<String> {
         Some("claudeAgent") => "Claude Code",
         Some("codex") => "the Codex CLI",
         Some("antigravity") => "Google Antigravity CLI",
+        Some(driver) if slop_factory_server::agents::of(driver).is_some() => crate::order::name_of(driver),
         _ => provider["displayName"].as_str().unwrap_or("the agent"),
     };
     let needed = needed.trim_start_matches('v');

@@ -35,6 +35,8 @@ Usage: slop [--state-dir <folder>] [--window <id>] <command>
                           See or choose what the app says aloud while agents work
   outside <on|off>        List the chats of agents that this app did not start
   look [<part> <value>]    See how the app looks and what there is to choose, or change one part
+  agents                   List the agents, and which of them are here and signed in
+  agents install <id>      Install one with the command of its maker
   input <json>             Send click, move, button, scroll, key, or text to the app
   --version               Print the release number";
 
@@ -109,6 +111,10 @@ fn action(args: &[String]) -> Result<Action, String> {
         [command, on] if command == "outside" && (on == "on" || on == "off") => {
             let patch = json!({ "patch": { "outsideChats": on == "on" } });
             Action::Rpc { method: "server.updateSettings".into(), payload: patch, first: false }
+        }
+        [command] if command == "agents" => Action::Agents { install: None },
+        [command, install, agent] if command == "agents" && install == "install" => {
+            Action::Agents { install: Some(agent.clone()) }
         }
         [command] if command == "look" => Action::Look { part: None, value: None },
         [command, part, value] if command == "look" => {

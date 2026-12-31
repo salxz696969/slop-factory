@@ -640,10 +640,48 @@ fn draw_gemini(painter: &Painter, center: Pos2, size: f32, color: Color32) {
     crate::file_icons::draw_svg_tinted(painter, at, size, (GEMINI_FRAME, body), tint);
 }
 
+/// The marks of the other agents, in white: the driver, the part of the drawing that is seen, and the drawing.
+const MARKS: [(&str, &str, &str); 14] = [
+    ("auggie", "0 0 16 16", include_str!("../assets/agents/auggie.svg")),
+    ("cline", "-2 0 96 96", include_str!("../assets/agents/cline.svg")),
+    ("copilot", "0 0 16 16", include_str!("../assets/agents/copilot.svg")),
+    ("droid", "0 0 900 900", include_str!("../assets/agents/droid.svg")),
+    ("gemini", "0 0 24 24", include_str!("../assets/agents/gemini.svg")),
+    ("goose", "0 0 24 24", include_str!("../assets/agents/goose.svg")),
+    ("grok", "0 0 16 16", include_str!("../assets/agents/grok.svg")),
+    ("junie", "0 0 40 40", include_str!("../assets/agents/junie.svg")),
+    ("kilo", "0 0 40 40", include_str!("../assets/agents/kilo.svg")),
+    ("kimi", "0 0 24 24", include_str!("../assets/agents/kimi.svg")),
+    ("kiro", "0 0 32 32", include_str!("../assets/agents/kiro.svg")),
+    ("opencode", "0 0 16 16", include_str!("../assets/agents/opencode.svg")),
+    ("qwen", "0 -0.69 141.38 141.38", include_str!("../assets/agents/qwen.svg")),
+    ("vibe", "0 0 28 28", include_str!("../assets/agents/vibe.svg")),
+];
+/// The first of them as an icon. The others follow in the same order.
+const FIRST_MARK: u32 = 0xe010;
+
+/// The mark of an agent that is no letter of a font.
+pub fn agent_mark(driver: &str) -> Option<Icon> {
+    let place = MARKS.iter().position(|(name, ..)| *name == driver)?;
+    char::from_u32(FIRST_MARK + u32::try_from(place).ok()?).map(Icon)
+}
+
 impl Icon {
+    /// Draws an icon that is a picture of its own. Gives whether it is one.
+    fn draw_mark(self, painter: &Painter, center: Pos2, size: f32, color: Color32) -> bool {
+        let place = (self.0 as u32).checked_sub(FIRST_MARK).and_then(|place| MARKS.get(place as usize));
+        if let Some((_, frame, body)) = place {
+            crate::file_icons::draw_svg_tinted(painter, center - Vec2::splat(size / 2.0), size, (frame, body), color);
+        }
+        place.is_some()
+    }
+
     pub fn draw(self, painter: &Painter, center: Pos2, size: f32, color: Color32) {
         if self.0 == '\u{e003}' {
             return draw_gemini(painter, center, size, color);
+        }
+        if self.draw_mark(painter, center, size, color) {
+            return;
         }
         let font = FontId::new(size, FontFamily::Name("icons".into()));
         let galley = painter.layout_no_wrap(self.0.to_string(), font, color);
@@ -892,5 +930,18 @@ mod tests {
         assert!(right.a() > 200 && right.b() > right.r() && right.b() > right.g(), "blue right: {right:?}");
         let mono = crate::file_icons::render_svg(GEMINI_FRAME, GEMINI_MONO_SVG, 32).unwrap();
         assert_eq!((mono.pixels()[0].a(), mono.pixels()[16 * mono.resolution()[0] + 16]), (0, Color32::WHITE));
+    }
+
+    #[test]
+    fn every_agent_has_a_mark_that_is_seen() {
+        for (name, frame, body) in MARKS {
+            let image = crate::file_icons::render_svg(frame, body, 32).unwrap();
+            let seen = image.pixels().iter().filter(|pixel| pixel.a() > 128).count();
+            assert!((100..900).contains(&seen), "{name}: {seen}");
+            assert!(image.pixels().iter().all(|pixel| pixel.a() < 250 || *pixel == Color32::WHITE), "{name} is white");
+        }
+        for agent in slop_factory_server::agents::ALL.iter().filter(|agent| agent.driver != "acp") {
+            assert!(crate::composer::brand(agent.driver).is_some(), "{}", agent.driver);
+        }
     }
 }

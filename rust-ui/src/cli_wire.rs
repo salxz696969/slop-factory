@@ -19,6 +19,7 @@ pub enum Action {
     Commands,
     Run { command: String },
     Look { part: Option<String>, value: Option<String> },
+    Agents { install: Option<String> },
     OpenProject { path: String },
     OpenThread { id: String },
     SplitThread { id: String, side: String },

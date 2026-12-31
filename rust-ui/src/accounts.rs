@@ -10,6 +10,7 @@ use crate::theme::{self, icons, rgb, sm, tint, xs};
 use crate::warnings::{advice_sign, state_color};
 use eframe::egui::{self, Color32, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
+use slop_factory_server::agents;
 
 /// A setting with its words and what counts while it is empty.
 pub struct Field {
@@ -52,12 +53,27 @@ const CODEX: &[Field] = &[
     ),
 ];
 
+const ACP: &[Field] = &[
+    field("binaryPath", "Program", "Where it is, when it is not found by itself.", ""),
+    field("launchArgs", "More arguments", "", ""),
+];
+/// An agent that the person describes.
+const OTHER: &[Field] = &[
+    field("binaryPath", "Program", "Its name or path.", "my-agent"),
+    field("launchArgs", "Arguments", "What makes it speak ACP.", "acp"),
+];
+
+/// The accounts that are in the list without being added.
+pub const ALWAYS: [&str; 3] = ["codex", "claudeAgent", "antigravity"];
+
 /// The settings of an agent.
 pub fn fields_of(driver: &str) -> &'static [Field] {
     match driver {
         "claudeAgent" => CLAUDE,
         "codex" => CODEX,
         "antigravity" => GOOGLE,
+        agents::OTHER => OTHER,
+        _ if agents::of(driver).is_some() => ACP,
         _ => &[],
     }
 }
@@ -180,8 +196,7 @@ impl App {
             let instance = &self.config.settings["providerInstances"][&id];
             let target = instance["enabled"].as_bool().unwrap_or(on) && instance["config"]["enabled"] != false;
             let busy = pending
-                || (target != on
-                    && matches!(provider["driver"].as_str(), Some("codex" | "claudeAgent" | "claude" | "antigravity")));
+                || (target != on && provider["driver"].as_str().is_some_and(|driver| agents::of(driver).is_some()));
             let (state, more) = if busy {
                 (if on { "Turning off..." } else { "Turning on..." }.to_owned(), None)
             } else {
@@ -303,7 +318,7 @@ impl App {
         let display = Field { name: "displayName", title: "Display name", about: "", usual: "" };
         self.color_choice(ui, pos2(area.right() - 276.0, y + 12.0), &id, &instance);
         y = self.setting(ui, area, y, &id, &instance, &display, &name);
-        if matches!(driver.as_str(), "claudeAgent" | "codex" | "antigravity") {
+        if ALWAYS.contains(&driver.as_str()) {
             theme::rule(&painter, area.left() + 1.0, area.right() - 1.0, y, line_color());
             sm(theme::text()).weight(500.0).label(ui, pos2(left, y + 12.0), "Usage access");
             let about = match driver.as_str() {
@@ -751,7 +766,8 @@ pub fn known_accounts(providers: &[Value], settings: &Value) -> Vec<Value> {
     let own = settings["providerInstances"].as_object();
     let known = |id: &str| providers.iter().find(|it| it["instanceId"] == id).cloned();
     let mut all: Vec<Value> = Vec::new();
-    for (driver, name) in crate::new_account::AGENTS.into_iter().chain([("antigravity", "Google")]) {
+    for driver in ALWAYS {
+        let name = crate::order::name_of(driver);
         let others = own.into_iter().flatten().filter(|(id, one)| *id != driver && one["driver"] == driver);
         for id in std::iter::once(driver).chain(others.map(|(id, _)| id.as_str())) {
             let one = &settings["providerInstances"][id];

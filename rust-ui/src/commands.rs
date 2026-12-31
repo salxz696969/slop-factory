@@ -623,6 +623,7 @@ pub const ACTIONS: &[Action] = &[
         "appearance theme themes colors dark light accent corners customize",
         &[],
     ),
+    action("welcome.open", Whole, "Welcome", PLAY, "start begin first setup onboarding agents install", &[]),
     action("look.light", Whole, "Switch between light and dark", SUN, "look theme mode day night appearance", &[]),
     action("settings.open", Whole, "Settings", SETTINGS, "preferences configuration accounts", &[("ctrl+,", "")]),
     action(

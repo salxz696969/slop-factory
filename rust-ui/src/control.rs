@@ -358,6 +358,7 @@ impl App {
                     .collect::<Vec<_>>()
             )),
             Action::Run { command } => self.cli_run(ui, &command),
+            Action::Agents { install } => self.cli_agents(install.as_deref()),
             Action::Look { part, value } => self.cli_look(part.as_deref(), value.as_deref()),
             Action::OpenProject { path } => {
                 if !self.connected || self.is_covered(ui.ctx()) {

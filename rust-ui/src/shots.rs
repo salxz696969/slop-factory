@@ -371,7 +371,26 @@ pub mod tests {
         let small = if var("SMALL").is_some() { "-small" } else { "" };
         let scale = if var("SHARP").is_some() { 2.0 } else { 1.0 };
         type Stop = (&'static str, fn(&mut crate::app::App));
-        let stops: [Stop; 29] = [
+        fn welcome(app: &mut crate::app::App, step: usize) {
+            let known = |one: &slop_factory_server::agents::Agent| {
+                let here = ["claudeAgent", "codex", "copilot", "cursor"].contains(&one.driver);
+                serde_json::json!({ "driver": one.driver, "installed": here })
+            };
+            app.hear_agents(Ok(slop_factory_server::agents::ALL.iter().map(known).collect()));
+            app.open_welcome();
+            app.welcome_step(step);
+        }
+        let stops: [Stop; 34] = [
+            ("welcome", |app| welcome(app, 0)),
+            ("welcome-light", |app| welcome(app, 1)),
+            ("welcome-agents", |app| welcome(app, 2)),
+            ("welcome-folder", |app| welcome(app, 3)),
+            ("add", |app| {
+                welcome(app, 0);
+                app.welcome = None;
+                app.open_sheet(Sheet::Settings);
+                app.open_new_account();
+            }),
             ("thread", |_| {}),
             ("shell", |app| {
                 for key in ["group:i1", "i2", "r0"] {
