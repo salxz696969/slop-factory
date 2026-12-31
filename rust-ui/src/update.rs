@@ -603,18 +603,13 @@ impl App {
         });
     }
 
-    /// From the list of commands: shows the new version, or looks for one.
+    /// The sidebar button and its shortcut share the same check, download and restart flow.
     pub fn open_update(&mut self) {
-        if self.update.state().offer.is_some() {
+        self.update.check_notice = None;
+        if self.update.state().wanted {
             self.update.open = true;
-        } else {
-            self.open_sheet(crate::pages::Sheet::Settings);
-            self.look_for_update(true);
+            return;
         }
-    }
-
-    /// One click on the button at the foot of the thread list does everything: looks, downloads and changes.
-    fn update_at_once(&mut self) {
         {
             let mut state = lock(&self.update.shared);
             (state.quick, state.said) = (true, None);
@@ -687,12 +682,7 @@ impl App {
             self.peek.record(rect, "update.open");
         }
         if response.clicked() {
-            self.update.check_notice = None;
-            if state.wanted {
-                self.update.open = true;
-            } else {
-                self.update_at_once();
-            }
+            self.open_update();
         } else {
             response.on_hover_text(self.with_keys(&about, "update.open"));
         }
@@ -1026,6 +1016,9 @@ mod tests {
             app.follow_quick();
             (app.update.state().quick, app.update.check_notice.take().map(|(words, _)| words))
         };
+        *lock(&app.update.shared) = State { able: true, looking: true, ..State::default() };
+        app.open_update();
+        assert!(app.sheet.is_none() && app.update.state().quick);
         assert_eq!(found(&mut app, true, None), (true, None));
         let newest = "This is the newest version.";
         assert_eq!(found(&mut app, false, Some(newest)), (false, Some(newest.into())));

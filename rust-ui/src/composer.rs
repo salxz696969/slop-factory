@@ -2045,7 +2045,7 @@ impl App {
                     14.0,
                     theme::muted(),
                 );
-                let edit = if is_last {
+                let edit = if is_last && !self.has_text() {
                     edit.keys(self, "Edit waiting message with an empty message box", "thread.editQueuedMessage")
                 } else {
                     edit.on_hover_text("Edit waiting message")
