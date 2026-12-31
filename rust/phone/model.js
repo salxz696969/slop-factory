@@ -48,14 +48,7 @@ export const isRunning = (thread) =>
 
 export const hasPlan = (thread) => thread.interactionMode === "plan" && !!thread.hasActionableProposedPlan;
 
-function wasRead(thread) {
-  const [done, seen] = [at(thread.latestRunCompletedAt), at(thread.lastVisitedAt)];
-  const read = done !== null && !later(done, seen);
-  const stays = !!thread.pinnedAt || later(at(thread.unsettledAt), seen);
-  return read && !stays && status(thread) === "ready" && !hasPlan(thread);
-}
-
-export const isArchived = (thread) => !!thread.settledAt || wasRead(thread);
+export const isArchived = (thread) => !!thread.settledAt;
 
 export function group(thread) {
   if (isArchived(thread)) return "archive";
@@ -82,7 +75,7 @@ export function activeAt(thread) {
 
 function placeOf(thread, name) {
   if (name === "done") return at(thread.latestRunCompletedAt) ?? at(thread.createdAt) ?? 0;
-  if (name === "archive") return at(thread.settledAt) ?? at(thread.lastVisitedAt) ?? 0;
+  if (name === "archive") return at(thread.settledAt) ?? 0;
   return at(thread.createdAt) ?? 0;
 }
 
