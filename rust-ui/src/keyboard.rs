@@ -522,6 +522,41 @@ mod tests {
     }
 
     #[test]
+    fn effort_slider_uses_only_supported_levels_and_keeps_other_options() {
+        let (mut app, mut wire) = window();
+        app.config.providers = vec![json!({
+            "instanceId": "i", "enabled": true, "driver": "codex", "models": [{
+                "slug": "m", "name": "Model", "capabilities": { "optionDescriptors": [
+                    { "id": "serviceTier", "type": "select", "options": [{"id":"fast","isDefault":true}] },
+                    { "id": "reasoningEffort", "type": "select", "promptInjectedValues": ["prompt"],
+                      "options": [{"id":"low","isDefault":true},{"id":"prompt"},{"id":"high"}] }
+                ] }
+            }]
+        })];
+        app.choose(crate::model::ModelSelection {
+            instance_id: "i".into(),
+            model: "m".into(),
+            options: Some(json!([{"id":"serviceTier","value":"fast"}])),
+        });
+        app.composer.opens = Some("effort");
+        draw(&mut app, Vec::new());
+        draw(&mut app, Vec::new());
+        assert!(Popup::is_any_open(&app.ctx));
+        press(&mut app, Key::ArrowRight);
+        assert_eq!(
+            app.chosen_model().options,
+            Some(json!([
+                {"id":"serviceTier","value":"fast"}, {"id":"reasoningEffort","value":"high"}
+            ]))
+        );
+        press(&mut app, Key::Home);
+        assert_eq!(app.effort_name(&app.chosen_model()).as_deref(), Some("low"));
+        press(&mut app, Key::Enter);
+        assert!(!Popup::is_any_open(&app.ctx));
+        assert!(!sent(&mut wire));
+    }
+
+    #[test]
     fn words_find_each_account_of_a_model() {
         let (mut app, _wire) = window();
         let provider = |id: &str, driver: &str, slug: &str| {

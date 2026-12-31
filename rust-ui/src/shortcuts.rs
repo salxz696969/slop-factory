@@ -634,8 +634,13 @@ impl App {
             }
             "chat.find" => self.open_find(),
             "threadSearch.focus" => self.open_search(),
-            // The effort is chosen beside the model.
-            "modelPicker.toggle" | "composer.effort" => self.composer.show_models = true,
+            "modelPicker.toggle" => self.composer.show_models = true,
+            "composer.effort" => {
+                if !self.has_effort() {
+                    return false;
+                }
+                self.composer.opens = Some("effort");
+            }
             "composer.decreaseEffort" => return self.step_effort(false),
             "composer.increaseEffort" => return self.step_effort(true),
             "composer.mode" => self.composer.opens = Some("mode"),
@@ -896,6 +901,25 @@ mod tests {
         let both = Modifiers::CTRL | Modifiers::SHIFT;
         let plus = |is: &[&str]| all.find(&names(Key::Plus, Some(Key::Equals)), both, &|it| is.contains(&it)).unwrap();
         assert_eq!((&*plus(&[]).command, &*plus(&["previewFocus"]).command), (crate::zoom::IN, "preview.zoomIn"));
+    }
+
+    #[test]
+    fn every_default_shortcut_reaches_its_action_in_its_own_context() {
+        let all = Shortcuts::default();
+        for rule in usual_rules() {
+            let context = place_of(&rule.when).unwrap();
+            let key = rule.chord.keys().next().unwrap_or_else(|| panic!("No key for {}", rule.command));
+            let mut modifiers = rule.chord.modifiers;
+            let physical = match key {
+                Key::Questionmark => Key::Slash,
+                Key::Plus => Key::Equals,
+                _ => key,
+            };
+            modifiers.shift |= physical != key;
+            let pressed = names(key, Some(physical));
+            let found = all.find(&pressed, modifiers, &|name| is_in(&context, name));
+            assert_eq!(found.map(|it| &it.command), Some(&rule.command), "{pressed:?} {context:?}");
+        }
     }
 
     #[test]

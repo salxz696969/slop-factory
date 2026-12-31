@@ -26,8 +26,6 @@ pub struct Picker {
     pub lit: usize,
     /// The lit line comes into view in the next picture.
     pub show_lit: bool,
-    /// The effort that a line takes after ← or →: its account, its model and the effort.
-    pub effort: Option<(String, String, String)>,
     /// Older models are shown in All models.
     pub old: bool,
     /// The slot that is dragged, and where in it the mouse took it.
@@ -210,44 +208,6 @@ impl App {
         lines
     }
 
-    /// The choice that a line makes from the one there is now, with the effort chosen for it.
-    fn choice_of(&self, line: &Line, now: &ModelSelection) -> ModelSelection {
-        let options = self.options_for(now, &line.instance, &line.slug);
-        let mut choice = ModelSelection { instance_id: line.instance.clone(), model: line.slug.clone(), options };
-        if let Some((instance, slug, effort)) = &self.composer.picker.effort
-            && *instance == line.instance
-            && *slug == line.slug
-            && let Some(option) = self.choices(&choice).first().map(|it| (*it).clone())
-        {
-            let mut options = choice.options.as_ref().and_then(Value::as_array).cloned().unwrap_or_default();
-            options.retain(|one| one["id"] != option["id"]);
-            options.push(json!({ "id": option["id"], "value": effort }));
-            choice.options = Some(options.into());
-        }
-        choice
-    }
-
-    /// Takes the next or the previous effort for a line, or with `round` the first after the last.
-    fn step_line_effort(&mut self, line: &Line, now: &ModelSelection, up: bool, round: bool) {
-        let choice = self.choice_of(line, now);
-        let Some(option) = self.choices(&choice).first().map(|it| (*it).clone()) else { return };
-        let words = option["promptInjectedValues"].as_array().cloned().unwrap_or_default();
-        let values = option["options"].as_array().into_iter().flatten().filter(|value| !words.contains(&value["id"]));
-        let values: Vec<String> = values.filter_map(|value| value["id"].as_str().map(str::to_owned)).collect();
-        if values.is_empty() {
-            return;
-        }
-        let chosen = Self::chosen_option(&choice, &option);
-        let place = values.iter().position(|value| Some(value) == chosen.as_ref()).unwrap_or(0);
-        let last = values.len() - 1;
-        let next = match (up, round) {
-            (true, true) if place == last => 0,
-            (true, _) => (place + 1).min(last),
-            (false, _) => place.saturating_sub(1),
-        };
-        self.composer.picker.effort = Some((line.instance.clone(), line.slug.clone(), values[next].clone()));
-    }
-
     fn is_line_chosen(&self, line: &Line, now: &ModelSelection) -> bool {
         line.instance == now.instance_id && line.slug == self.canonical_model(now)
     }
@@ -272,7 +232,7 @@ impl App {
             all && wanted.is_empty() && self.all_lines("", true, now).len() > self.all_lines("", false, now).len();
         let count = lines.len() + usize::from(has_old);
         self.composer.picker.lit = self.composer.picker.lit.min(count.saturating_sub(1));
-        let mut take = self.picker_keys(ui, search_id, &lines, count, all, wanted.is_empty(), now);
+        let mut take = self.picker_keys(ui, search_id, &lines, count, all, wanted.is_empty());
         if ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
             ui.close();
             return;
@@ -356,8 +316,8 @@ impl App {
         }
         if let Some(number) = take {
             if let Some(line) = lines.get(number) {
-                let choice = self.choice_of(line, now);
-                self.choose(choice);
+                let options = self.options_for(now, &line.instance, &line.slug);
+                self.choose(ModelSelection { instance_id: line.instance.clone(), model: line.slug.clone(), options });
                 ui.close();
             } else if has_old {
                 self.composer.picker.old = !self.composer.picker.old;
@@ -368,11 +328,8 @@ impl App {
         painter.hline(area.x_range(), foot, stroke);
         let choice = self.chosen_model();
         let end = self.toggles_in_picker(ui, &choice, pos2(area.left() + 12.0, foot + 9.0));
-        let keys = if all {
-            "↑↓ move   ←→ effort   Tab favorites   Enter use"
-        } else {
-            "↑↓ move   ←→ effort   1–9 slot   Tab all models"
-        };
+        let keys =
+            if all { "↑↓ move   Tab favorites   Enter use" } else { "↑↓ move   1–9 slot   Tab all models" };
         let room = area.right() - 150.0 - end;
         if room > 120.0 {
             xs(tint(MUTED, 0.85)).within(&painter, pos2(end + 6.0, foot + 15.0), keys, room);
@@ -381,7 +338,6 @@ impl App {
     }
 
     /// The keys of the list, taken before the field to search in sees them. Gives the line that a key takes.
-    #[allow(clippy::too_many_arguments)]
     fn picker_keys(
         &mut self,
         ui: &mut Ui,
@@ -390,25 +346,21 @@ impl App {
         count: usize,
         all: bool,
         empty: bool,
-        now: &ModelSelection,
     ) -> Option<usize> {
         let typing = ui.memory(|memory| memory.has_focus(search_id) || memory.focused().is_none());
         if !typing {
             return None;
         }
         let mut take = None;
-        let (tab, up, down, enter, left, right, star, raise, lower, out) = ui.input_mut(|input| {
+        let (tab, up, down, enter, star, raise, lower, out) = ui.input_mut(|input| {
             let mut key = |modifiers, key| input.consume_key(modifiers, key);
             let tab = key(Modifiers::NONE, Key::Tab) | key(Modifiers::SHIFT, Key::Tab);
             let (raise, lower) = (key(Modifiers::ALT, Key::ArrowUp), key(Modifiers::ALT, Key::ArrowDown));
             let (up, down) = (key(Modifiers::NONE, Key::ArrowUp), key(Modifiers::NONE, Key::ArrowDown));
             let enter = key(Modifiers::NONE, Key::Enter);
-            // With words in the field the arrows move in them.
-            let left = empty && key(Modifiers::NONE, Key::ArrowLeft);
-            let right = empty && key(Modifiers::NONE, Key::ArrowRight);
             let star = key(Modifiers::COMMAND, Key::D);
             let out = empty && !all && key(Modifiers::NONE, Key::Delete);
-            (tab, up, down, enter, left, right, star, raise, lower, out)
+            (tab, up, down, enter, star, raise, lower, out)
         });
         if empty && !all {
             let number = ui.input_mut(|input| {
@@ -440,9 +392,6 @@ impl App {
         }
         let lit = picker.lit;
         let Some(line) = lines.get(lit).cloned() else { return take };
-        if left || right {
-            self.step_line_effort(&line, now, right, false);
-        }
         if star {
             self.set_favorite_model(&line.instance, &line.slug, line.slot.is_none());
         }
@@ -482,7 +431,9 @@ impl App {
             number += usize::from(!matches!(item, Item::Group(_)));
         }
         egui::ScrollArea::vertical().id_salt(("models", all)).auto_shrink(false).show(&mut inside, |ui| {
-            let (whole, _) = ui.allocate_exact_size(vec2(place.width(), total.max(LINE)), Sense::hover());
+            // The floating scrollbar paints over the viewport. Keep the entire row and its hit area clear of it.
+            let gutter = if total > place.height() { ui.spacing().scroll.bar_width + 6.0 } else { 0.0 };
+            let (whole, _) = ui.allocate_exact_size(vec2(place.width() - gutter, total.max(LINE)), Sense::hover());
             if items.is_empty() {
                 let words =
                     if all { "No model found" } else { "No favorites yet. Press Tab and add some with Ctrl+D." };
@@ -563,7 +514,7 @@ impl App {
         Some((from, at))
     }
 
-    /// One line: its slot, the model with its effort, the account and how much of the account is used. Gives
+    /// One line: its slot, the model, the account and how much of the account is used. Gives
     /// whether it was clicked.
     fn draw_line(
         &mut self,
@@ -604,28 +555,10 @@ impl App {
         }
         self.quiet_mark(&painter, pos2(left + 8.0, middle), 16.0, &line.instance);
         left += 24.0;
-        let choice = self.choice_of(line, now);
-        let name = sm(TEXT).weight(500.0).lay(&painter, crate::composer::short(&line.name), 150.0);
+        let name = sm(TEXT).weight(500.0).lay(&painter, crate::composer::short(&line.name), 200.0);
         let name_width = name.size().x;
         painter.galley(pos2(left, middle - name.size().y / 2.0), name, TEXT);
         left += name_width + 8.0;
-        if let Some(effort) = self.effort_name(&choice) {
-            if look.lit {
-                let words = xs(TEXT).lay(&painter, &effort, 80.0);
-                let pill = Rect::from_min_size(pos2(left, middle - 10.0), vec2(words.size().x + 26.0, 20.0));
-                let spot =
-                    ui.interact(pill, ui.scope_id().with(("effort of", &line.instance, &line.slug)), Sense::click());
-                theme::fill(&painter, pill, 6.0, tint(TEXT, if spot.hovered() { 0.2 } else { 0.12 }));
-                icons::GAUGE.draw(&painter, pos2(pill.left() + 10.0, middle), 11.0, theme::POPUP_ROW_ICON);
-                painter.galley(pos2(pill.left() + 19.0, middle - words.size().y / 2.0), words, TEXT);
-                if spot.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Next effort, or ← →").clicked() {
-                    self.step_line_effort(line, now, true, true);
-                }
-                left = pill.right() + 8.0;
-            } else {
-                left += xs(MUTED).within(&painter, pos2(left, middle - 7.0), &effort, 70.0) + 8.0;
-            }
-        }
         if self.is_line_chosen(line, now) {
             icons::CHECK.at(&painter, pos2(left, middle - 7.0), 14.0, theme::row_icon(look.lit));
             left += 20.0;

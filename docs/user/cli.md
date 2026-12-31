@@ -13,6 +13,8 @@ slop file 'D:\UserData\Coding\snapkh\README.md'
 
 `state` returns project and thread IDs and the open project tabs. `commands` lists the actions in the desktop command menu and explains why an action is unavailable. `run` follows the same path as the command menu, including confirmation dialogs.
 
+Use `slop run modelPicker.toggle` to choose a model and `slop run composer.effort` to open its effort slider. Use `slop run composer.increaseEffort` or `slop run composer.decreaseEffort` for one step. Verify the level with `slop screen effort.png`. The commands are disabled for models without adjustable effort.
+
 ## App services
 
 `slop methods` lists methods available to the signed-in app session. `slop rpc <method> [json]` calls a method with that session's permissions. Use `--first` to get the initial batch from a subscription. Use `-` as the JSON argument to read JSON from standard input.

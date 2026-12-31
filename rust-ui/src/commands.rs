@@ -803,7 +803,7 @@ impl App {
             }),
             "chat.find" | "side.toggle" => missing,
             crate::floating::COMMAND => missing.filter(|_| self.floats().is_none()),
-            "composer.decreaseEffort" | "composer.increaseEffort" => {
+            "composer.effort" | "composer.decreaseEffort" | "composer.increaseEffort" => {
                 no(!self.has_effort(), "The model has no effort to choose")
             }
             "composer.workspace" | "composer.branch" => {
