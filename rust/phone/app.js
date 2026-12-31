@@ -1427,6 +1427,7 @@ class Talk {
     this.opened = new Set();
     this.outputs = new Map();
     this.pending = [];
+    this.sends = new Map();
     this.words = new Map();
     this.rawText = new Map();
     this.instant = new WeakSet();
@@ -1771,6 +1772,36 @@ class Talk {
     return html;
   }
 
+  // The server can replace the pending bubble before the lift finishes.
+  liftSent(visible, items) {
+    if (this.motion.matches) this.sends.clear();
+    if (!this.sends.size || this.preview) return;
+    const lift = (id, key) => {
+      if (!this.sends.has(id)) return;
+      const node = this.element.rows.get(key)?.node;
+      if (!node) return;
+      const current = this.sends.get(id);
+      if (current) {
+        if (current.effect.target !== node) current.effect.target = node;
+        return;
+      }
+      const animation = node.animate(
+        [
+          { transform: "translateY(16px)", opacity: 0, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+          { opacity: 1, offset: 150 / 320 },
+          { transform: "translateY(0)", opacity: 1 },
+        ],
+        320,
+      );
+      this.sends.set(id, animation);
+      animation.onfinish = animation.oncancel = () => this.sends.delete(id);
+    };
+    for (const one of this.pending) lift(one.id, `sent ${one.id}`);
+    for (const row of visible) {
+      if (row.kind === "person") lift(items[row.place].messageId, row.key);
+    }
+  }
+
   paint() {
     const { element } = this;
     const open = this.preview ?? this.open;
@@ -1828,6 +1859,7 @@ class Talk {
     const animateRows = this.ready && !this.preview && !!this.flowNext;
     this.flowNext = false;
     patch(element, rows, animateRows);
+    this.liftSent(visible, items);
     this.reveal(visible, items, before, heights, prevTexts);
     if (open.loaded && !this.ready) {
       this.ready = true;
@@ -2645,8 +2677,8 @@ function replyRecord(environment, thread, message, text) {
   };
 }
 
-async function dispatch(talk, thread, words, choice, taken) {
-  const id = uuid();
+async function dispatch(talk, thread, words, choice, taken, previewId) {
+  const id = previewId ?? uuid();
   const reply = taken?.chip?.reply;
   const label = taken?.chip?.label.replace(/[[\]\\]/g, " ").split(/\s+/).join(" ").trim();
   const context = taken?.chip && !reply && `thread_${taken.chip.id}`;
@@ -2681,6 +2713,7 @@ async function dispatch(talk, thread, words, choice, taken) {
       ],
     };
   }
+  if (!previewId) talk.sends.set(id, null);
   talk.pending.push({ id, text });
   talk.stick = true;
   talk.changed();
@@ -2689,6 +2722,7 @@ async function dispatch(talk, thread, words, choice, taken) {
     delete S.models[thread];
     keep();
   } catch (error) {
+    talk.sends.delete(id);
     talk.pending = talk.pending.filter((one) => one.id !== id);
     talk.changed();
     throw error;
@@ -2865,6 +2899,7 @@ async function launch() {
   if (!choice) return toast("Enable an account first.");
   const taken = take("newbox");
   const id = uuid();
+  const messageId = uuid();
   const title = model.titleFrom(taken.text);
   closeSheet();
   try {
@@ -2879,7 +2914,7 @@ async function launch() {
       runtimeMode: config.settings.defaultRuntimeMode ?? "full-access",
       interactionMode: "default",
       workspaceStrategy: { type: "root" },
-      initialMessage: { messageId: uuid(), text: taken.text, attachments: taken.attachments },
+      initialMessage: { messageId, text: taken.text, attachments: taken.attachments },
     });
     taken.done();
     delete S.models.new;
@@ -2888,6 +2923,7 @@ async function launch() {
     if (!S.open && !kind) {
       S.tab = "working";
       openThread(threadId);
+      main.sends.set(messageId, null);
     }
   } catch (error) {
     taken.back();
@@ -3336,11 +3372,12 @@ async function newBtwChat() {
   openBtw(true);
 }
 
-async function ensureSideThread(parentId, talk, previewText) {
+async function ensureSideThread(parentId, talk, previewText, previewId) {
   const st = btwOf(parentId);
   if (talk.id) return talk.id;
   const id = uuid();
-  const early = { id: "early", text: previewText };
+  const early = { id: previewId, text: previewText };
+  talk.sends.set(previewId, null);
   talk.pending.push(early);
   talk.changed();
   try {
@@ -3376,8 +3413,9 @@ async function askSide() {
   const taken = take("sidebox");
   if (!taken.text && !taken.attachments.length) return;
   try {
-    const id = await ensureSideThread(parent, talk, taken.text);
-    await dispatch(talk, id, taken.text, choice, taken);
+    const previewId = talk.id ? undefined : uuid();
+    const id = await ensureSideThread(parent, talk, taken.text, previewId);
+    await dispatch(talk, id, taken.text, choice, taken, previewId);
     taken.done();
     syncBtwState(parent);
   } catch (error) {
@@ -3397,8 +3435,9 @@ async function sendBtwQuick(parentId, question) {
   const talk = side;
   const choice = chosen(modelKey("sidebox"));
   try {
-    const id = await ensureSideThread(parentId, talk, question);
-    await dispatch(talk, id, question, choice, { text: question, attachments: [] });
+    const previewId = talk.id ? undefined : uuid();
+    const id = await ensureSideThread(parentId, talk, question, previewId);
+    await dispatch(talk, id, question, choice, { text: question, attachments: [] }, previewId);
     syncBtwState(parentId);
   } catch (error) {
     st.status = "error";
