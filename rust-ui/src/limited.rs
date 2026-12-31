@@ -11,9 +11,11 @@ use crate::theme::{self, icons, sm, tint, xs};
 use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
+const SINGLE_LINE_HEIGHT: f32 = 40.0;
+
 /// How much of the bar is above the message box.
 pub fn bar_height(frame: Rect) -> f32 {
-    if frame.width() < 540.0 { 53.0 } else { 33.0 }
+    if frame.width() < 540.0 { 53.0 } else { SINGLE_LINE_HEIGHT }
 }
 
 fn failure<'a>(item: &'a Item, part: &str) -> &'a str {
@@ -133,7 +135,7 @@ impl App {
         let ended = limit.completed_at.unwrap_or(self.now);
         let at = reset.as_deref().and_then(clock::parse);
         let height = bar_height(frame);
-        let slim = height > 33.0;
+        let slim = height > SINGLE_LINE_HEIGHT;
         let bar = Rect::from_min_max(frame.min + vec2(23.0, -height), frame.right_top() + vec2(-23.0, 14.0));
         let painter = ui.painter().clone();
         theme::fill(&painter, bar, 16.0, theme::mix(theme::warning(), 0.18, theme::composer()));
@@ -157,28 +159,22 @@ impl App {
                 (_, true) => "Resume now",
                 _ => "Resume at reset",
             };
-            let label = xs(theme::text()).weight(500.0).lay(&painter, words, (bar.width() / 2.0 - 16.0).max(1.0));
-            let size = if slim { label.size() + vec2(16.0, 8.0) } else { label.size() };
+            let label = sm(theme::text()).weight(500.0).lay(&painter, words, f32::INFINITY);
+            let size = vec2((label.size().x + 24.0).min(bar.width() / 2.0), 28.0);
             let center = pos2(right - size.x / 2.0, bar.top() + height / 2.0);
             let spot = Rect::from_center_size(center, size);
             right = spot.left() - 8.0;
-            let response = ui.interact(spot, ui.scope_id().with("resume"), Sense::click());
-            if slim || response.hovered() {
-                let fill = tint(theme::text(), if response.hovered() { 0.18 } else { 0.07 });
-                theme::fill(&painter, spot, 6.0, fill);
-            }
-            painter.galley(spot.center() - label.size() / 2.0, label, theme::text());
-            crate::keyboard::ring(&painter, &response, 6.0);
+            let response = crate::composer::button(ui, spot, words, "resume", false);
             let enabled = ui.is_enabled();
             response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Button, enabled, words));
-            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            if response.clicked() {
                 let recovery = json!({ "runId": run, "resetAt": reset, "autoResume": !resumes });
                 let command =
                     json!({ "type": "thread.metadata.update", "threadId": self.open, "limitRecovery": recovery });
                 self.command("Could not change auto-resume", command);
             }
         }
-        icons::GAUGE.draw(&painter, pos2(bar.left() + 16.0, middle), 12.0, theme::muted());
+        icons::GAUGE.draw(&painter, pos2(bar.left() + 18.0, middle), 12.0, theme::muted());
         let width = (right - left).max(1.0);
         let title = xs(theme::text()).weight(500.0).fit(ui, pos2(left, middle - 8.0), "Usage limit reached", width);
         let detail = if slim { pos2(left, bar.top() + 29.0) } else { pos2(title.rect.right() + 4.0, middle - 8.0) };
