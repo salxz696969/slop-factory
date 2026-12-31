@@ -9,6 +9,7 @@ slop commands
 slop run layout.files
 slop thread $threadId
 slop split $threadId right
+slop panel $threadId
 slop file 'D:\UserData\Coding\snapkh\README.md'
 ```
 

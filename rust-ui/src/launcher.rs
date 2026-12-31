@@ -30,6 +30,8 @@ const ALL: [(Opens, Icon, &str, &str); 5] = [
     (Opens::Side, icons::MESSAGES_SQUARE, "Side chat", "S"),
 ];
 const WIDTH: f32 = 320.0;
+/// How high the line is that names the agent of the panel.
+const OWNER: f32 = 36.0;
 
 /// What the menu in the heading opens, with the commands whose keys do the same.
 const LINES: [(Opens, Icon, &str, &str); 6] = [
@@ -262,7 +264,65 @@ impl App {
                 self.open_surface(*what);
             }
         }
-        Some(area.top() + HEADER)
+        let below = area.top() + HEADER;
+        if !self.is_multi_chat() {
+            return Some(below);
+        }
+        self.panel_owner(ui, Rect::from_min_size(pos2(area.left(), below), vec2(area.width(), OWNER)));
+        Some(below + OWNER)
+    }
+
+    /// Whose files and changes the panel has while several agents are on the screen, and a menu to take another one.
+    fn panel_owner(&mut self, ui: &mut Ui, row: Rect) {
+        let painter = ui.painter().clone();
+        let title = |app: &App, id: &str| app.shell.threads.get(id).map_or("New thread".into(), |it| it.title.clone());
+        let Some(now) = self.open.clone() else { return };
+        let most = row.width() - 62.0;
+        let words = sm(theme::text()).weight(600.0).lay(&painter, &title(self, &now), most);
+        let place = Rect::from_min_size(row.min + vec2(12.0, 0.0), vec2(words.size().x + 38.0, 28.0));
+        let response = ui.interact(place, ui.scope_id().with("agent of the panel"), Sense::click());
+        let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
+        let near = motion::lit(ui, &response, response.hovered() || open);
+        theme::fill(&painter, place, 9.0, theme::hover().gamma_multiply(near));
+        painter.galley(pos2(place.left() + 10.0, place.center().y - words.size().y / 2.0), words, theme::text());
+        icons::CHEVRON_DOWN.draw(&painter, pos2(place.right() - 15.0, place.center().y), 14.0, theme::muted());
+        crate::keyboard::named(ui, &response, "Agent of the side panel");
+        crate::keyboard::ring(&painter, &response, 9.0);
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let mut chosen = None;
+        egui::Popup::menu(&response).frame(crate::title_menu::frame()).gap(4.0).show(|ui| {
+            ui.set_width(260.0);
+            for id in self.split().map_or_else(|| self.main_threads(), |split| split.chats()) {
+                let icon = (id == now).then_some(icons::CHECK);
+                if crate::bar::menu_choice(ui, icon, &title(self, &id), id == now).clicked() {
+                    chosen = Some(id);
+                    ui.close();
+                }
+            }
+        });
+        if let Some(id) = chosen {
+            self.give_panel(&id);
+        }
+    }
+
+    /// Gives the side panel to another agent on the screen. What was in front in it stays in front, and no chat moves.
+    pub fn give_panel(&mut self, id: &str) {
+        let shown = self.viewers.shown().then(|| {
+            let front = [Opens::Files, Opens::Diff, Opens::Repo].into_iter().find(|what| self.is_open_now(*what));
+            (front, self.viewers.full)
+        });
+        if !self.lead_with(id) {
+            return;
+        }
+        let Some((front, full)) = shown else { return };
+        match front {
+            Some(what) if self.is_open_now(what) => {}
+            Some(Opens::Files) => self.toggle_view(View::Files),
+            Some(Opens::Diff) => self.open_view(View::Changes),
+            Some(Opens::Repo) => self.open_view(View::Repo),
+            _ => self.viewers.show_empty_or_again(),
+        }
+        self.viewers.full = full;
     }
 
     /// What does not stand in the side panel, as lines of a menu.
@@ -452,5 +512,44 @@ mod tests {
         assert!(!app.browser_shown() && app.browser.order.len() == 1);
         click(&mut app, 1400.0);
         assert!(app.browser_shown() && !app.viewers.shown());
+    }
+
+    #[test]
+    fn the_panel_goes_to_another_agent_and_no_chat_moves() {
+        let (mut app, _wire) = fake::window();
+        crate::theme::install(&app.ctx);
+        for id in ["t1", "t2", "t3"] {
+            let thread = serde_json::json!({
+                "id": id, "projectId": "p1", "title": id, "createdAt": "2026-12-29T00:00:00Z", "worktreePath": format!("/{id}"),
+            });
+            app.shell.threads.insert(id.into(), serde_json::from_value(thread).unwrap());
+        }
+        app.shell.loaded = true;
+        app.show_thread("t1");
+        assert!(!app.lead_with("t2"), "it is not on the screen");
+        app.split_thread("t2", Some("t1"), crate::split::Side::Right);
+        app.split_thread("t3", Some("t2"), crate::split::Side::Below);
+        app.open_view(View::Changes);
+        app.stored.set_draft("t1", "half a thought".into());
+        let places = app.split();
+        let ctx = app.ctx.clone();
+        let draw = |app: &mut App| {
+            let screen_rect = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1700.0, 900.0)));
+            let input = egui::RawInput { screen_rect, ..Default::default() };
+            ctx.run_ui(input, |ui| app.window(ui)).textures_delta.clear();
+        };
+        draw(&mut app);
+        assert_eq!(app.view_folder(), "/t1");
+        app.pane_apps.get_mut("t3").unwrap().stored.set_draft("t3", "another".into());
+        app.give_panel("t3");
+        draw(&mut app);
+        assert_eq!((app.view_folder().as_str(), app.open.as_deref()), ("/t3", Some("t3")));
+        assert!(app.viewers.shown() && app.is_open_now(Opens::Diff));
+        assert_eq!((app.split(), app.focused_thread()), (places, Some("t3")));
+        assert_eq!(app.stored.draft("t3"), "another");
+        assert_eq!(app.pane_apps["t1"].stored.draft("t1"), "half a thought");
+        // Back again, its own views are still there.
+        app.give_panel("t1");
+        assert!(app.is_open_now(Opens::Diff) && app.view_folder() == "/t1");
     }
 }

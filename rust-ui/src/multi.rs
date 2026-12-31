@@ -299,6 +299,18 @@ impl App {
         self.focus_thread_pane(id);
     }
 
+    /// Makes a thread on the screen the one that the side panel belongs to. The panes stay where they are.
+    pub fn lead_with(&mut self, id: &str) -> bool {
+        let Some(slot) = self.extra_threads.iter().position(|it| it == id) else { return false };
+        let Some(before) = self.open.clone() else { return false };
+        self.copy_pane_draft_to_main(id);
+        self.show_thread(id);
+        self.extra_threads[slot] = before;
+        self.sync_extra_threads_to_stored();
+        self.focus_thread_pane(id);
+        true
+    }
+
     /// Closes one pane from the main chat area. If the primary pane is closed while extras remain,
     /// the first extra pane is promoted to primary.
     pub fn close_thread_pane(&mut self, id: &str) {

@@ -384,6 +384,11 @@ impl App {
                     None => Err("Name a side: left, right, above, below or here.".into()),
                 }
             }
+            Action::PanelThread { id } if !self.is_covered(ui.ctx()) && self.is_thread_in_main(&id) => {
+                self.give_panel(&id);
+                Ok(json!({ "threadId": id }))
+            }
+            Action::PanelThread { .. } => Err("This thread is not on the screen.".into()),
             Action::OpenThread { .. } | Action::SplitThread { .. } => {
                 Err("The thread is unavailable in this window.".into())
             }

@@ -22,6 +22,7 @@ pub enum Action {
     OpenProject { path: String },
     OpenThread { id: String },
     SplitThread { id: String, side: String },
+    PanelThread { id: String },
     OpenFile { path: String },
     OpenPage { url: String },
     Rpc { method: String, payload: Value, first: bool },
