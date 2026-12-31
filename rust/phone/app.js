@@ -2018,9 +2018,10 @@ class Talk {
           const end = endOf(item);
           const hue = END_COLORS[end] ?? HUES[name] ?? HUE_OTHER;
           const lineText = words.split("\n")[0];
+          const label = pieces(lineText, false);
           const textEl = runs
-            ? `<span class="grow cut"><span class="shimmer" data-text="${esc(lineText)}">${pieces(lineText, false)}</span></span>`
-            : `<span class="grow cut">${pieces(lineText, false)}</span>`;
+            ? `<span class="grow cut"><span class="command-light">${label}<span aria-hidden="true">${label}</span></span></span>`
+            : `<span class="grow cut">${label}</span>`;
           return `<button type="button" class="step call${row.inset ? " inset" : ""}${runs ? " running" : ""}" data-fold="${esc(item.id)}" aria-expanded="${isOpen}" style="--hue:${hue}"><span class="step-node">${icon(name, 16)}</span>${textEl}${chev}</button>`;
         }
         const alert = name === "circle-alert";
