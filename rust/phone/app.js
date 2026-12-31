@@ -3906,12 +3906,24 @@ const SHEETS = {
 };
 
 function sheet(name, again) {
-  const element = $("sheet");
+  if (kind === "model" && name !== "model") hideSheet($("model-sheet"));
+  const element = $(name === "model" ? "model-sheet" : "sheet");
   const down = again || kind === name ? (element.querySelector(".body")?.scrollTop ?? 0) : 0;
   kind = name;
   const html = SHEETS[name]();
   if (again && element.told === html) return;
   element.told = html;
+  if (again && name === "model") {
+    // Replacing the search field on every keystroke dismisses the iOS keyboard.
+    const next = document.createElement("template");
+    next.innerHTML = html;
+    $("model-search").value = modelQuery;
+    for (const selector of [".model-tabs", ".model-note", ".model-list"]) {
+      element.querySelector(selector).replaceWith(next.content.querySelector(selector));
+    }
+    element.querySelector(".body").scrollTop = down;
+    return;
+  }
   element.innerHTML = html;
   element.setAttribute("aria-label", name);
   const body = element.querySelector(".body");
@@ -3922,11 +3934,6 @@ function sheet(name, again) {
       input.oninput = () => {
         modelQuery = input.value;
         sheet("model", true);
-        const again = $("model-search");
-        if (again) {
-          again.focus();
-          again.setSelectionRange(again.value.length, again.value.length);
-        }
       };
     }
   }
@@ -3966,19 +3973,28 @@ function sheet(name, again) {
   }
 }
 
-function closeSheet() {
-  kind = null;
-  projectFilter = "";
-  document.activeElement?.blur();
-  const el = $("sheet");
+function hideSheet(el) {
   el.classList.remove("on", "drag");
   el.inert = true;
   el.style.transform = "";
+}
+
+function closeSheet() {
+  if (kind !== "model") document.activeElement?.blur();
+  kind = null;
+  projectFilter = "";
+  hideSheet($("model-sheet"));
+  hideSheet($("sheet"));
   if (!isBtwOpen()) $("scrim").classList.remove("on");
 }
 
 function closeAll() {
-  if (kind === "where" || (kind === "model" && forBox === "newbox")) return sheet("new");
+  if (kind === "where") return sheet("new");
+  if (kind === "model" && forBox === "newbox") {
+    hideSheet($("model-sheet"));
+    kind = "new";
+    return;
+  }
   closeSheet();
 }
 
@@ -4800,6 +4816,32 @@ function renderLightbox() {
 })();
 
 /* ---------- Global Event Delegation & Gestures ---------- */
+
+let touchTap = false;
+// Safari can dismiss the popover before mousedown, so catch outside taps early.
+$("app").addEventListener("pointerdown", (event) => {
+  touchTap = event.pointerType === "touch";
+  if (
+    touchTap &&
+    document.activeElement?.matches(".box textarea") &&
+    document.querySelector(".effort-card:popover-open") &&
+    !event.target.closest("input, textarea, select, .effort-card")
+  ) {
+    event.preventDefault();
+  }
+});
+
+// Keep native slider dragging and button clicks while preventing focus transfer.
+$("app").addEventListener("mousedown", (event) => {
+  if (!touchTap || !document.activeElement?.matches(".box textarea")) return;
+  const target = event.target;
+  if (
+    target.closest("[data-model], .effort-pill, .effort-card") ||
+    (kind === "model" && target.closest("#model-sheet, #scrim") && !target.closest("input"))
+  ) {
+    event.preventDefault();
+  }
+});
 
 $("app").addEventListener("click", (event) => {
   const button = event.target.closest("button");

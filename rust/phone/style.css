@@ -3450,6 +3450,11 @@ img.brand {
     transform var(--d-sheet) var(--ease-ios),
     visibility 0s 0s;
 }
+/* Keep the new draft mounted and focused underneath the model list. */
+#sheet:has(+ #model-sheet.on) {
+  opacity: 0;
+  pointer-events: none;
+}
 .sheet.drag {
   transition: none !important;
   visibility: visible;
