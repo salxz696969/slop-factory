@@ -15,7 +15,7 @@ To free a default shortcut, choose **Unassign** from its row menu (**Reset to de
 | Start thread in background  | `mod+Alt+Enter` | Also `mod+Enter` in a new thread; opens a fresh draft immediately.                                                                       |
 | Send and go to next thread  | `mod+Enter`     | In an idle thread. Add `Shift` if sending needs `mod+Enter`.                                                                             |
 | Send first queued message   | `Ctrl+Enter`    | Empty or unfocused composer on Windows/Linux; `mod+Shift+Enter` also works while typing. Steers if running, or starts a turn if stopped. |
-| Pick model                  | `mod+shift+m`   | `mod+shift+up/down` switches providers inside the picker.                                                                                |
+| Pick model                  | `mod+shift+m`   | Type to search models and accounts.                                                                                |
 | Pick host / environment     | `mod+shift+h`   | Bind **Composer: Cycle Host** to step without a menu.                                                                                    |
 | Change effort               | `ctrl+shift+,` and `ctrl+shift+.` | Decrease or increase effort. Open the effort button for a slider with arrow keys, Home and End. |
 | Pick permissions            | `mod+shift+a`   |                                                                                                                                          |

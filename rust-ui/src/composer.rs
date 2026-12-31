@@ -1600,7 +1600,7 @@ impl App {
         }
         let label = if label.is_empty() { "Effort" } else { label };
         let painter = ui.painter();
-        let words = sm(MUTED).weight(500.0).lay(painter, label, 120.0);
+        let words = sm(TEXT).weight(500.0).lay(painter, label, 120.0);
         let compact = room < 140.0 + words.size().x;
         let width = if compact { 28.0 } else { words.size().x + 30.0 };
         let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
@@ -1609,16 +1609,15 @@ impl App {
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
         let near = motion::lit(ui, &response, response.hovered() || open);
         theme::fill(painter, rect, 14.0, tint(theme::COMPOSER_HOVER, near));
-        let ink = motion::blend(MUTED, TEXT, near);
         if compact {
-            icons::GAUGE.draw(painter, rect.center(), 16.0, ink);
+            icons::GAUGE.draw(painter, rect.center(), 16.0, TEXT);
         } else {
-            painter.galley_with_override_text_color(rect.min + vec2(8.0, 4.0), words, ink);
+            painter.galley(rect.min + vec2(8.0, 4.0), words, TEXT);
             let turn = motion::shows(ui.ctx(), response.id.with("turn"), open, motion::CHEVRON);
             let center = pos2(rect.right() - 12.0, rect.center().y);
             let rotate = egui::emath::Rot2::from_angle(turn * std::f32::consts::PI);
             let points = [vec2(-3.2, -1.6), vec2(0.0, 1.6), vec2(3.2, -1.6)].map(|p| center + rotate * p);
-            painter.line(points.to_vec(), egui::Stroke::new(1.5, ink));
+            painter.line(points.to_vec(), egui::Stroke::new(1.5, TEXT));
         }
         let hint = format!("Choose effort ({label})");
         crate::keyboard::named(ui, &response, &hint);
