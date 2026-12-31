@@ -25,26 +25,26 @@
   color-scheme: dark;
 
   /* The look of the window (rust-ui/src/look.rs). look.js puts another chosen one over these. */
-  --ground: #101012;
-  --paper: #1c1c1e;
+  --ground: #0f0f1b;
+  --paper: #1a1a2b;
   --t1: #ffffff;
-  --t2: #c5c5c6;
-  --accent: #0866dc;
+  --t2: #c4c4c9;
+  --accent: #2f69ec;
   --on: #ffffff;
-  --focus: #146ede;
-  --second: #0a84ff;
-  --bubble: #0f4e9d;
-  --sheet: #272729;
-  --composer: #2d2d2f;
+  --focus: #2f69ec;
+  --second: #4c8dff;
+  --bubble: #274ca4;
+  --sheet: #252536;
+  --composer: #2b2b3b;
   --done: #2fd68c;
   --input: #ffc233;
   --info: #97c8ff;
   --danger: #ffb1b1;
-  --link: #c4e1ff;
+  --link: #c9e4ff;
   --link-here: #a5efc0;
-  --link-file: #ffd8a6;
-  --link-mail: #e5d5ff;
-  --link-thread: #97ece7;
+  --link-file: #ffdcae;
+  --link-mail: #e7d9ff;
+  --link-thread: #a0ede9;
   --u-warn: #ffc233;
   --u-crit: #ff6b6b;
 
@@ -67,12 +67,12 @@
   --cap: var(--control);
 
   /* Stack (rust-ui/src/mascot.rs) */
-  --sl-b: #8f6dff;
+  --sl-b: #4c8dff;
   --sl-k: #10203c;
   --sl-d: color-mix(in srgb, var(--sl-b) 76%, var(--sl-k));
   --sl-h: #ffcf4a;
   --sl-w: #fff;
-  --sl-a: #5ea8ff;
+  --sl-a: #a99bff;
   --sl-r: #ff7b86;
   --sl-p: #ffd9b8;
   --sl-t: #c9d3e6;

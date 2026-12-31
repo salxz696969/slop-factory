@@ -44,6 +44,7 @@ mod glass;
 mod hands;
 mod heading;
 mod highlight;
+mod highlight_shell;
 mod inside;
 mod install;
 mod key;

@@ -39,6 +39,8 @@ tokens! {
     border
     /// Of all grounds that quiet words stand on, the one where they are the hardest to read.
     hardest
+    /// The same among what code stands on, which is never a button.
+    hardest_code
     /// Lies over what is below it, for the same reason.
     hover
     focus_line
@@ -141,7 +143,6 @@ pub enum Face {
     Anton,
     JetBrains,
     Plex,
-    Fell,
     Archivo,
 }
 
@@ -167,13 +168,17 @@ pub struct Theme {
     pub corners: Corners,
 }
 
+/// The blue of the logo (`assets/prod/logo.svg`), which the mascot has too.
+pub const LOGO: u32 = 0x4c8dff;
+
 /// The first one is what everyone starts with.
-pub const THEMES: [Theme; 17] = [
+pub const THEMES: [Theme; 16] = [
     Theme {
         id: "frosted",
         name: "Frosted Glass",
-        dark: side(0x101012, 0x1c1c1e, 0xffffff, 0x0866dc, 0x0a84ff),
-        light: side(0xf2f2f7, 0xffffff, 0x000000, 0x0071e3, 0x0071e3),
+        // The blue of the logo, deep enough for white words, on glass that leans to violet.
+        dark: side(0x0f0f1b, 0x1a1a2b, 0xffffff, 0x2f69ec, LOGO),
+        light: side(0xeeeffb, 0xffffff, 0x0b0c1f, 0x2b62e4, 0x2b62e4),
         letters: letters(Face::System, Face::System, false),
         corners: Corners::Round,
     },
@@ -290,14 +295,6 @@ pub const THEMES: [Theme; 17] = [
         corners: Corners::Sharp,
     },
     Theme {
-        id: "brass-works",
-        name: "Brass Works",
-        dark: side(0x1a100a, 0x24170e, 0xf5deb3, 0xb5a642, 0xd4893f),
-        light: side(0xf0dcb0, 0xfffaeb, 0x2b1a0e, 0x5c0000, 0xa85f22),
-        letters: letters(Face::Fell, Face::Fell, false),
-        corners: Corners::Round,
-    },
-    Theme {
         id: "launch",
         name: "Launch",
         dark: side(0x14100c, 0x1e1813, 0xfff6e8, 0xfff6e8, 0xff7a45),
@@ -398,7 +395,10 @@ impl<'de> Deserialize<'de> for Choice {
             made: MADE,
             layout: part(&kept, "layout", usual.layout),
             meters: part(&kept, "meters", usual.meters),
-            theme: part(&kept, "theme", usual.theme),
+            theme: Some(part(&kept, "theme", usual.theme.clone()))
+                // A theme that is no longer there.
+                .filter(|kept| THEMES.iter().any(|theme| theme.id == kept))
+                .unwrap_or(usual.theme),
             mode: part(&kept, "mode", usual.mode),
             corners: part(&kept, "corners", usual.corners),
             scene: part(&kept, "scene", usual.scene),
@@ -551,6 +551,13 @@ impl Palette {
         hard.push(mix(rgb(0xfdc700), 0.18, paper));
         hard.sort_by(|one, other| luminance(*one).total_cmp(&luminance(*other)));
         let hardest = if dark { hard[hard.len() - 1] } else { hard[0] };
+        // Code stands on blocks, in cards and in chosen rows. On light it can stand on a picture too.
+        let mut for_code = vec![control, step(0.13), popup.blend(tint(row_color, lit))];
+        if !dark {
+            for_code.push(mix(paper, 0.84, crate::scene::WORST_ON_LIGHT));
+        }
+        for_code.sort_by(|one, other| luminance(*one).total_cmp(&luminance(*other)));
+        let hardest_code = if dark { for_code[for_code.len() - 1] } else { for_code[0] };
         let clear = |color: Color32| readable(color, hardest, 4.6);
         // Dark words on a bright color, light ones on a deep color.
         let night = mix(rgb(0x050d22), 0.8, if dark { ground } else { ink });
@@ -569,6 +576,7 @@ impl Palette {
             surface: ground,
             text: ink,
             hardest,
+            hardest_code,
             muted: clear(step(pick(0.7, 0.68))),
             icon: readable(step(0.6), hard[0], FOR_ICONS),
             keys: tint(ink, pick(0.5, 0.62)),
@@ -771,7 +779,9 @@ mod tests {
         assert_eq!(serde_json::from_str::<Choice>(&kept).unwrap(), mine);
         // A word of a later version costs only that part.
         let later = kept.replace("\"light\"", "\"dusk\"");
-        assert_eq!(serde_json::from_str::<Choice>(&later).unwrap(), Choice { mode: Mode::System, ..mine });
+        assert_eq!(serde_json::from_str::<Choice>(&later).unwrap(), Choice { mode: Mode::System, ..mine.clone() });
+        let gone = kept.replace("\"mono\"", "\"brass-works\"");
+        assert_eq!(serde_json::from_str::<Choice>(&gone).unwrap(), Choice { theme: "frosted".into(), ..mine });
     }
 
     /// Before the phone has heard from the window it looks as the window does at first.

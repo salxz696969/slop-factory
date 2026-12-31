@@ -1695,8 +1695,9 @@ impl App {
     /// What is known about a tool call: its command or input, and what came out.
     fn detail_text(&mut self, ui: &Ui, item: usize, width: f32) -> std::sync::Arc<egui::Galley> {
         let entry = &self.conversation.items[item];
+        let command = entry.kind == "command_execution";
         let mut text = match entry.kind.as_str() {
-            "command_execution" => format!("$ {}", entry.field("input")),
+            "command_execution" => entry.field("input").to_owned(),
             "todo_list" => {
                 let steps = entry.more.get("steps").and_then(Value::as_array).cloned().unwrap_or_default();
                 let lines = steps.iter().map(|step| {
@@ -1711,6 +1712,8 @@ impl App {
             }
             _ => String::new(),
         };
+        // The command has colors, what came out has not.
+        let colored = if command { text.len() } else { 0 };
         let id = entry.id.clone();
         let has_more = is_tool(entry);
         if has_more && !self.timeline.outputs.contains_key(&id) {
@@ -1736,7 +1739,15 @@ impl App {
             Some(None) if has_more => text.push_str("\n\nLoading…"),
             _ => {}
         }
-        sm(theme::text()).size(12.0, 18.0).mono().wrap(ui.painter(), text.trim_end(), width - 60.0)
+        let look = sm(theme::text()).size(12.0, 18.0).mono();
+        let mut job = egui::text::LayoutJob::default();
+        job.wrap.max_width = width - 60.0;
+        if command {
+            job.append("$ ", 0.0, theme::Type { color: theme::muted(), ..look }.format());
+            crate::highlight::command_into(&mut job, &text[..colored], look);
+        }
+        job.append(text[colored..].trim_end(), 0.0, look.format());
+        ui.painter().layout_job(job)
     }
 
     /// The color of the agent of this conversation.
@@ -1802,7 +1813,7 @@ impl App {
             Row::Group { key, items, .. } => {
                 let (icon, text) = summary(&self.conversation, items);
                 let at = self.conversation.items[items[0]].started_at;
-                if self.work_line(ui, rect, key, icon, &text, None, at, false, false, Some(End::Done)) {
+                if self.work_line(ui, rect, key, icon, (&text, ""), None, at, false, false, Some(End::Done)) {
                     self.toggle(key);
                 }
             }
@@ -1818,10 +1829,13 @@ impl App {
                     _ => None,
                 };
                 let (id, at, live) = (entry.id.clone(), entry.started_at, entry.is_running());
+                // Without words about it the line shows the command itself.
+                let bare = entry.kind == "command_execution" && entry.field("description").is_empty();
+                let code = if bare { first_line(entry.field("input")) } else { String::new() };
                 let is_call = is_tool(entry) || entry.kind == "subagent";
                 let end = is_call.then(|| End::of(&entry.status, live));
                 let rect = if *inset { rect.with_min_x(rect.left() + 16.0) } else { rect };
-                if self.work_line(ui, rect, &id, icon, &text, answer.as_deref(), at, true, live, end) {
+                if self.work_line(ui, rect, &id, icon, (&text, &code), answer.as_deref(), at, true, live, end) {
                     self.toggle(&id);
                 }
             }
@@ -1912,7 +1926,8 @@ impl App {
         rect: Rect,
         key: &str,
         icon: Icon,
-        text: &str,
+        // The words, and the command that they end with, if any.
+        (text, code): (&str, &str),
         answer: Option<&str>,
         at: Option<i64>,
         arrow: bool,
@@ -1945,11 +1960,16 @@ impl App {
         let words = match end {
             Some(_) => {
                 // A line for several calls has no arrow and tells how many there were.
-                let pieces = crate::spark::pieces(text.lines().next().unwrap_or_default(), !arrow);
+                let text = text.lines().next().unwrap_or_default();
+                let words = text.strip_suffix(code).unwrap_or(text);
+                let pieces = crate::spark::pieces(words, !arrow);
                 let mut job = egui::text::LayoutJob::default();
                 for (piece, strong) in pieces {
                     let look = if strong { body(color).weight(600.0) } else { body(color) };
                     job.append(piece, 0.0, look.format());
+                }
+                if words.len() < text.len() {
+                    crate::highlight::command_into(&mut job, code, body(color).size(13.0, 24.0).mono());
                 }
                 job.wrap = egui::text::TextWrapping {
                     max_width: rect.width() - 130.0,

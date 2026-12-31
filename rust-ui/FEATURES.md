@@ -32,8 +32,10 @@ own (`cloud/rust-feat-*`); all of them are merged here, and their notes stand be
 - Chats of agents that this app did not start (Claude Code, Codex and Copilot in a terminal or elsewhere) are below the list by folder or project, when "Show chats from outside Slop Factory" is on in the settings. They can be read while they go on. A message starts an agent here that continues from a copy.
 - An agent dragged from the list over the chat splits it like the editor of VS Code: at the left, right, top or bottom, whichever is near the mouse, up to three in each direction. In the middle it opens there. The edges between them can be dragged, and a double click makes them even.
 - With several agents on the screen the side panel names the one whose files, changes and repo it shows. A click there chooses another, and what was in front stays in front.
+- Commands of a shell have colors wherever the chat shows them: in replies, in the lines of what an agent ran, when such a line is open, when an agent asks to run one, and in a message that begins with `!`. `src/highlight_shell.rs` reads them.
+- The list of folders for a new project leaves out those whose names begin with a dot, until one types the dot.
 - Buttons, the message box, menus and dialogs are glass with light on their edge. "Glass" under Look makes them and the strips solid.
-- Under Look there are 17 themes with letters of their own, 18 pictures behind the chat, 18 sounds of typing, and sounds for an agent that is done or needs you. All of it can be turned off, also with `slop look`.
+- Under Look there are 16 themes with letters of their own, 18 pictures behind the chat, 18 sounds of typing, and sounds for an agent that is done or needs you. All of it can be turned off, also with `slop look`.
 - On a Mac the window has no bar for its title, and the commands are in the menus at the top of the screen.
 
 ## Editing and reading

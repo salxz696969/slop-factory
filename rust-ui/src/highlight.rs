@@ -10,7 +10,7 @@ macro_rules! shades {
         $(#[allow(non_snake_case)]
         fn $name() -> Color32 {
             let color = rgb(if crate::look::is_dark() { $dark } else { $light });
-            theme::readable(color, theme::hardest(), 4.6)
+            theme::readable(color, theme::hardest_code(), 4.6)
         })*
 
         #[cfg(test)]
@@ -57,17 +57,41 @@ pub fn named() -> [(&'static str, Color32); 14] {
     ]
 }
 
+/// One of them by its name.
+pub fn named_color(name: &str) -> Color32 {
+    match name {
+        "comment" => COMMENT(),
+        "text" => TEXT(),
+        "number" => NUMBER(),
+        "keyword" => KEYWORD(),
+        "import" => IMPORT(),
+        "sign" => SIGN(),
+        "function" => FUNCTION(),
+        "name" => NAME(),
+        "parameter" => PARAMETER(),
+        "property" => PROPERTY(),
+        _ => PLAIN(),
+    }
+}
+
+/// Adds a command with its colors to words that are laid out. `base` has the size and the letters.
+pub fn command_into(job: &mut eframe::egui::text::LayoutJob, command: &str, base: theme::Type) {
+    for (range, color, slanted) in colors(command, "sh") {
+        let mut format = theme::Type { color, ..base }.format();
+        format.italics = slanted;
+        job.append(&command[range], 0.0, format);
+    }
+}
+
 struct Language {
     line_comments: &'static [&'static str],
     block_comment: Option<(&'static str, &'static str)>,
     quotes: &'static str,
     keywords: &'static str,
-    /// Words that read like keywords only at the start of a command.
-    shell: bool,
 }
 
 const C_LIKE: Language =
-    Language { line_comments: &["//"], block_comment: Some(("/*", "*/")), quotes: "\"'", keywords: "", shell: false };
+    Language { line_comments: &["//"], block_comment: Some(("/*", "*/")), quotes: "\"'", keywords: "" };
 
 fn language(name: &str) -> Option<Language> {
     let language = match name {
@@ -110,14 +134,6 @@ fn language(name: &str) -> Option<Language> {
                        typename union unsigned using val var virtual void volatile when while",
             ..C_LIKE
         },
-        "sh" | "bash" | "zsh" | "shell" | "console" | "powershell" | "ps1" | "pwsh" => Language {
-            line_comments: &["#"],
-            block_comment: None,
-            keywords: "case do done echo elif else esac exit export fi for function if in local return set shift \
-                       source then until while",
-            shell: true,
-            ..C_LIKE
-        },
         "yaml" | "yml" | "toml" | "ini" | "dockerfile" | "make" | "makefile" | "env" => {
             Language { line_comments: &["#"], block_comment: None, keywords: "true false null yes no", ..C_LIKE }
         }
@@ -152,6 +168,9 @@ pub fn colors(code: &str, name: &str) -> Vec<Piece> {
     if name == "diff" || name == "patch" {
         return diff(code);
     }
+    if crate::highlight_shell::is_shell(&name) {
+        return crate::highlight_shell::colors(code, &name);
+    }
     let Some(language) = language(&name) else {
         return vec![(0..code.len(), PLAIN(), false)];
     };
@@ -171,8 +190,7 @@ pub fn colors(code: &str, name: &str) -> Vec<Piece> {
             add(&mut pieces, start..at, COMMENT(), true);
             continue;
         }
-        let fresh = start == 0 || bytes[start - 1].is_ascii_whitespace() || !language.shell;
-        if fresh && language.line_comments.iter().any(|open| rest.starts_with(open)) {
+        if language.line_comments.iter().any(|open| rest.starts_with(open)) {
             at += rest.find('\n').unwrap_or(rest.len());
             add(&mut pieces, start..at, COMMENT(), true);
             continue;
@@ -245,7 +263,7 @@ pub fn colors(code: &str, name: &str) -> Vec<Piece> {
     pieces
 }
 
-fn add(pieces: &mut Vec<Piece>, range: std::ops::Range<usize>, color: Color32, slanted: bool) {
+pub fn add(pieces: &mut Vec<Piece>, range: std::ops::Range<usize>, color: Color32, slanted: bool) {
     match pieces.last_mut() {
         Some(last) if last.1 == color && last.2 == slanted => last.0.end = range.end,
         _ => pieces.push((range, color, slanted)),

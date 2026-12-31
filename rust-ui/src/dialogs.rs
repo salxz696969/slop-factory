@@ -317,7 +317,12 @@ impl App {
             Ok(answer) => {
                 let part = |entry: &Value, name: &str| entry[name].as_str().unwrap_or_default().to_owned();
                 let entries = answer["entries"].as_array().into_iter().flatten();
-                dialog.folders = entries.map(|entry| (part(entry, "name"), part(entry, "fullPath"))).collect();
+                // Folders that programs hide for themselves are only there for a person who types their dot.
+                let hidden = split(asked).1.starts_with('.');
+                dialog.folders = entries
+                    .map(|entry| (part(entry, "name"), part(entry, "fullPath")))
+                    .filter(|(name, _)| hidden || !name.starts_with('.'))
+                    .collect();
                 dialog.problem = None;
             }
             Err(problem) => {
@@ -826,6 +831,23 @@ mod tests {
         assert_eq!((&asked["title"], &asked["remoteUrl"]), (&json!("tea"), &json!("https://github.com/acme/tea.git")));
         app.finish(id, Ok(json!({ "projectId": "q" })));
         assert_eq!(app.project_id().as_deref(), Some("q"));
+    }
+
+    #[test]
+    fn hidden_folders_show_only_when_their_dot_is_typed() {
+        let (mut app, _wire) = window();
+        app.open_add_project();
+        let mut names = |typed: &str| {
+            let dialog = app.new_project.as_mut().unwrap();
+            dialog.go(Step::Folder);
+            typed.clone_into(&mut dialog.asked);
+            let entries = [".ssh", "work"].map(|name| json!({ "name": name, "fullPath": format!("/home/me/{name}") }));
+            app.hear_folders(typed, Ok(json!({ "entries": entries })));
+            app.new_project.as_ref().unwrap().folders.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(names("/home/me/"), ["work"]);
+        assert_eq!(names("/home/.me/"), ["work"]);
+        assert_eq!(names("/home/me/."), [".ssh", "work"]);
     }
 
     #[test]

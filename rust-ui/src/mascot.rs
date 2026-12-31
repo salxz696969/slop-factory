@@ -1,5 +1,5 @@
 //! Stack, the small factory of the logo, and what a place shows while it has nothing else to show: nothing here
-//! yet, nothing found, something went wrong, still loading. All of it is drawn here, in the same violet in every theme.
+//! yet, nothing found, something went wrong, still loading. All of it is drawn here, in the blue of the logo in every theme.
 
 use crate::look;
 use crate::motion;
@@ -372,20 +372,20 @@ fn drawing(of: Scene, part: Part) -> String {
 
 /// The colors by the letter that the drawings have for them.
 fn colors() -> [(char, Color32); 11] {
-    let violet = rgb(0x8f6dff);
+    let blue = rgb(crate::look::LOGO);
     let night = rgb(0x10203c);
     [
-        ('B', violet),
-        ('D', mix(violet, 0.76, night)),
+        ('B', blue),
+        ('D', mix(blue, 0.76, night)),
         ('H', rgb(0xffcf4a)),
         ('K', night),
         ('W', Color32::WHITE),
-        ('A', rgb(0x5ea8ff)),
+        ('A', rgb(0xa99bff)),
         ('R', rgb(0xff7b86)),
         ('P', rgb(0xffd9b8)),
         ('T', rgb(0xc9d3e6)),
         ('G', rgb(0x9aa9c4)),
-        ('S', mix(violet, 0.5, Color32::WHITE)),
+        ('S', mix(blue, 0.5, Color32::WHITE)),
     ]
 }
 

@@ -4,7 +4,6 @@ Cormorant Garamond: Copyright 2015 The Cormorant Project Authors (github.com/Cat
 Figtree: Copyright 2022 The Figtree Project Authors (https://github.com/erikdkennedy/figtree)
 Geist: Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font)
 IBM Plex Mono: Copyright 2017 IBM Corp. All rights reserved.
-IM FELL English: Copyright 2007 Igino Marini (www.iginomarini.com), with Reserved Font Name IM FELL English Roman
 JetBrains Mono: Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
 Sofia Sans: Copyright 2019 The Sofia Sans Project Authors (https://github.com/lettersoup/Sofia-Sans)
 Space Grotesk: Copyright 2020 The Space Grotesk Project Authors (https://github.com/floriankarsten/space-grotesk)

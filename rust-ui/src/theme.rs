@@ -241,7 +241,6 @@ fn face_data(face: Face) -> Option<(&'static str, FontData, f32)> {
         Face::Anton => file!("anton", 0.92),
         Face::JetBrains => file!("jetbrains-mono", 0.92),
         Face::Plex => file!("ibm-plex-mono", 0.94),
-        Face::Fell => file!("im-fell-english", 1.12),
         Face::Archivo => file!("archivo", 1.0),
     }
 }

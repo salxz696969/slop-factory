@@ -308,7 +308,7 @@ pub mod tests {
         let items = [
             json!({ "type": "user_message", "text": "The cart forgets everything when I reload the page. Can you make it keep its items?" }),
             json!({ "type": "reasoning", "text": "The cart lives only in memory." }),
-            json!({ "type": "command_execution", "input": "npm test -- cart", "output": "12 passed" }),
+            json!({ "type": "command_execution", "input": "cd web && NODE_ENV=test npm test -- --grep \"cart $NAME\" src/cart.ts 2>&1 | tail -5  # only the cart", "output": "12 passed" }),
             json!({ "type": "assistant_message", "text": "The cart now **keeps its items** after a reload.\n\n### What changed\n\n- `cart.ts` saves each change to the storage of the browser\n- old carts are thrown away after 30 days\n- the badge counts pieces, not lines\n\n```ts\n// Keep the cart for a month.\nexport function save(cart: Cart) {\n  const until = Date.now() + 30 * DAY;\n  localStorage.setItem(\"cart\", JSON.stringify({ cart, until }));\n}\n```\n\nAll 12 tests pass. See [cart.ts](/code/bakery/src/cart.ts) for the details." }),
             json!({ "type": "user_message", "text": "Great. Now show a small message when something is added." }),
             json!({ "type": "assistant_message", "text": "Done. A message slides in at the lower edge and goes away after three seconds.\n\n| Where | What |\n| --- | --- |\n| Desktop | lower right |\n| Phone | above the tab bar |" }),
@@ -371,8 +371,19 @@ pub mod tests {
         let small = if var("SMALL").is_some() { "-small" } else { "" };
         let scale = if var("SHARP").is_some() { 2.0 } else { 1.0 };
         type Stop = (&'static str, fn(&mut crate::app::App));
-        let stops: [Stop; 24] = [
+        let stops: [Stop; 25] = [
             ("thread", |_| {}),
+            ("shell", |app| {
+                for key in ["group:i1", "i2", "r0"] {
+                    app.timeline.opened.insert(key.into());
+                }
+                app.timeline.outputs.insert("i2".into(), Some(serde_json::json!({ "output": "12 passed" })));
+                let reply = app.conversation.items.iter_mut().rfind(|item| item.kind == "assistant_message");
+                if let Some(reply) = reply {
+                    reply.text = "```bash\n# Put it on the server\nfor host in one two; do\n  VERSION=1.2 ssh -p 22 \"$host\" \"cd /srv && git pull --ff-only\" > out.log || exit 1\ndone\ngit commit -am 'Fix the cart' && docker compose up -d --scale web=3\npython3 - <<'EOF'\nimport os\nprint(os.environ[\"HOME\"])  # where\nEOF\n```".into();
+                    reply.version += 1;
+                }
+            }),
             ("new", |app| app.show_draft()),
             ("choose", |app| app.new_tab()),
             ("files", |app| app.open_view(View::Files)),

@@ -72,11 +72,7 @@ impl Laid {
         let status = status.map(|words| sm(theme::error_text()).size(13.0, LINE).lay(painter, &words, 200.0));
         let mut job = LayoutJob::default();
         job.wrap.max_width = width - 42.0 - status.as_ref().map_or(0.0, |words| words.size().x + 8.0);
-        for (range, color, slanted) in highlight::colors(shell.command, "sh") {
-            let mut format = look(color).format();
-            format.italics = slanted;
-            job.append(&shell.command[range], 0.0, format);
-        }
+        highlight::command_into(&mut job, shell.command, look(theme::text()));
         let mut command = painter.layout_job(job.clone());
         let cut = command.rows.len() > FEW;
         if cut && !opened {

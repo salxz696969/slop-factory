@@ -1456,7 +1456,15 @@ impl App {
         let painter = ui.painter().clone();
         let entry = self.conversation.items.iter().rev().find(|item| item.request_id.as_ref() == Some(&request.id));
         let prompt = entry.map(|item| item.field("prompt").to_owned()).unwrap_or_default();
-        let words = sm(theme::text()).size(12.0, 20.0).mono().wrap(&painter, &prompt, width - 48.0);
+        let look = sm(theme::text()).size(12.0, 20.0).mono();
+        let words = if request.kind == "command" {
+            let mut job = egui::text::LayoutJob::default();
+            job.wrap.max_width = width - 48.0;
+            crate::highlight::command_into(&mut job, &prompt, look);
+            painter.layout_job(job)
+        } else {
+            look.wrap(&painter, &prompt, width - 48.0)
+        };
         let box_height = words.rows.len().max(1) as f32 * 20.0 + 18.0;
         let height = 43.0 + box_height + 51.0;
         if !draw {
