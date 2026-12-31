@@ -9,11 +9,12 @@ slop commands
 slop run layout.files
 slop thread $threadId
 slop split $threadId right
+slop split $projectId right
 slop panel $threadId
 slop file 'D:\UserData\Coding\snapkh\README.md'
 ```
 
-`state` returns project and thread IDs and the open project tabs. `commands` lists the actions in the desktop command menu and explains why an action is unavailable. `run` follows the same path as the command menu, including confirmation dialogs. `split` opens a thread at the `left`, `right`, `above` or `below` of the chat that has the keyboard, or `here` in its place. There is room for three in each direction.
+`state` returns project and thread IDs and the open project tabs. `commands` lists the actions in the desktop command menu and explains why an action is unavailable. `run` follows the same path as the command menu, including confirmation dialogs. `split` opens a thread at the `left`, `right`, `above` or `below` of the chat that has the keyboard, or `here` in its place. There is room for three in each direction. With the ID of a project it puts that project beside the one in front, and `here` shows it alone.
 
 Use `slop run modelPicker.toggle` to choose a model and `slop run composer.effort` to open the same list with the keyboard on its effort slider. `slop run composer.compact` has the agent of the open chat summarize it. Use `slop run composer.increaseEffort` or `slop run composer.decreaseEffort` for one step. Verify the level with `slop screen effort.png`. The commands are disabled for models without adjustable effort.
 
@@ -35,7 +36,11 @@ The method registrations and handlers in the Rust server define the JSON fields.
 
 ## Chats from outside
 
-`slop outside on` also lists the chats of agents that this app did not start: Claude Code, Codex and Copilot in a terminal or in another app. They are below your own agents, by folder or project, and move along while their agent works. `slop thread <id>` opens one. A message to it starts an agent here that goes on from a copy, so the other program keeps its chat as it was. Copilot chats, and chats whose folder is gone, can only be read. `slop outside off` hides them.
+`slop outside on` also lists the chats of agents that this app did not start: Claude Code, Codex and Copilot in a terminal or in another app. They are below your own agents, by folder or project, and move along while their agent works. `slop thread <id>` opens one. A message to it starts an agent here that goes on from a copy, so the other program keeps its chat as it was. Copilot chats, and chats whose folder is gone, can only be read. The chats of a project stand among its own agents. When a message here went on from a chat, the original leaves the list until somebody writes there again. `slop outside off` hides them.
+
+## Folders that moved
+
+On a Mac a project and its chats go along when you move or rename their folder. For one that moved before the app knew it, or to another disk, `slop moved <old folder> <new folder>` says where it is now. It also works when something is left at the old place. `slop moved <old folder> back` takes that back. No file is changed.
 
 ## Look and pets
 

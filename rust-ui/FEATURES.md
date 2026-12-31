@@ -29,7 +29,13 @@ own (`cloud/rust-feat-*`); all of them are merged here, and their notes stand be
 - "Studio" under Look, Layout is the other way to stand: the projects as tabs at the top, short rows in groups, and the limits below them. "Messages" is the one above.
 - A pet walks now and then on the message box or below the list of agents, or is off: "Pet" under Look. It reads while an agent works, is glad when the work is done, and can be patted and carried.
 - The heading over the chat has one button for the side panel, which has a tab each for changes, files, the browser and the repo. Its edge and that of the agents list can be dragged, and close them when they are pushed together. The terminal is behind the three dots.
-- Chats of agents that this app did not start (Claude Code, Codex and Copilot in a terminal or elsewhere) are below the list by folder or project, when "Show chats from outside Slop Factory" is on in the settings. They can be read while they go on. A message starts an agent here that continues from a copy.
+- A project is one folder. Several can stand beside each other: drag one from the edge over the chat, or choose "Open beside" in its menu or in the window behind "+". Each keeps its own side: an agent opens where its project is. Closing the last chat of a project, or "Take out of the split", ends it.
+- With more than one project in the list each has a heading with its agents below. A click closes it, and the pencil on it starts an agent there.
+- "+" opens a window with all projects over whatever is open. Typing finds one, Enter opens it, Cmd+Enter puts it beside.
+- On a Mac a project and its chats go along when their folder is moved or renamed. For older moves there is "Change folder..." in the menu of a project, and "Folder moved..." on a folder of chats from outside.
+- The answer to `/usage` is one line in the chat, and says when a limit is reached. A click shows all of it.
+- A picture opens with room around it, and a small one is not blown up.
+- Chats of agents that this app did not start (Claude Code, Codex and Copilot in a terminal or elsewhere) are among the agents of their project, or below the list by folder, when "Show chats from outside Slop Factory" is on in the settings. They can be read while they go on. A message starts an agent here that continues from a copy.
 - An agent dragged from the list over the chat splits it like the editor of VS Code: at the left, right, top or bottom, whichever is near the mouse, up to three in each direction. In the middle it opens there. The edges between them can be dragged, and a double click makes them even.
 - With several agents on the screen the side panel names the one whose files, changes and repo it shows. A click there chooses another, and what was in front stays in front.
 - Commands of a shell have colors wherever the chat shows them: in replies, in the lines of what an agent ran, when such a line is open, when an agent asks to run one, and in a message that begins with `!`. `src/highlight_shell.rs` reads them.
@@ -108,7 +114,7 @@ of its own, `/api/ideas`, because a phone may not read the activity log that `/a
 - **2:** Without known limits the button says "Usage", so that the page can always be reached.
 - **7:** Closing a tab worked only on its words, or at the end of a menu behind an arrow. A middle click on that arrow, where a cross
   stands elsewhere, did nothing. The cross took its place, and the menu opens with a right click.
-- **8:** "New window" and "New project" are not in the menu any more, but in the command palette. Ctrl+T and its page stay as they were.
+- **8:** "New window" and "New project" are not in the menu any more, but in the command palette. Ctrl+T opens the window behind "+".
   Without the dialog of Windows, or with a server on another computer, "Open folder" opens the list of folders in the window.
 
 - **21:** The buttons over a single terminal have the color of the terminal behind them and the same faint line around them, so that no words run
@@ -292,7 +298,7 @@ in the main chat" in the command palette.
 Choices:
 
 - It is for the window of the app, and nothing listens to the key while another program is in front.
-- A new tab that asks for its project closes, as with Escape.
+- The window behind "+" closes, as with Escape.
 - In a dialog that forgets its text when it is closed, such as "Add project", the text is gone as after Escape.
 
 Merged: `cloud/rust-features` had a version of its own, made at the same time. This one stayed. Taken over from there: its name `chat.focus`, that

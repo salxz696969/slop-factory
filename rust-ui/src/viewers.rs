@@ -1745,9 +1745,27 @@ pub fn draw_picture(ui: &Ui, area: Rect, picture: Option<&Picture>) {
     draw_picture_in(ui, area, picture, picture_rect);
 }
 
-/// A picture in the middle of its place, scaled to fill as much space as possible.
-pub fn draw_picture_fit(ui: &Ui, area: Rect, picture: Option<&Picture>) {
-    draw_picture_in(ui, area, picture, picture_rect_fit);
+/// A large picture fits into its place, and a small one is not blown up until it is blurred.
+pub fn picture_rect_calm(area: Rect, picture: Option<&Picture>) -> Option<Rect> {
+    let place = picture_rect_fit(area, picture)?;
+    let Some(Picture::Ready(texture)) = picture else { return None };
+    let size = texture.resolution_vec2();
+    let most = (280.0 / size.x.max(size.y)).clamp(1.0, 4.0);
+    Some(Rect::from_center_size(place.center(), place.size().min(size * most)))
+}
+
+/// The same with round corners, in the window over all others.
+pub fn draw_picture_calm(ui: &Ui, area: Rect, picture: Option<&Picture>) {
+    if let (Some(Picture::Ready(texture)), Some(place)) = (picture, picture_rect_calm(area, picture)) {
+        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        egui::Image::from_texture(egui::load::SizedTexture::new(texture.id(), place.size()))
+            .uv(whole)
+            .corner_radius(10.0)
+            .paint_at(ui, place);
+        crate::glass::edge(ui.painter(), place, 10.0);
+    } else {
+        draw_picture_in(ui, area, picture, picture_rect_fit);
+    }
 }
 
 fn draw_picture_in(ui: &Ui, area: Rect, picture: Option<&Picture>, fit: fn(Rect, Option<&Picture>) -> Option<Rect>) {

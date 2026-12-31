@@ -371,7 +371,7 @@ pub mod tests {
         let small = if var("SMALL").is_some() { "-small" } else { "" };
         let scale = if var("SHARP").is_some() { 2.0 } else { 1.0 };
         type Stop = (&'static str, fn(&mut crate::app::App));
-        let stops: [Stop; 26] = [
+        let stops: [Stop; 29] = [
             ("thread", |_| {}),
             ("shell", |app| {
                 for key in ["group:i1", "i2", "r0"] {
@@ -386,6 +386,16 @@ pub mod tests {
             }),
             ("new", |app| app.show_draft()),
             ("choose", |app| app.new_tab()),
+            ("projects", |app| {
+                app.add_project_beside("synth", None, crate::split::Side::Right);
+                app.focus_project("bakery");
+            }),
+            ("grouped", |app| app.show_all_projects(true)),
+            ("picture", |app| {
+                let picture = egui::ColorImage::filled([844, 1300], egui::Color32::from_rgb(60, 90, 150));
+                app.pictures.replace(&app.ctx.clone(), "x", picture);
+                app.enlarged = Some(("x".into(), false));
+            }),
             ("files", |app| app.open_view(View::Files)),
             ("changes", |app| app.open_view(View::Changes)),
             ("repo", |app| app.open_view(View::Repo)),

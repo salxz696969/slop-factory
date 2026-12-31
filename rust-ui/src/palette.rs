@@ -337,6 +337,11 @@ impl App {
 
     /// All projects, the one that was used last first.
     fn projects_to_open(&self) -> Vec<Command> {
+        let all = self.projects_by_use().into_iter();
+        all.filter_map(|id| self.project_command(&id, Run::Project(id.clone()))).collect()
+    }
+
+    pub fn projects_by_use(&self) -> Vec<String> {
         let mut used: std::collections::HashMap<&str, i64> =
             self.stored.used.iter().map(|(id, at)| (&**id, *at)).collect();
         for thread in self.shell.threads.values() {
@@ -344,9 +349,9 @@ impl App {
             *at = thread.active_at().max(thread.last_visited_at.unwrap_or(0)).max(*at);
         }
         let all = self.shell.projects.iter().filter(|it| it.archived_at.is_none() && !self.is_laptop(&it.id));
-        let mut all: Vec<&str> = all.map(|it| it.id.as_str()).collect();
-        all.sort_by_key(|id| -used.get(id).copied().unwrap_or(0));
-        all.into_iter().filter_map(|id| self.project_command(id, Run::Project(id.to_owned()))).collect()
+        let mut all: Vec<String> = all.map(|it| it.id.clone()).collect();
+        all.sort_by_key(|id| -used.get(id.as_str()).copied().unwrap_or(0));
+        all
     }
 
     /// The list of the projects for one thread, from its menu.

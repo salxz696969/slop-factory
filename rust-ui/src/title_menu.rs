@@ -174,6 +174,22 @@ impl App {
             self.open_icon_picker(&project);
         }
         divider(ui);
+        if self.is_together(&project) {
+            if line(ui, icons::SQUARE, "Show only this project", "", false) {
+                self.show_project_alone(&project);
+            }
+            if line(ui, icons::X, "Take out of the split", "", false) {
+                self.put_project_away(&project);
+            }
+        } else if self.project_id().is_some_and(|front| front != project)
+            && line(ui, icons::COLUMNS_2, "Open beside", "", false)
+        {
+            let at = self.focused_thread().map(str::to_owned);
+            self.add_project_beside(&project, at.as_deref(), crate::split::Side::Right);
+        }
+        if line(ui, icons::FOLDER_OPEN, "Change folder…", "", false) {
+            self.find_moved_folder(&known.workspace_root);
+        }
         if line(ui, icons::COPY, "Duplicate tab", "", false) {
             self.duplicate_tab(tab_id);
         }

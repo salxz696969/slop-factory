@@ -23,7 +23,6 @@ enum What {
     All,
     Home,
     Tab(crate::stored::ProjectTab),
-    New,
 }
 
 struct Item {
@@ -37,8 +36,7 @@ struct Item {
 
 impl App {
     fn top_items(&self) -> Vec<Item> {
-        let choosing = self.choosing;
-        let all = !self.stored.one_project && !choosing;
+        let all = !self.stored.one_project;
         let item = |what, name: String, waiting, chosen, running| Item {
             what,
             name,
@@ -49,19 +47,16 @@ impl App {
         };
         let mut items = vec![item(What::All, "All agents".into(), 0, all, false)];
         if let Some(home) = self.laptop.clone().filter(|it| !it.is_empty()) {
-            let chosen = self.stored.active.is_none() && !all && !choosing;
+            let chosen = self.stored.active.is_none() && !all;
             let running = self.tab_has_running_thread(&home, self.stored.open.get(&home).map(String::as_str));
             items.push(item(What::Home, HOME.into(), self.shell.waiting(&home), chosen, running));
         }
         for tab in &self.stored.tabs {
-            let chosen = !all && !choosing && self.stored.active.as_deref() == Some(tab.id.as_str());
+            let chosen = !all && self.stored.active.as_deref() == Some(tab.id.as_str());
             let thread = if chosen { self.open.as_deref() } else { self.thread_of_tab(tab) };
             let running = self.tab_has_running_thread(&tab.project, thread);
             let waiting = self.shell.waiting(&tab.project);
             items.push(item(What::Tab(tab.clone()), self.tab_label(&tab.id), waiting, chosen, running));
-        }
-        if choosing {
-            items.push(item(What::New, "New tab".into(), 0, true, false));
         }
         items
     }
@@ -120,7 +115,6 @@ impl App {
         for item in &mut items {
             let wide = match item.what {
                 What::All | What::Home => BARE,
-                What::New => 92.0,
                 What::Tab(_) => {
                     let name = sm(theme::text()).weight(600.0).lay(ui.painter(), &item.name, NAME);
                     name.size().x + 62.0 + if item.waiting > 0 { 22.0 } else { 0.0 }
@@ -158,13 +152,15 @@ impl App {
             What::Tab(tab) => (tab.id.as_str(), Sense::click_and_drag()),
             What::All => ("all", Sense::click()),
             What::Home => ("home", Sense::click()),
-            What::New => ("new", Sense::click()),
         };
         let since = motion::mark(ui);
         let response = ui.interact(rect, ui.scope_id().with(("project", key)), sense);
         let near = ui.rect_contains_pointer(rect);
         let painter = ui.painter().clone();
         if !item.chosen {
+            if matches!(&item.what, What::Tab(tab) if self.is_together(&tab.project)) {
+                crate::key::still(&painter, rect, 9.0, theme::hover());
+            }
             let lit = motion::lit(ui, &response, near);
             theme::fill(&painter, rect, 9.0, theme::hover().gamma_multiply(lit));
         }
@@ -173,13 +169,12 @@ impl App {
         match &item.what {
             What::All => icons::MESSAGE_CIRCLE.draw(&painter, center, 17.0, ink),
             What::Home => icons::LAPTOP.draw(&painter, center, 17.0, ink),
-            What::New => icons::PLUS.draw(&painter, center, 16.0, ink),
             What::Tab(tab) => self.project_tile(ui, Rect::from_center_size(center, vec2(18.0, 18.0)), &tab.project),
         }
         if item.running {
             painter.circle_filled(center + vec2(8.0, 8.0), 3.5, theme::info());
         }
-        if matches!(item.what, What::Tab(_) | What::New) {
+        if matches!(item.what, What::Tab(_)) {
             let look = sm(ink).weight(if item.chosen { 650.0 } else { 550.0 });
             let end = look.within(&painter, pos2(rect.left() + 33.0, rect.top() + 6.0), &item.name, NAME);
             if item.waiting > 0 {
@@ -202,11 +197,6 @@ impl App {
             What::Home => {
                 if response.on_hover_text(HOME).clicked() {
                     self.press_project(None, false);
-                }
-            }
-            What::New => {
-                if response.clicked() {
-                    self.choosing = false;
                 }
             }
             What::Tab(tab) => {

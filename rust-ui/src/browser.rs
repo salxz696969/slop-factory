@@ -687,7 +687,7 @@ impl App {
 
     /// Whether the browser panel is shown on the screen.
     pub fn browser_shown(&self) -> bool {
-        self.browser.open && !self.browser.order.is_empty() && !self.choosing
+        self.browser.open && !self.browser.order.is_empty()
     }
 
     /// The tab of the browser that is in front, if one is.

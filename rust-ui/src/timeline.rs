@@ -15,6 +15,7 @@ use crate::replies::{small_button, split_reference};
 use crate::safe;
 use crate::spark::End;
 use crate::theme::{self, Icon, body, icons, sm, tint, xs};
+use crate::usage_report::is_report;
 use crate::writing::{Writing, settled};
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Ui, Vec2, epaint::ClippedShape, pos2, vec2};
 use serde_json::{Value, json};
@@ -481,7 +482,7 @@ fn turn(
     } else {
         work(open, rest, opened, false, rows);
     }
-    if let Some(place) = answer {
+    if let Some(place) = answer.filter(|place| !is_report(item(&rest[*place]))) {
         rows.push(Row::Foot { item: rest[place], stopped });
     }
 }
@@ -514,7 +515,9 @@ fn work(open: &Conversation, entries: &[usize], opened: &HashSet<String>, inset:
         }
         at += 1;
         match item.kind.as_str() {
-            "assistant_message" => rows.push(Row::Text(place)),
+            // The app saw the answer to `/usage` arrive by itself. The answer says enough.
+            "notification" if entries.get(at).is_some_and(|next| is_report(&open.items[*next])) => {}
+            "assistant_message" if !is_report(item) => rows.push(Row::Text(place)),
             "user_message" => rows.push(Row::Person(place)),
             "error" => rows.push(Row::Failure(place)),
             _ => entry(open, place, opened, inset, rows),
@@ -616,6 +619,7 @@ fn describe(item: &Item, root: &str) -> (Icon, String) {
         "run_interrupt_result" => (icons::CIRCLE_STOP, "Run interrupted".into()),
         "compaction" => (icons::ZAP, if item.is_running() { "Compacting context" } else { "Context compacted" }.into()),
         "system_notice" => (icons::CIRCLE_ALERT, first_line(item.field("message"))),
+        "assistant_message" => (icons::GAUGE, crate::usage_report::summary(&item.text)),
         "notification" => (icons::FACTORY, item.field("summary").to_owned()),
         "proposed_plan" => (icons::CHECK, "Proposed plan".into()),
         "fork" => (icons::GIT_FORK, "Forked from conversation".into()),
@@ -1710,6 +1714,7 @@ impl App {
                 });
                 lines.collect::<Vec<_>>().join("\n")
             }
+            "assistant_message" => entry.text.trim().to_owned(),
             _ => String::new(),
         };
         // The command has colors, what came out has not.
@@ -2265,6 +2270,24 @@ mod tests {
                 ("checkpoint", json!({})),
             ],
         )
+    }
+
+    #[test]
+    fn the_answer_to_usage_is_one_line_until_it_is_opened() {
+        let text = "You are currently using your subscription\n\nCurrent session: 100% used · resets 2am";
+        for status in ["running", "completed"] {
+            let open = conversation(
+                status,
+                &[("notification", json!({ "summary": "Updated" })), ("assistant_message", json!({ "text": text }))],
+            );
+            let mut opened = HashSet::new();
+            let line = Row::Entry { item: 1, inset: false };
+            let closed = rows(&open, &opened);
+            let drawn = |row: &&Row| !matches!(row, Row::Live { .. });
+            assert_eq!(closed.iter().filter(drawn).collect::<Vec<_>>(), [&line]);
+            opened.insert(open.items[1].id.clone());
+            assert!(rows(&open, &opened).contains(&Row::Detail(1, false)));
+        }
     }
 
     #[test]

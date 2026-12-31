@@ -13,8 +13,9 @@ Usage: slop [--state-dir <folder>] [--window <id>] <command>
   commands                List desktop commands and their availability
   run <command-id>        Run a command from the desktop command menu
   thread <id>             Open a thread
-  split <id> <side>       Open a thread at the left, right, above or below of the one with the
+  split <id> <side>       Open a thread or project at the left, right, above or below of the one with the
                           keyboard, or here in its place
+  moved <old> <new|back>  Say where a moved folder is now, so its chats go along, or take that back
   panel <id>              Give the side panel to one of the threads on the screen
   file <path>              Open a file
   page <url> [thread-id]   Open an in-app browser tab
@@ -60,6 +61,15 @@ fn action(args: &[String]) -> Result<Action, String> {
         [command] if command == "commands" => Action::Commands,
         [run, command] if run == "run" => Action::Run { command: command.clone() },
         [command, id, side] if command == "split" => Action::SplitThread { id: id.clone(), side: side.clone() },
+        [command, from, to] if command == "moved" => {
+            let folder = |path: &String| absolute(Path::new(path));
+            let to = if to == "back" { String::new() } else { folder(to)? };
+            Action::Rpc {
+                method: "folders.move".into(),
+                payload: json!({ "from": folder(from)?, "to": to }),
+                first: false,
+            }
+        }
         [command, id] if command == "panel" => Action::PanelThread { id: id.clone() },
         [command, id] if command == "thread" => Action::OpenThread { id: id.clone() },
         [command, path] if command == "file" => Action::OpenFile { path: absolute(Path::new(path))? },

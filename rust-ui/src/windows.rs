@@ -2,13 +2,12 @@
 //! inside, the fonts and the pictures are there once.
 
 use crate::app::App;
-use crate::composer::take_shortcut;
 use crate::notices::Notices;
 use crate::stored::Stored;
 use crate::tab_drag::{ActiveCrossDrag, PendingDrop, TabTransfer};
 use crate::theme::{self, icons, sm};
 use crate::webview::notices::Choice;
-use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2};
+use eframe::egui::{self, Rect, Ui, ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -546,88 +545,6 @@ impl App {
         app.update = self.update.share();
         app.cross_drag = self.cross_drag.clone();
         app
-    }
-
-    /// The page of a new window or new tab: the project it is for.
-    /// Any non-archived project can be opened, even if it is already open in another tab.
-    pub fn choose_project(&mut self, ui: &mut Ui, area: Rect) {
-        let laptop = self.laptop.clone();
-        let projects =
-            self.shell.projects.iter().filter(|it| it.archived_at.is_none() && Some(&it.id) != laptop.as_ref());
-        let choices: Vec<(String, String)> = projects.map(|it| (it.id.clone(), it.title.clone())).collect();
-        let painter = ui.painter().clone();
-        let hint: &[&str] = if choices.is_empty() {
-            &["No projects yet. Add one below,", "or press Esc to go back."]
-        } else {
-            &["Press Esc to go back."]
-        };
-        let art = if choices.len() < 6 && crate::look::current().mascot && area.height() > 560.0 { 150.0 } else { 0.0 };
-        let height = art + 100.0 + hint.len() as f32 * 20.0 + choices.len() as f32 * 42.0 + 36.0;
-        let wide = (area.width() - 40.0).min(384.0);
-        let left = area.center().x - wide / 2.0;
-        let mut top = (area.center().y - height / 2.0).max(area.top() + 24.0);
-        if art > 0.0 {
-            crate::mascot::paint(ui, pos2(area.center().x, top + art / 2.0), art, crate::mascot::Scene::Folder);
-            top += art + 6.0;
-        }
-        let mut middle = |look: theme::Type, words: &str, down: f32| {
-            let words = look.lay(&painter, words, area.width() - 40.0);
-            painter.galley(pos2(area.center().x - words.size().x / 2.0, top), words, look.color);
-            top += down;
-        };
-        let title = theme::title(theme::text()).size(30.0, 36.0).weight(850.0);
-        middle(title, "Which project", 36.0);
-        middle(title, "is this tab for?", 40.0);
-        for words in hint {
-            middle(sm(theme::muted()), words, 20.0);
-        }
-        top += 24.0;
-        let list = Rect::from_min_max(pos2(left, top), pos2(left + wide, area.bottom() - 16.0));
-        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
-        let mut chosen = None;
-        let mut add = false;
-        egui::ScrollArea::vertical().id_salt("choose").auto_shrink(false).show(&mut inside, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            // The ring around the line with the keyboard is a little larger than the line.
-            ui.set_clip_rect(ui.clip_rect().expand(4.0));
-            let mut first = None;
-            for (id, title) in &choices {
-                let (space, response) = ui.allocate_exact_size(vec2(wide, 42.0), Sense::click());
-                let row = space.with_max_y(space.bottom() - 6.0);
-                let since = crate::motion::mark(ui);
-                crate::key::plain(ui, &response, row, 10.0);
-                self.project_icon(ui, crate::bar::square(row.left() + 12.0, row.top() + 8.0, 20.0), id);
-                sm(theme::text()).weight(500.0).within(ui.painter(), row.min + vec2(40.0, 8.0), title, wide - 54.0);
-                crate::motion::press(ui, &response, since);
-                first.get_or_insert(response.id);
-                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    chosen = Some(id.clone());
-                }
-            }
-            let (space, response) = ui.allocate_exact_size(vec2(131.5, 36.0), Sense::click());
-            let row = space.with_min_y(space.top() + 8.0);
-            if response.hovered() {
-                theme::fill(ui.painter(), row, 8.0, theme::hover());
-            }
-            crate::keyboard::ring(ui.painter(), &response, 8.0);
-            icons::FOLDER_PLUS.at(ui.painter(), row.min + vec2(8.0, 6.0), 16.0, theme::text());
-            sm(theme::text()).weight(500.0).at(ui.painter(), row.min + vec2(28.0, 4.0), "New project…");
-            // The keyboard begins at the first line, and the arrows go on from there.
-            if ui.memory(|memory| memory.focused()).is_none() {
-                ui.memory_mut(|memory| memory.request_focus(first.unwrap_or(response.id)));
-            }
-            add = response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
-        });
-        if ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape)) {
-            self.choosing = false;
-        }
-        if add {
-            self.choosing = false;
-            self.open_add_project();
-        }
-        if let Some(id) = chosen {
-            self.open_new_project_tab(id, None, None);
-        }
     }
 }
 

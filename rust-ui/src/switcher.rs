@@ -2,7 +2,6 @@
 //! thread. First comes the thread that was open before, then all of the list from the top.
 
 use crate::app::App;
-use crate::model::Thread;
 use eframe::egui::{Event, Key, Ui};
 
 pub struct Switcher {
@@ -70,8 +69,7 @@ impl App {
             known.is_some_and(|thread| projects.contains(&thread.project_id) && thread.is_listed())
         };
         let last = self.recent.iter().filter(is_here).find(|id| !is_open(id)).cloned();
-        let ids = |threads: Vec<&Thread>| threads.into_iter().map(|it| it.id.clone()).collect::<Vec<_>>();
-        let list = self.shown_groups().flat_map(|group| ids(self.listed(group)));
+        let list = self.agents_in_order().into_iter().map(|thread| thread.id.clone());
         let rest: Vec<String> = list.filter(|id| !is_open(id) && Some(id) != last.as_ref()).collect();
         last.into_iter().chain(rest).collect()
     }
@@ -151,6 +149,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::app::fake;
+    use crate::model::Thread;
     use eframe::egui::{Modifiers, RawInput, Rect, pos2, vec2};
 
     fn draw(app: &mut App, mut events: Vec<Event>, modifiers: Modifiers) {
@@ -227,15 +226,15 @@ mod tests {
             tab(&mut app, Modifiers::CTRL);
             seen.push(marked(&app).unwrap().to_owned());
         }
-        assert_eq!(seen, ["b", "i", "w", "c", "d", "e"]);
+        assert_eq!(seen, ["b", "i", "w", "d", "e", "c"]);
         tab(&mut app, Modifiers::CTRL | Modifiers::SHIFT);
-        assert_eq!(marked(&app), Some("d"));
+        assert_eq!(marked(&app), Some("e"));
         press(&mut app, Key::Escape, Modifiers::CTRL);
         // With Shift it begins at the end.
         tab(&mut app, Modifiers::CTRL | Modifiers::SHIFT);
-        assert_eq!(marked(&app), Some("e"));
+        assert_eq!(marked(&app), Some("c"));
         draw(&mut app, Vec::new(), Modifiers::NONE);
-        assert_eq!(app.open.as_deref(), Some("e"));
+        assert_eq!(app.open.as_deref(), Some("c"));
     }
 
     #[test]

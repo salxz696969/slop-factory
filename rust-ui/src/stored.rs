@@ -165,6 +165,12 @@ pub struct Stored {
     /// How those threads share the main chat area, by the same id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub splits: BTreeMap<String, crate::split::Split>,
+    /// The projects that are on the screen together with the one of a tab, by the same id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub together: BTreeMap<String, Vec<String>>,
+    /// The projects of which the list shows only the name.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub projects_closed: BTreeSet<String>,
     /// The folders of chats from outside that show only their names.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub outside_closed: BTreeSet<String>,

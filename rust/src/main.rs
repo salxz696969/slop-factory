@@ -17,6 +17,7 @@ mod home;
 mod media;
 mod message_search;
 mod meters;
+mod moved;
 mod outside;
 mod paths;
 mod phone_page;
@@ -112,6 +113,7 @@ fn modules(
     core::register(registry, config);
     usage::register(registry);
     outside::register(registry);
+    moved::register(registry, data_dir);
     Ok(())
 }
 
@@ -555,6 +557,7 @@ async fn serve(
     tokio::spawn(activity::follow_threads(app.clone()));
     tokio::spawn(preferences::follow(app.clone()));
     tokio::spawn(shortcuts::follow(app.clone()));
+    tokio::spawn(moved::follow(app.clone()));
     tokio::spawn(secrets::sweep(app.clone()));
     tokio::spawn(core::settle_quiet_threads(app.clone()));
     tokio::spawn(core::judge_endings(app.clone()));

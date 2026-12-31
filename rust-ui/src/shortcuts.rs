@@ -627,7 +627,7 @@ impl App {
             "thread.cancelQueuedMessage" => return self.cancel_last_waiting(),
             "thread.approve" => return self.decide_open_approval("accept"),
             "thread.decline" => return self.decide_open_approval("decline"),
-            "chat.new" => self.show_draft(),
+            "chat.new" => self.new_agent(),
             "chat.newWithoutProject" => {
                 self.stored.active = None;
                 self.show_draft();

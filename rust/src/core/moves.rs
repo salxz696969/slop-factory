@@ -125,6 +125,32 @@ async fn move_thread(
     Ok(Ok(json!({ "projectId": project, "cwd": cwd })))
 }
 
+/// The folder of a thread was moved, and the thread goes along. One that is busy stays for now.
+pub async fn follow(
+    app: &App,
+    thread: &str,
+    project: &str,
+    from: &str,
+    to: &str,
+) -> Result<(), Failure> {
+    let slot = app.shared::<Core>().slot(thread);
+    let Ok(mut agent) = slot.try_lock() else {
+        return Ok(());
+    };
+    let command = json!({
+        "type": "thread.workspace.move", "commandId": format!("thread-workspace-move:{}", time::uuid()),
+        "threadId": thread, "projectId": project, "worktreePath": to,
+        "expectedProjectId": project, "expectedWorktreePath": from,
+    });
+    if store(app, &command, false).await?.is_ok() {
+        if let Some(agent) = agent.take() {
+            agent.close().await;
+        }
+        app.shared::<crate::branches::Changed>().tell();
+    }
+    Ok(())
+}
+
 /// Stores the move, or with `tries` only says whether it can be.
 async fn store(app: &App, command: &Value, tries: bool) -> Result<Result<(), String>, Failure> {
     let command = command.clone();

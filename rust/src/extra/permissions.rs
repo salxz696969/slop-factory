@@ -61,7 +61,7 @@ pub const METHODS: &[(&str, &[&str])] = &[
             "workspace.taskFolder",
         ],
     ),
-    ("filesystem:write", &["projects.writeFile"]),
+    ("filesystem:write", &["projects.writeFile", "folders.move"]),
     (
         "orchestration:operate",
         &[
@@ -550,6 +550,6 @@ mod tests {
         let count = all.len();
         all.sort();
         all.dedup();
-        assert_eq!((all.len(), count), (283, 283));
+        assert_eq!((all.len(), count), (284, 284));
     }
 }

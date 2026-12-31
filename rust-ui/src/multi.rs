@@ -23,6 +23,8 @@ const STACKED_HEIGHT: f32 = 380.0;
 const OUTER: f32 = 26.0;
 /// How far from an edge between two panes it can be taken.
 const GRIP: f32 = 4.0;
+/// The pane of a new agent, which has no thread yet.
+pub const DRAFT: &str = "draft";
 /// Height of each pane's own header bar in multi-thread mode.
 const PANE_HEADER: f32 = 40.0;
 
@@ -103,12 +105,15 @@ impl App {
         self.stored.active.clone().unwrap_or_else(|| "home".to_owned())
     }
 
+    /// The main pane: the open thread, or the box of a new agent beside other panes.
+    pub fn main_id(&self) -> Option<&str> {
+        self.open.as_deref().or(self.draft_pane.then_some(DRAFT))
+    }
+
     /// Ordered, deduplicated list of threads currently shown in the main chat area.
     pub fn main_threads(&self) -> Vec<String> {
         let mut list = Vec::new();
-        if let Some(open) = &self.open {
-            list.push(open.clone());
-        }
+        list.extend(self.main_id().map(str::to_owned));
         for id in &self.extra_threads {
             if !list.contains(id) {
                 list.push(id.clone());
@@ -124,12 +129,12 @@ impl App {
 
     /// True when `id` is one of the threads currently shown in the main chat area.
     pub fn is_thread_in_main(&self, id: &str) -> bool {
-        self.open.as_deref() == Some(id) || self.extra_threads.iter().any(|it| it == id)
+        self.main_id() == Some(id) || self.extra_threads.iter().any(|it| it == id)
     }
 
     /// The thread whose pane currently has focus in the main chat area.
     pub fn focused_thread(&self) -> Option<&str> {
-        self.focused_pane.as_deref().filter(|id| self.is_thread_in_main(id)).or(self.open.as_deref())
+        self.focused_pane.as_deref().filter(|id| self.is_thread_in_main(id)).or(self.main_id())
     }
 
     /// True when `id` is the message box of this window, any open grid pane, or any side chat.
@@ -144,7 +149,7 @@ impl App {
     pub fn active_message_box(&self) -> egui::Id {
         if self.is_multi_chat()
             && let Some(id) = self.focused_thread()
-            && self.open.as_deref() != Some(id)
+            && self.main_id() != Some(id)
             && let Some(pane) = self.pane_apps.get(id)
         {
             return pane.message_box();
@@ -158,7 +163,7 @@ impl App {
         for id in self.main_threads() {
             if let Some(thread) = self.shell.threads.get(&id) {
                 projects.insert(thread.project_id.clone());
-            } else if self.open.as_deref() == Some(id.as_str())
+            } else if self.main_id() == Some(id.as_str())
                 && let Some(project) = self.project_id()
             {
                 projects.insert(project);
@@ -220,7 +225,7 @@ impl App {
                 self.extra_threads.push(id);
             }
         }
-        self.focused_pane = self.open.clone();
+        self.focused_pane = self.main_id().map(str::to_owned);
     }
 
     /// Drops deleted or duplicate extra panes and promotes an extra pane if `self.open` became empty.
@@ -231,15 +236,17 @@ impl App {
         }
         if let Some(open) = self.open.as_deref() {
             self.extra_threads.retain(|id| id != open);
-        } else if !self.extra_threads.is_empty() {
+        } else if !self.extra_threads.is_empty() && !self.draft_pane {
             let next = self.extra_threads.remove(0);
             self.show_thread(&next);
             self.sync_extra_threads_to_stored();
         }
+        // Alone it is the usual page of a new thread.
+        self.draft_pane &= self.open.is_none() && !self.extra_threads.is_empty();
         if let Some(focused) = &self.focused_pane
             && !self.is_thread_in_main(focused)
         {
-            self.focused_pane = self.open.clone();
+            self.focused_pane = self.main_id().map(str::to_owned);
         }
         if !self.is_nested() {
             let (key, split) = (self.active_tab_key(), self.split().filter(|_| self.is_multi_chat()));
@@ -287,12 +294,12 @@ impl App {
             }
         };
         let chats = split.chats();
-        if !self.open.as_ref().is_some_and(|open| chats.contains(open)) {
+        if !self.main_id().is_some_and(|open| chats.iter().any(|it| it == open)) {
             let first = if chats.iter().any(|it| it == id) { id.to_owned() } else { chats[0].clone() };
             self.copy_pane_draft_to_main(&first);
             self.show_thread(&first);
         }
-        let open = self.open.clone();
+        let open = self.main_id().map(str::to_owned);
         self.extra_threads = chats.into_iter().filter(|it| Some(it) != open.as_ref()).collect();
         self.sync_extra_threads_to_stored();
         self.stored.splits.insert(self.active_tab_key(), split);
@@ -314,9 +321,10 @@ impl App {
     /// Closes one pane from the main chat area. If the primary pane is closed while extras remain,
     /// the first extra pane is promoted to primary.
     pub fn close_thread_pane(&mut self, id: &str) {
-        if self.open.as_deref() == Some(id) {
+        if self.main_id() == Some(id) {
             if !self.extra_threads.is_empty() {
                 let next = self.extra_threads.remove(0);
+                self.draft_pane = false;
                 self.copy_pane_draft_to_main(&next);
                 self.show_thread(&next);
                 self.sync_extra_threads_to_stored();
@@ -324,43 +332,40 @@ impl App {
                     self.focus_thread_pane(&next);
                 }
             }
-            return;
+            return self.forget_projects_without_panes();
         }
         self.extra_threads.retain(|it| it != id);
         self.sync_extra_threads_to_stored();
         if self.focused_pane.as_deref() == Some(id)
-            && let Some(open) = self.open.clone()
+            && let Some(open) = self.main_id().map(str::to_owned)
         {
             self.focus_thread_pane(&open);
         }
+        self.forget_projects_without_panes();
     }
 
     /// Sidebar click handler while multiple threads are open: focuses the pane if already open,
     /// otherwise replaces the currently focused pane's thread with `id`.
     pub fn select_thread_in_multi(&mut self, id: &str) {
+        if self.go_to_thread_together(id) {
+            return;
+        }
         if self.is_thread_in_main(id) {
             self.focus_thread_pane(id);
             return;
         }
-        let target = self.focused_thread().map(str::to_owned);
-        match target {
-            Some(old) if self.open.as_deref() != Some(old.as_str()) => {
-                if let Some(slot) = self.extra_threads.iter_mut().find(|it| **it == old) {
-                    *slot = id.to_owned();
-                    self.sync_extra_threads_to_stored();
-                    self.focus_thread_pane(id);
-                    return;
-                }
-                self.show_thread(id);
-                self.sync_extra_threads_to_stored();
-                self.focus_thread_pane(id);
-            }
-            _ => {
-                self.show_thread(id);
-                self.sync_extra_threads_to_stored();
-                self.focus_thread_pane(id);
-            }
+        let focused = self.focused_thread().unwrap_or_default().to_owned();
+        self.put_in_pane(&focused, id);
+    }
+
+    /// Shows a thread in the place of another pane, or of the main one.
+    pub fn put_in_pane(&mut self, pane: &str, id: &str) {
+        match self.extra_threads.iter_mut().find(|it| *it == pane) {
+            Some(slot) => id.clone_into(slot),
+            None => self.show_thread(id),
         }
+        self.sync_extra_threads_to_stored();
+        self.focus_thread_pane(id);
     }
 
     /// Moves focus to `id`'s pane and scrolls it into view in the grid.
@@ -369,7 +374,7 @@ impl App {
         self.scroll_to_pane = Some(id.to_owned());
         self.focus_pane_box = Some(id.to_owned());
         self.area = Area::Chat;
-        let is_primary = self.open.as_deref() == Some(id);
+        let is_primary = self.main_id() == Some(id);
         self.composer.focus = is_primary;
         if !is_primary && let Some(pane) = self.pane_apps.get_mut(id) {
             pane.composer.focus = true;
@@ -436,8 +441,35 @@ impl App {
         Id::unique(("multi_chat_scroll_offset", self.active_tab_key()))
     }
 
+    /// What is dragged and can go to a side of the chat: a thread, or a project that is not there yet.
+    fn dragged_over_chat(&self) -> Option<String> {
+        let project = || {
+            let tab = self.stored.tab(self.tab_drag.as_deref()?)?;
+            let shown = self.project_id().as_deref() == Some(tab.project.as_str()) || self.is_together(&tab.project);
+            (!shown).then(|| format!("project:{}", tab.project))
+        };
+        self.thread_drag.as_ref().map(|drag| drag.thread_id.clone()).or_else(project)
+    }
+
+    /// Puts the dragged project beside those on the screen when it was let go over the chat.
+    pub fn drop_project_over_chat(&mut self, ctx: &egui::Context) -> bool {
+        let Some(mouse) = ctx.input(|input| input.pointer.latest_pos()) else { return false };
+        let Some(drag) = self.dragged_over_chat().filter(|_| self.chat_place.contains(mouse)) else { return false };
+        let Some(project) = drag.strip_prefix("project:") else { return false };
+        let scrolled = ctx.data(|data| data.get_temp::<f32>(self.multi_scroll_id())).unwrap_or(0.0);
+        let target = self.compute_drop_target(&drag, self.chat_place, mouse, scrolled);
+        if target.side == Side::Here && !self.is_multi_chat() {
+            self.show_project(Some(project.to_owned()));
+            self.show_all_projects(false);
+        } else {
+            self.add_project_beside(project, target.at.as_deref(), target.side);
+        }
+        true
+    }
+
     /// Commits or cancels a finished thread drag before the chat area is laid out for this frame.
     pub fn finish_thread_drag(&mut self, ui: &Ui, chat: Rect) {
+        self.chat_place = if self.choosing { Rect::NOTHING } else { chat };
         let Some(drag) = self.thread_drag.clone() else { return };
         if ui.input(|input| input.focused && input.pointer.primary_down()) {
             return;
@@ -461,13 +493,13 @@ impl App {
         let ctx = ui.ctx();
         let (down, mouse) = ui.input(|input| (input.pointer.primary_down(), input.pointer.latest_pos()));
         let mouse = mouse.filter(|mouse| down && !self.choosing && chat.width() > 0.0 && chat.contains(*mouse));
-        let Some((drag, mouse)) = self.thread_drag.clone().zip(mouse) else {
+        let Some((drag, mouse)) = self.dragged_over_chat().zip(mouse) else {
             ctx.data_mut(|data| data.remove::<Rect>(id));
             crate::motion::ahead(ctx, id, 0.0, crate::motion::PANES, true);
             return;
         };
         let scrolled = ui.data(|data| data.get_temp::<f32>(self.multi_scroll_id())).unwrap_or(0.0);
-        let target = self.compute_drop_target(&drag.thread_id, chat, mouse, scrolled);
+        let target = self.compute_drop_target(&drag, chat, mouse, scrolled);
         // It glides from the place before, and comes up where the mouse came in.
         let first = ctx.data(|data| data.get_temp::<Rect>(id)).is_none();
         ctx.data_mut(|data| data.insert_temp(id, target.place));
@@ -507,11 +539,11 @@ impl App {
 
         let primary_id = self.message_box();
         let primary_has_keys = ui.memory(|memory| memory.has_focus(primary_id)) || self.side_has_keyboard(ui.ctx());
-        let mut keyboard_pane = if primary_has_keys { self.open.clone() } else { None };
+        let mut keyboard_pane = if primary_has_keys { self.main_id().map(str::to_owned) } else { None };
         let mut known_boxes = HashSet::new();
         known_boxes.insert(primary_id);
         for id in &real_threads {
-            if self.open.as_deref() == Some(id.as_str()) {
+            if self.main_id() == Some(id.as_str()) {
                 continue;
             }
             if let Some(pane) = self.pane_apps.get(id) {
@@ -548,7 +580,7 @@ impl App {
             self.focused_pane = Some(wanted.clone());
             keyboard_pane = Some(wanted.clone());
             self.area = Area::Chat;
-            if self.open.as_deref() == Some(wanted.as_str()) {
+            if self.main_id() == Some(wanted.as_str()) {
                 self.composer.focus = true;
             } else {
                 self.composer.focus = false;
@@ -627,7 +659,7 @@ impl App {
                                 ui.memory_mut(|memory| memory.surrender_focus(*box_id));
                             }
                             keyboard_pane = Some(thread_id.clone());
-                            if self.open.as_deref() == Some(thread_id.as_str()) {
+                            if self.main_id() == Some(thread_id.as_str()) {
                                 self.composer.focus = true;
                             } else {
                                 self.composer.focus = false;
@@ -650,7 +682,7 @@ impl App {
                 let pane_rect = rects[index].translate(canvas.min.to_vec2());
                 if !ui.is_rect_visible(pane_rect) {
                     // Still keep nested panes alive for live updates when scrolled offscreen.
-                    if self.open.as_deref() != Some(thread_id.as_str())
+                    if self.main_id() != Some(thread_id.as_str())
                         && let Some(pane) = self.pane_apps.get_mut(thread_id)
                     {
                         pane.listen();
@@ -658,7 +690,7 @@ impl App {
                     }
                     continue;
                 }
-                let is_primary = self.open.as_deref() == Some(thread_id.as_str());
+                let is_primary = self.main_id() == Some(thread_id.as_str());
                 let is_active = active_pane.as_deref() == Some(thread_id.as_str());
                 let focus_box = request_box_for.as_deref() == Some(thread_id.as_str());
                 let closed_pane =
@@ -798,8 +830,11 @@ impl App {
         let thread = self.shell.threads.get(thread_id).cloned();
         let project_id =
             thread.as_ref().map(|t| t.project_id.clone()).or_else(|| self.project_id()).unwrap_or_default();
-        let title =
-            thread.as_ref().map(|t| t.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "Thread".to_owned());
+        let title = thread
+            .as_ref()
+            .map(|t| t.title.clone())
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| "New agent".to_owned());
         let is_running = thread.as_ref().is_some_and(|t| t.group() == Group::Working);
         let accent = self.project_accent_color(&project_id);
 
@@ -873,13 +908,17 @@ impl App {
             let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(body).id_salt(("pane_primary", thread_id)));
             inside.set_clip_rect(body.intersect(ui.clip_rect()));
             let box_top = body.bottom() - self.room;
-            self.timeline(&mut inside, body.with_max_y(box_top), self.room);
-            self.run_clicked();
+            if self.open.is_none() && !self.is_launching() {
+                self.timeline.paint_old(&inside, body, true);
+            } else {
+                self.timeline(&mut inside, body.with_max_y(box_top), self.room);
+                self.run_clicked();
+            }
             self.room = self.composer(&mut inside, body);
             cover_below_box(&inside, body, self.composer.place);
             self.broken_bar(&mut inside, body);
             self.agent_note(&mut inside, body);
-            if toggle_side {
+            if toggle_side && self.open.is_some() {
                 self.toggle_side();
             }
             self.floating_chat(&mut inside, body, body);

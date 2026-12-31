@@ -374,6 +374,22 @@ impl App {
                 ui.ctx().send_viewport_cmd(ViewportCommand::Focus);
                 Ok(json!({ "threadId": id }))
             }
+            Action::SplitThread { id, side } if !self.is_covered(ui.ctx()) && self.shell.project(&id).is_some() => {
+                match crate::split::Side::named(&side) {
+                    Some(crate::split::Side::Here) => {
+                        self.show_project_alone(&id);
+                        self.show_project(Some(id.clone()).filter(|id| !self.is_laptop(id)));
+                        self.show_all_projects(false);
+                        Ok(json!({ "projects": self.projects_together(), "threads": self.main_threads() }))
+                    }
+                    Some(side) => {
+                        let at = self.focused_thread().map(str::to_owned);
+                        self.add_project_beside(&id, at.as_deref(), side);
+                        Ok(json!({ "projects": self.projects_together(), "threads": self.main_threads() }))
+                    }
+                    None => Err("Name a side: left, right, above, below or here.".into()),
+                }
+            }
             Action::SplitThread { id, side } if !self.is_covered(ui.ctx()) && self.shell.threads.contains_key(&id) => {
                 match crate::split::Side::named(&side) {
                     Some(side) => {

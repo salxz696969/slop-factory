@@ -50,6 +50,10 @@ impl App {
         let small = xs(theme::muted()).size(12.0, 16.0);
         let name = match &thread {
             Some(thread) if !several => self.place_name(thread),
+            _ if self.has_projects_together() => {
+                let names = self.list_projects().into_iter().map(|id| self.project_name(&id));
+                names.collect::<Vec<_>>().join(" \u{b7} ")
+            }
             _ => self.project_name(&project),
         };
         let mut x = left + small.within(ui.painter(), pos2(left, line), &name, (right - left) * 0.5) + 12.0;

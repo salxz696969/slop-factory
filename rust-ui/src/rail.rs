@@ -141,14 +141,13 @@ impl App {
     }
 
     fn projects(&mut self, ui: &mut Ui, area: Rect, room: Rect) {
-        let choosing = self.choosing;
-        let all = !self.stored.one_project && !choosing;
+        let all = !self.stored.one_project;
         let tabs = self.stored.tabs.clone();
         let laptop = self.laptop.clone().unwrap_or_default();
         let has_home = !laptop.is_empty();
         let shared = self.main_chat_projects();
         let first = 1 + usize::from(has_home);
-        let count = first + tabs.len() + 1 + usize::from(choosing);
+        let count = first + tabs.len() + 1;
         let height = count as f32 * (HIGH + GAP) + 10.0;
         let (canvas, _) = ui.allocate_exact_size(vec2(room.width(), height), Sense::hover());
         let place = |number: usize| {
@@ -157,7 +156,7 @@ impl App {
         };
 
         let under = ui.painter().add(egui::Shape::Noop);
-        let mut front = choosing.then(|| place(first + tabs.len()));
+        let mut front = None;
         let waiting = self.waiting_threads();
         let about = "The agents of all projects".to_owned();
         let entry =
@@ -174,7 +173,7 @@ impl App {
             front = Some(place(0));
         }
         if has_home {
-            let chosen = self.stored.active.is_none() && !all && !choosing;
+            let chosen = self.stored.active.is_none() && !all;
             if chosen {
                 front = Some(place(1));
             }
@@ -199,7 +198,7 @@ impl App {
 
         for (number, tab) in tabs.iter().enumerate() {
             let name = self.tab_label(&tab.id);
-            let chosen = !all && !choosing && self.stored.active.as_deref() == Some(tab.id.as_str());
+            let chosen = !all && self.stored.active.as_deref() == Some(tab.id.as_str());
             let thread = if chosen { self.open.as_deref() } else { self.thread_of_tab(tab) };
             let entry = Entry {
                 id: &tab.id,
@@ -213,6 +212,9 @@ impl App {
                 moves: true,
             };
             let rect = place(first + number);
+            if !chosen && self.is_together(&tab.project) {
+                crate::key::still(ui.painter(), rect, 11.0, tint(theme::text(), 0.07));
+            }
             if chosen {
                 front = Some(rect);
             }
@@ -235,24 +237,7 @@ impl App {
             theme::fill(ui.painter(), line, 1.5, theme::focus_line());
         }
 
-        let mut next = first + tabs.len();
-        if choosing {
-            let about = "Choose what the new tab is for".to_owned();
-            let entry = Entry {
-                id: "new",
-                name: "New",
-                about,
-                waiting: 0,
-                chosen: true,
-                running: false,
-                accent: None,
-                moves: false,
-            };
-            if self.entry(ui, place(next), entry, None).clicked() {
-                self.choosing = false;
-            }
-            next += 1;
-        }
+        let next = first + tabs.len();
         let plus = place(next);
         let plus = square(plus.center().x - 17.0, plus.top() + 4.0, 34.0);
         self.open_project_button(ui, plus);
@@ -317,11 +302,22 @@ impl App {
 
     /// A second press on the project in front hides the list, as a press on the button of a view does.
     pub fn press_project(&mut self, tab: Option<String>, chosen: bool) {
+        let project = tab.as_ref().map(|id| self.stored.tab(id).map(|tab| tab.project.clone()));
+        let project = project.unwrap_or_else(|| self.laptop.clone());
+        if self.stored.active != tab && project.as_ref().is_some_and(|id| self.show_with_others(id)) {
+            return;
+        }
+        if let Some(project) = project.filter(|id| self.is_together(id)) {
+            let focused = self.focused_thread().and_then(|pane| self.project_of_pane(pane));
+            if focused.as_ref() != Some(&project) {
+                return self.focus_project(&project);
+            }
+        }
         if chosen && self.sees_list() {
             self.log_command("sidebar.toggle", None);
             return self.toggle_list();
         }
-        if self.stored.active != tab || self.choosing {
+        if self.stored.active != tab {
             self.show_tab(tab);
         }
         self.show_all_projects(false);
@@ -495,6 +491,14 @@ impl App {
                 crate::webview::redraw_other_windows();
             }
             None => {
+                drop(cross);
+                self.tab_drag = Some(tab_id.clone());
+                let put = self.drop_project_over_chat(ctx);
+                self.tab_drag = None;
+                if put {
+                    return;
+                }
+                let mut cross = self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner);
                 let pos_points = active.screen_points;
                 cross.pending = Some(PendingDrop::Detach { source, tab_id, copy, pos_points });
             }

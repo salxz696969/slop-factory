@@ -36,7 +36,7 @@ impl App {
     /// Whether the thread list has room beside the rest.
     fn list_fits(&self) -> bool {
         let browser = usize::from(self.browser_shown());
-        let middle = usize::from((self.viewers.shown() && !self.choosing) || self.column().is_some());
+        let middle = usize::from(self.viewers.shown() || self.column().is_some());
         let needs = self.list_width() + CHAT + 20.0 + (browser + middle) as f32 * VIEWS;
         self.small.width.is_none_or(|width| width >= needs)
     }

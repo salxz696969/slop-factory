@@ -272,6 +272,17 @@ impl App {
     /// The folder dialog of Windows, which begins where the folder of the current project is. A folder that is a
     /// project already opens that one.
     pub fn open_folder(&mut self) {
+        self.moving_folder = None;
+        self.ask_folder();
+    }
+
+    /// Asks where this folder is now. Its project and the chats of agents in it go along.
+    pub fn find_moved_folder(&mut self, from: &str) {
+        self.moving_folder = Some(from.to_owned());
+        self.ask_folder();
+    }
+
+    fn ask_folder(&mut self) {
         let root = self.project_id().and_then(|id| self.root_of(&id)).filter(|_| self.stored.active.is_some());
         let start = root.and_then(|root| parent(&root)).unwrap_or_else(|| self.config.home.clone());
         let is_here = ["//127.0.0.1", "//localhost", "//[::1]"].iter().any(|host| self.address.contains(host));
@@ -302,6 +313,13 @@ impl App {
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
             Err(std::sync::mpsc::TryRecvError::Disconnected) => self.chosen_folder = None,
         }
+    }
+
+    /// The window for a new project, at the address of a repository.
+    pub fn open_clone(&mut self) {
+        let mut dialog = NewProject { step: Step::Address, ..NewProject::default() };
+        dialog.begin();
+        self.new_project = Some(dialog);
     }
 
     /// The same, at the name of a new project.
@@ -532,6 +550,11 @@ impl App {
         }
     }
 
+    pub fn open_as_project(&mut self, folder: &str) {
+        self.moving_folder = None;
+        self.submit_project(Step::Folder, folder);
+    }
+
     /// `~` at the start is the home folder of the computer with the server.
     fn whole_path(&self, path: &str) -> String {
         let path = cut_end(path.trim());
@@ -553,6 +576,11 @@ impl App {
             Step::Folder => {
                 let folder = self.whole_path(typed);
                 self.new_project = None;
+                if let Some(from) = self.moving_folder.take() {
+                    let payload = json!({ "from": from, "to": folder });
+                    self.ask("folders.move", payload, Topic::Action("The folder was not changed"));
+                    return;
+                }
                 let known = self.shell.projects.iter().find(|project| same_folder(&project.workspace_root, &folder));
                 match known.map(|project| project.id.clone()) {
                     Some(id) => self.show_project(Some(id)),

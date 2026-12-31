@@ -197,6 +197,7 @@ impl App {
             || self.rewind.is_some()
             || self.update.open
             || self.new_project.is_some()
+            || self.choosing
             || self.icon_picker.is_some()
             || self.sheet.is_some()
             || self.enlarged.is_some()
@@ -263,7 +264,7 @@ impl App {
             let only = rctrl && !m.alt && !m.shift && !input.key_down(Key::ControlLeft);
             (page_ctrl || only, page_ctrl || rctrl, input.time, action)
         });
-        let blocked = self.switcher.is_some() || self.is_covered(ui.ctx()) || self.choosing;
+        let blocked = self.switcher.is_some() || self.is_covered(ui.ctx());
         if !any_rctrl {
             self.keyboard.ctrl_since = None;
             self.keyboard.ctrl_used = false;

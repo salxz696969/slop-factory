@@ -512,6 +512,9 @@ pub struct App {
     pub wanted_windows: Vec<Option<String>>,
     /// This window does not know yet which project it is for.
     pub choosing: bool,
+    pub chooser: crate::chooser::Chooser,
+    /// The old folder that the person looks for the new place of.
+    pub moving_folder: Option<String>,
     /// The last title sent to the windowing system.
     told_title: String,
     /// Shared state for dragging project tabs between windows.
@@ -534,6 +537,10 @@ pub struct App {
     pub is_pane: bool,
     /// Extra threads shown alongside `self.open` in the main chat grid.
     pub extra_threads: Vec<String>,
+    /// The main pane is the box of a new agent, beside other panes.
+    pub draft_pane: bool,
+    /// Where the chat was drawn last, so that a project can be let go there.
+    pub chat_place: Rect,
     /// The thread currently focused in the main chat grid (`None` = primary `self.open`).
     pub focused_pane: Option<String>,
     /// Nested `App` states for extra panes in the main chat grid, keyed by thread id.
@@ -729,6 +736,8 @@ impl App {
             tips: crate::tips::Tips::default(),
             wanted_windows: Vec::new(),
             choosing: false,
+            chooser: Default::default(),
+            moving_folder: None,
             told_title: String::new(),
             cross_drag: Arc::new(Mutex::new(CrossDrag::default())),
             closed_tabs: Vec::new(),
@@ -740,6 +749,8 @@ impl App {
             is_side: false,
             is_pane: false,
             extra_threads: Vec::new(),
+            draft_pane: false,
+            chat_place: Rect::NOTHING,
             focused_pane: None,
             pane_apps: HashMap::new(),
             thread_drag: None,
@@ -1319,6 +1330,7 @@ impl App {
         }
         self.stored.active = tab_id;
         self.choosing = false;
+        self.draft_pane = false;
         let tab_thread = self.stored.active_tab().and_then(|tab| tab.thread.clone());
         let fallback = self
             .stored
@@ -1376,6 +1388,9 @@ impl App {
 
     /// Opens a thread wherever it is, with a tab of its project.
     pub fn go_to_thread(&mut self, id: &str) {
+        if self.go_to_thread_together(id) {
+            return;
+        }
         // A chat from outside belongs to no tab, so it opens in the one in front.
         let thread = self.shell.threads.get(id).filter(|thread| thread.outside.is_none());
         let project = thread.map(|thread| thread.project_id.clone());
@@ -1405,6 +1420,7 @@ impl App {
         if self.open.as_deref() == Some(id) {
             return;
         }
+        self.draft_pane = false;
         self.visited.add(id);
         self.note_thread(id);
         self.put_views_away(Some(id));
@@ -1655,11 +1671,7 @@ impl App {
     /// The taskbar shows the active project and how many threads of this window need the person.
     fn keep_title(&mut self, ctx: &egui::Context) {
         let waiting = self.waiting_threads();
-        let active_label = if self.choosing {
-            Some("New tab".to_owned())
-        } else {
-            self.stored.active.as_deref().map(|id| self.tab_label(id)).filter(|label| !label.is_empty())
-        };
+        let active_label = self.stored.active.as_deref().map(|id| self.tab_label(id)).filter(|label| !label.is_empty());
         let base = match active_label {
             Some(label) => format!("{label} — Slop Factory"),
             None => "Slop Factory".to_owned(),
@@ -2022,10 +2034,9 @@ impl App {
         let side = if self.has_list() { self.list_width() } else { 0.0 };
         let (rail, rest) = area.split_left_right_at_x(area.left() + self.rail_width());
         let (left, middle) = rest.split_left_right_at_x(rest.left() + side);
-        // A new tab covers the thread with all that belongs to it.
         let browser_shown = self.browser_shown();
-        let views_shown = self.viewers.shown() && !self.choosing;
-        let terminals = self.terminals.shown && !self.choosing;
+        let views_shown = self.viewers.shown();
+        let terminals = self.terminals.shown;
         // A question of the agent needs room above the box.
         let asks = self.conversation.open_request().is_some_and(|request| request.kind == "user_input");
         let above = middle.height() - if asks { 330.0 } else { 200.0 };
@@ -2141,9 +2152,7 @@ impl App {
         }
         self.finish_thread_drag(ui, content);
         let grid = self.is_multi_chat() || self.panes_settling(ui);
-        if self.choosing {
-            self.choose_project(ui, chat);
-        } else if chat.width() > 0.0 {
+        if chat.width() > 0.0 {
             if grid {
                 self.header(ui, header);
                 self.draw_multi_chat(ui, content);
@@ -2185,7 +2194,7 @@ impl App {
         if terminals {
             self.terminal_strip(ui, strip);
         }
-        if chat.width() > 0.0 && !self.choosing && !grid {
+        if chat.width() > 0.0 && !grid {
             self.agent_note(ui, content);
             self.floating_chat(ui, content, content);
         }
@@ -2198,6 +2207,7 @@ impl App {
         self.screen_card(ui, area);
         self.find_bar(ui, content);
         self.sheet_window(ui);
+        self.choose_project(ui);
         self.palette_window(ui);
         self.file_picker_window(ui);
         self.add_project_window(ui);

@@ -313,7 +313,7 @@ impl App {
 
     /// Notes how far the column is that has this place, or none. Gives how far the main chat is painted from its place.
     pub fn slide_column(&mut self, ui: &Ui, column: Option<Rect>) -> f32 {
-        let is_alone = !(self.viewers.shown() || self.browser_shown() || self.choosing || self.is_narrow());
+        let is_alone = !(self.viewers.shown() || self.browser_shown() || self.is_narrow());
         let seen = Some((self.open.clone(), is_alone));
         self.slide.at_once = self.slide.seen != seen || !is_alone;
         self.slide.seen = seen;
@@ -372,7 +372,7 @@ impl App {
     /// which nothing half transparent may be seen. So there it comes up from its lower edge instead of fading, and the hole
     /// goes along with it. Called when the panel is painted, if it is there.
     pub fn slide_panel(&mut self, ctx: &egui::Context) {
-        let front = self.viewers.tabs.get(self.viewers.active).filter(|_| self.viewers.shown() && !self.choosing);
+        let front = self.viewers.tabs.get(self.viewers.active).filter(|_| self.viewers.shown());
         let page = self.front_page().map(str::to_owned);
         let is_page = page.is_some();
         let over = Some((self.open.clone(), page, front.cloned()));

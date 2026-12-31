@@ -223,22 +223,28 @@ impl App {
         if earlier == 0 { base } else { format!("{base} ({})", earlier + 1) }
     }
 
-    /// The grounds of all bars, by the project in front. A new tab covers it until it has a project of its own.
+    /// The grounds of all bars, by the project in front.
     pub fn shades(&self) -> Shades {
-        let shown = self.stored.active_project().filter(|_| !self.choosing);
-        let project = shown.and_then(|id| self.shell.project(id));
+        let project = self.stored.active_project().and_then(|id| self.shell.project(id));
         project.map_or(Shades::gray(), |project| Shades::of(self.project_color(project)))
     }
 
     /// Closes a specific project tab by its tab id and remembers it for Ctrl+Shift+T.
     pub fn close_tab_by_id(&mut self, tab_id: &str) {
+        if let Some(tab) = self
+            .stored
+            .tab(tab_id)
+            .filter(|tab| self.stored.tabs.iter().filter(|it| it.project == tab.project).count() == 1)
+        {
+            self.put_project_away(&tab.project.clone());
+        }
         let Some(place) = self.stored.tabs.iter().position(|tab| tab.id == tab_id) else { return };
         let mut removed = self.stored.tabs.remove(place);
         if self.stored.active.as_deref() == Some(tab_id) {
             removed.thread.clone_from(&self.open);
             let next =
                 self.stored.tabs.get(place.min(self.stored.tabs.len().saturating_sub(1))).map(|tab| tab.id.clone());
-            // The page of a new tab stays in front.
+            // The window for another project stays.
             let choosing = self.choosing;
             self.show_tab(next);
             self.choosing = choosing;
@@ -305,13 +311,9 @@ impl App {
         self.show_tab(Some(keep));
     }
 
-    /// A new tab, which asks which project it is for.
+    /// Asks which project to open.
     pub fn new_tab(&mut self) {
-        if self.shell.projects.iter().any(|it| it.archived_at.is_none() && !self.is_laptop(&it.id)) {
-            self.choosing = true;
-        } else {
-            self.open_add_project();
-        }
+        self.choosing = true;
     }
 }
 
@@ -354,7 +356,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_tab_covers_the_active_one_until_it_has_a_project() {
+    fn the_window_behind_plus_goes_to_a_project_or_away() {
         let (mut app, _wire) = crate::app::fake::window();
         theme::install(&app.ctx);
         let ctx = app.ctx.clone();
@@ -384,7 +386,7 @@ mod tests {
         // The first project has the keyboard.
         draw(&mut app, Some((Key::Enter, Modifiers::NONE)));
         assert_eq!((app.choosing, app.stored.active_project()), (false, Some("p")));
-        assert_eq!(app.stored.tab_projects(), ["p", "p"]);
+        assert_eq!(app.stored.tab_projects(), ["p"], "it was open");
         let first_id = app.stored.tabs[0].id.clone();
         app.close_other_tabs(&first_id);
         assert_eq!(

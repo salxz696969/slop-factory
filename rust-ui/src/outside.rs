@@ -15,8 +15,8 @@ pub const COMMAND: &str = "outside.toggle";
 /// How many chats a folder shows, and how many more a click on the line below them brings.
 const FIRST: usize = 5;
 const STEP: usize = 25;
-const HEAD: f32 = 34.0;
-const LINE: f32 = 30.0;
+pub const HEAD: f32 = 34.0;
+pub const LINE: f32 = 30.0;
 
 /// The chats of one folder, the newest first.
 struct Folder {
@@ -49,13 +49,34 @@ impl App {
         }
     }
 
-    /// The folder with the newest chat first.
+    /// The chats that ran in the folder of a project and are in the list, the newest first, and how many are not.
+    pub fn outside_of(&self, project: &str) -> (Vec<Thread>, usize) {
+        let there = |thread: &&Thread| {
+            thread.outside.as_ref().is_some_and(|outside| outside.project.as_deref() == Some(project))
+        };
+        let mut all: Vec<&Thread> = self.shell.threads.values().filter(there).collect();
+        all.sort_by_key(|thread| (-thread.active_at(), &thread.id));
+        let (most, count) = (self.outside_shown.get(project).copied().unwrap_or(FIRST), all.len());
+        let shows = |(place, thread): &(usize, &Thread)| *place < most || self.is_thread_in_main(&thread.id);
+        let shown: Vec<Thread> = all.into_iter().enumerate().filter(shows).map(|(_, thread)| thread.clone()).collect();
+        let rest = count - shown.len();
+        (shown, rest)
+    }
+
+    pub fn has_folders(&self) -> bool {
+        !self.outside_folders().is_empty()
+    }
+
+    /// The folders that belong to no project of the list, the one with the newest chat first.
     fn outside_folders(&self) -> Vec<Folder> {
-        let only = self.stored.one_project.then(|| self.project_id()).flatten();
+        if self.stored.one_project && self.project_id().is_some() {
+            return Vec::new();
+        }
+        let listed = self.list_projects();
         let mut folders: HashMap<&str, Vec<&Thread>> = HashMap::new();
         for thread in self.shell.threads.values() {
             if let Some(outside) = &thread.outside
-                && (only.is_none() || outside.project == only)
+                && !outside.project.as_ref().is_some_and(|project| listed.contains(project))
             {
                 folders.entry(&outside.group).or_default().push(thread);
             }
@@ -71,10 +92,6 @@ impl App {
             ids: threads.into_iter().map(|thread| thread.id.clone()).collect(),
         };
         all.into_iter().map(folder).collect()
-    }
-
-    pub fn has_outside(&self) -> bool {
-        self.shell.threads.values().any(|thread| thread.outside.is_some())
     }
 
     /// The chats of a folder that are in the list. The open one is there below the first ones too, but a folder that is
@@ -114,18 +131,26 @@ impl App {
                 }
             }
             let place = Rect::from_min_size(pos2(line.left(), top + 1.0), vec2(line.width(), LINE - 4.0));
-            if rest > 0 && ui.is_rect_visible(place) {
-                let response = ui.interact(place, ui.scope_id().with(("more of", &folder.group)), Sense::click());
-                let color = if response.hovered() { theme::text() } else { theme::muted() };
-                let words = format!("{rest} more");
-                xs(color).weight(500.0).at(ui.painter(), place.min + vec2(17.0, 5.0), &words);
-                crate::keyboard::ring(ui.painter(), &response, 8.0);
-                let enabled = ui.is_enabled();
-                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &words));
-                if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                    self.outside_shown.insert(folder.group.clone(), most + STEP);
-                }
+            if rest > 0 {
+                self.more_line(ui, place, &folder.group, rest);
             }
+        }
+    }
+
+    /// Brings more chats of a folder or project.
+    pub fn more_line(&mut self, ui: &Ui, place: Rect, of: &str, rest: usize) {
+        if !ui.is_rect_visible(place) {
+            return;
+        }
+        let response = ui.interact(place, ui.scope_id().with(("more of", of)), Sense::click());
+        let color = if response.hovered() { theme::text() } else { theme::muted() };
+        let words = format!("{rest} more");
+        xs(color).weight(500.0).at(ui.painter(), place.min + vec2(17.0, 5.0), &words);
+        crate::keyboard::ring(ui.painter(), &response, 8.0);
+        let enabled = ui.is_enabled();
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &words));
+        if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+            *self.outside_shown.entry(of.to_owned()).or_insert(FIRST) += STEP;
         }
     }
 
@@ -150,6 +175,15 @@ impl App {
         motion::chevron(painter, pos2(line.right() - 16.0, line.center().y), 14.0, theme::muted(), share);
         let enabled = ui.is_enabled();
         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, !closed, &folder.name));
+        egui::Popup::context_menu(&response).frame(crate::title_menu::frame()).show(|ui| {
+            ui.set_width(210.0);
+            if crate::title_menu::line(ui, icons::FOLDER_PLUS, "Open as a project", "", false) {
+                self.open_as_project(&folder.group);
+            }
+            if crate::title_menu::line(ui, icons::FOLDER_OPEN, "Folder moved…", "", false) {
+                self.find_moved_folder(&folder.group);
+            }
+        });
         if response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(&folder.group).clicked()
             && !self.stored.outside_closed.remove(&folder.group)
         {
@@ -266,6 +300,24 @@ mod tests {
         let gone = ["outside:claude:web"];
         app.shell.apply(json!({ "kind": "outside", "threads": [], "removed": gone }));
         assert_eq!(app.outside_folders().len(), 1);
+    }
+
+    #[test]
+    fn those_of_a_project_stand_among_its_agents() {
+        let (mut app, _wire) = window();
+        let mut chats = Vec::new();
+        for number in 0..8 {
+            chats.push(chat(&format!("in{number}"), "/p", &format!("2026-12-2{number}T00:00:00Z"), Some("p")));
+        }
+        app.shell.apply(json!({ "kind": "outside", "threads": chats, "removed": [] }));
+        let (shown, rest) = app.outside_of("p");
+        assert_eq!((shown.len(), rest, shown[0].id.as_str()), (FIRST, 3, "outside:claude:in7"));
+        assert!(app.outside_folders().iter().all(|folder| folder.group != "/p"));
+        // Alone the project has them too, and no folder of another place.
+        app.show_all_projects(false);
+        assert!(app.outside_folders().is_empty() && !app.is_grouped());
+        app.go_to_thread("outside:claude:in0");
+        assert_eq!((app.outside_of("p").0.len(), app.outside_of("p").1), (FIRST + 1, 2), "the open one is there");
     }
 
     #[test]

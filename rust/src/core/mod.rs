@@ -25,7 +25,7 @@ mod launch;
 mod limited;
 mod limits;
 mod models;
-mod moves;
+pub mod moves;
 mod narration;
 mod program;
 pub use program::provide_cli;

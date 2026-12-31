@@ -35,6 +35,23 @@ const SLEEPS_AFTER: i64 = 3 * 60 * 60 * 1000;
 /// The groups from the top of the list down.
 const ORDER: [Group; 3] = [Group::Input, Group::Working, Group::Done];
 
+/// What stands in the list, from the top down.
+enum Line {
+    Project {
+        id: String,
+        count: usize,
+        closed: bool,
+        /// It is closed, and the open chat or somebody who waits is in it.
+        holds: bool,
+        waits: bool,
+    },
+    Group(Group),
+    Agent(Group, Box<Thread>),
+    /// So many chats from outside are left out here.
+    More(String, usize),
+    Archive,
+}
+
 impl App {
     /// The projects of the open tabs, with Home first.
     pub fn sidebar_projects(&self) -> Vec<String> {
@@ -47,10 +64,15 @@ impl App {
         open
     }
 
-    /// The projects whose agents the list shows: all that are open, or the one in front.
+    /// The projects whose agents the list shows: all that are open, or the one in front with those beside it.
     pub fn list_projects(&self) -> Vec<String> {
         match self.project_id().filter(|_| self.stored.one_project) {
-            Some(project) => vec![project],
+            // In the order of the strip, so that nothing jumps when another one gets the keyboard.
+            Some(_) => {
+                let (mut shown, order) = (self.projects_together(), self.sidebar_projects());
+                shown.sort_by_key(|id| order.iter().position(|it| it == id));
+                shown
+            }
             None => self.sidebar_projects(),
         }
     }
@@ -325,16 +347,69 @@ impl App {
         }
     }
 
-    fn agents(&mut self, ui: &mut Ui, list: Rect) {
-        let mut threads: Vec<(Group, Thread)> = Vec::new();
+    /// The agents of a project as they stand in the list, with the chats from outside among them, and how many of
+    /// those are left out.
+    fn rows_in(&self, project: &str) -> (Vec<(Group, Thread)>, usize) {
+        let (outside, rest) = self.outside_of(project);
+        let mut out = Vec::new();
         for group in self.shown_groups() {
-            threads.extend(self.listed(group).into_iter().map(|thread| (group, thread.clone())));
+            let mut threads = self.shell.listed(&[project], group);
+            threads.extend(outside.iter().filter(|thread| thread.group() == group));
+            if group == Group::Done {
+                threads.sort_by_key(|thread| (thread.pinned_at.is_none(), -thread.finished_at(), thread.id.clone()));
+            }
+            out.extend(threads.into_iter().map(|thread| (group, thread.clone())));
         }
+        (out, rest)
+    }
+
+    fn lines(&self, archive: &[Thread]) -> Vec<Line> {
+        let (grouped, studio) = (self.is_grouped(), self.is_studio());
+        let mut lines = Vec::new();
+        for project in self.list_projects() {
+            let (rows, rest) = self.rows_in(&project);
+            let closed = grouped && self.stored.projects_closed.contains(&project);
+            if grouped && (rows.len() + rest > 0 || self.is_together(&project)) {
+                let holds = |(_, thread): &(Group, Thread)| self.is_thread_in_main(&thread.id);
+                lines.push(Line::Project {
+                    count: rows.len() + rest,
+                    closed,
+                    holds: closed && rows.iter().any(holds),
+                    waits: closed && rows.iter().any(|(group, _)| *group == Group::Input),
+                    id: project.clone(),
+                });
+            }
+            if closed {
+                continue;
+            }
+            let mut last = None;
+            for (group, thread) in rows {
+                if studio && !grouped && last != Some(group) {
+                    lines.push(Line::Group(group));
+                    last = Some(group);
+                }
+                lines.push(Line::Agent(group, Box::new(thread)));
+            }
+            if rest > 0 {
+                lines.push(Line::More(project, rest));
+            }
+        }
+        if !archive.is_empty() {
+            lines.push(Line::Archive);
+            if self.archive_open {
+                lines.extend(archive.iter().map(|thread| Line::Agent(Group::Archive, Box::new(thread.clone()))));
+            }
+        }
+        lines
+    }
+
+    fn agents(&mut self, ui: &mut Ui, list: Rect) {
         let archive: Vec<Thread> = self.listed(Group::Archive).into_iter().cloned().collect();
-        let open_archive = self.archive_open;
-        let old: Vec<Thread> = if open_archive { archive.clone() } else { Vec::new() };
-        if threads.is_empty() && archive.is_empty() {
-            if self.shell.loaded && !self.has_outside() {
+        let lines = self.lines(&archive);
+        let has_agents = lines.iter().any(|line| !matches!(line, Line::Archive | Line::Agent(Group::Archive, _)));
+        let is_empty = self.shell.loaded && !has_agents && !self.has_folders();
+        if lines.is_empty() {
+            if is_empty {
                 self.no_agents(ui, list);
             }
             return;
@@ -342,33 +417,26 @@ impl App {
 
         let studio = self.is_studio();
         let usual = self.row_height();
-        let (mut names, mut last) = (Vec::new(), None);
         let mut places = Vec::new();
         let mut top = if studio { 0.0 } else { 4.0 };
-        let first_old = threads.len();
-        threads.extend(old.into_iter().map(|thread| (Group::Archive, thread)));
-        let mut more = 0.0;
-        let mut tops = Vec::with_capacity(threads.len());
-        for (number, (group, thread)) in threads.iter().enumerate() {
-            if number == first_old {
-                more = top;
-                top += MORE;
-            } else if studio && number < first_old && last != Some(*group) {
-                names.push((top, *group));
-                top += NAME;
-            }
-            last = Some(*group);
-            let height = usual + if self.can_answer(thread) { ANSWER } else { 0.0 };
-            places.push(Place { key: thread.id.clone(), top, height, group: *group });
+        let mut tops = Vec::with_capacity(lines.len());
+        for line in &lines {
+            let height = match line {
+                Line::Project { .. } => crate::outside::HEAD,
+                Line::Group(_) => NAME,
+                Line::More(..) => crate::outside::LINE,
+                Line::Archive => MORE,
+                Line::Agent(group, thread) => {
+                    let height = usual + if self.can_answer(thread) { ANSWER } else { 0.0 };
+                    places.push(Place { key: thread.id.clone(), top, height, group: *group });
+                    height
+                }
+            };
             tops.push((top, height));
             top += height;
         }
-        if first_old == threads.len() {
-            more = top;
-            top += if archive.is_empty() { 0.0 } else { MORE };
-        }
         let (canvas, _) = ui.allocate_exact_size(vec2(list.width(), top), Sense::hover());
-        if threads.is_empty() && !self.has_outside() {
+        if is_empty {
             let room = list.with_min_y(canvas.top() + MORE + 8.0);
             if room.height() > 120.0 {
                 self.no_agents(ui, room);
@@ -376,42 +444,114 @@ impl App {
         }
 
         let time = ui.input(|input| input.time);
-        let shelves = format!("{:?} {open_archive} {studio}", self.list_projects());
+        let closed = &self.stored.projects_closed;
+        let shelves = format!("{:?} {closed:?} {} {studio}", self.list_projects(), self.archive_open);
         self.rows.update(places, shelves, motion::still(ui.ctx()), time);
         self.rows.draw_leaving(ui.painter(), time);
-        let left = canvas.left() + 8.0;
-        for (top, group) in names {
-            let at = pos2(left + 8.0, canvas.top() + top + 10.0);
-            let look = xs(theme::muted()).size(12.0, 16.0);
-            let wide = look.weight(600.0).label(ui, at, group.name()).rect.width();
-            let count = threads.iter().filter(|(of, _)| *of == group).count();
-            look.at(ui.painter(), at + vec2(wide + 6.0, 0.0), &count.to_string());
-        }
-        for ((_, thread), (top, height)) in threads.iter().zip(tops) {
-            let (away, share) = self.rows.now(&thread.id, time);
-            let row = Rect::from_min_size(
-                pos2(left, canvas.top() + top + away + 1.0),
-                vec2(canvas.width() - 15.0, height - 2.0),
-            );
-            if self.switcher.as_mut().is_some_and(|list| list.goes_to(&thread.id)) {
-                ui.scroll_to_rect(row.translate(vec2(0.0, -away)).expand(8.0), None);
+        let (left, wide) = (canvas.left() + 8.0, canvas.width() - 15.0);
+        for (line, (top, height)) in lines.iter().zip(tops) {
+            let at = pos2(left, canvas.top() + top);
+            match line {
+                Line::Project { .. } => {
+                    let place = Rect::from_min_size(at + vec2(0.0, 6.0), vec2(wide, height - 8.0));
+                    if ui.is_rect_visible(place) {
+                        self.project_line(ui, place, line);
+                    }
+                }
+                Line::Group(group) => {
+                    let at = at + vec2(8.0, 10.0);
+                    let look = xs(theme::muted()).size(12.0, 16.0);
+                    let wide = look.weight(600.0).label(ui, at, group.name()).rect.width();
+                    let same = |line: &&Line| matches!(line, Line::Agent(of, _) if of == group);
+                    let count = lines.iter().filter(same).count();
+                    look.at(ui.painter(), at + vec2(wide + 6.0, 0.0), &count.to_string());
+                }
+                Line::More(project, rest) => {
+                    let place = Rect::from_min_size(at + vec2(0.0, 1.0), vec2(wide, height - 4.0));
+                    self.more_line(ui, place, project, *rest);
+                }
+                Line::Archive => {
+                    let line = Rect::from_min_size(at + vec2(0.0, 5.0), vec2(wide, 28.0));
+                    let holds = archive.iter().any(|thread| self.is_thread_in_main(&thread.id));
+                    self.archive_line(ui, line, archive.len(), holds);
+                }
+                Line::Agent(_, thread) => {
+                    let (away, share) = self.rows.now(&thread.id, time);
+                    let row = Rect::from_min_size(at + vec2(0.0, away + 1.0), vec2(wide, height - 2.0));
+                    if self.switcher.as_mut().is_some_and(|list| list.goes_to(&thread.id)) {
+                        ui.scroll_to_rect(row.translate(vec2(0.0, -away)).expand(8.0), None);
+                    }
+                    if ui.is_rect_visible(row) {
+                        self.status.drawn.thread_rows = true;
+                        let (since, before) = (motion::mark(ui), ui.opacity());
+                        ui.multiply_opacity(share);
+                        self.row(ui, row, thread, self.is_thread_in_main(&thread.id));
+                        ui.set_opacity(before);
+                        self.rows.keep(thread.id.clone(), motion::painted(ui, since));
+                    }
+                }
             }
-            if ui.is_rect_visible(row) {
-                self.status.drawn.thread_rows = true;
-                let (since, before) = (motion::mark(ui), ui.opacity());
-                ui.multiply_opacity(share);
-                self.row(ui, row, thread, self.is_thread_in_main(&thread.id));
-                ui.set_opacity(before);
-                self.rows.keep(thread.id.clone(), motion::painted(ui, since));
-            }
-        }
-        if !archive.is_empty() {
-            let line = Rect::from_min_size(pos2(left, canvas.top() + more + 5.0), vec2(canvas.width() - 15.0, 28.0));
-            let holds = archive.iter().any(|thread| self.is_thread_in_main(&thread.id));
-            self.archive_line(ui, line, archive.len(), holds);
         }
         if self.rows.moving(time) {
             ui.ctx().request_repaint();
+        }
+    }
+
+    /// The name of a project over its agents. A click closes and opens it.
+    fn project_line(&mut self, ui: &mut Ui, rect: Rect, line: &Line) {
+        let Line::Project { id, count, closed, holds, waits } = line else { return };
+        let response = ui.interact(rect, ui.scope_id().with(("project of the list", id)), Sense::click());
+        let near = ui.rect_contains_pointer(rect);
+        let painter = ui.painter().clone();
+        if near {
+            theme::fill(&painter, rect, 8.0, theme::hover());
+        }
+        crate::keyboard::ring(&painter, &response, 8.0);
+        let middle = rect.center().y;
+        self.project_icon(ui, Rect::from_center_size(pos2(rect.left() + 16.0, middle), vec2(16.0, 16.0)), id);
+        let mut end = rect.right() - 28.0;
+        let mut on_button = false;
+        if near {
+            if self.is_together(id) {
+                let place = square(end - 24.0, middle - 12.0, 24.0);
+                let button = icon_control(ui, place, "Take out of the split", icons::X, 13.0, theme::muted());
+                let button = button.on_hover_text("Take out of the split");
+                on_button |= button.hovered();
+                if button.clicked() {
+                    self.put_project_away(id);
+                }
+                end = place.left();
+            }
+            let place = square(end - 24.0, middle - 12.0, 24.0);
+            let button = icon_control(ui, place, "New agent here", icons::SQUARE_PEN, 13.0, theme::muted());
+            let button = button.on_hover_text("New agent here");
+            on_button |= button.hovered();
+            if button.clicked() {
+                self.new_agent_in(id);
+            }
+            end = place.left();
+        }
+        let name = self.project_name(id);
+        let color = if *holds || !closed { theme::text() } else { theme::muted() };
+        let words = sm(color).size(13.0, 18.0).weight(650.0);
+        let top = middle - 9.0;
+        let left = rect.left() + 32.0;
+        let wide = words.within(&painter, pos2(left, top), &name, end - left - 28.0);
+        let color = if *waits { theme::meter_warning() } else { theme::muted() };
+        xs(color).at(&painter, pos2(left + 8.0 + wide, top + 1.0), &count.to_string());
+        let goal = f32::from(u8::from(!closed));
+        let share = motion::toward(ui.ctx(), response.id.with("opens"), goal, motion::FOLD);
+        motion::chevron(&painter, pos2(rect.right() - 16.0, middle), 14.0, theme::muted(), share);
+        let enabled = ui.is_enabled();
+        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, !closed, &name));
+        let tab = self.stored.tabs.iter().find(|tab| &tab.project == id).map(|tab| tab.id.clone());
+        if let Some(tab) = tab {
+            let menu = egui::Popup::context_menu(&response).frame(crate::title_menu::frame());
+            menu.show(|ui| self.tab_menu(ui, &tab));
+        }
+        let pressed = response.on_hover_cursor(CursorIcon::PointingHand).clicked() && !on_button;
+        if pressed && !self.stored.projects_closed.remove(id) {
+            self.stored.projects_closed.insert(id.clone());
         }
     }
 
@@ -564,8 +704,6 @@ impl App {
         }
         if studio {
             let (_, words) = self.standing(thread);
-            let several = is_own && self.list_projects().len() > 1;
-            let words = if several { format!("{} · {words}", self.project_name(&thread.project_id)) } else { words };
             let room = right - left - if unread { 14.0 } else { 0.0 };
             xs(theme::muted()).within(&painter, pos2(left, rect.top() + 28.0), &words, room);
         } else {
@@ -729,8 +867,6 @@ impl App {
 
     fn row_status(&self, painter: &egui::Painter, at: Pos2, width: f32, thread: &Thread) {
         let (sign, words) = self.standing(thread);
-        let several = thread.outside.is_none() && self.list_projects().len() > 1;
-        let words = if several { format!("{} · {words}", self.project_name(&thread.project_id)) } else { words };
         let mut left = at.x;
         if let Some(color) = sign {
             dot(painter, pos2(left + 4.0, at.y + 8.5), color, thread);
@@ -757,9 +893,10 @@ fn dot(painter: &egui::Painter, center: Pos2, color: Color32, thread: &Thread) {
     }
 }
 
+/// Below the name of its project.
 #[cfg(test)]
 pub fn first_thread_y() -> f32 {
-    HEADER + TOOLS + 4.0 + ROW / 2.0
+    HEADER + TOOLS + 4.0 + crate::outside::HEAD + ROW / 2.0
 }
 
 #[cfg(test)]
@@ -855,7 +992,7 @@ mod tests {
                 app.shell.threads.values_mut().for_each(|thread| thread.settled_at = Some(1));
             }
             let mut mouse = shown(&mut app);
-            let above = if archived { MORE } else { 0.0 };
+            let above = if archived { MORE } else { crate::outside::HEAD };
             let at = pos2(crate::rail::RAIL + crate::app::SIDEBAR - 30.0, HEADER + TOOLS + above + 22.0);
             mouse.click(&mut app, at, 0.5);
             // In Archive there is no such button, so the click opens the thread.
@@ -873,7 +1010,7 @@ mod tests {
         app.shell.loaded = true;
         let mut mouse = shown(&mut app);
         assert_eq!(app.rows.keys()[0], "b");
-        let at = pos2(crate::rail::RAIL + 8.0 + WORDS + 20.0, HEADER + TOOLS + 5.0 + ROW + 6.0);
+        let at = pos2(crate::rail::RAIL + 8.0 + WORDS + 20.0, HEADER + TOOLS + 5.0 + crate::outside::HEAD + ROW + 6.0);
         mouse.click(&mut app, at, 0.5);
         let (_, sent) = wire.asked("orchestration.dispatchCommand");
         assert_eq!((sent["threadId"].as_str(), sent["decision"].as_str()), (Some("b"), Some("accept")), "{sent}");
@@ -889,8 +1026,9 @@ mod tests {
         app.shell.loaded = true;
         assert_eq!((app.stored.active.as_deref(), app.open.as_deref()), (Some("p"), Some("a")));
         let mut mouse = shown(&mut app);
+        // Below the names of both projects.
         let place = app.rows.keys().iter().position(|id| id == "c").unwrap() as f32;
-        mouse.click(&mut app, pos2(X, first_thread_y() + place * ROW), 0.5);
+        mouse.click(&mut app, pos2(X, first_thread_y() + crate::outside::HEAD + place * ROW), 0.5);
         assert_eq!((app.stored.active.as_deref(), app.open.as_deref()), (Some("q"), Some("c")));
         // Only the agents of the project in front.
         app.show_all_projects(false);

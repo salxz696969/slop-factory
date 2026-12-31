@@ -158,6 +158,8 @@ impl Outside {
 struct Own {
     projects: Vec<(String, String, String)>,
     natives: HashSet<String>,
+    /// The conversations that a thread of this app went on from, and when.
+    continued: HashMap<String, i64>,
     scratch: String,
 }
 
@@ -179,7 +181,17 @@ async fn own(app: &App) -> Result<Own, Failure> {
             let natives = statement
                 .query_map([], |row| row.get(0))?
                 .collect::<Result<_, _>>()?;
-            Ok(Own { projects, natives, scratch })
+            let mut statement = tx.prepare_cached(
+                "SELECT json_extract(payload_json, '$.continues.native'), json_extract(payload_json, '$.createdAt')
+                 FROM orchestration_v2_projection_threads
+                 WHERE deleted_at IS NULL AND json_extract(payload_json, '$.continues.native') IS NOT NULL
+                   AND json_extract(payload_json, '$.createdAt') IS NOT NULL",
+            )?;
+            let continued = statement
+                .query_map([], |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))?
+                .collect::<Result<Vec<(String, String)>, _>>()?;
+            let continued = continued.into_iter().filter_map(|(native, at)| Some((native, time::millis(&at)?)));
+            Ok(Own { projects, natives, continued: continued.collect(), scratch })
         })
         .await
 }
@@ -206,13 +218,26 @@ fn name_of(folder: &str, all: &HashSet<String>) -> String {
 }
 
 /// The rows of the list, by their ids.
-fn rows(found: &[(String, Arc<Entry>)], own: &Own, now: i64) -> HashMap<String, Value> {
+fn rows(
+    found: &[(String, Arc<Entry>)],
+    own: &Own,
+    place: impl Fn(&str) -> String,
+    now: i64,
+) -> HashMap<String, Value> {
     let shown = found.iter().filter(|(_, entry)| {
+        // Its copy is in the list, until somebody says more in the original.
+        let goes_on = own
+            .continued
+            .get(&entry.native)
+            .is_some_and(|at| entry.last <= *at);
         !own.natives.contains(&entry.native)
+            && !goes_on
             && !is_temporary(&entry.folder)
             && !Path::new(&entry.folder).starts_with(&own.scratch)
     });
-    let shown: Vec<_> = shown.collect();
+    let shown: Vec<_> = shown
+        .map(|(instance, entry)| (instance, entry, place(&entry.folder)))
+        .collect();
     // The deepest project that holds the folder.
     let project = |folder: &str| {
         let holds = own.projects.iter().filter(|(_, _, root)| {
@@ -220,22 +245,22 @@ fn rows(found: &[(String, Arc<Entry>)], own: &Own, now: i64) -> HashMap<String, 
         });
         holds.max_by_key(|(_, _, root)| root.len())
     };
-    let folders = shown.iter().map(|(_, entry)| entry.folder.clone());
+    let folders = shown.iter().map(|(.., folder)| folder.clone());
     let folders: HashSet<String> = folders.filter(|folder| project(folder).is_none()).collect();
     let mut out = HashMap::new();
-    for (instance, entry) in shown {
-        let (group, name, id) = match project(&entry.folder) {
+    for (instance, entry, folder) in shown {
+        let (group, name, id) = match project(&folder) {
             Some((id, title, root)) => (root.clone(), title.clone(), Some(id)),
-            None => (entry.folder.clone(), name_of(&entry.folder, &folders), None),
+            None => (folder.clone(), name_of(&folder, &folders), None),
         };
         let runs = !entry.ended && now - entry.last < QUIET;
         let (last, begun) = (time::iso(entry.last), time::iso(entry.first));
-        let continues = entry.agent != Agent::Copilot && Path::new(&entry.folder).is_dir();
+        let continues = entry.agent != Agent::Copilot && Path::new(&folder).is_dir();
         let row = json!({
             "id": entry.id, "projectId": "", "title": entry.title, "providerInstanceId": instance,
             "modelSelection": { "instanceId": instance, "model": entry.model },
             "runtimeMode": "full-access", "interactionMode": "default", "branch": entry.branch,
-            "worktreePath": entry.folder, "lineage": {}, "latestRunId": "outside",
+            "worktreePath": folder, "lineage": {}, "latestRunId": "outside",
             "status": if runs { "running" } else { "completed" }, "latestRunStartedAt": (!runs).then_some(&begun),
             "latestRunCompletedAt": (!runs).then_some(&last), "latestUserMessageAt": last, "lastVisitedAt": last,
             "createdAt": begun, "updatedAt": last,
@@ -252,7 +277,24 @@ async fn look(app: &App) -> Result<HashMap<String, Value>, Failure> {
     let own = own(app).await?;
     let (shared, homes) = (app.shared::<Outside>(), homes(app));
     let found = tokio::task::spawn_blocking(move || shared.look(&homes)).await?;
-    Ok(rows(&found, &own, time::now_ms()))
+    let moved = app.shared::<crate::moved::Moved>();
+    Ok(rows(
+        &found,
+        &own,
+        |folder| moved.place(folder),
+        time::now_ms(),
+    ))
+}
+
+/// The folders of all conversations that were read so far.
+pub fn folders(app: &App) -> Vec<String> {
+    let shared = app.shared::<Outside>();
+    let known = shared.known.lock().unwrap_or_else(PoisonError::into_inner);
+    let entries = known.values().filter_map(|(.., entry)| entry.as_ref());
+    entries
+        .map(|entry| entry.folder.clone())
+        .filter(|folder| !is_temporary(folder))
+        .collect()
 }
 
 /// Tells an app about the conversations as they come, change and go, as long as it listens.
@@ -392,13 +434,17 @@ pub async fn prepare(app: &App, input: &mut Value) -> Result<Result<(), String>,
             "Only an account of {name} with this chat can go on with it."
         )));
     }
+    let folder = row["worktreePath"]
+        .as_str()
+        .unwrap_or(&entry.folder)
+        .to_owned();
     let project = match row["outside"]["project"].as_str() {
         Some(project) => project.to_owned(),
         None => {
             let project = time::uuid();
             let made = json!({
                 "type": "project.create", "commandId": time::uuid(), "projectId": project,
-                "title": row["outside"]["name"], "workspaceRoot": entry.folder, "scripts": [],
+                "title": row["outside"]["name"], "workspaceRoot": folder, "scripts": [],
             });
             match crate::core::projects::change(app, made).await? {
                 Ok(_) => project,
@@ -406,15 +452,14 @@ pub async fn prepare(app: &App, input: &mut Value) -> Result<Result<(), String>,
             }
         }
     };
-    let is_root =
-        row["outside"]["project"].is_null() || row["outside"]["group"] == entry.folder.as_str();
+    let is_root = row["outside"]["project"].is_null() || row["outside"]["group"] == folder.as_str();
     input["projectId"] = json!(project);
     input["title"] = json!(entry.title);
     input["generateTitle"] = json!(false);
     input["workspaceStrategy"] = if is_root {
         json!({ "type": "root" })
     } else {
-        json!({ "type": "existing_worktree", "worktreePath": entry.folder })
+        json!({ "type": "existing_worktree", "worktreePath": folder })
     };
     input["continues"] = json!({ "driver": entry.agent.driver(), "native": entry.native });
     Ok(Ok(()))
@@ -467,10 +512,12 @@ mod tests {
         let own = Own {
             projects: vec![("p".into(), "Shop".into(), "/work/shop".into())],
             natives: HashSet::from(["ours".to_owned()]),
+            continued: HashMap::new(),
             scratch: "/scratch".into(),
         };
+        let same = |folder: &str| folder.to_owned();
         let at = |text: &str| time::millis(text).unwrap();
-        let shown = rows(&found, &own, at("2026-12-30T10:02:00.000Z"));
+        let shown = rows(&found, &own, same, at("2026-12-30T10:02:00.000Z"));
         let mut ids: Vec<_> = shown.keys().map(String::as_str).collect();
         ids.sort_unstable();
         assert_eq!(ids, ["outside:claude:one", "outside:claude:two"]);
@@ -490,8 +537,26 @@ mod tests {
             (&json!("shop"), &json!("running"))
         );
         // Nobody answered for a long time, so nothing goes on there.
-        let later = rows(&found, &own, at("2026-12-30T11:00:00.000Z"));
+        let later = rows(&found, &own, same, at("2026-12-30T11:00:00.000Z"));
         assert_eq!(later["outside:claude:two"]["status"], "completed");
+        // The old folder went into the project.
+        let went = |folder: &str| folder.replace("/old/shop", "/work/shop/old");
+        let moved = rows(&found, &own, went, at("2026-12-30T11:00:00.000Z"));
+        let two = &moved["outside:claude:two"];
+        assert_eq!(
+            (&two["outside"]["project"], &two["worktreePath"]),
+            (&json!("p"), &json!("/work/shop/old"))
+        );
+        // A thread here went on from it, and later somebody said more there.
+        let mut own = own;
+        for (when, there) in [
+            ("2026-12-30T10:30:00.000Z", false),
+            ("2026-12-30T09:30:00.000Z", true),
+        ] {
+            own.continued = HashMap::from([("one".to_owned(), at(when))]);
+            let shown = rows(&found, &own, same, at("2026-12-30T11:00:00.000Z"));
+            assert_eq!(shown.contains_key("outside:claude:one"), there);
+        }
         assert_eq!(outside.find("outside:claude:one").unwrap().native, "one");
         std::fs::remove_dir_all(root).unwrap();
     }
