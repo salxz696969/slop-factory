@@ -644,6 +644,68 @@ mod tests {
     }
 
     #[test]
+    fn queue_keys_target_the_first_message_to_send_and_the_last_to_edit_or_cancel() {
+        let (mut app, mut wire) = window();
+        for (id, ordinal) in [("first", 1), ("last", 2)] {
+            let run = json!({ "id": id, "status": "queued", "userMessageId": id, "ordinal": ordinal });
+            app.conversation.runs.insert(id.into(), serde_json::from_value(run).unwrap());
+            app.conversation.messages.insert(id.into(), id.into());
+        }
+        draw(&mut app, vec![key(Key::ArrowUp, Modifiers::ALT)]);
+        assert_eq!(app.stored.draft("a"), "last");
+        assert_eq!(app.stored.editing["a"].run, "last");
+        press(&mut app, Key::Escape);
+        assert_eq!(app.stored.draft("a"), "");
+        draw(&mut app, vec![key(Key::Backspace, CTRL_SHIFT)]);
+        let (_, cancel) = wire.command();
+        assert_eq!(cancel["type"], "queued-run.cancel");
+        assert_eq!(cancel["runId"], "last");
+        draw(&mut app, vec![key(Key::Enter, CTRL_SHIFT)]);
+        let (_, send) = wire.command();
+        assert_eq!(send["type"], "queued-run.start");
+        assert_eq!(send["runId"], "first");
+        assert!(!sent(&mut wire));
+    }
+
+    #[test]
+    fn approval_shortcuts_answer_only_the_pending_request() {
+        for (letter, decision) in [(Key::Y, "accept"), (Key::D, "decline")] {
+            let (mut app, mut wire) = window();
+            let request = json!({ "id": "q", "kind": "approval", "status": "pending" });
+            app.conversation.requests.push(serde_json::from_value(request).unwrap());
+            draw(&mut app, vec![key(letter, Modifiers::ALT)]);
+            let (_, answer) = wire.command();
+            assert_eq!(answer["type"], "runtime-request.respond");
+            assert_eq!(answer["requestId"], "q");
+            assert_eq!(answer["decision"], decision);
+            assert!(!sent(&mut wire));
+        }
+    }
+
+    #[test]
+    fn copy_shortcuts_distinguish_the_thread_link_folder_and_file() {
+        let (mut app, mut wire) = window();
+        app.open_view(crate::viewers::View::File("test.txt".into()));
+        let (request, _) = wire.asked("projects.readFile");
+        app.finish(request, Ok(json!({ "contents": "sample text" })));
+        let alt_shift = Modifiers::ALT | Modifiers::SHIFT;
+        for (letter, held, expected) in [
+            (Key::C, CTRL_SHIFT, app.thread_link("a")),
+            (Key::C, alt_shift, "/p".into()),
+            (Key::Y, alt_shift, "sample text".into()),
+        ] {
+            let input = RawInput { events: vec![key(letter, held)], ..RawInput::default() };
+            let mut output = app.ctx.clone().run_ui(input, |ui| app.window(ui));
+            output.textures_delta.clear();
+            let copied = output.platform_output.commands.iter().find_map(|command| match command {
+                eframe::egui::OutputCommand::CopyText(text) => Some(text),
+                _ => None,
+            });
+            assert_eq!(copied, Some(&expected));
+        }
+    }
+
+    #[test]
     fn escape_closes_only_the_menu() {
         let (mut app, wire) = window();
         let run = json!({ "id": "r", "status": "running", "ordinal": 1 });
