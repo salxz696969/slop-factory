@@ -12,6 +12,8 @@ Usage: slop [--state-dir <folder>] [--window <id>] <command>
   commands                List desktop commands and their availability
   run <command-id>        Run a command from the desktop command menu
   thread <id>             Open a thread
+  split <id> <side>       Open a thread at the left, right, above or below of the one with the
+                          keyboard, or here in its place
   file <path>              Open a file
   page <url> [thread-id]   Open an in-app browser tab
   browser <command> <tab-id> [json]
@@ -54,6 +56,7 @@ fn action(args: &[String]) -> Result<Action, String> {
         [window, command] if window == "window" => Action::Window { command: command.clone() },
         [command] if command == "commands" => Action::Commands,
         [run, command] if run == "run" => Action::Run { command: command.clone() },
+        [command, id, side] if command == "split" => Action::SplitThread { id: id.clone(), side: side.clone() },
         [command, id] if command == "thread" => Action::OpenThread { id: id.clone() },
         [command, path] if command == "file" => Action::OpenFile { path: absolute(Path::new(path))? },
         [command, url] if command == "page" => Action::OpenPage { url: url.clone() },

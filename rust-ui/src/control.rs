@@ -327,82 +327,96 @@ fn answer(stream: &TcpStream, proof: &[u8; 32], send: &SyncSender<Work>, wake: &
 
 impl App {
     fn cli_action(&mut self, ui: &Ui, action: Action, answer: Answer) {
-        let reply =
-            match action {
-                Action::State => {
-                    let projects: Vec<_> = self.shell.projects.iter()
+        let reply = match action {
+            Action::State => {
+                let projects: Vec<_> = self
+                    .shell
+                    .projects
+                    .iter()
                     .map(|project| json!({ "id": project.id, "title": project.title, "path": project.workspace_root }))
                     .collect();
-                    let mut threads: Vec<_> = self.shell.threads.values().collect();
-                    threads.sort_unstable_by(|left, right| left.id.cmp(&right.id));
-                    let threads: Vec<_> = threads
-                        .iter()
-                        .map(|thread| json!({ "id": thread.id, "title": thread.title, "project": thread.project_id }))
-                        .collect();
-                    Ok(json!({
-                        "connected": self.connected, "activeProject": self.stored.active_project(),
-                        "activeTab": self.stored.active, "activeThread": self.open,
-                                                         "lastSpokenLine": self.last_spoken,
-                        "tabs": self.stored.tab_projects(), "projects": projects, "threads": threads,
+                let mut threads: Vec<_> = self.shell.threads.values().collect();
+                threads.sort_unstable_by(|left, right| left.id.cmp(&right.id));
+                let threads: Vec<_> = threads
+                    .iter()
+                    .map(|thread| json!({ "id": thread.id, "title": thread.title, "project": thread.project_id }))
+                    .collect();
+                Ok(json!({
+                    "connected": self.connected, "activeProject": self.stored.active_project(),
+                    "activeTab": self.stored.active, "activeThread": self.open,
+                                                     "lastSpokenLine": self.last_spoken,
+                    "tabs": self.stored.tab_projects(), "projects": projects, "threads": threads,
+                }))
+            }
+            Action::Commands => Ok(json!(
+                crate::commands::ACTIONS
+                    .iter()
+                    .map(|command| json!({
+                        "id": command.id, "name": self.action_name(command), "group": command.part.name(),
+                        "shortcuts": self.shortcuts.labels(command.id), "unavailable": self.why_not(command.id),
                     }))
+                    .collect::<Vec<_>>()
+            )),
+            Action::Run { command } => self.cli_run(ui, &command),
+            Action::Look { part, value } => self.cli_look(part.as_deref(), value.as_deref()),
+            Action::OpenProject { path } => {
+                if !self.connected || self.is_covered(ui.ctx()) {
+                    let _ =
+                        answer.send(Err("Connect the app and close any open dialog before opening a project.".into()));
+                    return;
                 }
-                Action::Commands => Ok(json!(
-                    crate::commands::ACTIONS
-                        .iter()
-                        .map(|command| json!({
-                            "id": command.id, "name": self.action_name(command), "group": command.part.name(),
-                            "shortcuts": self.shortcuts.labels(command.id), "unavailable": self.why_not(command.id),
-                        }))
-                        .collect::<Vec<_>>()
-                )),
-                Action::Run { command } => self.cli_run(ui, &command),
-                Action::Look { part, value } => self.cli_look(part.as_deref(), value.as_deref()),
-                Action::OpenProject { path } => {
-                    if !self.connected || self.is_covered(ui.ctx()) {
-                        let _ = answer
-                            .send(Err("Connect the app and close any open dialog before opening a project.".into()));
-                        return;
+                ui.ctx().send_viewport_cmd(ViewportCommand::Focus);
+                self.cli_project(&path, answer);
+                return;
+            }
+            Action::OpenThread { id } if !self.is_covered(ui.ctx()) && self.shell.threads.contains_key(&id) => {
+                self.go_to_thread(&id);
+                ui.ctx().send_viewport_cmd(ViewportCommand::Focus);
+                Ok(json!({ "threadId": id }))
+            }
+            Action::SplitThread { id, side } if !self.is_covered(ui.ctx()) && self.shell.threads.contains_key(&id) => {
+                match crate::split::Side::named(&side) {
+                    Some(side) => {
+                        let at = self.focused_thread().map(str::to_owned);
+                        self.split_thread(&id, at.as_deref(), side);
+                        Ok(json!({ "threads": self.main_threads() }))
                     }
-                    ui.ctx().send_viewport_cmd(ViewportCommand::Focus);
-                    self.cli_project(&path, answer);
+                    None => Err("Name a side: left, right, above, below or here.".into()),
+                }
+            }
+            Action::OpenThread { .. } | Action::SplitThread { .. } => {
+                Err("The thread is unavailable in this window.".into())
+            }
+            Action::OpenFile { path } if !self.is_covered(ui.ctx()) => {
+                self.open_file_link(&path);
+                Ok(json!({ "requested": path }))
+            }
+            Action::OpenPage { url } if !self.is_covered(ui.ctx()) => {
+                if let Some(thread) = self.open.clone() {
+                    let payload = json!({ "command": "open", "threadId": thread, "arguments": { "url": url } });
+                    self.cli_rpc(ui, "slop.browser".into(), payload, false, answer);
                     return;
                 }
-                Action::OpenThread { id } if !self.is_covered(ui.ctx()) && self.shell.threads.contains_key(&id) => {
-                    self.go_to_thread(&id);
-                    ui.ctx().send_viewport_cmd(ViewportCommand::Focus);
-                    Ok(json!({ "threadId": id }))
-                }
-                Action::OpenThread { .. } => Err("The thread is unavailable in this window.".into()),
-                Action::OpenFile { path } if !self.is_covered(ui.ctx()) => {
-                    self.open_file_link(&path);
-                    Ok(json!({ "requested": path }))
-                }
-                Action::OpenPage { url } if !self.is_covered(ui.ctx()) => {
-                    if let Some(thread) = self.open.clone() {
-                        let payload = json!({ "command": "open", "threadId": thread, "arguments": { "url": url } });
-                        self.cli_rpc(ui, "slop.browser".into(), payload, false, answer);
-                        return;
-                    }
-                    let url = crate::addresses::whole(&url).ok_or(crate::addresses::ONLY_WEB);
-                    url.map_err(str::to_owned).map(|url| {
-                        let page = self.open_page_tab(&url, crate::browser::DEFAULT);
-                        json!({ "localTabId": page })
-                    })
-                }
-                Action::OpenFile { .. } | Action::OpenPage { .. } => Err("Close the open dialog first.".into()),
-                Action::Rpc { method, payload, first } => {
-                    self.cli_rpc(ui, method, payload, first, answer);
-                    return;
-                }
-                Action::Screen => {
-                    self.take_screen(answer);
-                    ui.ctx().request_repaint();
-                    return;
-                }
-                Action::Input { .. } | Action::Windows | Action::Window { .. } | Action::NewWindow => {
-                    Err("This action needs an active desktop frame.".into())
-                }
-            };
+                let url = crate::addresses::whole(&url).ok_or(crate::addresses::ONLY_WEB);
+                url.map_err(str::to_owned).map(|url| {
+                    let page = self.open_page_tab(&url, crate::browser::DEFAULT);
+                    json!({ "localTabId": page })
+                })
+            }
+            Action::OpenFile { .. } | Action::OpenPage { .. } => Err("Close the open dialog first.".into()),
+            Action::Rpc { method, payload, first } => {
+                self.cli_rpc(ui, method, payload, first, answer);
+                return;
+            }
+            Action::Screen => {
+                self.take_screen(answer);
+                ui.ctx().request_repaint();
+                return;
+            }
+            Action::Input { .. } | Action::Windows | Action::Window { .. } | Action::NewWindow => {
+                Err("This action needs an active desktop frame.".into())
+            }
+        };
         let _ = answer.send(reply);
     }
 

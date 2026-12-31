@@ -8,10 +8,11 @@ slop state
 slop commands
 slop run layout.files
 slop thread $threadId
+slop split $threadId right
 slop file 'D:\UserData\Coding\snapkh\README.md'
 ```
 
-`state` returns project and thread IDs and the open project tabs. `commands` lists the actions in the desktop command menu and explains why an action is unavailable. `run` follows the same path as the command menu, including confirmation dialogs.
+`state` returns project and thread IDs and the open project tabs. `commands` lists the actions in the desktop command menu and explains why an action is unavailable. `run` follows the same path as the command menu, including confirmation dialogs. `split` opens a thread at the `left`, `right`, `above` or `below` of the chat that has the keyboard, or `here` in its place. There is room for three in each direction.
 
 Use `slop run modelPicker.toggle` to choose a model and `slop run composer.effort` to open the same list with the keyboard on its effort slider. `slop run composer.compact` has the agent of the open chat summarize it. Use `slop run composer.increaseEffort` or `slop run composer.decreaseEffort` for one step. Verify the level with `slop screen effort.png`. The commands are disabled for models without adjustable effort.
 

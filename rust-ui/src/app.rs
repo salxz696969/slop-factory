@@ -2106,8 +2106,7 @@ impl App {
             }
         }
         self.finish_thread_drag(ui, content);
-        let live_split = self.has_live_split(ui, content);
-        let grid = self.is_multi_chat() || live_split || self.panes_settling(ui);
+        let grid = self.is_multi_chat() || self.panes_settling(ui);
         if self.choosing {
             self.choose_project(ui, chat);
         } else if chat.width() > 0.0 {
@@ -2156,6 +2155,7 @@ impl App {
             self.agent_note(ui, content);
             self.floating_chat(ui, content, content);
         }
+        self.show_drop(ui, content);
         self.draw_thread_drag(ui);
         self.list_over_chat(ui, over);
         self.clone_cards(ui, content);

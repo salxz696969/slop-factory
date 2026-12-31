@@ -29,6 +29,7 @@ own (`cloud/rust-feat-*`); all of them are merged here, and their notes stand be
 - "Studio" under Look, Layout is the other way to stand: the projects as tabs at the top, short rows in groups, and the limits below them. "Messages" is the one above.
 - A pet walks now and then on the message box or below the list of agents, or is off: "Pet" under Look. It reads while an agent works, is glad when the work is done, and can be patted and carried.
 - The heading over the chat has one button for the side panel, which has a tab each for changes, files, the browser and the repo. Its edge and that of the agents list can be dragged, and close them when they are pushed together. The terminal is behind the three dots.
+- An agent dragged from the list over the chat splits it like the editor of VS Code: at the left, right, top or bottom, whichever is near the mouse, up to three in each direction. In the middle it opens there. The edges between them can be dragged, and a double click makes them even.
 - Buttons, the message box, menus and dialogs are glass with light on their edge. "Glass" under Look makes them and the strips solid.
 - Under Look there are 17 themes with letters of their own, 18 pictures behind the chat, 18 sounds of typing, and sounds for an agent that is done or needs you. All of it can be turned off, also with `slop look`.
 - On a Mac the window has no bar for its title, and the commands are in the menus at the top of the screen.

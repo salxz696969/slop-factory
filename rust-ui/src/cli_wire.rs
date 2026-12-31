@@ -21,6 +21,7 @@ pub enum Action {
     Look { part: Option<String>, value: Option<String> },
     OpenProject { path: String },
     OpenThread { id: String },
+    SplitThread { id: String, side: String },
     OpenFile { path: String },
     OpenPage { url: String },
     Rpc { method: String, payload: Value, first: bool },

@@ -162,6 +162,9 @@ pub struct Stored {
     /// Extra threads shown alongside the primary thread in the main chat grid, keyed by tab id (or "home").
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extra_threads: BTreeMap<String, Vec<String>>,
+    /// How those threads share the main chat area, by the same id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub splits: BTreeMap<String, crate::split::Split>,
     /// How large everything is drawn, on top of the text size of Windows: 1.25 is 125%.
     pub zoom: Option<f32>,
     pub sidebar_hidden: bool,
