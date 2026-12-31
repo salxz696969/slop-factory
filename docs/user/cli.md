@@ -32,6 +32,10 @@ The method registrations and handlers in the Rust server define the JSON fields.
 
 `slop voice live` lets the app say aloud what the agent of the open chat does while it works. With `slop voice matters` it only says which chat is finished, failed or needs you. `slop voice off` ends both, and `slop voice` shows what is chosen. The last line that was said is `lastSpokenLine` in `slop state`.
 
+## Chats from outside
+
+`slop outside on` also lists the chats of agents that this app did not start: Claude Code, Codex and Copilot in a terminal or in another app. They are below your own agents, by folder or project, and move along while their agent works. `slop thread <id>` opens one. A message to it starts an agent here that goes on from a copy, so the other program keeps its chat as it was. Copilot chats, and chats whose folder is gone, can only be read. `slop outside off` hides them.
+
 ## Look and pets
 
 `slop look` shows how the app looks now under `look`, and everything there is to choose under `options`. `slop look <part> <value>` changes one part in all windows at once. Use `on` or `off` for a switch, and `none` for no background, no typing sound or no hat. `layout` is `messages` (projects at the left) or `studio` (projects as tabs at the top, short rows in groups, and the limits below them). `meters` is what the computer does, at the foot of the list.

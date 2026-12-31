@@ -77,6 +77,17 @@ fn folder(tx: &rusqlite::Connection, thread: &Value) -> Result<String, Failure> 
         .query_row([text(thread, "projectId")], |row| row.get(0))?)
 }
 
+/// The conversation of another program that the first run of a thread goes on from.
+fn outside(thread: &Value, run: &Value, driver: &str) -> Option<super::fork::Copy> {
+    let source = &thread["continues"];
+    let native = source["native"].as_str()?;
+    (run["ordinal"] == 1 && source["driver"] == driver).then(|| super::fork::Copy {
+        native: native.to_owned(),
+        until: None,
+        from: json!({ "providerThreadId": native }),
+    })
+}
+
 fn plan(tx: &rusqlite::Connection, thread_id: &str, run_id: &str) -> Result<Option<Plan>, Failure> {
     let (Some(thread), Some(run)) = (
         get(tx, Table::Threads, thread_id)?,
@@ -106,7 +117,10 @@ fn plan(tx: &rusqlite::Connection, thread_id: &str, run_id: &str) -> Result<Opti
     let owned = |value: &Value, name: &str| text(value, name).to_owned();
     let attempt = owned(&run, "activeAttemptId");
     let copy = if provider_thread["nativeThreadRef"].is_null() {
-        super::fork::to_copy(tx, &run)?
+        match super::fork::to_copy(tx, &run)? {
+            Some(copy) => Some(copy),
+            None => outside(&thread, &run, driver),
+        }
     } else {
         None
     };

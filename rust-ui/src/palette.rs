@@ -456,14 +456,14 @@ impl App {
             let sorted = |commands| ranked(commands).into_iter().map(|(_, it)| it).collect();
             return groups.into_iter().map(|(name, commands)| (name, sorted(commands))).collect();
         }
-        let threads = self.shell.threads.values().filter(|it| it.is_listed());
+        let threads = self.shell.threads.values().filter(|it| it.is_listed() || it.outside.is_some());
         if words.is_empty() {
             let mut groups = self.first_screen();
             if !only_actions {
                 let mut recent: Vec<_> = threads.filter(|it| self.open.as_ref() != Some(&it.id)).collect();
                 recent.sort_by_key(|it| (-it.active_at().max(it.last_visited_at.unwrap_or(0)), it.id.clone()));
                 let line = |thread: &Thread| {
-                    let detail = self.project_name(&thread.project_id);
+                    let detail = self.place_name(thread);
                     Command { detail, below: Below::Nothing, ..self.thread_command(thread) }
                 };
                 groups.push(("Recent threads", recent.into_iter().take(RECENT).map(line).collect()));
@@ -487,7 +487,7 @@ impl App {
                     if let Some(rank) = rank(&it.title, &words) {
                         return Some((rank, -it.active_at(), command));
                     }
-                    let project = self.project_name(&it.project_id);
+                    let project = self.place_name(it);
                     let rank = rank(&format!("{} {project}", it.title), &words)?;
                     Some((rank + 1000, -it.active_at(), Command { below: Below::ProjectName(project), ..command }))
                 })

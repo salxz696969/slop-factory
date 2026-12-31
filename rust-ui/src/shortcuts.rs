@@ -539,6 +539,7 @@ impl App {
             crate::floating::COMMAND => self.toggle_float(ui.ctx()),
             "sidebar.toggle" => self.toggle_list(),
             crate::talk::COMMAND => self.toggle_talk(),
+            crate::outside::COMMAND => self.toggle_outside(),
             "navigation.back" | "navigation.forward" => {
                 let threads = &self.shell.threads;
                 let there = |id: &str| threads.contains_key(id);

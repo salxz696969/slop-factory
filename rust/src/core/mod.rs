@@ -6,7 +6,7 @@
 
 pub mod accounts;
 mod branch_names;
-mod claude;
+pub mod claude;
 mod claude_end;
 mod clones;
 mod codex;
@@ -29,7 +29,7 @@ mod moves;
 mod narration;
 mod program;
 pub use program::provide_cli;
-mod projects;
+pub mod projects;
 mod prompt;
 mod providers;
 mod questions;
@@ -42,7 +42,7 @@ mod shadow_home;
 mod signin;
 mod streaming;
 mod titles;
-mod turn;
+pub mod turn;
 
 use crate::App;
 use crate::config::ConfigParts;

@@ -2149,7 +2149,7 @@ impl App {
         x += 32.0;
         let run = self.conversation.items[item].run_id.clone();
         let ended = |run: &String| self.conversation.runs.get(run).is_none_or(|run| run.completed_at.is_some());
-        if let Some(run) = run.filter(|run| !stopped && ended(run)) {
+        if let Some(run) = run.filter(|run| !stopped && ended(run) && !self.is_outside_open()) {
             let fork = icon_control(ui, square(x, rect.top(), 24.0), "Fork", icons::GIT_FORK, 12.0, theme::muted());
             if fork.on_hover_text("Fork from this response").clicked() {
                 self.fork_from(&run);

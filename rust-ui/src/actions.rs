@@ -74,7 +74,7 @@ fn choice_with_keys(ui: &mut Ui, text: &str, keys: &str) -> Response {
 }
 
 /// A line of a context menu, with words only.
-fn choice(ui: &mut Ui, text: &str, color: Color32) -> Response {
+pub fn choice(ui: &mut Ui, text: &str, color: Color32) -> Response {
     let line = choice_of(ui, text, color, 0.0);
     crate::keyboard::line(ui, line).on_hover_text(text)
 }

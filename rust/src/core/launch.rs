@@ -141,6 +141,11 @@ async fn worktree(
 
 async fn launch(call: Call) -> Outcome {
     let (app, mut input) = (call.app, call.payload);
+    if input["outside"].is_string()
+        && let Err(message) = crate::outside::prepare(&app, &mut input).await?
+    {
+        return Ok(Err(refused(&input, &message)));
+    }
     let (thread, project) = (
         text(&input, "threadId").to_owned(),
         text(&input, "projectId").to_owned(),
@@ -397,6 +402,9 @@ fn store(
     merge(&mut thread, &fields);
     if input["group"].is_object() {
         thread["group"] = input["group"].clone();
+    }
+    if input["continues"].is_object() {
+        thread["continues"] = input["continues"].clone();
     }
     if is_new {
         events.push(Event::new("thread.created", thread.clone(), meta.clone()));

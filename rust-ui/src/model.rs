@@ -113,6 +113,21 @@ pub struct Thread {
     pub last_visited_at: Option<i64>,
     #[serde(deserialize_with = "time")]
     pub deleted_at: Option<i64>,
+    pub outside: Option<Outside>,
+}
+
+/// Where a chat is from that another program started.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Outside {
+    /// The name of its program.
+    pub agent: String,
+    /// The folder it is listed under, and its name.
+    pub group: String,
+    pub name: String,
+    pub project: Option<String>,
+    /// An agent of this app can go on from a copy.
+    pub continues: bool,
 }
 
 /// How a reply that ended normally left the work, as a small model of the server read it.
@@ -267,8 +282,10 @@ impl Thread {
         self.settled_at.is_some()
     }
 
+    /// Whether an agent of this app works.
     pub fn is_running(&self) -> bool {
-        matches!(self.runtime(), Some("preparing" | "queued" | "starting" | "running" | "waiting"))
+        self.outside.is_none()
+            && matches!(self.runtime(), Some("preparing" | "queued" | "starting" | "running" | "waiting"))
     }
 
     /// Whether it can go on in another project: not while it works or asks something, and not when it
@@ -310,7 +327,8 @@ impl Thread {
 
     /// Helpers of a thread have rows of their own nowhere in the list.
     pub fn is_listed(&self) -> bool {
-        self.deleted_at.is_none()
+        self.outside.is_none()
+            && self.deleted_at.is_none()
             && self.archived_at.is_none()
             && self.lineage.relationship_to_parent.as_deref() != Some("subagent")
             && !self.lineage.side_chat
@@ -332,7 +350,7 @@ impl Shell {
     /// The projects that were used last, at most eight.
     pub fn recent_projects(&self) -> Vec<String> {
         let mut latest: BTreeMap<&str, i64> = BTreeMap::new();
-        for thread in self.threads.values().filter(|thread| thread.deleted_at.is_none()) {
+        for thread in self.threads.values().filter(|it| it.deleted_at.is_none() && it.outside.is_none()) {
             let used = thread.latest_user_message_at.or(thread.created_at).unwrap_or(0);
             let known = latest.entry(&thread.project_id).or_insert(used);
             *known = used.max(*known);
@@ -355,8 +373,18 @@ impl Shell {
                 let snapshot = &mut item["snapshot"];
                 self.projects = read(snapshot["projects"].take());
                 let threads: Vec<Thread> = read(snapshot["threads"].take());
-                self.threads = threads.into_iter().map(|thread| (thread.id.clone(), thread)).collect();
+                self.threads.retain(|_, thread| thread.outside.is_some());
+                let threads = threads.into_iter().map(|thread| (thread.id.clone(), thread));
+                self.threads.extend(threads);
                 self.loaded = true;
+            }
+            Some("outside") => {
+                for id in item["removed"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                    self.threads.remove(id);
+                }
+                for thread in read::<Thread>(item["threads"].take()) {
+                    self.threads.insert(thread.id.clone(), thread);
+                }
             }
             Some("project.updated") => {
                 if let Some(project) = known(item["project"].take()) {

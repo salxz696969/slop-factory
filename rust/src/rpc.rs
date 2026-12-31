@@ -387,7 +387,21 @@ fn cursor(app: &App, payload: &Value) -> Option<i64> {
         .filter(|after| app.identity.runs.holds(log, *after) && *after <= *app.db.events().borrow())
 }
 
+/// The threads of this app, and beside them the chats that others started.
 async fn subscribe_shell(app: &App, payload: &Value, reply: &Reply) -> Outcome {
+    if payload["outsideChats"] != true {
+        return subscribe_own(app, payload, reply).await;
+    }
+    tokio::select! {
+        outcome = subscribe_own(app, payload, reply) => outcome,
+        () = async {
+            crate::outside::tell(app, reply).await;
+            std::future::pending::<()>().await;
+        } => Ok(Ok("null".to_owned())),
+    }
+}
+
+async fn subscribe_own(app: &App, payload: &Value, reply: &Reply) -> Outcome {
     let mut live = app.db.events();
     let runs = app.identity.runs.clone();
     let without = shell::Without {
@@ -432,6 +446,18 @@ async fn subscribe_thread(app: &App, payload: &Value, reply: &Reply) -> Outcome 
     let bounded = phone || payload["acceptBoundedSnapshot"] == true;
     let id = thread_id.clone();
     let after = cursor(app, payload);
+    if crate::outside::is_outside(&thread_id) {
+        if crate::outside::follow(app, &thread_id, reply)
+            .await?
+            .is_some()
+        {
+            return Ok(Ok("null".to_owned()));
+        }
+        return Ok(Err(failed(json!({
+            "_tag": "OrchestrationV2GetThreadProjectionError", "threadId": &*thread_id,
+            "message": "This chat is not there any more.",
+        }))));
+    }
     let first = app
         .db
         .read(move |connection| {

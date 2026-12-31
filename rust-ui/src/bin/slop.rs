@@ -30,6 +30,7 @@ Usage: slop [--state-dir <folder>] [--window <id>] <command>
   desktop status|stop      See which thread controls the laptop's screen, or take it back
   voice [off|matters|live]
                           See or choose what the app says aloud while agents work
+  outside <on|off>        List the chats of agents that this app did not start
   look [<part> <value>]    See how the app looks and what there is to choose, or change one part
   input <json>             Send click, move, button, scroll, key, or text to the app
   --version               Print the release number";
@@ -82,6 +83,10 @@ fn action(args: &[String]) -> Result<Action, String> {
         }
         [command, mode] if command == "voice" && ["off", "matters", "live"].contains(&&**mode) => {
             let patch = json!({ "patch": { "liveTalk": mode } });
+            Action::Rpc { method: "server.updateSettings".into(), payload: patch, first: false }
+        }
+        [command, on] if command == "outside" && (on == "on" || on == "off") => {
+            let patch = json!({ "patch": { "outsideChats": on == "on" } });
             Action::Rpc { method: "server.updateSettings".into(), payload: patch, first: false }
         }
         [command] if command == "look" => Action::Look { part: None, value: None },

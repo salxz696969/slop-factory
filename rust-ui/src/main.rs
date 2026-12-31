@@ -78,6 +78,7 @@ mod new_account;
 mod notices;
 mod occurrences;
 mod order;
+mod outside;
 mod page_host;
 mod pages;
 mod palette;

@@ -380,7 +380,8 @@ impl App {
     }
 
     pub fn ui_busy(&self) -> bool {
-        self.conversation.live_run().is_some() || self.open_thread().is_some_and(Thread::is_running)
+        let works = self.conversation.live_run().is_some() && !self.is_outside_open();
+        works || self.open_thread().is_some_and(Thread::is_running)
     }
 
     /// A new thread was just sent from this draft page and is already shown as a conversation.
@@ -511,6 +512,7 @@ impl App {
             }
             Some(_) if !self.stored.editing.contains_key(&key) => "Send feedback to decline this request",
             // In the narrowest side chat the whole one would run into the buttons below.
+            _ if self.is_outside_open() => "Go on from here",
             _ if width < 230.0 => "Ask anything",
             _ => PLACEHOLDER,
         };
@@ -992,11 +994,12 @@ impl App {
             }
             return;
         }
-        if let Some(command) = text.trim_start().strip_prefix('!') {
+        let outside = self.is_outside_open();
+        if let Some(command) = text.trim_start().strip_prefix('!').filter(|_| !outside) {
             self.start_command(command.trim());
             return;
         }
-        if self.run_own_command(&text) {
+        if !outside && self.run_own_command(&text) {
             return;
         }
         let files = match self.files_to_send() {
@@ -1019,6 +1022,12 @@ impl App {
         }
         let unsent = self.take_draft(&key, &text);
         self.composer.height = 0.0;
+        if outside {
+            // The model of the chat can be one that is not offered any more.
+            let model = if self.model_entry(&model).is_some() { model } else { self.new_model() };
+            let mode = self.chosen_mode();
+            return self.continue_outside(unsent, &model, &mode, &files);
+        }
         if self.open.is_none() {
             let mode = self.chosen_mode();
             self.launch(unsent, &model, &mode, files);

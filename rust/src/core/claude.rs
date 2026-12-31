@@ -1625,7 +1625,7 @@ impl Active {
 }
 
 /// The text in a tool's answer, which is a text or a list of blocks.
-fn content_text(content: &Value) -> String {
+pub fn content_text(content: &Value) -> String {
     match content {
         Value::String(text) => text.clone(),
         Value::Array(blocks) => blocks
@@ -1644,6 +1644,21 @@ fn exit_code(output: &str) -> Option<i64> {
         .strip_prefix("Exit code ")?;
     let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
     rest[..digits].parse().ok()
+}
+
+/// The same for a call that was read from a file.
+pub fn tool_fields_of(
+    name: &str,
+    input: &Value,
+    status: &str,
+    output: Option<(&Value, &Value)>,
+) -> (&'static str, Value) {
+    let tool = Tool {
+        name: name.to_owned(),
+        input: input.clone(),
+        started: String::new(),
+    };
+    tool_fields(&tool, status, output)
 }
 
 /// How the timeline shows a tool: as a command, a change to a file, a search or something else.

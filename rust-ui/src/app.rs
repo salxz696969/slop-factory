@@ -170,6 +170,12 @@ pub enum Topic {
     Quiet,
     /// A new thread, with the text of its first message.
     /// A copy of the open thread, with its id.
+    /// A chat from outside goes on in a thread of this app.
+    Continued {
+        thread: String,
+        from: String,
+        unsent: Unsent,
+    },
     Forked(String),
     /// A message under way: the draft it came from, and all of it to put back.
     Sent {
@@ -444,6 +450,10 @@ pub struct App {
     pub float: crate::floating::Float,
     /// The list shows what is in Archive. It is closed again at each start.
     pub archive_open: bool,
+    /// How many chats from outside a folder shows, when that is not the usual number.
+    pub outside_shown: HashMap<String, usize>,
+    /// A thread that is opened as soon as the list has it.
+    pub goes_to: Option<String>,
     /// Requests that were answered from the list and wait for the server.
     pub answered: HashSet<String>,
     /// What the message box took of the height in the last picture.
@@ -674,6 +684,8 @@ impl App {
             to_box: Default::default(),
             float: Default::default(),
             archive_open: false,
+            outside_shown: HashMap::new(),
+            goes_to: None,
             answered: HashSet::new(),
             room: 136.0,
             terminals: Terminals::default(),
@@ -886,6 +898,9 @@ impl App {
 
     /// Changes something about a thread. The server answers with an event that all windows get.
     pub fn command(&mut self, what: &'static str, mut command: Value) {
+        if command["threadId"].as_str().is_some_and(|id| id.starts_with("outside:")) {
+            return self.say("This chat was not started here, so it can only be read.");
+        }
         command["commandId"] = new_id().into();
         self.ask("orchestration.dispatchCommand", command, Topic::Action(what));
     }
@@ -958,7 +973,7 @@ impl App {
         self.timeline.older_failed = None;
         self.favicons.clear();
         self.stream = None;
-        self.ask("orchestration.subscribeShell", json!({}), Topic::Shell);
+        self.ask("orchestration.subscribeShell", json!({ "outsideChats": true }), Topic::Shell);
         self.ask("subscribeServerConfig", json!({ "hostPressure": true }), Topic::Config);
         self.ask("projects.ensureScratch", json!({}), Topic::Laptop);
         self.ask("subscribeTerminalMetadata", json!({}), Topic::TerminalList);
@@ -1036,6 +1051,7 @@ impl App {
             Some(Topic::Shell) => {
                 values.into_iter().for_each(|value| self.shell.apply(value));
                 self.settle_tabs();
+                self.go_to_made();
             }
             Some(Topic::TerminalList) => values.iter().for_each(|value| self.list_terminals(value)),
             Some(Topic::Terminal(owner, terminal)) => {
@@ -1212,6 +1228,9 @@ impl App {
             (Some(Topic::PageReported(tab)), Err(_)) => self.tab_forgotten(&tab),
             (Some(Topic::Restore(draft, file)), outcome) => self.hear_restore(&draft, file, outcome),
             (Some(Topic::Mention(query)), outcome) => self.hear_mention(&query, outcome),
+            (Some(Topic::Continued { thread, from, unsent }), outcome) => {
+                self.hear_continued(thread, &from, unsent, outcome);
+            }
             (Some(Topic::Forked(id)), outcome) => match outcome {
                 Ok(_) => self.show_thread(&id),
                 Err(problem) => self.say(format!("The thread was not forked. {problem}")),
@@ -1346,7 +1365,9 @@ impl App {
 
     /// Opens a thread wherever it is, with a tab of its project.
     pub fn go_to_thread(&mut self, id: &str) {
-        let project = self.shell.threads.get(id).map(|thread| thread.project_id.clone());
+        // A chat from outside belongs to no tab, so it opens in the one in front.
+        let thread = self.shell.threads.get(id).filter(|thread| thread.outside.is_none());
+        let project = thread.map(|thread| thread.project_id.clone());
         if let Some(project) = project.filter(|project| Some(project) != self.project_id().as_ref()) {
             if self.is_laptop(&project) {
                 self.stored.open.insert(project, id.to_owned());
@@ -1388,7 +1409,8 @@ impl App {
         self.composer.focus = true;
         self.area = Area::Chat;
         // The list does not know a thread yet that was started just now, in the project on the screen.
-        let project = self.shell.threads.get(id).map(|thread| thread.project_id.clone());
+        let thread = self.shell.threads.get(id).filter(|thread| thread.outside.is_none());
+        let project = thread.map(|thread| thread.project_id.clone());
         let target_project = project.or_else(|| self.project_id());
         let mut distinct = false;
         if let Some(active_id) = self.stored.active.clone()

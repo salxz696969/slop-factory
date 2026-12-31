@@ -17,6 +17,7 @@ mod home;
 mod media;
 mod message_search;
 mod meters;
+mod outside;
 mod paths;
 mod phone_page;
 mod phone_push;
@@ -110,6 +111,7 @@ fn modules(
     secrets::register(registry, config);
     core::register(registry, config);
     usage::register(registry);
+    outside::register(registry);
     Ok(())
 }
 
@@ -413,6 +415,13 @@ async fn history(
     if view == "work" {
         // Only the original folds work away, so nobody can ask this server for the rest of it.
         return broken("folded work can only be read by the server that folded it".into());
+    }
+    if outside::is_outside(&thread_id) {
+        return match outside::older(&app, &thread_id, given("cursor")).await {
+            Ok(Some(page)) => json_response(StatusCode::OK, page),
+            Ok(None) => no_thread(),
+            Err(error) => broken(error),
+        };
     }
     let asked = thread::Asked {
         cursor: given("cursor").trim().to_owned(),

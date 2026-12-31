@@ -102,7 +102,8 @@ impl App {
                     self.priority_card(ui, left, width, bottom + 32.0)
                 }
                 Settings::General => {
-                    let bottom = self.browser_card(ui, left, width, top);
+                    let bottom = self.outside_card(ui, left, width, top);
+                    let bottom = self.browser_card(ui, left, width, bottom + 32.0);
                     let mut bottom = self.talk_card(ui, left, width, bottom + 32.0);
                     if self.update.is_able() {
                         bottom = self.update_line(ui, left, width, bottom + 32.0);

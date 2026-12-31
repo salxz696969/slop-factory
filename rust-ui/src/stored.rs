@@ -6,7 +6,7 @@ use crate::edit::Unsaved;
 use crate::viewers::{View, Viewers};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -165,6 +165,9 @@ pub struct Stored {
     /// How those threads share the main chat area, by the same id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub splits: BTreeMap<String, crate::split::Split>,
+    /// The folders of chats from outside that show only their names.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub outside_closed: BTreeSet<String>,
     /// How large everything is drawn, on top of the text size of Windows: 1.25 is 125%.
     pub zoom: Option<f32>,
     pub sidebar_hidden: bool,

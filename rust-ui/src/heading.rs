@@ -48,7 +48,10 @@ impl App {
 
         // Where it works, below the title.
         let small = xs(theme::muted()).size(12.0, 16.0);
-        let name = self.project_name(&project);
+        let name = match &thread {
+            Some(thread) if !several => self.place_name(thread),
+            _ => self.project_name(&project),
+        };
         let mut x = left + small.within(ui.painter(), pos2(left, line), &name, (right - left) * 0.5) + 12.0;
         let branch = match &thread {
             Some(thread) => self.branch_of(thread),

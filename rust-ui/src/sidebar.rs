@@ -88,7 +88,8 @@ impl App {
     }
 
     fn wanted_model(&self) -> ModelSelection {
-        let latest = || self.shell.threads.values().max_by_key(|thread| thread.created_at);
+        let own = || self.shell.threads.values().filter(|thread| thread.outside.is_none());
+        let latest = || own().max_by_key(|thread| thread.created_at);
         let latest = || {
             latest()
                 .map(|thread| crate::context::without_own_size(&thread.model_selection))
@@ -131,8 +132,13 @@ impl App {
 
     /// How the pet below the list feels: what needs the person goes before what is done.
     fn mood_of_all(&self) -> Mood {
-        let moods: Vec<Mood> =
-            self.shell.threads.values().filter(|it| !it.is_archived()).map(|it| self.mood_of(it)).collect();
+        let moods: Vec<Mood> = self
+            .shell
+            .threads
+            .values()
+            .filter(|it| !it.is_archived() && it.outside.is_none())
+            .map(|it| self.mood_of(it))
+            .collect();
         let first = [Mood::Asks, Mood::Busy, Mood::Worried, Mood::Proud, Mood::Awake];
         first.into_iter().find(|mood| moods.contains(mood)).unwrap_or(Mood::Awake)
     }
@@ -164,6 +170,7 @@ impl App {
             ui.spacing_mut().item_spacing.y = 0.0;
             if !self.search_list(ui, &projects) {
                 self.agents(ui, list);
+                self.outside_list(ui, list.width());
             }
             ui.add_space(8.0);
         });
@@ -310,14 +317,14 @@ impl App {
         let in_archive = |thread: &&Thread| open_archive || self.is_thread_in_main(&thread.id);
         let old: Vec<Thread> = archive.iter().filter(in_archive).cloned().collect();
         if threads.is_empty() && archive.is_empty() {
-            if self.shell.loaded {
+            if self.shell.loaded && !self.has_outside() {
                 self.no_agents(ui, list);
             }
             return;
         }
 
         let studio = self.is_studio();
-        let usual = if studio { SHORT } else { ROW };
+        let usual = self.row_height();
         let (mut names, mut last) = (Vec::new(), None);
         let mut places = Vec::new();
         let mut top = if studio { 0.0 } else { 4.0 };
@@ -344,7 +351,7 @@ impl App {
             top += if archive.is_empty() { 0.0 } else { MORE };
         }
         let (canvas, _) = ui.allocate_exact_size(vec2(list.width(), top), Sense::hover());
-        if threads.is_empty() {
+        if threads.is_empty() && !self.has_outside() {
             let room = list.with_min_y(canvas.top() + MORE + 8.0);
             if room.height() > 120.0 {
                 self.no_agents(ui, room);
@@ -390,6 +397,10 @@ impl App {
         }
     }
 
+    pub fn row_height(&self) -> f32 {
+        if self.is_studio() { SHORT } else { ROW }
+    }
+
     fn archive_line(&mut self, ui: &Ui, line: Rect, count: usize) {
         let response = ui.interact(line, ui.scope_id().with("archive"), Sense::click());
         let painter = ui.painter();
@@ -428,7 +439,7 @@ impl App {
         request.is_some_and(|request| !request.id.is_empty() && !self.answered.contains(&request.id))
     }
 
-    fn row(&mut self, ui: &mut Ui, rect: Rect, thread: &Thread, open: bool) {
+    pub fn row(&mut self, ui: &mut Ui, rect: Rect, thread: &Thread, open: bool) {
         let response = ui.interact(rect, ui.scope_id().with(("thread", &thread.id)), Sense::click_and_drag());
         // Also over the small buttons in the row, which take the hover away from it. While Ctrl+Tab goes through the list
         // only its row is lit, wherever the mouse rests.
@@ -461,7 +472,8 @@ impl App {
         // The title of the thread, and what there is to say about it in signs.
         let when = clock::ago(thread.active_at(), self.now);
         let when = xs(theme::muted()).lay(&painter, &when, 60.0);
-        let archives = hovered && !faded;
+        let is_own = thread.outside.is_none();
+        let archives = hovered && !faded && is_own;
         let mut end = right;
         let mut on_button = false;
         if archives {
@@ -485,7 +497,7 @@ impl App {
                 end = place.left() - 2.0;
             }
         } else {
-            if open {
+            if open && is_own {
                 self.peek.record(rect, "thread.settle");
             }
             end -= when.size().x;
@@ -532,7 +544,7 @@ impl App {
         }
         if studio {
             let (_, words) = self.standing(thread);
-            let several = self.list_projects().len() > 1;
+            let several = is_own && self.list_projects().len() > 1;
             let words = if several { format!("{} · {words}", self.project_name(&thread.project_id)) } else { words };
             let room = right - left - if unread { 14.0 } else { 0.0 };
             xs(theme::muted()).within(&painter, pos2(left, rect.top() + 28.0), &words, room);
@@ -548,7 +560,10 @@ impl App {
         }
 
         let response = response.on_hover_cursor(CursorIcon::PointingHand);
-        egui::Popup::context_menu(&response).show(|ui| self.thread_menu(ui, &thread.id));
+        egui::Popup::context_menu(&response).show(|ui| match is_own {
+            true => self.thread_menu(ui, &thread.id),
+            false => self.outside_menu(ui, thread),
+        });
         // The words of the button stand where the card would be.
         if hovered && !on_button {
             self.thread_card(ui, rect, thread);
@@ -568,7 +583,7 @@ impl App {
                 self.go_to_thread(&thread.id);
             }
         }
-        if response.double_clicked() {
+        if response.double_clicked() && is_own {
             let text = thread.title.clone();
             self.renaming = Some(Renaming { thread: thread.id.clone(), text, started: false, tries: 0 });
         }
@@ -672,7 +687,7 @@ impl App {
         let since = thread.activity_run_started_at.or(thread.latest_run_started_at);
         let running = || since.map(|since| format!(" for {}", clock::running(since, self.now))).unwrap_or_default();
         match status {
-            Status::Ready => (None, account()),
+            Status::Ready => (None, thread.outside.as_ref().map_or_else(account, |outside| outside.agent.clone())),
             Status::Approval => (Some(theme::meter_warning()), "Wants your permission".into()),
             Status::Input => (Some(theme::meter_warning()), "Has a question for you".into()),
             Status::Action => (Some(theme::meter_warning()), "Needs you to do something".into()),
@@ -694,7 +709,7 @@ impl App {
 
     fn row_status(&self, painter: &egui::Painter, at: Pos2, width: f32, thread: &Thread) {
         let (sign, words) = self.standing(thread);
-        let several = self.list_projects().len() > 1;
+        let several = thread.outside.is_none() && self.list_projects().len() > 1;
         let words = if several { format!("{} · {words}", self.project_name(&thread.project_id)) } else { words };
         let mut left = at.x;
         if let Some(color) = sign {

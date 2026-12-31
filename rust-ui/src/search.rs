@@ -5,6 +5,7 @@ use crate::app::{App, Topic};
 use crate::bar::{icon_button, square};
 use crate::clock;
 use crate::keyboard::field_id;
+use crate::model::Thread;
 use crate::peek::Keyed;
 use crate::theme::{self, icons, sm, tint, xs};
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
@@ -264,7 +265,8 @@ impl App {
     fn search_results(&self, projects: &[String]) -> Vec<(String, Option<Hit>)> {
         let query = self.search.text.trim().to_lowercase();
         let hits = &self.search.messages.hits;
-        let there = self.shell.threads.values().filter(|it| projects.contains(&it.project_id) && it.is_listed());
+        let own = |it: &Thread| projects.contains(&it.project_id) && it.is_listed();
+        let there = self.shell.threads.values().filter(|it| own(it) || it.outside.is_some());
         let mut titled: Vec<_> = there.filter(|it| in_title(&it.title, &query)).collect();
         titled.sort_by_key(|it| (-it.active_at(), it.id.clone()));
         let mut found: Vec<_> = titled.into_iter().map(|it| (it.id.clone(), None)).collect();
