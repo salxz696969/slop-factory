@@ -758,23 +758,7 @@ const entryOf = (choice) =>
     (one) => one.slug === choice.model || (Array.isArray(one.aliases) && one.aliases.includes(choice.model)),
   );
 const effortOf = (choice) =>
-  entryOf(choice)?.capabilities?.optionDescriptors?.find((option) => option.type === "select" && option.id !== "contextWindow");
-
-function splitTrailingEffort(name) {
-  const trimmed = String(name ?? "").trim();
-  const m = /^(.+?)\s+\((minimal|low|medium|high|xhigh|extra high|max)\)$/i.exec(trimmed);
-  if (!m) return [trimmed, ""];
-  const label = {
-    minimal: "Minimal",
-    low: "Low",
-    medium: "Medium",
-    high: "High",
-    xhigh: "Extra High",
-    "extra high": "Extra High",
-    max: "Max",
-  }[m[2].toLowerCase()];
-  return label ? [m[1].trim(), label] : [trimmed, ""];
-}
+  entryOf(choice)?.capabilities?.optionDescriptors?.find((option) => option.type === "select" && ["effort", "reasoningEffort"].includes(option.id));
 
 function effortValue(choice, option) {
   const set = (Array.isArray(choice.options) ? choice.options : []).find((one) => one.id === option.id)?.value;
@@ -788,15 +772,10 @@ function effortValue(choice, option) {
   return option.options?.find((one) => one.isDefault)?.id;
 }
 
-function modelWords(choice) {
-  if (!choice) return ["No model", ""];
+function modelName(choice) {
+  if (!choice) return "No model";
   const raw = (entryOf(choice)?.name ?? choice.model).replace(/^(Claude |GPT-)/, "");
-  const option = effortOf(choice);
-  if (option) {
-    const value = effortValue(choice, option);
-    return [raw, option.options?.find((one) => one.id === value)?.label ?? ""];
-  }
-  return splitTrailingEffort(raw);
+  return raw.trim().replace(/\s+\((minimal|low|medium|high|xhigh|extra high|max)\)$/i, "");
 }
 
 function usageColor(pct) {
@@ -2483,9 +2462,60 @@ function showPhotos(element, photos) {
   );
 }
 
+function placeEffort(card) {
+  const button = card.previousElementSibling.getBoundingClientRect();
+  const width = Math.min(innerWidth - 24, 302);
+  card.style.left = `${Math.max(12, Math.min(innerWidth - width - 12, button.right - width))}px`;
+  card.style.top = `${Math.max(8, button.top - 98)}px`;
+}
+
+function effortControls(place, choice) {
+  const button = $(place).querySelector(".effort-pill");
+  const card = button.nextElementSibling;
+  const option = choice && effortOf(choice);
+  const levels = (option?.options ?? []).filter((level) => !option.promptInjectedValues?.includes(level.id));
+  button.hidden = levels.length < 2;
+  if (button.hidden) {
+    if (card.matches(":popover-open")) card.hidePopover();
+    return;
+  }
+  const value = effortValue(choice, option) ?? option.currentValue;
+  const index = Math.max(0, levels.findIndex((level) => level.id === value));
+  const label = levels[index].label ?? levels[index].id;
+  const last = levels.length - 1;
+  fill(button, `<span class="cut">${esc(label)}</span>${icon("chevron-down", 14)}`);
+  button.setAttribute("aria-label", `Choose effort (${label})`);
+  const input = card.querySelector("input");
+  input.max = last;
+  input.value = index;
+  input.setAttribute("aria-valuetext", label);
+  card.querySelector("strong").textContent = label;
+  const track = card.querySelector(".effort-track");
+  track.style.setProperty("--level", index / last);
+  fill(track, `<b></b>` + levels.map((_, i) => `<i style="left:${100 * i / last}%"></i>`).join(""));
+  input.oninput = () => {
+    const key = modelKey(place);
+    const now = chosen(key);
+    if (!now || now.model !== choice.model || now.instanceId !== choice.instanceId) return;
+    const others = (now.options ?? []).filter((one) => one.id !== option.id);
+    const next = { id: option.id, value: levels[input.valueAsNumber].id };
+    S.models[key] = { ...now, model: entryOf(now).slug, options: [...others, next] };
+    keep();
+    refresh(place);
+  };
+}
+
 function box(place, hint) {
-  $(place).innerHTML = `<div class="slash" aria-label="Slash commands" hidden></div><div class="chips"></div><div class="draft-photos"></div><textarea rows="1" aria-label="Message" enterkeyhint="enter" autocomplete="off" placeholder="${esc(hint)}"></textarea><div class="tools"><input type="file" multiple hidden><button type="button" class="attach-btn tap" data-photos="${place}" aria-label="Attach files">${icon("paperclip", 18)}</button><button type="button" class="model-pill tap" data-model="${place}"></button><button type="button" class="send tap" data-send="${place}" aria-label="Send"></button></div>`;
+  $(place).innerHTML = `<div class="slash" aria-label="Slash commands" hidden></div><div class="chips"></div><div class="draft-photos"></div><textarea rows="1" aria-label="Message" enterkeyhint="enter" autocomplete="off" placeholder="${esc(hint)}"></textarea><div class="tools"><input type="file" multiple hidden><button type="button" class="attach-btn tap" data-photos="${place}" aria-label="Attach files">${icon("paperclip", 18)}</button><button type="button" class="model-pill tap" data-model="${place}"></button><button type="button" class="effort-pill tap" popovertarget="effort-${place}" hidden></button><div class="effort-card" id="effort-${place}" popover><strong></strong><div class="effort-track" aria-hidden="true"></div><input type="range" min="0" step="1" aria-label="Effort"></div><button type="button" class="send tap" data-send="${place}" aria-label="Send"></button></div>`;
   const text = $(place).querySelector("textarea");
+  const card = $(place).querySelector(".effort-card");
+  card.onbeforetoggle = (event) => {
+    if (event.newState === "open") placeEffort(card);
+  };
+  card.onkeydown = (event) => {
+    event.stopPropagation();
+    if (event.key === "Enter") card.hidePopover();
+  };
   const picker = $(place).querySelector('input[type="file"]');
   picker.onchange = () => {
     addPhotos(place, picker.files);
@@ -2511,7 +2541,7 @@ function box(place, hint) {
 const OWN_SLASH = {
   btw: "Ask a side question without leaving",
   side: "Ask a side question",
-  model: "Switch account, model or effort",
+  model: "Switch account or model",
   fork: "Fork from the last response",
   idea: "Open Ideas checklist",
 };
@@ -2594,13 +2624,14 @@ function refresh(place) {
       : "",
   );
 
-  // Model + Effort pill
+  // Independent model and effort controls.
   const choice = chosen(modelKey(place));
   slashMenu(place, element, text.value, choice, request);
-  const [name, effort] = modelWords(choice);
+  const name = modelName(choice);
+  effortControls(place, choice);
   fill(
     element.querySelector(".model-pill"),
-    `${logo(choice?.instanceId, 16)}<span class="cut">${esc(name)}</span>${effort ? `<span class="m-eff">${esc(effort)}</span>` : ""}<span class="m-chev">${icon("chevron-down", 12)}</span>`,
+    `${logo(choice?.instanceId, 16)}<span class="cut">${esc(name)}</span>`,
   );
   if (place === "mainbox") keepLimits(choice?.instanceId);
 
@@ -3763,9 +3794,7 @@ const SHEETS = {
         )
         .join("");
     const line = (id, slug, slot) => {
-      const known = provider(id)?.models?.find((one) => one.slug === slug);
-      const name = (known?.name ?? slug).replace(/^(Claude |GPT-)/, "");
-      const [, effort] = modelWords(choiceFor(choice, id, slug));
+      const name = modelName({ instanceId: id, model: slug });
       const email = provider(id)?.auth?.email?.trim() || provider(id)?.displayName || id;
       const color = config.settings.providerInstances?.[id]?.accentColor;
       const dot = color ? `<span class="acct-dot" style="background:${esc(color)}"></span>` : "";
@@ -3777,7 +3806,7 @@ const SHEETS = {
           ? `<button type="button" class="icon-btn plain tap" data-rank="${slot - 1}|-1" aria-label="Move up"${slot === 1 ? " disabled" : ""}>${icon("chevron-up", 18)}</button><button type="button" class="icon-btn plain tap" data-rank="${slot - 1}|1" aria-label="Move down"${slot === ranked.length ? " disabled" : ""}>${icon("chevron-down", 18)}</button><button type="button" class="icon-btn plain tap" data-fav="${esc(id)}|${esc(slug)}" aria-label="Remove from Favorites">${icon("x", 17)}</button>`
           : tick;
       const rank = all ? "" : `<span class="slot num">${slot}</span>`;
-      const pick = `<button type="button" class="model-line tap" data-pick="${esc(id)}|${esc(slug)}">${rank}${logo(id, 18)}<span class="grow"><span class="model-name cut">${esc(name)}${effort ? ` <span class="m-eff">${esc(effort)}</span>` : ""}</span><small class="cut">${dot}${esc(email)}</small><span class="meters">${meters(id, slug)}</span></span></button>`;
+      const pick = `<button type="button" class="model-line tap" data-pick="${esc(id)}|${esc(slug)}">${rank}${logo(id, 18)}<span class="grow"><span class="model-name cut">${esc(name)}</span><small class="cut">${dot}${esc(email)}</small><span class="meters">${meters(id, slug)}</span></span></button>`;
       return `<div class="model-row${isNow(id, slug) ? " now" : ""}">${pick}${side}</div>`;
     };
     let rows = "";
@@ -3809,19 +3838,11 @@ const SHEETS = {
       ? "Tap the star to add a model on an account as the last slot."
       : "Slot 1 starts new chats.";
 
-    const option = choice && effortOf(choice);
-    const value = option && effortValue(choice, option);
-    const opts = option?.options ?? [];
-    const effort = opts.length
-      ? `<div class="cap">${esc(option.label ?? "Effort")}</div><div class="seg-wrap">${opts.map((one) => `<button type="button" data-effort="${esc(one.id)}" aria-pressed="${one.id === value}">${esc(one.label)}</button>`).join("")}</div>`
-      : "";
-
     return `${sheetHead("Model")}<div class="body">
       <div class="search-wrap">${icon("search", 15)}<input id="model-search" type="search" value="${esc(modelQuery)}" placeholder="Search models and accounts" autocomplete="off"></div>
       <div class="model-tabs">${tab("fav", "Favorites")}${tab("all", "All models")}${edit}</div>
       <p class="sheet-note model-note">${note}</p>
       <div class="model-list">${rows}</div>
-      ${effort}
       <button type="button" class="list-row no-icon" data-do="usage"><span class="grow muted">View usage</span><span class="subtle">${icon("chevron-right", 16)}</span></button>
     </div>`;
   },
@@ -3966,7 +3987,7 @@ function choose(choice) {
   keep();
   refresh(forBox);
   if (forBox === "mainbox") thead();
-  sheet("model", true);
+  closeAll();
 }
 
 /* ---------- Ideas ---------- */
@@ -4666,12 +4687,6 @@ const TAPS = {
     modelQuery = "";
     sheet("model", true);
   },
-  effort(value) {
-    const now = chosen(modelKey(forBox));
-    const { id } = effortOf(now);
-    const others = (Array.isArray(now.options) ? now.options : []).filter((one) => one.id !== id);
-    choose({ ...now, options: [...others, { id, value }] });
-  },
 };
 
 /* ---------- Fullscreen Photo Lightbox (#lightbox) ---------- */
@@ -4806,6 +4821,7 @@ $("scrim").onclick = () => {
 };
 
 addEventListener("keydown", (event) => {
+  if (document.querySelector(".effort-card:popover-open")) return;
   if (isLightboxOpen()) {
     if (event.key === "Escape") closeLightbox();
     else if (event.key === "ArrowLeft") stepLightbox(-1);
@@ -4965,6 +4981,8 @@ function fit() {
   const closing = !typing && document.documentElement.classList.contains("typing");
   const stack = closing && main && !reducedMotion.matches ? $("stack") : null;
   const oldTop = stack?.offsetTop;
+  const card = document.querySelector(".effort-card:popover-open");
+  if (card) requestAnimationFrame(() => card.isConnected && placeEffort(card));
   const oldScroll = stack && main.stick ? main.element.scrollTop : 0;
   if (typing || closing) {
     for (const animation of keyboardDrop) animation.cancel();

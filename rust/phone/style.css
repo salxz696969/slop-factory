@@ -3053,8 +3053,7 @@ img.brand {
 }
 
 .model-pill {
-  /* model_button in rust-ui/src/composer.rs: no ground until it is pressed, the name in 14 and 500, how much it thinks
-     in the quiet color beside it, no arrow. */
+  min-width: 0;
   height: 38px;
   margin-left: auto;
   padding: 0 9px;
@@ -3073,14 +3072,129 @@ img.brand {
 .model-pill .muted {
   margin-right: 2px;
 }
-.model-pill .m-eff {
-  color: var(--t2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.effort-pill {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  max-width: 38%;
+  height: 38px;
+  padding: 0 8px;
+  border-radius: 20px;
+  color: var(--t1);
+  font: 560 15px/20px var(--font);
 }
-.model-pill .m-chev {
-  display: none;
+.effort-pill:has(+ :popover-open) {
+  background: var(--control);
+}
+.effort-pill .i {
+  transition: transform 200ms cubic-bezier(.2, 0, 0, 1);
+}
+.effort-pill:has(+ :popover-open) .i {
+  transform: rotate(180deg);
+}
+.effort-card {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(302px, 100vw - 24px);
+  height: 92px;
+  padding: 14px 11px 3px;
+  background: var(--sheet);
+  border: 1px solid var(--line-2);
+  border-radius: 18px;
+  color: var(--t1);
+  box-shadow: 0 8px 24px rgb(0 0 0 / calc(0.5 * var(--dim)));
+  opacity: 0;
+  transform: translateY(4px) scale(.985);
+  transition: opacity 130ms, transform 130ms, display 130ms allow-discrete, overlay 130ms allow-discrete;
+  transition-timing-function: cubic-bezier(.2, 0, 0, 1);
+}
+.effort-card:popover-open {
+  opacity: 1;
+  transform: none;
+}
+@starting-style {
+  .effort-card:popover-open {
+    opacity: 0;
+    transform: translateY(4px) scale(.985);
+  }
+}
+.effort-card strong {
+  display: block;
+  text-align: center;
+  font: 700 15px/20px var(--font);
+}
+.effort-track {
+  position: relative;
+  height: 26px;
+  margin: 17px 13px 0;
+  pointer-events: none;
+}
+.effort-track::before,
+.effort-track::after {
+  content: "";
+  position: absolute;
+  border-radius: 20px;
+}
+.effort-track::before {
+  inset: 0 -13px;
+  background: var(--control);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.effort-track b {
+  position: absolute;
+  left: -13px;
+  height: 100%;
+  width: calc(26px + var(--level) * 100%);
+  border-radius: 20px;
+  background: var(--accent);
+  transition: width 300ms cubic-bezier(.2, 0, 0, 1);
+}
+.effort-track i {
+  position: absolute;
+  top: 11px;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--t1) 33%, transparent);
+}
+.effort-track::after {
+  top: 3px;
+  left: calc(var(--level) * 100% - 10px);
+  width: 20px;
+  height: 20px;
+  background: var(--on);
+  box-shadow: 0 1px 4px #0004;
+  transition: left 300ms cubic-bezier(.2, 0, 0, 1);
+}
+.effort-card input {
+  position: absolute;
+  inset: auto 12px 3px;
+  width: calc(100% - 24px);
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  appearance: none;
+  cursor: pointer;
+  touch-action: none;
+}
+.effort-card input::-webkit-slider-thumb {
+  appearance: none;
+  width: 26px;
+  height: 26px;
+}
+.effort-card input::-moz-range-thumb {
+  width: 26px;
+  height: 26px;
+  border: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .effort-card, .effort-pill .i, .effort-track::after, .effort-track b {
+    transition: none;
+  }
 }
 
 .send {
@@ -3533,32 +3647,6 @@ img.brand {
   margin-top: 4px;
   font: 560 14px/18px var(--font);
   color: var(--t3);
-}
-
-/* Let the provider's full effort labels determine how many fit on each line. */
-.seg-wrap {
-  margin: 0 16px 16px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.seg-wrap button {
-  flex: 1 0 auto;
-  min-width: 20%;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  min-height: 44px;
-  padding: 6px 12px;
-  border-radius: var(--r-sm);
-  text-align: center;
-  font: 560 15px/20px var(--font);
-  background: var(--s3);
-  color: var(--t2);
-  transition: background-color var(--d-fast), color var(--d-fast);
-}
-.seg-wrap button[aria-pressed="true"] {
-  background: var(--blue);
-  color: var(--on);
 }
 
 /* Usage sheet cards */
@@ -4571,7 +4659,7 @@ img.brand {
 }
 
 /* The list of models (picker.rs): a field to search, two tabs, and one line per model on an account with its slot,
-   its effort, the account and the two limits. */
+   the account and the two limits. */
 .sheet .body > .search-wrap {
   margin: 4px 16px 10px;
 }
@@ -4651,11 +4739,6 @@ img.brand {
 .model-name {
   font: 560 15px/20px var(--font);
 }
-.model-name .m-eff {
-  color: var(--t2);
-  font-weight: 400;
-  font-size: 13px;
-}
 .model-line small {
   display: flex;
   align-items: center;
@@ -4733,8 +4816,7 @@ img.brand {
 .btn-2,
 .btn-ghost,
 .btn-danger,
-#door .door-go,
-.seg-wrap button[aria-pressed="true"] {
+#door .door-go {
   --c: var(--cap);
   background: var(--c);
   box-shadow:
@@ -4754,8 +4836,7 @@ img.brand {
 .full-primary,
 .idea-add,
 .btn-primary,
-#door .door-go,
-.seg-wrap button[aria-pressed="true"] {
+#door .door-go {
   --c: var(--accent);
 }
 .btn-danger {
@@ -4787,7 +4868,7 @@ img.brand {
     0 0 0 1px var(--rim);
 }
 :root[data-keys="flat"]
-  :is(.send, #new-thread, #chat-options, #project-pick, .dock-btn, .full-primary, .idea-add, .btn-primary, .btn-2, .btn-ghost, .btn-danger, .door-go, .seg-wrap button) {
+  :is(.send, #new-thread, #chat-options, #project-pick, .dock-btn, .full-primary, .idea-add, .btn-primary, .btn-2, .btn-ghost, .btn-danger, .door-go) {
   --up: 0px;
   box-shadow: none;
 }

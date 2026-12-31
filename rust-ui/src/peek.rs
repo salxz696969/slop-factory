@@ -113,6 +113,7 @@ fn badge_of(command: &'static str) -> Badge {
     match command {
         "shortcuts.open" => Badge::Icon(icons::MESSAGE_CIRCLE_QUESTION_MARK),
         "modelPicker.toggle" => Badge::Word("Model"),
+        "composer.effort" => Badge::Word("Effort"),
         "composer.mode" => Badge::Word("Mode"),
         "composer.context" => Badge::Word("Context"),
         "composer.workspace" => Badge::Word("Folder"),

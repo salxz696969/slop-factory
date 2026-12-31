@@ -14,9 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 const PLACEHOLDER: &str = "Ask anything. @ files, $ skills, / commands, ! shell";
 /// The box grows with its text up to this height, and scrolls after that.
 const MOST_TEXT: f32 = 230.0;
-/// The part of the list of models with the favorites, beside those of the providers.
-/// The least room for the name and the effort of a model.
-const LEAST_MODEL: f32 = 114.0;
+/// Room for both buttons when the effort is just its icon.
+const LEAST_MODEL: f32 = 138.0;
 /// How much of the page above the box is for a tip: 2 above its card of 34, and 8 below it.
 pub const PLACE_FOR_TIP: f32 = 44.0;
 /// A question that is only one line.
@@ -145,13 +144,83 @@ impl Composer {
     }
 }
 
+fn effort_slider(ui: &mut Ui, levels: &[&Value], at: usize) -> usize {
+    use crate::motion;
+    motion::effort_popup(ui);
+    let width = (ui.ctx().content_rect().width() - 26.0).clamp(90.0, 300.0);
+    ui.set_width(width);
+    let (card, _) = ui.allocate_exact_size(vec2(width, 90.0), Sense::hover());
+    let center = card.center() + vec2(0.0, 20.0);
+    let track = Rect::from_center_size(center, vec2(width - 22.0, 26.0));
+    let id = ui.scope_id().with("effort slider");
+    let response = ui.interact(track.expand2(vec2(5.0, 9.0)), id, Sense::click_and_drag());
+    if !response.has_focus() && !ui.input(|input| input.key_pressed(Key::Tab)) {
+        response.request_focus();
+    }
+    let last = levels.len() - 1;
+    let mut next = at;
+    if response.has_focus() {
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                id,
+                egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() },
+            )
+        });
+        let close = ui.input_mut(|input| {
+            let mut key = |k| input.consume_key(Modifiers::NONE, k);
+            if key(Key::ArrowLeft) || key(Key::ArrowDown) {
+                next = at.saturating_sub(1);
+            } else if key(Key::ArrowRight) || key(Key::ArrowUp) {
+                next = (at + 1).min(last);
+            } else if key(Key::Home) {
+                next = 0;
+            } else if key(Key::End) {
+                next = last;
+            }
+            key(Key::Enter) || key(Key::Escape)
+        });
+        if close {
+            ui.close();
+        }
+    }
+    let start = track.left() + 13.0;
+    let travel = track.width() - 26.0;
+    if (response.is_pointer_button_down_on() || response.clicked() || response.drag_stopped())
+        && let Some(pos) = response.interact_pointer_pos()
+    {
+        response.request_focus();
+        next = (((pos.x - start) / travel).clamp(0.0, 1.0) * last as f32).round() as usize;
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let painter = ui.painter();
+    let label = levels[next]["label"].as_str().or_else(|| levels[next]["id"].as_str()).unwrap_or_default();
+    let words = sm(theme::text()).size(15.0, 20.0).weight(600.0).lay(painter, label, track.width());
+    painter.galley(card.center() - vec2(0.0, 21.0) - words.size() / 2.0, words, theme::text());
+    let part = motion::toward(ui.ctx(), id.with("thumb"), next as f32 / last as f32, motion::EFFORT);
+    let thumb = pos2(start + travel * part, center.y);
+    theme::fill(painter, track, 13.0, theme::popup_control());
+    theme::fill(painter, track.with_max_x(thumb.x + 13.0), 13.0, theme::primary());
+    theme::outline(painter, track, 13.0, tint(theme::text(), 0.08));
+    for i in 0..=last {
+        let x = start + travel * i as f32 / last as f32;
+        painter.circle_filled(
+            pos2(x, center.y),
+            2.0,
+            if x < thumb.x { tint(theme::on_primary(), 0.55) } else { tint(theme::text(), 0.3) },
+        );
+    }
+    painter.circle_filled(thumb + vec2(0.0, 1.0), 10.5, tint(Color32::BLACK, 0.18));
+    painter.circle_filled(thumb, 10.0, theme::on_primary());
+    next
+}
+
 fn text_of(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
 }
 
 /// `Claude Sonnet 5.6` is `Sonnet 5.6` in the box, and `GPT-6 Luna` is `6 Luna`.
 pub fn short(name: &str) -> &str {
-    name.trim_start_matches("Claude ").trim_start_matches("GPT-")
+    split_trailing_effort(name).0.trim_start_matches("Claude ").trim_start_matches("GPT-")
 }
 
 /// Splits a trailing parenthesized effort like `Gemini Neon (High)` into `("Gemini Neon", Some("High"))`
@@ -186,7 +255,7 @@ pub fn brand(driver: &str) -> Option<(Icon, Color32)> {
 /// The logo of a provider beside the name of a model, without the color of an account.
 pub fn provider_logo(painter: &egui::Painter, center: egui::Pos2, driver: &str) {
     let (icon, color) = brand(driver).unwrap_or((icons::BOT, theme::muted()));
-    icon.brand_or_icon(painter, center, 16.0, if color == theme::text() { theme::icon() } else { color });
+    icon.brand_or_icon(painter, center, 16.0, if driver == "cursor" { theme::icon() } else { color });
 }
 
 impl App {
@@ -215,9 +284,22 @@ impl App {
     }
 
     pub fn chosen_model(&self) -> ModelSelection {
-        let own = || self.open_thread().map(|thread| thread.model_selection.clone());
-        let chosen = self.composer.models.get(&self.draft_key()).cloned();
-        chosen.or_else(own).unwrap_or_else(|| self.new_model())
+        let key = self.draft_key();
+        if let Some(choice) = self.composer.models.get(&key) {
+            return choice.clone();
+        }
+        if let Some(thread) = self.open_thread() {
+            return thread.model_selection.clone();
+        }
+        // The conversation can appear before the new thread reaches the sidebar.
+        let current = &self.conversation.thread;
+        let id = self.open.as_ref().or_else(|| {
+            self.composer.launching.as_ref().filter(|launch| launch.draft == key).map(|launch| &launch.thread)
+        });
+        if id == Some(&current.id) && !current.model_selection.model.is_empty() {
+            return current.model_selection.clone();
+        }
+        self.new_model()
     }
 
     pub fn chosen_mode(&self) -> String {
@@ -268,11 +350,15 @@ impl App {
         Some(set.or_else(from_slug).or_else(usual)?.to_owned())
     }
 
+    pub fn effort_option(&self, choice: &ModelSelection) -> Option<&Value> {
+        self.choices(choice).into_iter().find(|one| matches!(one["id"].as_str(), Some("effort" | "reasoningEffort")))
+    }
+
     pub fn effort_name(&self, choice: &ModelSelection) -> Option<String> {
-        let option = *self.choices(choice).first()?;
+        let option = self.effort_option(choice)?;
         let chosen = Self::chosen_option(choice, option)?;
         let value = option["options"].as_array()?.iter().find(|value| value["id"] == chosen.as_str())?;
-        Some(text_of(&value["label"]))
+        Some(value["label"].as_str().unwrap_or(&chosen).to_owned())
     }
 
     pub fn has_text(&self) -> bool {
@@ -1390,9 +1476,9 @@ impl App {
     fn model_width(&self, ui: &Ui) -> f32 {
         let choice = self.chosen_model();
         let (name, effort) = self.model_button_parts(&choice);
-        let words = [name, effort];
-        let wide = words.iter().map(|words| sm(theme::text()).weight(500.0).lay(ui.painter(), words, 260.0).size().x);
-        44.0 + wide.sum::<f32>() + self.toggles(&choice).iter().filter(|(.., on)| *on).count() as f32 * 18.0
+        let wide = |words: &str| sm(theme::text()).weight(500.0).lay(ui.painter(), words, 260.0).size().x;
+        let extra = if effort.is_empty() { 0.0 } else { 30.0 + wide(&effort) };
+        40.0 + wide(&name) + extra + self.toggles(&choice).iter().filter(|(.., on)| *on).count() as f32 * 18.0
     }
 
     /// The options of a model that are on or off: the id, the name and whether it is on.
@@ -1412,17 +1498,15 @@ impl App {
         let (name, effort) = self.model_button_parts(&choice);
         let painter = ui.painter().clone();
         let ultra = |id: &str, on: bool| id == "ultracode" && on;
-        let wanted = sm(theme::text()).weight(500.0).lay(&painter, &name, 260.0).size().x.min(70.0);
-        let effort = sm(theme::muted()).weight(500.0).lay(&painter, &effort, 120.0);
-        // With very little room the name of the model says more than how much it thinks.
-        let effort =
-            if room - 44.0 - effort.size().x < wanted { sm(theme::muted()).lay(&painter, "", 0.0) } else { effort };
+        let end = self.effort_button(ui, &choice, &effort, right, line, room);
+        let room = room - (right - end);
+        let right = end;
         let ultracode = self.toggles(&choice).iter().any(|(id, _, on)| ultra(id, *on));
         let more = if ultracode { 18.0 } else { 0.0 };
-        let space = (room - 44.0 - more - effort.size().x).clamp(0.0, 260.0);
+        let space = (room - 40.0 - more).clamp(0.0, 260.0);
         let label = if choice.model.is_empty() { "No agent found" } else { &name };
         let name = sm(theme::text()).weight(500.0).lay(&painter, label, space);
-        let width = 31.0 + name.size().x + 4.0 + effort.size().x + more + 9.0;
+        let width = 40.0 + name.size().x + more;
         let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
         let response = ui.interact(rect, ui.scope_id().with("model"), Sense::click());
         // With full access the choice of it is only there.
@@ -1445,9 +1529,7 @@ impl App {
         theme::fill(&painter, rect, 8.0, tint(theme::composer_hover(), near));
         let driver = self.driver_of(&choice.instance_id).unwrap_or_default();
         provider_logo(&painter, pos2(rect.left() + 17.0, line + 14.0), &driver);
-        let after = name.size().x;
         painter.galley(rect.min + vec2(31.0, 4.0), name, theme::text());
-        painter.galley(rect.min + vec2(35.0 + after, 4.0), effort, theme::muted());
         if ultracode {
             icons::WORKFLOW.draw(&painter, pos2(rect.right() - 15.0, line + 14.0), 12.0, theme::muted());
         }
@@ -1461,7 +1543,7 @@ impl App {
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).keys(self, hint, "modelPicker.toggle").clicked() {
             self.log_command("modelPicker.toggle", None);
         }
-        rect.left() - 10.0 + 9.9
+        rect.left()
     }
 
     pub fn provider_mark(&self, painter: &egui::Painter, center: egui::Pos2, size: f32, instance: &str, dim: bool) {
@@ -1473,11 +1555,11 @@ impl App {
         }
     }
 
-    /// Beside the name of a model a white mark is as quiet as other icons.
+    /// Keep Cursor subdued beside model names and preserve the other provider colors.
     pub fn quiet_mark(&self, painter: &egui::Painter, center: egui::Pos2, size: f32, instance: &str) {
         let driver = self.config.provider(instance).and_then(|provider| provider["driver"].as_str()).unwrap_or("");
         match brand(driver) {
-            Some((icon, color)) if color == theme::text() => icon.brand_or_icon(painter, center, size, theme::icon()),
+            Some((icon, _)) if driver == "cursor" => icon.brand_or_icon(painter, center, size, theme::icon()),
             _ => return self.provider_mark(painter, center, size, instance, false),
         }
         if let Some(color) = self.account_color(instance) {
@@ -1495,26 +1577,93 @@ impl App {
         self.choose(ModelSelection { model, options: Some(options.into()), ..choice.clone() });
     }
 
-    /// Whether the model lets the person choose an effort.
-    pub fn has_effort(&self) -> bool {
-        let choice = self.chosen_model();
-        self.choices(&choice).first().is_some_and(|option| Self::chosen_option(&choice, option).is_some())
+    fn effort_levels(&self, choice: &ModelSelection) -> Option<(&Value, Vec<&Value>, usize)> {
+        let option = self.effort_option(choice)?;
+        let injected = option["promptInjectedValues"].as_array();
+        let levels: Vec<_> = option["options"]
+            .as_array()?
+            .iter()
+            .filter(|one| one["id"].is_string() && !injected.is_some_and(|ids| ids.contains(&one["id"])))
+            .collect();
+        if levels.len() < 2 {
+            return None;
+        }
+        let chosen = Self::chosen_option(choice, option);
+        let value = chosen.as_deref().or_else(|| option["currentValue"].as_str());
+        let at = levels.iter().position(|one| one["id"].as_str() == value).unwrap_or(0);
+        Some((option, levels, at))
     }
 
-    /// Takes the next or the previous effort of the model. Gives whether there is one.
+    pub fn has_effort(&self) -> bool {
+        self.effort_levels(&self.chosen_model()).is_some()
+    }
+
     pub fn step_effort(&mut self, up: bool) -> bool {
         let choice = self.chosen_model();
-        let Some(option) = self.choices(&choice).first().map(|option| (*option).clone()) else { return false };
-        let chosen = Self::chosen_option(&choice, &option);
-        let words = option["promptInjectedValues"].as_array().cloned().unwrap_or_default();
-        let values = option["options"].as_array().into_iter().flatten().filter(|value| !words.contains(&value["id"]));
-        let values: Vec<String> = values.map(|value| text_of(&value["id"])).collect();
-        let Some(place) = values.iter().position(|value| Some(value) == chosen.as_ref()) else { return false };
-        let next = if up { place.checked_add(1) } else { place.checked_sub(1) };
-        if let Some(next) = next.and_then(|next| values.get(next)) {
-            self.choose_option(&choice, &option, next.as_str());
+        let Some((option, levels, at)) = self.effort_levels(&choice) else { return false };
+        let next = if up { (at + 1).min(levels.len() - 1) } else { at.saturating_sub(1) };
+        if next != at {
+            self.choose_option(&choice, &option.clone(), levels[next]["id"].clone());
         }
         true
+    }
+
+    fn effort_button(
+        &mut self,
+        ui: &mut Ui,
+        choice: &ModelSelection,
+        label: &str,
+        right: f32,
+        line: f32,
+        room: f32,
+    ) -> f32 {
+        use crate::motion;
+        if self.effort_levels(choice).is_none() {
+            if self.composer.opens == Some("effort") {
+                self.composer.opens = None;
+            }
+            return right;
+        }
+        let label = if label.is_empty() { "Effort" } else { label };
+        let painter = ui.painter();
+        let words = sm(theme::text()).weight(500.0).lay(painter, label, 120.0);
+        let compact = room < 140.0 + words.size().x;
+        let width = if compact { 28.0 } else { words.size().x + 30.0 };
+        let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
+        let response = ui.interact(rect, ui.scope_id().with("effort"), Sense::click());
+        self.open_menu(&response, "effort");
+        let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
+        let near = motion::lit(ui, &response, response.hovered() || open);
+        theme::fill(painter, rect, 14.0, tint(theme::composer_hover(), near));
+        if compact {
+            icons::GAUGE.draw(painter, rect.center(), 16.0, theme::text());
+        } else {
+            painter.galley(rect.min + vec2(8.0, 4.0), words, theme::text());
+            let turn = motion::shows(ui.ctx(), response.id.with("turn"), open, motion::CHEVRON);
+            let center = pos2(rect.right() - 12.0, rect.center().y);
+            let rotate = egui::emath::Rot2::from_angle(turn * std::f32::consts::PI);
+            let points = [vec2(-3.2, -1.6), vec2(0.0, 1.6), vec2(3.2, -1.6)].map(|p| center + rotate * p);
+            painter.line(points.to_vec(), egui::Stroke::new(1.5, theme::text()));
+        }
+        let hint = format!("Choose effort ({label})");
+        crate::keyboard::named(ui, &response, &hint);
+        crate::keyboard::ring(painter, &response, 14.0);
+        egui::Popup::menu(&response)
+            .align(egui::RectAlign::TOP_END)
+            .gap(6.0)
+            .frame(theme::frame(18))
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                let Some((option, levels, at)) = self.effort_levels(choice) else { return };
+                let next = effort_slider(ui, &levels, at);
+                if next != at {
+                    self.choose_option(choice, &option.clone(), levels[next]["id"].clone());
+                }
+            });
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).keys(self, &hint, "composer.effort").clicked() {
+            self.log_command("composer.effort", None);
+        }
+        rect.left()
     }
 
     /// Opens the menu of this button if a key asked for it.
@@ -2318,6 +2467,9 @@ mod tests {
             app.ctx.clone().run_ui(input, |ui| app.room = app.composer(ui, area)).textures_delta.clear();
         };
         let key = app.draft_key();
+        let mut choice = app.new_model();
+        choice.model = "selected-for-first-message".into();
+        app.composer.models.insert(key.clone(), choice.clone());
         app.composer.focus = true;
         app.stored.set_draft(&key, "hello from first chat".into());
         for step in 0..5 {
@@ -2341,13 +2493,15 @@ mod tests {
         assert!(app.ui_busy());
         // On the very next frame, before the server replies, the box is already gliding down toward the bottom.
         draw(&mut app, 1.016, vec![]);
+        assert_eq!(sent["modelSelection"], json!(choice));
+        assert_eq!(app.chosen_model(), choice);
         let moving = app.room;
         assert!(moving < middle - 30.0, "box should move right after Enter: {middle} {moving}");
         // Server confirms with a projection: handoff keeps the open thread ready and continues gliding smoothly.
         let thread = sent["threadId"].as_str().unwrap().to_owned();
         let msg = sent["initialMessage"]["messageId"].clone();
         let projection = json!({
-            "thread": { "id": thread, "projectId": "p", "title": "hello from first chat", "lineage": {} },
+            "thread": { "id": thread, "projectId": "p", "title": "hello from first chat", "lineage": {}, "modelSelection": choice },
             "runs": [{ "id": "r1", "ordinal": 1, "status": "running", "userMessageId": msg }],
             "turnItems": [{
                 "id": "item1", "runId": "r1", "ordinal": 1, "status": "completed",
@@ -2357,6 +2511,7 @@ mod tests {
         app.finish(id, Ok(json!({ "threadId": thread, "sequence": 2, "projection": projection })));
         assert!(!app.is_launching());
         assert_eq!(app.open.as_deref(), Some(thread.as_str()));
+        assert_eq!(app.chosen_model(), choice);
         assert!(!app.settles());
         assert!(app.conversation.loaded);
         assert_eq!(app.conversation.items[0].id, "item1");

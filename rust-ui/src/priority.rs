@@ -146,7 +146,7 @@ impl App {
         let painter = ui.painter().clone();
         let id = &one.instance_id;
         let mut out = None;
-        if let Some(option) = self.choices(one).first().map(|option| (*option).clone()) {
+        if let Some(option) = self.effort_option(one).cloned() {
             let now = Self::chosen_option(one, &option);
             let words = self.effort_name(one).unwrap_or_default();
             let (response, spot) = opener(ui, end, line, &format!("effort of {key}"), &words, 20.0);

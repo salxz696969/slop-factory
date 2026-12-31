@@ -371,7 +371,7 @@ pub mod tests {
         let small = if var("SMALL").is_some() { "-small" } else { "" };
         let scale = if var("SHARP").is_some() { 2.0 } else { 1.0 };
         type Stop = (&'static str, fn(&mut crate::app::App));
-        let stops: [Stop; 17] = [
+        let stops: [Stop; 18] = [
             ("thread", |_| {}),
             ("new", |app| app.show_draft()),
             ("choose", |app| app.new_tab()),
@@ -385,6 +385,7 @@ pub mod tests {
             ("upstream", |app| app.open_sheet(Sheet::Upstream)),
             ("palette", |app| app.open_palette()),
             ("models", |app| app.composer.show_models = true),
+            ("effort", |app| app.composer.opens = Some("effort")),
             ("nothing", |app| {
                 app.shell.threads.clear();
                 app.show_draft();

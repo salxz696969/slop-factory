@@ -15,16 +15,16 @@ To free a default shortcut, choose **Unassign** from its row menu (**Reset to de
 | Start thread in background  | `mod+Alt+Enter` | Also `mod+Enter` in a new thread; opens a fresh draft immediately.                                                                       |
 | Send and go to next thread  | `mod+Enter`     | In an idle thread. Add `Shift` if sending needs `mod+Enter`.                                                                             |
 | Send first queued message   | `Ctrl+Enter`    | Empty or unfocused composer on Windows/Linux; `mod+Shift+Enter` also works while typing. Steers if running, or starts a turn if stopped. |
-| Pick model                  | `mod+shift+m`   | `mod+shift+up/down` switches providers inside the picker.                                                                                |
+| Pick model                  | `mod+shift+m`   | Type to search models and accounts.                                                                                |
 | Pick host / environment     | `mod+shift+h`   | Bind **Composer: Cycle Host** to step without a menu.                                                                                    |
-| Pick effort                 | `mod+shift+e`   | Use `ctrl+shift+,` to decrease effort or `ctrl+shift+.` to increase it without opening the picker. Use Control on Mac too.               |
+| Change effort               | `ctrl+shift+,` and `ctrl+shift+.` | Decrease or increase effort. Open the effort button for a slider with arrow keys, Home and End. |
 | Pick permissions            | `mod+shift+a`   |                                                                                                                                          |
 | Pick workspace mode         | `mod+shift+x`   | `mod+shift+l` reuses the previous worktree directly.                                                                                     |
 | Pick Git branch             | `mod+shift+g`   |                                                                                                                                          |
 
 Configure whether `Enter` sends or requires `mod+Enter` in **Settings → Chat → Send shortcut** (`Shift+Enter` always inserts a newline).
 
-In the model list (`Ctrl+Shift+M`), `Tab` switches between Favorites and All models, typing searches every model on every account, `Up`/`Down` move, `Left`/`Right` change the effort of the lit line, `1`-`9` take that slot of Favorites and `Enter` takes the lit line. `Ctrl+D` adds the lit line to Favorites or takes it out. In Favorites, `Alt+Up`/`Alt+Down` (or a drag) move a slot and `Delete` takes it out.
+In the model list (`Ctrl+Shift+M`), `Tab` switches between Favorites and All models, typing searches every model on every account, `Up`/`Down` move, `1`-`9` take that slot of Favorites and `Enter` takes the lit line. `Ctrl+D` adds the lit line to Favorites or takes it out. In Favorites, `Alt+Up`/`Alt+Down` (or a drag) move a slot and `Delete` takes it out.
 
 A slot is one model on one account. Slot 1 is what new chats start with; the rank does nothing else, and chats never move to another account by themselves. Agents rank them with `slop rpc server.updateSettings '{"patch":{"favorites":[{"provider":"<account>","model":"<slug>"}]}}'` (the whole list, in its order) and read them with `slop rpc server.getSettings`.
 
