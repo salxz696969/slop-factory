@@ -529,21 +529,28 @@ img.brand {
 #app.pushed #edge-shade {
   opacity: 0.35;
 }
-/* Under a chat swiped to the left: what letting go does, in the Archive group's gray. */
+/* Under a chat swiped to the left: what letting go does, in the Archive group's gray.
+   The word starts off the right edge and rides that edge as the screen slides left. */
 #swipe-under {
   position: absolute;
   inset: 0;
   z-index: var(--z-shade);
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding-right: 28px;
   background: color-mix(in srgb, var(--arch) 55%, #000);
   color: #fff;
   font: 700 15px/20px var(--font);
   opacity: 0;
   pointer-events: none;
+}
+.swipe-under-word {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 22px;
+  white-space: nowrap;
 }
 #thread {
   z-index: var(--z-thread);
