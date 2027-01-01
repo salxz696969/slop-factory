@@ -190,8 +190,8 @@ pub fn switch(ui: &Ui, at: egui::Pos2, name: &str, on: bool) -> Response {
     let thumb = motion::toward(ui.ctx(), response.id.with("thumb"), goal, motion::THUMB);
     theme::fill(ui.painter(), rect, 9.0, motion::blend(theme::popup_active(), theme::primary(), color));
     let x = egui::lerp(rect.left() + 9.0..=rect.right() - 9.0, thumb);
-    let thumb = motion::blend(egui::Color32::WHITE, theme::on_primary(), color);
-    ui.painter().circle_filled(pos2(x, rect.center().y), 6.5, thumb);
+    // The knob stays white, the same as the arrow on the blue send button.
+    ui.painter().circle_filled(pos2(x, rect.center().y), 6.5, egui::Color32::WHITE);
     let enabled = ui.is_enabled();
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, enabled, on, name));
     response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(name)

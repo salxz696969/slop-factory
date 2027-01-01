@@ -6,7 +6,7 @@
 - **Layout**: **Messages** has the projects at the left and the agents like mails. **Studio** has the projects as tabs at the top.
 - **Theme**: 17 themes, each in light and dark. **Your colors** is the window from before that list. **Light or dark** can follow your computer.
 - **Background**: 18 moving pictures behind the chat, or none.
-- **Glass**: clear or solid panels.
+- **Glass**: clear panels, or solid ones. Off, the lit edges and the shine go, and a plain line stays between the parts.
 - **Project color**: the project tabs take the color of the open project.
 - **Message box**: **Effort bars** draws a bar for each level, or the effort is a word beside the model. **Context ring** shows how full the thread is.
 - **Corners**: as the theme has them, or your own choice.

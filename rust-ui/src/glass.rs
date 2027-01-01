@@ -90,11 +90,17 @@ fn shine(rect: Rect, radius: f32, color: Color32, from: f32, to: f32) -> Shape {
 }
 
 pub fn edge(painter: &Painter, rect: Rect, radius: f32) {
+    if !look::current().glass {
+        return;
+    }
     painter.add(edge_of(rect, theme::bend(rect, radius), 1.0, painter.pixels_per_point()));
 }
 
 /// What makes a button of its color a piece of glass. `near` is how far the mouse has lit it.
 pub fn button(painter: &Painter, rect: Rect, radius: f32, near: f32) {
+    if !look::current().glass {
+        return;
+    }
     let (round, dark) = (theme::bend(rect, radius), look::is_dark());
     painter.add(shine(rect, round, Color32::WHITE, if dark { 0.13 } else { 0.3 } + 0.05 * near, 0.0));
     painter.add(edge_of(rect, round, if dark { 1.25 } else { 1.0 } + 0.4 * near, painter.pixels_per_point()));
@@ -106,11 +112,17 @@ pub fn pane(painter: &Painter, rect: Rect, radius: f32, ground: Color32) {
     if !look::current().glass || !scene::behind(painter, rect, round, ground) {
         theme::fill(painter, rect, radius, ground);
     }
-    painter.add(shine(rect, round, Color32::WHITE, if look::is_dark() { 0.045 } else { 0.25 }, 0.0));
+    if look::current().glass {
+        painter.add(shine(rect, round, Color32::WHITE, if look::is_dark() { 0.045 } else { 0.25 }, 0.0));
+    }
 }
 
 /// A line between two parts of the window that is lit at its upper end.
 pub fn seam(painter: &Painter, x: f32, from: f32, to: f32) {
+    if !look::current().glass {
+        painter.line_segment([pos2(x + 0.5, from), pos2(x + 0.5, to)], Stroke::new(1.0, theme::border()));
+        return;
+    }
     let mut mesh = Mesh::default();
     let color = if look::is_dark() { Color32::WHITE } else { theme::text() };
     let ends = if look::is_dark() { [0.26, 0.07, 0.13] } else { [0.08, 0.14, 0.1] };
@@ -194,10 +206,11 @@ impl Over {
             None => all.push(RectShape::filled(rect, corner_radius, fill).into()),
         }
         // Small tiles in a dialog have the same color and are no panes.
-        if rect.height() > 48.0 {
+        let glass = look::current().glass;
+        if glass && rect.height() > 48.0 {
             all.push(shine(rect, round, Color32::WHITE, if look::is_dark() { 0.06 } else { 0.3 }, 0.0));
         }
-        if stroke.width > 0.0 && stroke.color == theme::popup_line() {
+        if glass && stroke.width > 0.0 && stroke.color == theme::popup_line() {
             all.push(edge_of(rect, round, 1.0, self.pixels));
         } else if stroke != Stroke::NONE {
             all.push(RectShape::stroke(rect, corner_radius, stroke, epaint::StrokeKind::Inside).into());

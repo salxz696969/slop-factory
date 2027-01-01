@@ -5015,19 +5015,25 @@ img.brand {
   border-radius: 50%;
   background: var(--blue);
   color: #fff;
-  box-shadow:
-    0 10px 30px rgb(0 0 0 / 0.48),
-    inset 0 0 0 var(--hair) var(--line-2),
-    var(--highlight);
+  box-shadow: none;
 }
 :root.old #chat-options {
   border-radius: var(--r-sm);
   background: var(--blue);
   color: #fff;
-  box-shadow:
-    0 10px 30px rgb(0 0 0 / 0.48),
-    inset 0 0 0 var(--hair) var(--line-2),
-    var(--highlight);
+  box-shadow: none;
+}
+:root.old #tabs,
+:root.old #to-bottom {
+  background: var(--sheet);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+:root.old #btw-pill {
+  background: var(--btw-bg);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 :root.old .dock-btn {
   border-radius: var(--r-sm);
