@@ -240,7 +240,8 @@ pub fn take_away() {
             .env("SLOP_BEFORE", folder.join(crate::update::BEFORE))
             .env("SLOP_CLI", folder.join("cli"))
             .env("SLOP_DIR", folder)
-            .args(["/C", script])
+            // `args` would write `\"` for each quote, which cmd takes as a part of the path.
+            .raw_arg(format!("/D /S /C \"{script}\""))
             .spawn();
     }
 }

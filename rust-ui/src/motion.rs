@@ -15,7 +15,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 static STILL: AtomicBool = AtomicBool::new(false);
 
 pub fn follow_system() {
-    STILL.store(!slop_factory_webview::animations(), Ordering::Relaxed);
+    // The tests measure motion, also on a computer that has it switched off.
+    STILL.store(!cfg!(test) && !slop_factory_webview::animations(), Ordering::Relaxed);
 }
 
 /// The person wants no motion on this computer.

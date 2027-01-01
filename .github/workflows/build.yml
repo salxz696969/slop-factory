@@ -166,7 +166,10 @@ jobs:
           restore-keys: windows-tests-v1-${{ matrix.part }}-
       - name: Tests
         working-directory: ${{ matrix.part }}
-        run: cargo test --locked --no-fail-fast
+        # Git for Windows writes other line ends than the tests, which compare whole files.
+        run: |
+          git config --global core.autocrlf false
+          cargo test --locked --no-fail-fast
       - name: Pictures of the window
         if: ${{ matrix.part == 'rust-ui' && !cancelled() }}
         working-directory: rust-ui

@@ -486,7 +486,7 @@ mod tests {
                 )
                 .unwrap()
         };
-        let scratch = base.join("new/scratch");
+        let scratch = base.join("new").join("scratch");
         assert_eq!(root(&to, "p"), scratch.to_string_lossy());
         assert!(scratch.is_dir());
         assert_eq!(

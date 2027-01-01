@@ -293,6 +293,6 @@ mod tests {
                  ('{"worktreePath":"/w/gone"}', 'x'), ('{"worktreePath":null}', 'x');"#,
         )
         .unwrap();
-        assert_eq!(forsaken(&tx).unwrap(), [PathBuf::from("/w/gone")]);
+        assert_eq!(forsaken(&tx).unwrap(), [paths::from_client("/w/gone")]);
     }
 }
