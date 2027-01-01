@@ -23,6 +23,10 @@ pub enum Then {
     },
     /// The agent reads at once what waits for its next step.
     ReadNow,
+    /// Drops a steer the agent has not read. `message` is the id of that message.
+    Withdraw {
+        message: String,
+    },
     Stop {
         run: String,
     },
@@ -167,9 +171,11 @@ async fn dispatch(call: Call) -> Outcome {
             if again {
                 crate::attachments::release(&files);
             }
-            carry_out(&app, &thread, then).await;
+            if let Err(message) = carry_out(&app, &thread, then).await {
+                return Ok(Err(refused(&command, &message)));
+            }
             for (thread, then) in beside {
-                carry_out(&app, &thread, then).await;
+                let _ = carry_out(&app, &thread, then).await;
             }
             Ok(Ok(json!({ "sequence": sequence }).to_string()))
         }
@@ -332,8 +338,8 @@ pub fn run_command(
     })
 }
 
-/// Does what a stored command leads to.
-pub async fn carry_out(app: &App, thread: &str, then: Vec<Then>) {
+/// Does what a stored command leads to. `Err` is the text for the person.
+pub async fn carry_out(app: &App, thread: &str, then: Vec<Then>) -> Result<(), String> {
     for then in then {
         match then {
             Then::Start(run) => runs::start(app, thread, &run),
@@ -392,6 +398,7 @@ pub async fn carry_out(app: &App, thread: &str, then: Vec<Then>) {
                     }
                 });
             }
+            Then::Withdraw { message } => withdraw_steer(app, thread, &message).await?,
             Then::Stop { run } => {
                 let (app, thread) = (app.clone(), thread.to_owned());
                 tokio::spawn(async move { stop(&app, &thread, &run).await });
@@ -412,6 +419,7 @@ pub async fn carry_out(app: &App, thread: &str, then: Vec<Then>) {
             }
         }
     }
+    Ok(())
 }
 
 /// The answer is stored already, so the thread says that the agent may not have it.
@@ -496,8 +504,47 @@ pub async fn hand_over_parked(app: &App, thread: &str, run: &str) -> Result<(), 
             Ok(then)
         })
         .await?;
-    carry_out(app, thread, then).await;
+    let _ = carry_out(app, thread, then).await;
     Ok(())
+}
+
+/// Drops a steer the agent has not read, and hides it only after the agent confirms.
+async fn withdraw_steer(app: &App, thread: &str, message: &str) -> Result<(), String> {
+    let slot = app.shared::<Core>().slot(thread);
+    let agent = slot.lock().await.clone();
+    // No agent means the steer was never handed over. The row stays pending until the mark below.
+    if let Some(agent) = agent {
+        match agent.withdraw(app, message).await {
+            Ok(true) => {}
+            Ok(false) => return Err("The agent already read it.".to_owned()),
+            Err(error) => return Err(crate::db::reason(&error)),
+        }
+    }
+    let (thread, message) = (thread.to_owned(), message.to_owned());
+    app.db
+        .write(move |tx| mark_withdrawn(tx, &thread, &message))
+        .await
+        .map_err(|error| crate::db::reason(&error))
+}
+
+fn mark_withdrawn(tx: &Transaction, thread: &str, message: &str) -> Result<(), Failure> {
+    let Some(mut row) = get(tx, Table::Items, &ids::message_item(message))? else {
+        return Ok(());
+    };
+    let intent = row["inputIntent"].as_str().unwrap_or_default();
+    let unread = row["status"] == "pending"
+        && matches!(intent, "steer" | "promoted_queued_to_steer");
+    if row["threadId"] != thread || !unread {
+        return Err("The agent already read it.".into());
+    }
+    let now = time::now();
+    merge(&mut row, &json!({ "status": "withdrawn", "completedAt": now, "updatedAt": now }));
+    let meta = json!({
+        "providerInstanceId": row["providerInstanceId"],
+        "runId": row["runId"],
+        "nodeId": row["nodeId"],
+    });
+    events::append(tx, thread, None, vec![Event::new("turn-item.updated", row, meta)]).map(|_| ())
 }
 
 async fn stop(app: &App, thread: &str, run: &str) {
@@ -860,7 +907,7 @@ pub fn cannot_move(tx: &Transaction, command: &Value) -> Result<Result<(), Strin
     Ok(Ok(()))
 }
 
-const KNOWN: [&str; 35] = [
+const KNOWN: [&str; 36] = [
     "checkpoint.rollback",
     "thread.fork",
     "thread.merge_back",
@@ -889,6 +936,7 @@ const KNOWN: [&str; 35] = [
     "message.dispatch",
     "run.interrupt",
     "run.read-now",
+    "steer.withdraw",
     "queued-message.promote-to-steer",
     "queue.resume",
     "queued-run.start",
@@ -1017,6 +1065,22 @@ impl Deciding<'_> {
                     return Ok(Err(format!("Run {run} is not running.")));
                 }
                 return Ok(Ok(vec![Then::ReadNow]));
+            }
+            "steer.withdraw" => {
+                let message = self.asked("messageId").as_str().unwrap_or_default();
+                if message.is_empty() {
+                    return Ok(Err("That steer is gone.".to_owned()));
+                }
+                let Some(row) = get(self.tx, Table::Items, &ids::message_item(message))? else {
+                    return Ok(Err("That steer is gone.".to_owned()));
+                };
+                let intent = row["inputIntent"].as_str().unwrap_or_default();
+                let unread = row["status"] == "pending"
+                    && matches!(intent, "steer" | "promoted_queued_to_steer");
+                if row["threadId"] != self.thread["id"] || !unread {
+                    return Ok(Err("The agent already read it.".to_owned()));
+                }
+                return Ok(Ok(vec![Then::Withdraw { message: message.to_owned() }]));
             }
             "runtime-request.respond" | "thread.user-input.dismiss" => return self.respond(),
             kind if kind.starts_with("queue") => return self.queue(kind),

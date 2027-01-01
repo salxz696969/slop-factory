@@ -327,7 +327,7 @@ async fn launch(call: Call) -> Outcome {
             if makes_title(&input) {
                 then.push(Then::Title(text(&input, "commandId").to_owned()));
             }
-            carry_out(&app, &thread, then).await;
+            let _ = carry_out(&app, &thread, then).await;
             answer(&app, &thread, sequence, false).await
         }
         Err(message) => {

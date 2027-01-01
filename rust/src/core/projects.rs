@@ -339,7 +339,7 @@ pub async fn change(
     match app.db.write(move |tx| decide(tx, &input)).await? {
         Ok((mut project, then)) => {
             for (thread, then) in then {
-                commands::carry_out(app, &thread, then).await;
+                let _ = commands::carry_out(app, &thread, then).await;
             }
             if let Some(id) = removed {
                 super::clones::forget(app, &id).await;

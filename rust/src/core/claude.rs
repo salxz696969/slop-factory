@@ -100,6 +100,10 @@ struct Steer {
     recall: Option<String>,
     /// It was taken back and has to go again.
     again: bool,
+    /// The person is taking it back, so a cancel must not send it again.
+    forget: bool,
+    /// Who waits for that cancel. Cleared when the wait ends first, so a late answer sends it again.
+    answer: Option<tokio::sync::oneshot::Sender<bool>>,
 }
 
 struct Active {
@@ -966,6 +970,8 @@ impl Session {
                 message: text(message, "id").to_owned(),
                 recall: None,
                 again: false,
+                forget: false,
+                answer: None,
             });
         }
         Ok(told)
@@ -1001,7 +1007,11 @@ impl Session {
             return false;
         }
         for steer in &mut state.steers {
-            if steer.recall.is_some() || steer.again || steer.sent["priority"] == "now" {
+            if steer.forget
+                || steer.recall.is_some()
+                || steer.again
+                || steer.sent["priority"] == "now"
+            {
                 continue;
             }
             let request = control(json!({
@@ -1015,27 +1025,117 @@ impl Session {
     }
 
     /// Claude answered whether it gave a message back. They go again together and in their order,
-    /// because each one alone would stop the turn that the one before it began.
+    /// because each one alone would stop the turn that the one before it began. One the person
+    /// is taking back is dropped instead, and the others still go again.
     fn recalled(&self, state: &mut State, response: &Value) {
         let request = text(response, "request_id");
-        let Some(steer) = state
+        let Some(place) = state
             .steers
-            .iter_mut()
-            .find(|steer| steer.recall.as_deref() == Some(request))
+            .iter()
+            .position(|steer| steer.recall.as_deref() == Some(request))
         else {
             return;
         };
-        steer.recall = None;
-        steer.again = response["response"]["cancelled"] == true;
+        let cancelled = response["response"]["cancelled"] == true;
+        let forget = state.steers[place].forget;
+        state.steers[place].recall = None;
+        if forget {
+            let answer = state.steers[place].answer.take();
+            if cancelled {
+                state.steers.remove(place);
+                if let Some(answer) = answer {
+                    let _ = answer.send(true);
+                }
+            } else {
+                state.steers[place].forget = false;
+                if let Some(answer) = answer {
+                    let _ = answer.send(false);
+                }
+            }
+        } else {
+            state.steers[place].again = cancelled;
+        }
         if state.stopping || state.steers.iter().any(|steer| steer.recall.is_some()) {
             return;
         }
-        for steer in state.steers.iter_mut().filter(|steer| steer.again) {
+        for steer in state.steers.iter_mut().filter(|steer| steer.again && !steer.forget) {
             steer.again = false;
             steer.sent["uuid"] = json!(time::uuid());
             steer.sent["priority"] = json!("now");
             self.program.send(&steer.sent);
         }
+    }
+
+    /// Asks Claude to give the message back. `Ok(true)` when Claude no longer has it.
+    pub async fn withdraw(&self, app: &App, message: &str) -> Result<bool, Failure> {
+        let dropped = self.cancel_steer(message).await?;
+        if dropped {
+            self.release_if_idle(app).await?;
+        }
+        Ok(dropped)
+    }
+
+    async fn cancel_steer(&self, message: &str) -> Result<bool, Failure> {
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        {
+            let mut state = self.state.lock().await;
+            let Some(place) = state.steers.iter().position(|steer| steer.message == message) else {
+                // Gone while the turn runs means Claude already took it. Otherwise it never had it.
+                let running = state.turn.is_some() && !state.stopping;
+                return Ok(!running);
+            };
+            if state.steers[place].forget {
+                return Ok(false);
+            }
+            // The cancel already worked and a resend is waiting. Do not send it.
+            if state.steers[place].again {
+                state.steers.remove(place);
+                return Ok(true);
+            }
+            if state.steers[place].recall.is_none() {
+                let uuid = state.steers[place].sent["uuid"].clone();
+                let request = control(json!({
+                    "subtype": "cancel_async_message", "message_uuid": uuid,
+                }));
+                if self.gone.load(Ordering::Acquire) || !self.program.send(&request) {
+                    return Ok(false);
+                }
+                state.steers[place].recall = Some(text(&request, "request_id").to_owned());
+            }
+            state.steers[place].forget = true;
+            state.steers[place].answer = Some(sender);
+        }
+        match tokio::time::timeout(Duration::from_secs(4), receiver).await {
+            Ok(Ok(dropped)) => Ok(dropped),
+            // Too late to trust, or the sender went away with the steer.
+            _ => self.settle_wait(message).await,
+        }
+    }
+
+    /// The wait ended without an answer. A steer that is already gone counts as dropped. One that
+    /// is still here is left for the usual recall, which sends it again if Claude did give it back.
+    async fn settle_wait(&self, message: &str) -> Result<bool, Failure> {
+        let mut state = self.state.lock().await;
+        let Some(place) = state.steers.iter().position(|steer| steer.message == message) else {
+            return Ok(true);
+        };
+        if state.steers[place].answer.is_some() {
+            state.steers[place].answer = None;
+            state.steers[place].forget = false;
+        }
+        Ok(false)
+    }
+
+    /// An end held back for unread steers can finish once the last of them is gone.
+    async fn release_if_idle(&self, app: &App) -> Result<(), Failure> {
+        let mut state = self.state.lock().await;
+        if !state.steers.is_empty() {
+            return Ok(());
+        }
+        let Some((message, _)) = state.held.take() else {
+            return Ok(());
+        };
+        self.over(app, &mut state, message).await
     }
 
     pub fn account(&self) -> &str {

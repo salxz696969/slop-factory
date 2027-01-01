@@ -73,7 +73,7 @@ async fn sweep(app: &App) -> Result<(), Failure> {
             })
             .await?;
         if let Some((_, then)) = stored {
-            carry_out(app, &found.thread, then).await;
+            let _ = carry_out(app, &found.thread, then).await;
         }
     }
     Ok(())

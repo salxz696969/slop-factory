@@ -206,6 +206,14 @@ pub enum Topic {
         run: String,
         text: String,
     },
+    /// A steer brought back into the box. `next` is sent only after it is taken back.
+    SteerBack {
+        thread: String,
+        message: String,
+        text: String,
+        before: String,
+        next: Option<String>,
+    },
     /// Words that decline a request, to put back.
     Declined {
         thread: String,
@@ -284,6 +292,7 @@ impl Topic {
             Topic::Sent { .. }
                 | Topic::Side { .. }
                 | Topic::Edited { .. }
+                | Topic::SteerBack { .. }
                 | Topic::Declined { .. }
                 | Topic::Answered { .. }
                 | Topic::Rewound { .. }
@@ -1244,6 +1253,9 @@ impl App {
             }
             (Some(Topic::GoesOn(thread, queue)), outcome) => self.hear_going_on(&thread, queue, outcome),
             (Some(Topic::Edited { thread, run, text }), outcome) => self.hear_edited(&thread, &run, &text, outcome),
+            (Some(Topic::SteerBack { thread, message, text, before, next }), outcome) => {
+                self.hear_steer_back(thread, message, text, before, next, outcome);
+            }
             (Some(Topic::Declined { thread, unsent }), Err(problem)) => {
                 self.put_back(&thread, unsent);
                 self.say(format!("The answer did not reach the agent. {problem}"));

@@ -119,7 +119,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `windows.rs`       | Several windows                                                                           |
 | `beside.rs`        | Where a side chat stands: right of the main chat, or floating while a view is open        |
 | `side.rs`          | Side chats, and the commands `/side`, `/btw`, `/fork`, `/model`                           |
-| `recall.rs`        | Up and Down in the message box: what the person sent before                               |
+| `recall.rs`        | Up and Down in the message box: earlier messages, and an unread steer                     |
 | `hands.rs`         | The open and the closed hand of the mouse, for what can be dragged                        |
 | `floating.rs`      | The floating chat: a side chat in a panel over the window, and its button at the edge     |
 | `room.rs`          | What gives way in a small window; sizes of lists and dialogs there                        |
