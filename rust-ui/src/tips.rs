@@ -303,6 +303,10 @@ impl App {
         let reason = xs(color(theme::muted(), 1.0)).lay(&painter, &tip.reason, 600.0);
         let reason =
             Some(reason).filter(|words| !tip.reason.is_empty() && after + AROUND_KEYS + words.size().x <= most);
+        let clipped = name.elided
+            || caps.iter().any(|cap| cap.elided)
+            || after > most
+            || (!tip.reason.is_empty() && reason.as_ref().is_none_or(|words| words.elided));
         // It never takes the keyboard, not even with Tab.
         let response = ui.interact(card, id.with(&tip.command), Sense::CLICK);
         let near = crate::motion::lit(ui, &response, same && response.hovered());
@@ -338,6 +342,19 @@ impl App {
         if !same {
             return;
         }
+        let response = if clipped && !away.hovered() {
+            response.on_hover_ui(|ui| {
+                ui.label(egui::RichText::new(known.name).strong());
+                if !keys.is_empty() {
+                    ui.label(keys.as_str());
+                }
+                if !tip.reason.is_empty() {
+                    ui.label(tip.reason.as_str());
+                }
+            })
+        } else {
+            response
+        };
         if away.on_hover_cursor(egui::CursorIcon::PointingHand).hint("Do not show this tip again").clicked() {
             let now = self.now;
             self.tips.shared.change(&self.stored.folder, |kept| {

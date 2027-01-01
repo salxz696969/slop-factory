@@ -564,7 +564,13 @@ unsafe fn act_on(id: PageId, live: &Live, action: Action) -> Result<()> {
                 let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|result, _| result));
                 webview.CallDevToolsProtocolMethod(w!("Page.reload"), w!(r#"{"ignoreCache":true}"#), &done)
             }
-            Action::Zoom(factor) => controller.SetZoomFactor(factor.clamp(0.25, 5.0)),
+            Action::Zoom(factor) => {
+                let factor = factor.clamp(0.25, 5.0);
+                controller.SetZoomFactor(factor)?;
+                // Programmatic changes do not always raise ZoomFactorChanged.
+                update(id, |state| state.zoom = factor);
+                Ok(())
+            }
             Action::Mute(muted) => webview.cast::<ICoreWebView2_8>()?.SetIsMuted(muted),
             Action::Focus => give_keyboard(controller),
             Action::ClearCookies => {

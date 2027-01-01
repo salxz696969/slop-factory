@@ -1106,6 +1106,11 @@ impl App {
             _ => ZOOM.into_iter().rev().find(|level| *level < now - 0.001),
         };
         if let Some(next) = next {
+            // Another key can arrive before WebView2 reports the new factor.
+            if let Some(tab) = self.browser.tabs.get_mut(id) {
+                tab.zoom = next;
+                tab.zoomed = self.ctx.input(|input| input.time);
+            }
             self.browser.act(id, Action::Zoom(next));
         }
     }
@@ -1918,6 +1923,18 @@ mod tests {
         say(id, Event::Focus);
         draw(&mut app);
         (app, wire, id)
+    }
+
+    #[test]
+    fn consecutive_zoom_keys_step_from_the_last_requested_level() {
+        let (mut app, _wire, _) = in_page();
+        let (tab, _) = front(&app);
+        for (step, expected) in [(1, 1.1), (1, 1.25), (1, 1.5), (-1, 1.25), (0, 1.0)] {
+            app.zoom_page(&tab, step);
+            assert_eq!(app.browser.tabs[&tab].zoom, expected);
+        }
+        draw(&mut app);
+        assert_eq!(app.browser.tabs[&tab].zoom, 1.0);
     }
 
     #[test]

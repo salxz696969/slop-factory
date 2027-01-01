@@ -660,8 +660,10 @@ mod tests {
         draw(&mut app, vec![key(Key::ArrowUp, Modifiers::ALT)]);
         assert_eq!(app.stored.draft("a"), "last");
         assert_eq!(app.stored.editing["a"].run, "last");
+        assert!(app.why_not("thread.editQueuedMessage").is_some());
         press(&mut app, Key::Escape);
         assert_eq!(app.stored.draft("a"), "");
+        assert!(app.why_not("thread.editQueuedMessage").is_none());
         draw(&mut app, vec![key(Key::Backspace, CTRL_SHIFT)]);
         let (_, cancel) = wire.command();
         assert_eq!(cancel["type"], "queued-run.cancel");
@@ -685,6 +687,16 @@ mod tests {
             assert_eq!(answer["requestId"], "q");
             assert_eq!(answer["decision"], decision);
             assert!(!sent(&mut wire));
+        }
+    }
+
+    #[test]
+    fn the_files_list_can_refresh_but_has_no_document_to_wrap_or_tree_to_hide() {
+        let (mut app, _wire) = window();
+        app.open_view(crate::viewers::View::Files);
+        assert!(app.why_not("file.refresh").is_none());
+        for command in ["file.toggleWrap", "file.toggleTree"] {
+            assert!(app.why_not(command).is_some());
         }
     }
 

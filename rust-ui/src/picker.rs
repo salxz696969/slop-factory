@@ -241,15 +241,9 @@ impl App {
         }
 
         let window = ui.ctx().content_rect().size() - vec2(24.0, 28.0);
-        let groups = if all {
-            lines.iter().map(|line| &line.driver).collect::<std::collections::BTreeSet<_>>().len()
-        } else {
-            0
-        };
-        let rows = groups as f32 * GROUP + count.max(1) as f32 * LINE;
         let effort = if self.has_effort() { crate::composer::EFFORT_LINE } else { 0.0 };
         let effort = effort + self.context_line();
-        let tall = (104.0 + rows + 52.0 + effort).min(window.y.min(600.0)).max(240.0 + effort);
+        let tall = window.y.clamp(240.0 + effort, 600.0);
         let (area, _) = ui.allocate_exact_size(vec2(WIDE.min(window.x), tall), Sense::hover());
         let painter = ui.painter().clone();
         let foot = area.bottom() - 46.0;

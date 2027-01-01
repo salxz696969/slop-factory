@@ -833,6 +833,7 @@ impl App {
                 let none = self.conversation.queued().is_empty() && self.can_read_now().is_none();
                 missing.or_else(|| no(none, "No message is waiting"))
             }
+            "thread.editQueuedMessage" if self.has_text() => Some("Empty the message box first".into()),
             "thread.editQueuedMessage" | "thread.cancelQueuedMessage" => {
                 missing.or_else(|| no(self.conversation.queued().is_empty(), "No message is waiting"))
             }
@@ -860,10 +861,11 @@ impl App {
             "file.save" => no(!self.has_unsaved_file(), "No changed file is open"),
             "file.toggleWrap" | "file.toggleTree" | "file.refresh" => {
                 let active = self.viewers.shown()
-                    && matches!(
-                        self.viewers.tabs.get(self.viewers.active),
-                        Some(View::File(_) | View::Files | View::Changes)
-                    );
+                    && match self.viewers.tabs.get(self.viewers.active) {
+                        Some(View::File(_) | View::Changes) => true,
+                        Some(View::Files) => command == "file.refresh",
+                        _ => false,
+                    };
                 no(!active, "No file or changes view is open")
             }
             "file.copyContents" => {
