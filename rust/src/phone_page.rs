@@ -52,7 +52,9 @@ fn agent_svg(path: &str) -> Option<&'static [u8]> {
 }
 
 fn official_svg(path: &str) -> Option<&'static [u8]> {
-    let name = path.strip_prefix("/phone/official/")?.strip_suffix(".svg")?;
+    let name = path
+        .strip_prefix("/phone/official/")?
+        .strip_suffix(".svg")?;
     let svg = match name {
         "antigravity" => include_str!("../../rust-ui/assets/official/antigravity.svg"),
         "gemini" => include_str!("../../rust-ui/assets/official/gemini.svg"),
@@ -145,8 +147,14 @@ async fn serve(http: Http) -> Response {
                 "font/ttf",
                 include_bytes!("../../rust-ui/assets/inter-latin.ttf"),
             ),
-            "/phone/brands.ttf" => ("font/ttf", include_bytes!("../../rust-ui/assets/brands.ttf")),
-            "/phone/lucide.ttf" => ("font/ttf", include_bytes!("../../rust-ui/assets/lucide.ttf")),
+            "/phone/brands.ttf" => (
+                "font/ttf",
+                include_bytes!("../../rust-ui/assets/brands.ttf"),
+            ),
+            "/phone/lucide.ttf" => (
+                "font/ttf",
+                include_bytes!("../../rust-ui/assets/lucide.ttf"),
+            ),
             "/phone/lucide-names.txt" => (
                 "text/plain; charset=utf-8",
                 include_bytes!("../../rust-ui/assets/lucide-names.txt"),

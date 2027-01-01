@@ -627,10 +627,6 @@ pub mod icons {
     }
 }
 
-const GEMINI_FRAME: &str = "-14 -14 324 326";
-const GEMINI_COLOR_SVG: &str = include_str!("../assets/gemini-body.svg");
-const GEMINI_MONO_SVG: &str = r##"<path fill="#fff" d="M141.201 4.886c2.282-6.17 11.042-6.071 13.184.148l5.985 17.37a184.004 184.004 0 0 0 111.257 113.049l19.304 6.997c6.143 2.227 6.156 10.91.02 13.155l-19.35 7.082a184.001 184.001 0 0 0-109.495 109.385l-7.573 20.629c-2.241 6.105-10.869 6.121-13.133.025l-7.908-21.296a184 184 0 0 0-109.02-108.658l-19.698-7.239c-6.102-2.243-6.118-10.867-.025-13.132l20.083-7.467A183.998 183.998 0 0 0 133.291 26.28l7.91-21.394Z"/>"##;
-
 /// The marks of the other agents, in white: the driver, the part of the drawing that is seen, and the drawing.
 const MARKS: [(&str, &str, &str); 14] = [
     ("auggie", "0 0 16 16", include_str!("../assets/agents/auggie.svg")),
@@ -830,6 +826,11 @@ pub fn rule(painter: &Painter, left: f32, right: f32, top: f32, color: Color32) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Only the logo test draws these. The window uses the white agent mark.
+    const GEMINI_FRAME: &str = "-14 -14 324 326";
+    const GEMINI_COLOR_SVG: &str = include_str!("../assets/gemini-body.svg");
+    const GEMINI_MONO_SVG: &str = r##"<path fill="#fff" d="M141.201 4.886c2.282-6.17 11.042-6.071 13.184.148l5.985 17.37a184.004 184.004 0 0 0 111.257 113.049l19.304 6.997c6.143 2.227 6.156 10.91.02 13.155l-19.35 7.082a184.001 184.001 0 0 0-109.495 109.385l-7.573 20.629c-2.241 6.105-10.869 6.121-13.133.025l-7.908-21.296a184 184 0 0 0-109.02-108.658l-19.698-7.239c-6.102-2.243-6.118-10.867-.025-13.132l20.083-7.467A183.998 183.998 0 0 0 133.291 26.28l7.91-21.394Z"/>"##;
 
     #[test]
     fn colors_mix_as_in_css() {
