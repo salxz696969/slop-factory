@@ -15,8 +15,6 @@ use std::collections::{BTreeMap, BTreeSet};
 const PLACEHOLDER: &str = "Ask anything. @ files, $ skills, / commands, ! shell";
 /// The box grows with its text up to this height, and scrolls after that.
 const MOST_TEXT: f32 = 230.0;
-/// Room for both buttons when the effort is just its icon.
-const LEAST_MODEL: f32 = 138.0;
 /// How much of the page above the box is for a tip: 2 above its card of 34, and 8 below it.
 pub const PLACE_FOR_TIP: f32 = 44.0;
 /// A question that is only one line.
@@ -49,6 +47,10 @@ pub struct Composer {
     pub show_models: bool,
     /// The choice of the access lies over the list of models.
     pub picks_mode: bool,
+    /// The sizes of the context lie over it.
+    pub picks_size: bool,
+    /// The thread whose work in the background is listed over the box.
+    pub lists_work: Option<String>,
     /// What is typed as an own size of the context.
     pub own_size: String,
     /// The menu of the box that a key asked for: "mode", "context", "workspace" or "branch".
@@ -535,22 +537,9 @@ impl App {
         {
             self.choose_files();
         }
-        // Left of the names of the model and the rest.
-        let mut tools = 45.0;
-        if crate::dictation::CAN_HEAR && width >= 320.0 {
-            let place = clip.translate(vec2(30.0, 0.0));
-            tools += 30.0;
-            let (on, words) = (self.is_dictating(), "Write by voice");
-            let ink = if on { theme::on_primary() } else { theme::muted() };
-            if on {
-                crate::key::still(ui.painter(), place, 8.0, theme::primary());
-            }
-            let mic = icon_control(ui, place, words, icons::MIC, 16.0, ink);
-            if mic.keys(self, if on { "Stop listening" } else { words }, crate::dictation::COMMAND).clicked() {
-                self.toggle_dictation();
-                self.composer.focus = true;
-            }
-        }
+        // Left of the names of the model and the rest. What runs in the background needs at least its number there.
+        let works = !self.background_work().is_empty();
+        let tools = if works { 45.0 + crate::work::LEAST } else { 45.0 };
 
         let busy = self.ui_busy();
         let mut right = frame.right();
@@ -627,27 +616,37 @@ impl App {
         let line = if question.is_some() { 37.0 } else { 41.0 };
         let line = bottom - ahead(ui, "line", line, crate::motion::FOLD, settles);
         right = frame.right() - ahead(ui, "right", frame.right() - right, crate::motion::FOLD, settles);
+        if crate::dictation::CAN_HEAR && width >= 320.0 {
+            let place = square(right - 28.0, line, 28.0);
+            right -= 32.0;
+            let (on, words) = (self.is_dictating(), "Write by voice");
+            let ink = if on { theme::on_primary() } else { theme::muted() };
+            if on {
+                crate::key::still(ui.painter(), place, 8.0, theme::primary());
+            }
+            let mic = icon_control(ui, place, words, icons::MIC, 16.0, ink);
+            if mic.keys(self, if on { "Stop listening" } else { words }, crate::dictation::COMMAND).clicked() {
+                self.toggle_dictation();
+                self.composer.focus = true;
+            }
+        }
         // In a narrow box the access is only its icon, then the name of the model gets short.
         let room = right - left - tools;
-        let rings = self.context_widths(ui);
         if self.open.is_some() && self.chosen_mode() != "full-access" {
             let look = sm(theme::text()).weight(500.0);
-            let whole = rings[0] + self.model_width(ui) + self.mode_width(ui, look, 16.0) + 8.0;
+            let whole = self.model_width(ui) + self.mode_width(ui, look, 16.0) + 8.0;
             right = self.mode_button(ui, right, line, look, 16.0, whole <= room);
         }
-        let rest = right - left - tools;
-        // The ring keeps all its words while the model does, and never goes away as a whole.
-        let model = self.model_width(ui);
-        let ring = rings.into_iter().find(|ring| ring + model <= rest);
-        let ring = ring.or_else(|| rings.into_iter().find(|ring| ring + LEAST_MODEL <= rest)).unwrap_or(rings[2]);
-        right = self.model_button(ui, right, line, rest - ring);
-        right = self.context_button(ui, right, line, ring);
+        right = self.model_button(ui, right, line, right - left - tools);
         if let Some(thread) = self.open_thread()
             && let Some(warning) = self.cache_warning(thread)
             && self.chosen_model() == thread.model_selection
         {
-            warning.show(ui, right, line, right - left - tools);
+            right = warning.show(ui, right, line, right - left - tools);
         }
+        let room = Rect::from_min_max(pos2(clip.right() + 2.0, clip.top()), pos2(right - 8.0, clip.bottom()));
+        self.background_line(ui, room, (works, settles));
+        self.background_list(ui, frame, room);
         if draft_page {
             crate::motion::passing(ui, page, (true, false), (crate::motion::COLORS, 0.0), |ui, _| {
                 self.draft_page(ui, area, frame.with_min_y(frame.top() - self.tip_room(area)));
@@ -1540,7 +1539,8 @@ impl App {
         let (name, _) = self.model_button_parts(&choice);
         let wide = |words: &str| sm(theme::text()).weight(500.0).lay(ui.painter(), words, 260.0).size().x;
         let bars = bars_width(self.effort_levels(&choice).map_or(0, |(_, levels, _)| levels.len()));
-        40.0 + wide(&name) + bars + self.toggles(&choice).iter().filter(|(.., on)| *on).count() as f32 * 18.0
+        let toggles = self.toggles(&choice).iter().filter(|(.., on)| *on).count() as f32 * 18.0;
+        40.0 + wide(&name) + bars + toggles + self.context_width()
     }
 
     /// The options of a model that are on or off: the id, the name and whether it is on.
@@ -1565,11 +1565,12 @@ impl App {
         let bars = bars_width(effort_at.map_or(0, |(levels, _)| levels));
         let ultracode = self.toggles(&choice).iter().any(|(id, _, on)| ultra(id, *on));
         let more = if ultracode { 18.0 } else { 0.0 };
-        let space = (room - 40.0 - more - bars).clamp(0.0, 260.0);
+        let ring = self.context_width();
+        let space = (room - 40.0 - more - bars - ring).clamp(0.0, 260.0);
         let label = if choice.model.is_empty() { "No agent found" } else { &name };
         let name = sm(theme::text()).weight(500.0).lay(&painter, label, space);
         let bars_left = 31.0 + name.size().x + 7.0;
-        let width = 40.0 + name.size().x + bars + more;
+        let width = 40.0 + name.size().x + bars + more + ring;
         let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
         let response = ui.interact(rect, ui.scope_id().with("model"), Sense::click());
         // With full access the choice of it is only there.
@@ -1584,10 +1585,16 @@ impl App {
             self.composer.takes_effort = effort_at.is_some();
         }
         let effort_key = effort_key && effort_at.is_some();
+        let size_key = self.composer.opens == Some("context");
+        if size_key {
+            self.composer.opens = None;
+            self.log_command("composer.context", None);
+        }
         let is_open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
-        if std::mem::take(&mut self.composer.show_models) || mode || effort_key {
+        if std::mem::take(&mut self.composer.show_models) || mode || effort_key || size_key {
             self.composer.picks_mode = mode;
-            if is_open && !mode && !effort_key {
+            self.composer.picks_size = size_key;
+            if is_open && !mode && !effort_key && !size_key {
                 egui::Popup::close_all(ui.ctx());
             } else {
                 self.open_popup(&response);
@@ -1595,6 +1602,7 @@ impl App {
         }
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
         self.composer.picks_mode &= open;
+        self.composer.picks_size &= open;
         let near = crate::motion::lit(ui, &response, response.hovered() || open);
         theme::fill(&painter, rect, 8.0, tint(theme::composer_hover(), near));
         let driver = self.driver_of(&choice.instance_id).unwrap_or_default();
@@ -1612,19 +1620,24 @@ impl App {
             }
         }
         if ultracode {
-            icons::WORKFLOW.draw(&painter, pos2(rect.right() - 15.0, line + 14.0), 12.0, theme::muted());
+            let at = pos2(rect.right() - ring - 15.0, line + 14.0);
+            icons::WORKFLOW.draw(&painter, at, 12.0, theme::muted());
         }
+        self.context_ring(ui, rect.right() - 5.0, line);
         egui::Popup::menu(&response)
             .align(egui::RectAlign::TOP_END)
             .gap(4.0)
             .frame(theme::frame(12))
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| self.model_picker(ui, &choice));
-        let hint = if effort.is_empty() {
+        let mut hint = if effort.is_empty() {
             "Choose the model".to_owned()
         } else {
             format!("Choose the model and the effort ({effort})")
         };
+        if let Some(context) = self.context_hint() {
+            hint = format!("{hint}\n{context}");
+        }
         self.peek.record(rect, "composer.effort");
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).keys(self, &hint, "modelPicker.toggle").clicked() {
             self.log_command("modelPicker.toggle", None);
@@ -1781,6 +1794,7 @@ impl App {
             ui.interact(square(arrow.x - 10.0, foot + 9.0, 28.0), ui.scope_id().with("arrow"), Sense::click());
         if response.clicked() || on_arrow.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.composer.picks_mode = !self.composer.picks_mode;
+            self.composer.picks_size = false;
         }
         if !self.composer.picks_mode {
             return;

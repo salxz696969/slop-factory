@@ -1,4 +1,4 @@
-//! The size of the context window: the ring in the message box, and the menu that changes the size.
+//! The size of the context window: the ring in the button of the model, and the line in its menu that changes the size.
 //! What a model recommends and can do comes from the server (`rust/src/core/context_size.rs`).
 
 use crate::app::App;
@@ -6,7 +6,7 @@ use crate::bar::menu_choice;
 use crate::keyboard::{field_id, light, named};
 use crate::model::ModelSelection;
 use crate::peek::Keyed;
-use crate::theme::{self, Type, icons, sm, tint, xs};
+use crate::theme::{self, icons, sm, tint, xs};
 use eframe::egui::{self, Key, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
@@ -14,16 +14,11 @@ use serde_json::{Value, json};
 const LIMIT: &str = "contextLimit";
 /// The option of some models of Claude that come in two sizes.
 const KIND: &str = "contextWindow";
-/// How wide the ring is without words.
-pub const RING: f32 = 28.0;
+/// How wide the ring in the button of the model is, with the space before it.
+const RING: f32 = 30.0;
 const MENU: f32 = 292.0;
-fn main_words() -> Type {
-    sm(theme::text()).weight(500.0)
-}
-/// Quiet like the effort beside the name of the model, and smaller.
-fn detail() -> Type {
-    xs(theme::muted()).weight(500.0)
-}
+/// How high the line of the context is in the list of models.
+const LINE: f32 = 46.0;
 
 /// What the server says about a model, in tokens.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -159,101 +154,136 @@ impl App {
         self.choose(choice);
     }
 
-    /// The words beside the ring, the longest first. How much is used comes first, and of what is a detail.
-    fn context_words(&self) -> Option<[(String, String); 2]> {
-        let size = self.context_size()?;
-        let Some(used) = self.context_used() else {
-            return Some([(); 2].map(|()| (short(size), String::new())));
-        };
-        let share = (used as f32 / size.max(1) as f32 * 100.0).ceil().min(100.0);
-        let share = format!("{share:.0}%");
-        Some([(share.clone(), format!("of {}", short(size))), (share, String::new())])
+    /// How much of the context the conversation takes, from 0 to 1.
+    fn context_share(&self) -> Option<f32> {
+        let (used, size) = (self.context_used()?, self.context_size()?);
+        Some((used as f32 / size.max(1) as f32).min(1.0))
     }
 
-    /// How wide the ring is with all its words, with fewer and with none.
-    pub fn context_widths(&self, ui: &Ui) -> [f32; 3] {
-        let Some(words) = self.context_words() else { return [0.0; 3] };
-        let wide = |look: Type, words: &str| look.lay(ui.painter(), words, 140.0).size().x;
-        let wide = |(main, rest): &(String, String)| {
-            let rest = if rest.is_empty() { 0.0 } else { 4.0 + wide(detail(), rest) };
-            RING + 5.0 + wide(main_words(), main) + rest
-        };
-        [wide(&words[0]), wide(&words[1]), RING]
+    /// The part of it as on the button of the model.
+    fn context_percent(&self) -> Option<String> {
+        Some(format!("{:.0}%", (self.context_share()? * 100.0).ceil()))
     }
 
-    /// The ring with its words, which opens the menu of the sizes. Gives where its left end is.
-    pub fn context_button(&mut self, ui: &mut Ui, right: f32, line: f32, width: f32) -> f32 {
-        let (Some(words), Some(size)) = (self.context_words(), self.context_size()) else { return right };
-        let widths = self.context_widths(ui);
-        let words = match widths.iter().position(|wide| *wide <= width) {
-            Some(place) if place < 2 => Some(&words[place]),
-            _ => None,
-        };
-        let width = widths.into_iter().find(|wide| *wide <= width).unwrap_or(RING);
-        let painter = ui.painter().clone();
-        let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
-        let response = ui.interact(rect, ui.scope_id().with("context"), Sense::click());
-        let used = self.context_used();
-        let mut name = match used {
-            Some(used) => format!("Context window: {} of {} tokens used", spaced(used), spaced(size)),
-            None => format!("Context window: {} tokens", spaced(size)),
-        };
-        if let Some(thread) = self.open_thread()
-            && thread.model_selection == self.chosen_model()
-            && let Some(detail) = crate::cache_warning::detail(thread)
-        {
-            name.push('\n');
-            name.push_str(&detail);
-        }
-        named(ui, &response, &name);
-        self.open_menu(&response, "context");
-        if response.clicked() {
-            self.log_command("composer.context", None);
-        }
-        let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
-        let near = crate::motion::lit(ui, &response, response.hovered() || open);
-        theme::fill(&painter, rect, 8.0, tint(theme::composer_hover(), near));
-        let center = pos2(rect.left() + 14.0, line + 14.0);
-        painter.circle_stroke(center, 7.0, egui::Stroke::new(1.6, tint(theme::muted(), 0.35)));
-        let share = (used.unwrap_or(0) as f32 / size.max(1) as f32).min(1.0);
+    /// How wide the ring in the button of the model is. A new chat has none.
+    pub fn context_width(&self) -> f32 {
+        if self.context_share().is_some() { RING } else { 0.0 }
+    }
+
+    /// The ring at the end of the button of the model, with the number in it.
+    pub fn context_ring(&self, ui: &Ui, right: f32, line: f32) {
+        let Some(share) = self.context_share() else { return };
+        let center = pos2(right - 11.0, line + 14.0);
+        self.ring(ui, center, 10.0, share);
+        let number = format!("{:.0}", (share * 100.0).ceil());
+        let size = if number.len() > 2 { 8.0 } else { 9.5 };
+        let number = xs(theme::text()).size(size, size + 2.0).weight(600.0).lay(ui.painter(), &number, 20.0);
+        ui.painter().galley(center - number.size() / 2.0, number, theme::text());
+    }
+
+    fn ring(&self, ui: &Ui, center: egui::Pos2, radius: f32, share: f32) {
+        ui.painter().circle_stroke(center, radius, egui::Stroke::new(1.6, tint(theme::muted(), 0.35)));
         // Each thread has a ring of its own, which only moves when that thread grows.
-        let id = response.id.with(self.draft_key());
+        let id = ui.scope_id().with(("context ring", self.draft_key()));
         let share = crate::motion::toward(ui.ctx(), id, share, crate::motion::SLOWER);
         if share > 0.0 {
             let arc = (0..=24)
                 .map(|step| step as f32 / 24.0 * share * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2)
-                .map(|angle| center + egui::Vec2::angled(angle) * 7.0);
-            painter.line(arc.collect(), egui::Stroke::new(1.6, theme::success()));
+                .map(|angle| center + egui::Vec2::angled(angle) * radius);
+            ui.painter().line(arc.collect(), egui::Stroke::new(1.6, theme::success()));
         }
-        if let Some((main, rest)) = words {
-            let end = main_words().at(&painter, pos2(rect.left() + RING, line + 4.0), main);
-            detail().at(&painter, pos2(rect.left() + RING + end + 4.0, line + 6.5), rest);
-        }
-        egui::Popup::menu(&response)
-            .align(egui::RectAlign::TOP_END)
-            .gap(4.0)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| self.context_menu(ui, size));
-        if !open {
-            self.composer.own_size.clear();
-        }
-        response.on_hover_cursor(egui::CursorIcon::PointingHand).keys(self, &name, "composer.context");
-        rect.left()
     }
 
-    fn context_menu(&mut self, ui: &mut Ui, size: i64) {
+    /// What the button of the model says about the context when the mouse is on it.
+    pub fn context_hint(&self) -> Option<String> {
+        let (used, size) = (self.context_used()?, self.context_size()?);
+        let mut hint = format!("Context: {} of {} tokens used", spaced(used), spaced(size));
+        if let Some(thread) = self.open_thread()
+            && thread.model_selection == self.chosen_model()
+            && let Some(detail) = crate::cache_warning::detail(thread)
+        {
+            hint.push('\n');
+            hint.push_str(&detail);
+        }
+        Some(hint)
+    }
+
+    /// How high the line of the context in the list of models is.
+    pub fn context_line(&self) -> f32 {
+        if self.context_size().is_some() { LINE } else { 0.0 }
+    }
+
+    /// The context in the list of models, in a line above `foot`: how much is used, and its size, which opens
+    /// the other sizes above it.
+    pub fn context_in_picker(&mut self, ui: &mut Ui, area: Rect, foot: f32) {
+        let Some(size) = self.context_size() else { return };
+        let painter = ui.painter().clone();
+        let line = Rect::from_min_max(pos2(area.left(), foot - LINE), pos2(area.right(), foot));
+        painter.hline(line.x_range(), line.top(), egui::Stroke::new(1.0, theme::border()));
+        let middle = line.center().y;
+        self.ring(ui, pos2(line.left() + 21.0, middle), 6.5, self.context_share().unwrap_or(0.0));
+        let named = sm(theme::muted()).weight(500.0);
+        let end = line.left() + 34.0 + named.at(&painter, pos2(line.left() + 34.0, middle - 10.0), "Context");
+
+        let label = match (self.context_used(), self.context_percent()) {
+            (Some(used), Some(percent)) => format!("{percent} · {} of {}", short(used), short(size)),
+            _ => short(size),
+        };
+        let label = sm(theme::text()).weight(600.0).lay(&painter, &label, 190.0);
+        let chip = Rect::from_min_max(
+            pos2(line.right() - 42.0 - label.size().x, middle - 14.0),
+            pos2(line.right() - 8.0, middle + 14.0),
+        );
+        let response = light(ui, ui.interact(chip, ui.scope_id().with("context sizes"), Sense::click()));
+        named_size(ui, &response, size);
+        let near = crate::motion::lit(ui, &response, response.hovered() || self.composer.picks_size);
+        theme::fill(&painter, chip, 8.0, tint(theme::popup_control(), near));
+        painter.galley(pos2(chip.left() + 8.0, middle - label.size().y / 2.0), label, theme::text());
+        icons::CHEVRON_UP.draw(&painter, pos2(chip.right() - 14.0, middle), 12.0, tint(theme::muted(), 0.7));
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            self.composer.picks_size = !self.composer.picks_size;
+            self.composer.picks_mode = false;
+            self.log_command("composer.context", None);
+        }
+        if self.can_compact() && chip.left() - end > 96.0 {
+            let button = Rect::from_min_size(pos2(chip.left() - 84.0, middle - 13.0), vec2(76.0, 26.0));
+            let response = crate::composer::button(ui, button, "Compact", "compact", false);
+            if response.keys(self, "Summarize the chat so far", "composer.compact").clicked() {
+                self.log_command("composer.compact", None);
+                self.compact();
+                ui.close();
+            }
+        }
+        if !self.composer.picks_size {
+            self.composer.own_size.clear();
+            return;
+        }
+        // As high as its lines, which the picture before this one knows.
+        let id = ui.scope_id().with("sizes");
+        let high = ui.data(|data| data.get_temp::<f32>(id));
+        let bottom = line.top() + 4.0;
+        let panel = Rect::from_min_max(
+            pos2(line.right() - 12.0 - MENU - 12.0, bottom - high.unwrap_or(160.0) - 12.0),
+            pos2(line.right() - 12.0, bottom),
+        );
+        theme::float(&painter, panel, 12.0);
+        // What lies below takes no clicks here.
+        ui.interact(panel, id.with("panel"), Sense::click());
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(panel.shrink(6.0)));
+        inside.spacing_mut().item_spacing.y = 0.0;
+        self.context_sizes_list(&mut inside, size);
+        let now = inside.min_rect().height();
+        if high != Some(now) {
+            ui.data_mut(|data| data.insert_temp(id, now));
+            ui.ctx().request_discard("the list of sizes has another height");
+        }
+    }
+
+    fn context_sizes_list(&mut self, ui: &mut Ui, size: i64) {
         ui.set_width(MENU);
         let choice = self.chosen_model();
-        let used = self.context_used();
-        let (head, _) = ui.allocate_exact_size(vec2(MENU, 28.0), Sense::hover());
-        sm(theme::text()).weight(500.0).label(ui, head.min + vec2(8.0, 4.0), "Context window");
-        if let Some(used) = used {
-            let words = xs(theme::muted()).lay(ui.painter(), &format!("{} used", short(used)), 120.0);
-            theme::label(ui, pos2(head.right() - 8.0 - words.size().x, head.top() + 6.0), words, theme::muted());
-        }
         let Some(sizes) = self.context_sizes(&choice) else {
-            note(ui, "The sizes of this model are not known, so its agent decides.", theme::muted());
-            return self.compact_row(ui);
+            return note(ui, "The sizes of this model are not known, so its agent decides.", theme::muted());
         };
         let mut rows = Vec::new();
         if let Some(own) = sizes.own {
@@ -290,10 +320,9 @@ impl App {
             }
             _ => {}
         }
-        self.compact_row(ui);
         if let Some(size) = chosen {
             self.choose_size(size);
-            ui.close();
+            self.composer.picks_size = false;
         }
     }
 
@@ -310,20 +339,6 @@ impl App {
         let Some(thread) = self.open.clone().filter(|_| self.can_compact()) else { return false };
         self.send_text_to(&thread, "/compact".into());
         true
-    }
-
-    fn compact_row(&mut self, ui: &mut Ui) {
-        if !self.can_compact() {
-            return;
-        }
-        let (row, _) = ui.allocate_exact_size(vec2(MENU, 42.0), Sense::hover());
-        let button = Rect::from_min_max(row.min + vec2(6.0, 7.0), row.max - vec2(6.0, 5.0));
-        let response = crate::composer::button(ui, button, "Compact", "compact", false);
-        if response.keys(self, "Summarize the chat so far", "composer.compact").clicked() {
-            self.log_command("composer.compact", None);
-            self.compact();
-            ui.close();
-        }
     }
 
     /// The field for an own number. Gives the number when it is taken.
@@ -367,6 +382,10 @@ impl App {
     }
 }
 
+fn named_size(ui: &Ui, response: &Response, size: i64) {
+    named(ui, response, &format!("Context window: {} tokens", spaced(size)));
+}
+
 /// A line with a size at its end.
 fn size_row(ui: &mut Ui, name: &str, size: i64, chosen: bool) -> Response {
     let line = menu_choice(ui, chosen.then_some(icons::CHECK), name, chosen);
@@ -396,7 +415,7 @@ fn spaced(number: i64) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     #[test]
@@ -418,7 +437,7 @@ mod tests {
     use crate::app::fake::window;
     use eframe::egui::{Event, Modifiers, PointerButton, RawInput, Shape};
 
-    const SIZE: egui::Vec2 = vec2(1400.0, 900.0);
+    pub const SIZE: egui::Vec2 = vec2(1400.0, 900.0);
 
     /// A window whose accounts have models with sizes, as the server describes them.
     fn sized() -> (App, crate::app::fake::Wire) {
@@ -447,7 +466,7 @@ mod tests {
     }
 
     /// Draws the window and gives what was painted.
-    fn draw(app: &mut App, size: egui::Vec2, events: Vec<Event>) -> Vec<Shape> {
+    pub fn draw(app: &mut App, size: egui::Vec2, events: Vec<Event>) -> Vec<Shape> {
         let ctx = app.ctx.clone();
         let screen_rect = Some(Rect::from_min_size(egui::Pos2::ZERO, size));
         let mut output = ctx.run_ui(RawInput { screen_rect, events, ..RawInput::default() }, |ui| app.window(ui));
@@ -461,14 +480,14 @@ mod tests {
         all
     }
 
-    fn place_of(shapes: &[Shape], words: &str) -> Option<egui::Pos2> {
+    pub fn place_of(shapes: &[Shape], words: &str) -> Option<egui::Pos2> {
         shapes.iter().find_map(|shape| match shape {
             Shape::Text(text) if text.galley.text() == words => Some(text.visual_bounding_rect().center()),
             _ => None,
         })
     }
 
-    fn click(app: &mut App, pos: egui::Pos2) {
+    pub fn click(app: &mut App, pos: egui::Pos2) {
         let press =
             |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
         for events in [vec![Event::PointerMoved(pos)], vec![press(true)], vec![press(false)], Vec::new()] {
@@ -552,16 +571,17 @@ mod tests {
     fn a_model_that_nobody_knows_shows_what_its_agent_said() {
         let (mut app, _wire) = sized();
         take(&mut app, "i", "own");
-        assert_eq!((app.context_size(), app.context_words()), (None, None));
+        assert_eq!((app.context_size(), app.context_percent()), (None, None));
         app.conversation.usage = Some((50_000, 200_000));
-        assert_eq!(app.context_words().unwrap()[0], ("25%".into(), "of 200k".into()));
+        assert_eq!(app.context_percent().unwrap(), "25%");
     }
 
     #[test]
     fn an_own_size_is_typed_in_the_menu_and_refused_when_the_model_cannot_do_it() {
         let (mut app, _wire) = sized();
-        let shapes = draw(&mut app, SIZE, Vec::new());
-        click(&mut app, place_of(&shapes, "400k").expect("the size is in the message box"));
+        // The key opens the list of models with the sizes over it.
+        app.composer.opens = Some("context");
+        draw(&mut app, SIZE, Vec::new());
         let shapes = draw(&mut app, SIZE, Vec::new());
         click(&mut app, place_of(&shapes, "300k").expect("the field is in the menu"));
         let press =
@@ -578,7 +598,8 @@ mod tests {
         draw(&mut app, SIZE, vec![press(Key::Enter)]);
         draw(&mut app, SIZE, Vec::new());
         assert_eq!(app.context_size(), Some(250_000));
-        assert!(!egui::Popup::is_any_open(&app.ctx));
+        // The sizes are gone, and the list of models is still there.
+        assert!(!app.composer.picks_size && egui::Popup::is_any_open(&app.ctx));
         // Nothing of it went to the message box.
         assert_eq!(app.stored.draft("a"), "");
         let shapes = draw(&mut app, SIZE, Vec::new());
@@ -596,7 +617,7 @@ mod tests {
             draw(&mut app, vec2(wide, 600.0), Vec::new());
             let shapes = draw(&mut app, vec2(wide, 600.0), Vec::new());
             let ring = shapes.iter().find_map(|shape| match shape {
-                Shape::Circle(circle) if circle.radius == 7.0 => Some(circle.center),
+                Shape::Circle(circle) if circle.radius == 10.0 => Some(circle.center),
                 _ => None,
             });
             let ring = ring.unwrap_or_else(|| panic!("no ring at {wide}"));

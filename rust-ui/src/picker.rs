@@ -248,6 +248,7 @@ impl App {
         };
         let rows = groups as f32 * GROUP + count.max(1) as f32 * LINE;
         let effort = if self.has_effort() { crate::composer::EFFORT_LINE } else { 0.0 };
+        let effort = effort + self.context_line();
         let tall = (104.0 + rows + 52.0 + effort).min(window.y.min(600.0)).max(240.0 + effort);
         let (area, _) = ui.allocate_exact_size(vec2(WIDE.min(window.x), tall), Sense::hover());
         let painter = ui.painter().clone();
@@ -330,12 +331,14 @@ impl App {
             }
         }
 
-        // At the end: the effort, the switches of the model and the access.
+        // At the end: the context, the effort, the switches of the model and the access.
         self.effort_in_picker(ui, area, foot);
         painter.hline(area.x_range(), foot, stroke);
         let choice = self.chosen_model();
         self.toggles_in_picker(ui, &choice, pos2(area.left() + 12.0, foot + 9.0));
         self.mode_in_picker(ui, area, foot);
+        // Last, because its sizes lie over the rest.
+        self.context_in_picker(ui, area, foot - effort + self.context_line());
     }
 
     /// The keys of the list, taken before the field to search in sees them. Gives the line that a key takes.

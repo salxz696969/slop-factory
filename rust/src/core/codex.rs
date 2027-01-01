@@ -2,6 +2,7 @@
 //! many threads and speaks JSON-RPC. The original is `CodexAdapter.ts`.
 
 use super::accounts::{self, Account};
+use super::background;
 use super::events::{Event, Table, get};
 use super::limits;
 use super::program::{self, Program};
@@ -315,6 +316,10 @@ struct State {
     turn: Option<Active>,
     /// Commands that run, with the name of their process. Some go on after their turn.
     commands: HashMap<String, String>,
+    /// The same commands as the conversation lists them once their turn is over.
+    jobs: Vec<Value>,
+    /// The turn before, which that list belongs to.
+    last: Option<Turn>,
     waiting: HashMap<String, Waiting>,
     /// What a person allowed until the agent ends or the access mode changes.
     allowed: HashSet<String>,
@@ -690,7 +695,11 @@ impl Conversation {
     async fn ended(&self, app: &App, code: Option<i32>) -> Result<(), Failure> {
         let mut state = self.state.lock().await;
         let Some(active) = state.turn.take() else {
-            return Ok(());
+            state.jobs.clear();
+            return match &state.last {
+                Some(last) => background::keep(app, last, &[]).await,
+                None => Ok(()),
+            };
         };
         if active.stopping {
             return self
@@ -787,6 +796,11 @@ impl Conversation {
                 "maxTokens": active.usage["modelContextWindow"],
             });
         }
+        if cut_off {
+            state.jobs.clear();
+        }
+        conversation[background::FIELD] = json!(state.jobs);
+        state.last = Some(active.turn.clone());
         state.waiting.clear();
         let end = End {
             status,
@@ -811,9 +825,22 @@ impl Conversation {
             match (method, item["processId"].as_str()) {
                 ("item/started", Some(process)) => {
                     state.commands.insert(id.to_owned(), process.to_owned());
+                    let run = state.turn.as_ref().map(|active| active.turn.run.as_str());
+                    let job = json!({
+                        "taskId": id, "nativeItemId": id, "kind": "command", "runId": run,
+                        "command": item["command"], "startedAt": time::now(),
+                    });
+                    state.jobs.push(job);
                 }
                 ("item/completed", _) => {
                     state.commands.remove(id);
+                    state.jobs.retain(|job| job["taskId"] != id);
+                    // In its turn the command is a step there, and not in the list.
+                    if state.turn.is_none()
+                        && let Some(last) = &state.last
+                    {
+                        background::keep(app, last, &state.jobs).await?;
+                    }
                 }
                 _ => {}
             }
@@ -1113,6 +1140,7 @@ impl Conversation {
             stopped &= ended;
             if ended {
                 state.commands.remove(item);
+                state.jobs.retain(|job| job["taskId"] != item.as_str());
             }
         }
         stopped

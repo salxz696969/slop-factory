@@ -24,7 +24,7 @@ Messages that wait for their turn are faint until the pointer is over them.
 
 ## Write by voice
 
-The microphone beside the paperclip, or **Ctrl+Shift+Y**, writes down what you say. A second click ends it, and you can still
+The microphone beside the send button, or **Ctrl+Shift+Y**, writes down what you say. A second click ends it, and you can still
 change the words before you send them.
 
 Your computer does this by itself, and the sound goes nowhere else.
@@ -69,5 +69,10 @@ message:
 
 ## Long chats
 
-The ring in the box says how full the memory of the agent is. A click on it changes its size, and **Compact** has the agent sum
-up the chat to make room.
+The ring beside the name of the model says how full the memory of the agent is, in percent. Click it and go to **Context** to
+change its size, and **Compact** has the agent sum up the chat to make room.
+
+## Work in the background
+
+When an agent leaves something running, such as a server, a watch on a log or a helper, a small line beside the paperclip says
+so. Click it to see all of it, and for how long it runs.

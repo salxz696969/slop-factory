@@ -205,11 +205,15 @@ impl Thread {
     }
 
     fn runtime(&self) -> Option<&str> {
+        // While the agent works itself, that counts more than what it has running beside that.
+        if let Some(active) = &self.activity_run_status {
+            return Some(active);
+        }
         let idle = self.status != "failed" && self.holds_completion();
-        if self.latest_run_id.is_none() && !idle && self.activity_run_status.is_none() {
+        if self.latest_run_id.is_none() && !idle {
             return None;
         }
-        Some(if idle { "idle" } else { self.activity_run_status.as_deref().unwrap_or(&self.status) })
+        Some(if idle { "idle" } else { &self.status })
     }
 
     fn asks(&self) -> Option<&str> {

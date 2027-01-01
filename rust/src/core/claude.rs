@@ -2,6 +2,7 @@
 //! `ClaudeAdapter.ts`, which uses the Agent SDK for the same messages.
 
 use super::accounts::{self, Account};
+use super::background;
 use super::claude_end::why_failed;
 use super::events::{Event, Table, get};
 use super::models;
@@ -78,6 +79,16 @@ struct State {
     /// An end that came while such a message was not read yet, and how long to wait for its answer.
     held: Option<(Value, Instant)>,
     session: Value,
+    /// What it left running, as the conversation holds it.
+    tasks: Vec<Value>,
+}
+
+impl State {
+    /// The turn that is open, or else the one before.
+    fn last_turn(&self) -> Option<&Turn> {
+        let active = self.turn.as_ref().map(|active| &active.turn);
+        active.or(self.last.as_ref())
+    }
 }
 
 struct Steer {
@@ -387,6 +398,8 @@ impl Session {
         runs::store_running(app, plan, &self.native, events).await?;
         state.turn = Some(Active::new(plan.turn.clone(), Mode::of(app), &self.launch));
         state.stopping = false;
+        // The plan was made a moment ago, and another program may have left its own.
+        background::keep(app, &plan.turn, &state.tasks).await?;
         if !self.program.send(&user_message(&content)) {
             return Err("Claude Code ended before it got the message.".into());
         }
@@ -421,8 +434,23 @@ impl Session {
         if let Err(error) = self.ended(&app).await {
             eprintln!("the end of Claude could not be stored: {error}");
         }
+        if let Err(error) = self.left_nothing(&app).await {
+            eprintln!("the end of background work could not be stored: {error}");
+        }
         app.shared::<Credentials>().revoke_session(&self.credential);
         self.ends.send_modify(|count| *count += 1);
+    }
+
+    /// What it had running ended with the program.
+    async fn left_nothing(&self, app: &App) -> Result<(), Failure> {
+        let mut state = self.state.lock().await;
+        if std::mem::take(&mut state.tasks).is_empty() {
+            return Ok(());
+        }
+        match state.last_turn() {
+            Some(turn) => background::keep(app, turn, &[]).await,
+            None => Ok(()),
+        }
     }
 
     /// The agent said nothing for a moment, so what was held back is shown.
@@ -678,6 +706,20 @@ impl Session {
             && super::providers::asks_usage(app, &self.launch.account.id, is_end)
         {
             self.program.send(&super::providers::usage_question());
+        }
+        if message["type"] == "system" {
+            let state = &mut *state;
+            let active = state.turn.as_ref();
+            let run = active.map(|active| active.turn.run.as_str());
+            let tool = |call: &str| {
+                let tool = active?.tools.get(call)?;
+                Some((tool.name.as_str(), &tool.input))
+            };
+            if background::heard(&mut state.tasks, &message, run, tool)
+                && let Some(turn) = state.last_turn()
+            {
+                return background::keep(app, turn, &state.tasks).await;
+            }
         }
         // What a helper agent does belongs to the call that started it.
         if !message["parent_tool_use_id"].is_null() {

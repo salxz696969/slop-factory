@@ -8,6 +8,7 @@ pub mod accounts;
 mod acp;
 mod acp_offer;
 mod acp_probe;
+mod background;
 mod branch_names;
 pub mod claude;
 mod claude_end;

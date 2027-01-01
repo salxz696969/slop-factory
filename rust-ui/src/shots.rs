@@ -196,6 +196,23 @@ pub mod tests {
     }
 
     /// Accounts of three agents with limits, for pictures of the list of models.
+    /// The open thread has so much running in the background, and a context that is partly used.
+    fn work_runs(app: &mut crate::app::App, count: usize) {
+        with_accounts(app);
+        app.conversation.usage = Some((48_000, 200_000));
+        let since = |minutes: i64| (chrono::Utc::now() - chrono::Duration::minutes(minutes)).to_rfc3339();
+        let tasks = [
+            serde_json::json!({ "taskId": "a", "kind": "monitor", "description": "Watch the test run",
+                "command": "tail -f target/tests.log | grep --line-buffered FAILED", "startedAt": since(4) }),
+            serde_json::json!({ "taskId": "b", "kind": "command", "command": "npm run dev", "startedAt": since(83) }),
+            serde_json::json!({ "taskId": "c", "kind": "subagent", "description": "Look for unused styles",
+                "startedAt": since(1) }),
+        ];
+        if let Some(thread) = app.open.as_ref().and_then(|open| app.shell.threads.get_mut(open)) {
+            thread.pending_background_tasks = tasks.into_iter().take(count).collect();
+        }
+    }
+
     pub fn with_accounts(app: &mut crate::app::App) {
         use serde_json::json;
         let effort = json!({ "optionDescriptors": [{ "id": "effort", "type": "select", "label": "Effort", "options": [
@@ -512,8 +529,16 @@ pub mod tests {
                 app.conversation.usage = Some((48_000, 200_000));
                 for provider in &mut app.config.providers {
                     provider["slashCommands"] = serde_json::json!([{ "name": "compact" }]);
+                    for model in provider["models"].as_array_mut().into_iter().flatten() {
+                        model["contextSizes"] = serde_json::json!({ "recommended": 200_000, "offered": [1_000_000],
+                            "least": 100_000, "most": 1_000_000 });
+                    }
                 }
                 app.composer.opens = Some("context");
+            }),
+            ("work", |app| {
+                work_runs(app, std::env::var("TASKS").map_or(3, |count| count.parse().unwrap()));
+                app.composer.lists_work = app.open.clone().filter(|_| std::env::var("CLOSED").is_err());
             }),
             // With the files that `FILES` names, one after the other with a comma between.
             ("cards", |app| {

@@ -304,6 +304,43 @@ const both = (check) => async () => {
 };
 
 const checks = {
+  async backgroundWorkIsListed() {
+    const thread = new Thread("claudeAgent");
+    let shown = [];
+    const rows = [];
+    client
+      .call("orchestration.subscribeShell", {}, (item) => {
+        const row = item.thread ?? item.snapshot?.threads.find((one) => one.id === thread.id);
+        if (row?.id === thread.id) rows.push((shown = row.pendingBackgroundTasks));
+      })
+      .catch(() => {});
+    await thread.launch("background");
+    await thread.finished(1);
+    const [task] = await until("the work", () => shown.length && shown);
+    NodeAssert.deepEqual(
+      [task.kind, task.description, task.command],
+      ["command", "Dev server", "npm run dev"],
+    );
+    await until("the end of it", () => !shown.length);
+    // A new turn does not bring it back.
+    await thread.say("hello");
+    await thread.finished(2);
+    await sleep(200);
+    NodeAssert.deepEqual(shown, []);
+  },
+  async stopEndsWhatCodexLeftRunning() {
+    const thread = new Thread("codex");
+    await thread.launch("linger");
+    const run = await thread.busy();
+    await until("the command", () => thread.items("command_execution").length);
+    await thread.command({ type: "run.interrupt", runId: run.id, reason: "check" });
+    await thread.finished(1);
+    const left = () => thread.rows("provider_threads").flatMap((one) => one.pendingBackgroundTasks);
+    await until("an empty list", () => !left().length);
+    await thread.say("hello");
+    await thread.finished(2);
+    NodeAssert.deepEqual(left(), []);
+  },
   async sentNowIsReadAtOnce() {
     const thread = new Thread("claudeAgent");
     await thread.launch("stream 300 50");
@@ -695,7 +732,9 @@ const checks = {
     const store = (value) => client.call("secrets.storePasted", { threadId: uuid(), value });
     const [one, two] = [await store(" first "), await store("second")];
     NodeAssert.notEqual(one.file, two.file);
-    NodeAssert.equal(NodePath.dirname(one.file), NodePath.join(data, "secrets", "files"));
+    // A Mac's temp folder goes by two names.
+    const real = NodeFS.realpathSync(NodePath.join(data, "secrets", "files"));
+    NodeAssert.equal(NodeFS.realpathSync(NodePath.dirname(one.file)), real);
     NodeAssert.match(NodePath.basename(one.file), /^[0-9a-f]{32}$/);
     NodeAssert.equal(NodeFS.readFileSync(one.file, "utf8"), "first");
     NodeAssert.equal(NodeFS.statSync(one.file).mode & 0o777, 0o600);

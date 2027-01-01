@@ -379,7 +379,10 @@ fn settle_thread(
     for (run, turn) in &lost {
         end_lost(tx, run, turn, when, &asked, &mut events, &mut unread)?;
     }
-    for mut conversation in list(tx, Table::ProviderThreads, id, "AND status = 'active'")? {
+    // What agents left running ended with them.
+    let open = "AND (status = 'active'
+        OR json_array_length(payload_json, '$.pendingBackgroundTasks') > 0)";
+    for mut conversation in list(tx, Table::ProviderThreads, id, open)? {
         merge(
             &mut conversation,
             &json!({ "status": "idle", "pendingBackgroundTasks": [], "updatedAt": now }),

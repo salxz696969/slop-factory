@@ -87,9 +87,10 @@ impl Warning {
         }
     }
 
-    pub fn show(self, ui: &mut Ui, right: f32, line: f32, room: f32) {
+    /// Gives where its left end is.
+    pub fn show(self, ui: &mut Ui, right: f32, line: f32, room: f32) -> f32 {
         if room < 28.0 {
-            return;
+            return right;
         }
         let words = match self {
             Self::Soon(seconds) => {
@@ -111,6 +112,7 @@ impl Warning {
             text.at(ui.painter(), rect.min + vec2(26.0, 3.0), &words);
         }
         ui.interact(rect, ui.scope_id().with("cache"), Sense::hover()).hint(format!("{words}\n{hint}"));
+        rect.left()
     }
 }
 

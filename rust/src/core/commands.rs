@@ -522,6 +522,17 @@ async fn stop(app: &App, thread: &str, run: &str) {
     if stopped && let Err(error) = super::recovery::end_run(app, thread, run, "interrupted").await {
         eprintln!("a stopped run could not be closed: {error}");
     }
+    // What it had left running ended with it.
+    if stopped {
+        let id = thread.to_owned();
+        let emptied = app.db.write(move |tx| {
+            let events = super::background::left_nothing(tx, &id)?;
+            events::append(tx, &id, None, events).map(|_| ())
+        });
+        if let Err(error) = emptied.await {
+            eprintln!("the end of background work could not be stored: {error}");
+        }
+    }
 }
 
 /// Stops what a thread is doing and ends its agent, because its account changes.
@@ -580,6 +591,7 @@ pub async fn closed(app: &App, thread: &str) {
                 }
                 events.push(Event::new("provider-session.detached", detached, meta));
             }
+            events.extend(super::background::left_nothing(tx, &id)?);
             events::append(tx, &id, None, events).map(|_| ())
         })
         .await;

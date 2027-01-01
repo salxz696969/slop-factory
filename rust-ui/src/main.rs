@@ -152,6 +152,7 @@ mod viewers;
 mod warnings;
 mod welcome;
 mod windows;
+mod work;
 mod writing;
 mod zoom;
 
