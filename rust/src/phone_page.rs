@@ -27,8 +27,8 @@ macro_rules! mark {
     };
 }
 
-/// White agent marks at `/phone/agents/<driver>.svg`, including Gemini CLI.
-/// Google's four-color sparkle stays at `/phone/gemini.svg`.
+/// White agent marks at `/phone/agents/<driver>.svg`.
+/// Colored company files are at `/phone/official/<driver>.svg`.
 fn agent_svg(path: &str) -> Option<&'static [u8]> {
     let name = path.strip_prefix("/phone/agents/")?.strip_suffix(".svg")?;
     let svg = match name {
@@ -46,6 +46,21 @@ fn agent_svg(path: &str) -> Option<&'static [u8]> {
         "opencode" => mark!("0 0 16 16", "opencode"),
         "qwen" => mark!("0 -0.69 141.38 141.38", "qwen"),
         "vibe" => mark!("0 0 28 28", "vibe"),
+        _ => return None,
+    };
+    Some(svg.as_bytes())
+}
+
+fn official_svg(path: &str) -> Option<&'static [u8]> {
+    let name = path.strip_prefix("/phone/official/")?.strip_suffix(".svg")?;
+    let svg = match name {
+        "antigravity" => include_str!("../../rust-ui/assets/official/antigravity.svg"),
+        "gemini" => include_str!("../../rust-ui/assets/official/gemini.svg"),
+        "junie" => include_str!("../../rust-ui/assets/official/junie.svg"),
+        "kiro" => include_str!("../../rust-ui/assets/official/kiro.svg"),
+        "kimi" => include_str!("../../rust-ui/assets/official/kimi.svg"),
+        "opencode" => include_str!("../../rust-ui/assets/official/opencode.svg"),
+        "vibe" => include_str!("../../rust-ui/assets/official/vibe.svg"),
         _ => return None,
     };
     Some(svg.as_bytes())
@@ -88,14 +103,23 @@ pub fn register(registry: &mut Registry) {
         };
         Ok(Ok(update(call.payload["start"] == true).to_string()))
     });
-    for path in ["/", "/pair", "/sw.js", "/phone/{file}", "/phone/agents/{file}"] {
+    let pages = [
+        "/",
+        "/pair",
+        "/sw.js",
+        "/phone/{file}",
+        "/phone/agents/{file}",
+        "/phone/official/{file}",
+    ];
+    for path in pages {
         registry.route(MethodFilter::GET, path, None, serve);
     }
 }
 
 async fn serve(http: Http) -> Response {
     let path = http.request.uri().path();
-    let (kind, bytes): (&str, &[u8]) = if let Some(svg) = agent_svg(path) {
+    let svg = agent_svg(path).or_else(|| official_svg(path));
+    let (kind, bytes): (&str, &[u8]) = if let Some(svg) = svg {
         ("image/svg+xml", svg)
     } else {
         match path {

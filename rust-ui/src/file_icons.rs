@@ -120,6 +120,25 @@ pub fn draw_svg_tinted(painter: &Painter, at: Pos2, side: f32, svg: (&'static st
     draw_once(painter, at, side, svg, tint, |pixels| render_svg(svg.0, svg.1, pixels));
 }
 
+/// Draws a whole SVG document, fitted inside `side`. White `tint` keeps the file's own fills.
+pub fn draw_svg_document(painter: &Painter, at: Pos2, side: f32, svg: &'static str, tint: Color32) -> bool {
+    draw_once(painter, at, side, ("doc", svg), tint, |pixels| render_document(svg, pixels))
+}
+
+pub(crate) fn render_document(svg: &str, side: u32) -> Option<ColorImage> {
+    let tree =
+        resvg::usvg::Tree::from_str(svg, &resvg::usvg::Options::default(), &resvg::usvg::Resolvers::default()).ok()?;
+    let mut canvas = resvg::tiny_skia::Pixmap::new(side, side)?;
+    let size = tree.size();
+    let (width, height) = (size.width(), size.height());
+    let scale = side as f32 / width.max(height).max(1.0);
+    let tx = (side as f32 - width * scale) / 2.0;
+    let ty = (side as f32 - height * scale) / 2.0;
+    let transform = resvg::tiny_skia::Transform::from_scale(scale, scale).post_translate(tx, ty);
+    resvg::render(&tree, transform, &mut canvas.as_mut());
+    Some(ColorImage::from_rgba_premultiplied([side as usize; 2], canvas.data()))
+}
+
 pub(crate) fn render_svg(frame: &str, body: &str, pixels: u32) -> Option<ColorImage> {
     let svg = format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="{frame}" color="#fff">{body}</svg>"##
@@ -178,6 +197,23 @@ mod tests {
         for icon in ICONS.drawings.keys() {
             let image = picture(icon, 16).unwrap_or_else(|| panic!("{icon} is broken"));
             assert!(image.pixels().iter().any(|pixel| pixel.a() > 60), "{icon} is empty");
+        }
+    }
+
+    #[test]
+    fn official_logos_keep_their_colors() {
+        for (name, svg) in [
+            ("antigravity", include_str!("../assets/official/antigravity.svg")),
+            ("gemini", include_str!("../assets/official/gemini.svg")),
+            ("junie", include_str!("../assets/official/junie.svg")),
+            ("kiro", include_str!("../assets/official/kiro.svg")),
+            ("kimi", include_str!("../assets/official/kimi.svg")),
+            ("opencode", include_str!("../assets/official/opencode.svg")),
+            ("vibe", include_str!("../assets/official/vibe.svg")),
+        ] {
+            let image = render_document(svg, 32).unwrap_or_else(|| panic!("{name} did not draw"));
+            let colored = image.pixels().iter().any(|pixel| pixel.a() > 200 && *pixel != Color32::WHITE);
+            assert!(colored, "{name} lost its color");
         }
     }
 }

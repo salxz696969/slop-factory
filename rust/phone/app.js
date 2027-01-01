@@ -633,14 +633,15 @@ const isClaude = (id) => provider(id)?.driver === "claudeAgent";
 
 const logo = (id, size = 16) => {
   const driver = provider(id)?.driver;
-  // Google's own mark is the four-color sparkle. The others use the company mark as drawn.
-  if (driver === "antigravity") {
-    return `<img class="brand" style="--s:${size}px" src="/phone/gemini.svg" width="${size}" height="${size}" alt="">`;
-  }
   const sign = { claudeAgent: "\ue001", codex: "\ue000", cursor: "\ue002" }[driver];
   if (sign) {
     const color = driver === "claudeAgent" ? "var(--claude)" : "var(--t1)";
     return `<span class="brand" style="--s:${size}px;color:${color}">${sign}</span>`;
+  }
+  const colored = ["antigravity", "gemini", "junie", "kiro", "kimi", "opencode", "vibe"];
+  if (colored.includes(driver)) {
+    const src = `/phone/official/${driver}.svg`;
+    return `<img class="brand" style="--s:${size}px" src="${src}" width="${size}" height="${size}" alt="">`;
   }
   if (!driver || driver === "acp") return `<span class="muted">${icon("bot", size)}</span>`;
   const mask = `url(/phone/agents/${driver}.svg)`;

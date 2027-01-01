@@ -259,7 +259,7 @@ fn split_trailing_effort(name: &str) -> (&str, Option<&str>) {
     if head.is_empty() { (trimmed, None) } else { (head, Some(label)) }
 }
 
-/// The company's own mark. Google is the four-color sparkle. Gemini CLI has its own sparkle.
+/// The company's own mark. A colored file is drawn as published. Claude keeps its orange.
 pub fn brand(driver: &str) -> Option<(Icon, Color32)> {
     let icon = match driver {
         "claudeAgent" => Icon('\u{e001}'),
