@@ -156,7 +156,7 @@ fn options() -> Value {
         "pet": ids(pets::KINDS.iter().map(|kind| kind.id).collect()),
         "hat": ids(pets::HATS.iter().map(|(id, _)| *id).collect()),
         "typing": typing, "sound_done": either, "sound_asks": either,
-        "project_bars": either, "effort_bars": either, "context_ring": either,
+        "project_bars": either, "effort_bars": either, "context_ring": either, "old_chrome": either,
     })
 }
 
@@ -245,12 +245,24 @@ impl App {
                 next = next.shuffled(self.now.unsigned_abs());
             }
             if next != Choice::yours() && !small {
-                let (back, _) =
-                    action(ui, end - 10.0, y - 4.0, icons::REFRESH_CW, "Reset", "Your window, as it was");
+                let (back, _) = action(ui, end - 10.0, y - 4.0, icons::REFRESH_CW, "Reset", "Your window, as it was");
                 if back.clicked() {
                     next = Choice::yours();
                 }
             }
+            y = head(ui, left, y, "Window");
+            let strip = Rect::from_min_size(pos2(left, y), vec2(width, 52.0));
+            theme::fill(&painter, strip, 12.0, theme::popup_card());
+            sm(theme::text()).weight(580.0).label(ui, pos2(left + 16.0, y + 16.0), "Your window");
+            if switch(ui, pos2(strip.right() - 46.0, y + 17.0), "Your window", next.old_chrome).clicked() {
+                if next.old_chrome {
+                    next.old_chrome = false;
+                } else {
+                    next = Choice::yours();
+                }
+            }
+            y += 52.0 + 32.0;
+
             y = head(ui, left, y, "Layout");
             let place = row(left, y, width, 2, 96.0 + NAME);
             for (number, (kind, words)) in

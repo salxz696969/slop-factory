@@ -37,6 +37,7 @@ struct Item {
 
 impl App {
     fn top_items(&self) -> Vec<Item> {
+        let old = crate::look::current().old_chrome;
         let all = !self.stored.one_project;
         let item = |what, name: String, waiting, chosen, running| Item {
             what,
@@ -46,9 +47,12 @@ impl App {
             running,
             rect: Rect::NOTHING,
         };
-        let mut items = vec![item(What::All, "All agents".into(), 0, all, false)];
+        let mut items = Vec::new();
+        if !old {
+            items.push(item(What::All, "All agents".into(), 0, all, false));
+        }
         if let Some(home) = self.laptop.clone().filter(|it| !it.is_empty()) {
-            let chosen = self.stored.active.is_none() && !all;
+            let chosen = self.stored.active.is_none() && (old || !all);
             let running = self.tab_has_running_thread(&home, self.stored.open.get(&home).map(String::as_str));
             items.push(item(What::Home, HOME.into(), self.shell.waiting(&home), chosen, running));
         }
@@ -73,8 +77,9 @@ impl App {
             theme::rule(ui.painter(), area.left(), area.right(), area.bottom() - 1.0, theme::border());
         }
         self.drags_window(ui, area);
+        let old = crate::look::current().old_chrome;
         let mut left = area.left() + LIGHTS;
-        if !cfg!(target_os = "macos") {
+        if !cfg!(target_os = "macos") && !old {
             self.app_button(ui, square(left, area.top() + 5.0, 36.0));
             left += 42.0;
         }
@@ -90,8 +95,8 @@ impl App {
             self.toggle_list();
         }
         left += 36.0;
-        let end = self.top_search(ui, area);
-        self.top_strip(ui, area, left, end - 44.0);
+        let end = if old { self.old_tools(ui, area) } else { self.top_search(ui, area) };
+        self.top_strip(ui, area, left, end - if old { 40.0 } else { 44.0 });
     }
 
     /// The way to everything there is, at the right end. Gives where it begins.
@@ -122,7 +127,12 @@ impl App {
         let mut left = start.x;
         for item in &mut items {
             let wide = match item.what {
-                What::All | What::Home => BARE,
+                What::All => BARE,
+                What::Home if crate::look::current().old_chrome => {
+                    let name = sm(theme::text()).weight(600.0).lay(ui.painter(), &item.name, NAME);
+                    name.size().x + 48.0
+                }
+                What::Home => BARE,
                 What::Tab(_) => {
                     let name = sm(theme::text()).weight(600.0).lay(ui.painter(), &item.name, NAME);
                     name.size().x + 62.0 + if item.waiting > 0 { 22.0 } else { 0.0 }
@@ -180,7 +190,13 @@ impl App {
         let center = pos2(rect.left() + 18.0, rect.center().y);
         match &item.what {
             What::All => icons::MESSAGE_CIRCLE.draw(&painter, center, 17.0, ink),
-            What::Home => icons::LAPTOP.draw(&painter, center, 17.0, ink),
+            What::Home => {
+                icons::LAPTOP.draw(&painter, center, 17.0, ink);
+                if crate::look::current().old_chrome {
+                    let look = sm(ink).weight(if item.chosen { 650.0 } else { 550.0 });
+                    look.within(&painter, pos2(rect.left() + 33.0, rect.top() + 6.0), &item.name, NAME);
+                }
+            }
             What::Tab(tab) => self.project_tile(ui, Rect::from_center_size(center, vec2(18.0, 18.0)), &tab.project),
         }
         if item.running {

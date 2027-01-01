@@ -5,7 +5,7 @@ use crate::bar::{icon_control, square};
 use crate::peek::Keyed;
 use crate::reader::Hint;
 
-use crate::theme::{self, icons, tint, xs};
+use crate::theme::{self, icons, sm, tint, xs};
 use eframe::egui::{self, Rect, Sense, Ui, pos2};
 
 /// From one button to the next.
@@ -15,6 +15,10 @@ impl App {
     pub fn header(&mut self, ui: &mut Ui, area: Rect) {
         self.drags_window(ui, area);
         let Some(project) = self.project_id() else { return };
+        if crate::look::current().old_chrome && !self.is_side {
+            self.old_heading(ui, area, &project);
+            return;
+        }
         let mut left = area.left() + 16.0;
         let studio = self.is_studio();
         if !self.sees_list() && !self.is_side && !studio {
@@ -124,6 +128,45 @@ impl App {
             response.hint("More");
         }
         begin - 10.0
+    }
+
+    /// One line: the project, a slash, and the thread. The tools live in the top bar.
+    fn old_heading(&mut self, ui: &mut Ui, area: Rect, project: &str) {
+        let views = !self.viewers.shown() && !self.viewers.tabs.is_empty();
+        let mut right = area.right() - 12.0;
+        if self.is_narrow() && (views || self.has_hidden_column()) {
+            let place = square(area.right() - 40.0, area.top() + 12.0, 28.0);
+            self.panel_button(ui, place);
+            right = place.left() - 8.0;
+        }
+        let line = area.top() + 16.0;
+        self.project_icon(ui, square(area.left() + 20.0, area.top() + 19.0, 14.0), project);
+        let mut x = area.left() + 40.0;
+        let name = self.project_name(project);
+        let room = (area.width() * 0.3).min(240.0);
+        x += sm(theme::muted()).weight(500.0).within(ui.painter(), pos2(x, line), &name, room) + 12.0;
+        x += sm(theme::muted()).at(ui.painter(), pos2(x, line), "/") + 12.0;
+        let forked = self.open_thread().filter(|it| it.lineage.relationship_to_parent.as_deref() == Some("fork"));
+        let source = forked.filter(|it| !it.lineage.side_chat).and_then(|it| it.lineage.parent_thread_id.clone());
+        if let Some(id) = source
+            && let Some(title) = self.shell.threads.get(&id).map(|it| it.title.clone())
+            && right - x > 80.0
+        {
+            let shown = if right - x < 340.0 { "...".to_owned() } else { title.clone() };
+            let wide = ((right - x) * 0.4).min(240.0);
+            let words = sm(theme::muted()).weight(500.0).lay(ui.painter(), &shown, wide);
+            let place = Rect::from_min_size(pos2(x, line), words.size());
+            let response = ui.interact(place, ui.scope_id().with("source"), Sense::click());
+            let color = if response.hovered() { theme::text() } else { theme::muted() };
+            ui.painter().galley_with_override_text_color(place.min, words, color);
+            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            if response.hint(format!("Forked from {title}")).clicked() {
+                self.go_to_thread(&id);
+            }
+            x = place.right() + 12.0;
+            x += sm(theme::muted()).at(ui.painter(), pos2(x, line), "/") + 12.0;
+        }
+        self.thread_title(ui, pos2(x, line), (right - x).max(40.0));
     }
 
     /// Where the strips at the left end.

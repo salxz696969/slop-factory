@@ -2085,6 +2085,12 @@ impl App {
         let side = if self.has_list() { self.list_width() } else { 0.0 };
         let (rail, rest) = area.split_left_right_at_x(area.left() + self.rail_width());
         let (left, middle) = rest.split_left_right_at_x(rest.left() + side);
+        let old_chrome = crate::look::current().old_chrome;
+        let (middle, foot) = if old_chrome {
+            middle.split_top_bottom_at_y((middle.bottom() - FOOTER).max(middle.top()))
+        } else {
+            (middle, Rect::NOTHING)
+        };
         let browser_shown = self.browser_shown();
         let views_shown = self.viewers.shown();
         let terminals = self.terminals.shown;
@@ -2244,6 +2250,9 @@ impl App {
         }
         if terminals {
             self.terminal_strip(ui, strip);
+        }
+        if old_chrome {
+            self.old_footer(ui, foot);
         }
         if chat.width() > 0.0 && !grid {
             self.agent_note(ui, content);

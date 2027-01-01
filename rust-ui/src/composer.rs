@@ -434,7 +434,8 @@ impl App {
         let files = ahead(ui, "files", files_room, crate::motion::ROOM, settles);
         let height = 17.0 + files + edit_height + 53.0;
         // It stands below a thread, and in the middle of the page for a new one. Between them it glides.
-        let below = area.bottom() - 20.0 - height;
+        let under = if crate::look::current().old_chrome { 36.0 } else { 20.0 };
+        let below = area.bottom() - under - height;
         // In a low window it stands lower, so that the first words and the mascot have room over it.
         let middle = (area.center().y - 79.0).max(area.top() + 262.0).min(area.bottom() - 60.0 - height);
         let draft_page = self.open.is_none() && !self.is_launching();
@@ -627,7 +628,7 @@ impl App {
         let line = if question.is_some() { 37.0 } else { 41.0 };
         let line = bottom - ahead(ui, "line", line, crate::motion::FOLD, settles);
         right = frame.right() - ahead(ui, "right", frame.right() - right, crate::motion::FOLD, settles);
-        if crate::dictation::CAN_HEAR && width >= 320.0 {
+        if crate::dictation::CAN_HEAR && width >= 320.0 && !crate::look::current().old_chrome {
             let place = square(right - 28.0, line, 28.0);
             right -= 32.0;
             let (on, words) = (self.is_dictating(), "Write by voice");
@@ -643,7 +644,7 @@ impl App {
         }
         // In a narrow box the access is only its icon, then the name of the model gets short.
         let room = right - left - tools;
-        if self.open.is_some() && self.chosen_mode() != "full-access" {
+        if self.open.is_some() && !crate::look::current().old_chrome && self.chosen_mode() != "full-access" {
             let look = sm(theme::text()).weight(500.0);
             let whole = self.model_width(ui) + self.mode_width(ui, look, 16.0) + 8.0;
             right = self.mode_button(ui, right, line, look, 16.0, whole <= room);
@@ -2074,7 +2075,7 @@ impl App {
     /// The folder and the branch for a new thread, below the box, and the access when it is not the full one.
     fn around_box(&mut self, ui: &mut Ui, frame: Rect, project: &str) {
         let mut right = frame.right() - 8.0;
-        if self.chosen_mode() != "full-access" {
+        if crate::look::current().old_chrome || self.chosen_mode() != "full-access" {
             right = self.mode_button(ui, right, frame.bottom() + 6.0, xs(theme::muted()), 12.0, true);
         }
         if !self.is_laptop(project) {
@@ -2333,15 +2334,22 @@ fn round_button(ui: &Ui, rect: Rect, what: Round, on: bool, settles: bool, stop_
     };
     let response = ui.interact(rect, ui.scope_id().with(name), Sense::click());
     let id = ui.scope_id().with("round button");
-    let shown = motion::ahead(ui.ctx(), id.with("on"), if on { 1.0 } else { 0.0 }, motion::COLORS, settles);
-    let fill = motion::blend(theme::control_rest(), theme::primary(), shown);
+    let old = crate::look::current().old_chrome;
+    let goal = if on { 1.0 } else if old { 0.5 } else { 0.0 };
+    let shown = motion::ahead(ui.ctx(), id.with("on"), goal, motion::COLORS, settles);
     let since = motion::mark(ui);
-    crate::key::key(ui, &response, rect, 12.0, fill);
+    if old {
+        ui.painter().circle_filled(rect.center(), rect.width() / 2.0, theme::primary().gamma_multiply(shown));
+    } else {
+        let fill = motion::blend(theme::control_rest(), theme::primary(), shown);
+        crate::key::key(ui, &response, rect, 12.0, fill);
+    }
     let (painter, at) = (ui.painter(), rect.center());
     for (sign, name) in [(Round::Send, "arrow"), (Round::Stop, "square"), (Round::GoOn, "triangle")] {
         let goal = f32::from(u8::from(what == sign));
         let part = motion::ahead(ui.ctx(), id.with(name), goal, motion::COLORS, settles);
-        let color = tint(motion::blend(theme::icon(), theme::on_primary(), shown), part);
+        let ink = if old { theme::on_primary() } else { motion::blend(theme::icon(), theme::on_primary(), shown) };
+        let color = tint(ink, part * if old { shown } else { 1.0 });
         match sign {
             _ if part == 0.0 => {}
             Round::Send => soft_arrow(painter, at, color),

@@ -212,9 +212,34 @@ impl App {
 
     /// The search and the pencil of the short list. Gives where the list begins.
     fn short_head(&mut self, ui: &mut Ui, area: Rect, projects: &[String]) -> f32 {
+        if crate::look::current().old_chrome {
+            self.search_field(ui, area, projects);
+            let row = Rect::from_min_size(
+                pos2(area.left() + 8.0, area.top() + SHORT_TOOLS),
+                vec2(area.width() - 16.0, 28.0),
+            );
+            self.old_new_thread(ui, row);
+            return area.top() + SHORT_TOOLS + 34.0;
+        }
         self.search_field(ui, area.with_max_x(area.right() - 32.0), projects);
         self.new_thread_button(ui, square(area.right() - 40.0, area.top() + 12.0, 28.0));
         area.top() + SHORT_TOOLS
+    }
+
+    /// "New thread" as a row of words, under the search.
+    fn old_new_thread(&mut self, ui: &Ui, rect: Rect) {
+        let response = ui.interact(rect, ui.scope_id().with("old new thread"), Sense::click());
+        if response.hovered() {
+            theme::fill(ui.painter(), rect, 6.0, theme::hover());
+        }
+        let ink = if response.hovered() { theme::text() } else { theme::icon() };
+        icons::SQUARE_PEN.draw(ui.painter(), pos2(rect.left() + 18.0, rect.center().y), 16.0, ink);
+        let words = if response.hovered() { theme::text() } else { tint(theme::text(), 0.85) };
+        sm(words).weight(500.0).at(ui.painter(), pos2(rect.left() + 36.0, rect.center().y - 8.0), "New thread");
+        let response = response.on_hover_cursor(CursorIcon::PointingHand);
+        if response.keys(self, "New thread", "chat.new").clicked() && self.run_command(ui, "chat.new") {
+            self.log_command("chat.new", None);
+        }
     }
 
     /// Gives where the list begins.
@@ -262,6 +287,9 @@ impl App {
             left += 31.0;
         }
         self.foot_tools(ui, foot, left);
+        if crate::look::current().old_chrome {
+            return foot.top();
+        }
         let bars =
             Rect::from_min_max(pos2(area.left() + 16.0, foot.top() - 38.0), pos2(area.right() - 16.0, foot.top()));
         if self.limit_bars(ui, bars) { bars.top() - 6.0 } else { foot.top() }
@@ -277,6 +305,9 @@ impl App {
     }
 
     fn foot_height(&self, ui: &Ui, area: Rect, left: f32) -> f32 {
+        if crate::look::current().old_chrome {
+            return FOOTER;
+        }
         let (_, room) = self.stats_room(ui.painter(), area, left);
         FOOTER + (self.meter_lines(ui.painter(), room).max(1) - 1) as f32 * crate::meters::LINE
     }
@@ -299,7 +330,7 @@ impl App {
         if self.undo.has_any(self.now) {
             end = undo.left() - 4.0;
         }
-        if stats {
+        if stats && !crate::look::current().old_chrome {
             let (left, room) = self.stats_room(ui.painter(), area, left);
             self.meters(ui, pos2(left, line + 11.5), room, end);
         }
@@ -588,7 +619,29 @@ impl App {
         }
     }
 
-    fn no_agents(&self, ui: &Ui, room: Rect) {
+    fn no_agents(&mut self, ui: &Ui, room: Rect) {
+        if crate::look::current().old_chrome {
+            let name = self
+                .project_id()
+                .map(|id| self.project_name(&id))
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| crate::bar::HOME.into());
+            xs(theme::muted()).size(12.0, 16.0).weight(600.0).label(ui, room.min + vec2(16.0, 10.0), &name);
+            let place = Rect::from_min_size(
+                pos2(room.left() + 12.0, room.top() + 34.0),
+                vec2((room.width() - 24.0).max(40.0), 36.0),
+            );
+            let response = ui.interact(place, ui.scope_id().with("empty threads"), Sense::click());
+            theme::fill(ui.painter(), place, 10.0, tint(theme::text(), if response.hovered() { 0.08 } else { 0.04 }));
+            let color = if response.hovered() { theme::muted() } else { tint(theme::muted(), 0.65) };
+            let words = format!("No threads in {name} yet");
+            let galley = xs(color).lay(ui.painter(), &words, place.width() - 16.0);
+            ui.painter().galley(place.center() - galley.size() / 2.0, galley, color);
+            if response.on_hover_cursor(CursorIcon::PointingHand).clicked() && self.run_command(ui, "chat.new") {
+                self.log_command("chat.new", None);
+            }
+            return;
+        }
         let room = room.with_max_y(room.top() + room.height().min(320.0));
         crate::mascot::state(ui, room, crate::mascot::Scene::Sleep, "No agents yet", "Write a message to start one.");
     }

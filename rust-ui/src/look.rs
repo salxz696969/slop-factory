@@ -393,6 +393,8 @@ pub struct Choice {
     pub effort_bars: bool,
     /// The ring of how full the thread is, on the model button.
     pub context_ring: bool,
+    /// The top bar, heading, thread list, send button and bar under the chat, as they were.
+    pub old_chrome: bool,
 }
 
 impl<'de> Deserialize<'de> for Choice {
@@ -438,6 +440,7 @@ impl<'de> Deserialize<'de> for Choice {
             project_bars: part(&kept, "project_bars", usual.project_bars),
             effort_bars: part(&kept, "effort_bars", usual.effort_bars),
             context_ring: part(&kept, "context_ring", usual.context_ring),
+            old_chrome: part(&kept, "old_chrome", usual.old_chrome),
         })
     }
 }
@@ -464,6 +467,7 @@ impl Default for Choice {
             project_bars: false,
             effort_bars: true,
             context_ring: true,
+            old_chrome: false,
         }
     }
 }
@@ -474,7 +478,7 @@ impl Choice {
         Choice {
             made: MADE,
             layout: Layout::Studio,
-            stats: Vec::new(),
+            stats: ["ram", "cpu", "gpu", "network", "disk"].map(str::to_owned).into(),
             theme: "yours".into(),
             mode: Mode::Dark,
             corners: Corners::Theme,
@@ -491,6 +495,7 @@ impl Choice {
             project_bars: true,
             effort_bars: false,
             context_ring: false,
+            old_chrome: true,
         }
     }
 
@@ -533,6 +538,16 @@ impl Choice {
             colors.field = rgb(0x232327);
             colors.focus_line = rgb(0x5f82d8);
             colors.icon = rgb(0x8c91aa);
+            // A file link stands on a chip that is lighter than the bubble. Chosen again, it stays readable there.
+            let chip = colors.message.blend(tint(colors.text, 0.1));
+            let on_chip = |color: Color32| readable(color, chip, 4.6);
+            colors.link = on_chip(colors.link);
+            colors.link_web = on_chip(colors.link_web);
+            colors.link_here = on_chip(colors.link_here);
+            colors.link_file = on_chip(colors.link_file);
+            colors.link_picture = on_chip(colors.link_picture);
+            colors.link_mail = on_chip(colors.link_mail);
+            colors.link_thread = on_chip(colors.link_thread);
         }
         colors
     }
@@ -719,6 +734,7 @@ pub struct Look {
     pub project_bars: bool,
     pub effort_bars: bool,
     pub context_ring: bool,
+    pub old_chrome: bool,
 }
 
 impl Look {
@@ -732,6 +748,7 @@ impl Look {
             project_bars: choice.project_bars,
             effort_bars: choice.effort_bars,
             context_ring: choice.context_ring,
+            old_chrome: choice.old_chrome,
         }
     }
 }
@@ -855,6 +872,9 @@ mod tests {
         assert_eq!(serde_json::from_str::<Choice>(bare).unwrap(), Choice::yours());
         let colors = Choice::yours().palette(true);
         assert_eq!((colors.message, colors.composer, colors.canvas), (rgb(0x004f99), rgb(0x282828), rgb(0x0a0a0d)));
+        assert!(Choice::yours().old_chrome && !Choice::default().old_chrome);
+        let meters: Vec<_> = ["ram", "cpu", "gpu", "network", "disk"].map(str::to_owned).into();
+        assert_eq!(Choice::yours().stats, meters);
         // A word of a later version costs only that part.
         let later = kept.replace("\"light\"", "\"dusk\"");
         assert_eq!(serde_json::from_str::<Choice>(&later).unwrap(), Choice { mode: Mode::System, ..mine.clone() });

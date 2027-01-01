@@ -128,6 +128,68 @@ impl App {
         self.open_surface(what);
     }
 
+    /// The tools at the right of the old top bar: shortcuts, ideas, then what opens beside the chat.
+    /// Gives where they begin.
+    pub fn old_tools(&mut self, ui: &Ui, area: Rect) -> f32 {
+        const ROW: [(Opens, Icon, &str, &str); 6] = [
+            (Opens::Files, icons::FOLDER, "Files", "layout.files"),
+            (Opens::Browser, icons::GLOBE, "Browser", "preview.toggle"),
+            (Opens::Diff, icons::FILE_DIFF, "Diff", "diff.toggle"),
+            (Opens::Repo, icons::GIT_BRANCH, "Repo", "repo.toggle"),
+            (Opens::Terminal, icons::SQUARE_TERMINAL, "Terminal", "terminal.toggle"),
+            (Opens::Side, icons::MESSAGES_SQUARE, "Side chat", "side.toggle"),
+        ];
+        let top = area.top() + 9.0;
+        let begin = area.right() - 10.0 - ROW.len() as f32 * 32.0;
+        let shortcuts = square(begin - 64.0, top, 28.0);
+        let shortcuts_hit = icon_control(
+            ui,
+            shortcuts,
+            "Keyboard shortcuts",
+            icons::MESSAGE_CIRCLE_QUESTION_MARK,
+            16.0,
+            theme::muted(),
+        );
+        if shortcuts_hit.keys(self, "Keyboard shortcuts", "shortcuts.open").clicked() {
+            self.log_command("shortcuts.open", None);
+            self.open_shortcut_page();
+        }
+        let ideas = square(begin - 32.0, top, 28.0);
+        let lit = self.shades().on;
+        if self.idea.open {
+            theme::fill(ui.painter(), ideas, 8.0, lit);
+        }
+        let color = if self.idea.open { theme::text() } else { theme::muted() };
+        let ideas_hit = icon_control(ui, ideas, "Ideas", icons::LIGHTBULB, 16.0, color);
+        if ideas_hit.keys(self, "Ideas", "idea.write").clicked() {
+            self.log_command("idea.write", None);
+            self.open_ideas();
+        }
+        let mut pressed = None;
+        for (number, (what, icon, name, command)) in ROW.into_iter().enumerate() {
+            let place = square(begin + number as f32 * 32.0, top, 28.0);
+            let (missing, on) = (self.is_missing(what), self.is_open_now(what));
+            if on {
+                theme::fill(ui.painter(), place, 8.0, lit);
+            }
+            if let Some(why) = missing.filter(|_| !on) {
+                icon.draw(ui.painter(), place.center(), 16.0, tint(theme::muted(), 0.5));
+                let response = ui.interact(place, ui.scope_id().with(("missing", name)), Sense::hover());
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, false, name));
+                let _shown = response.hint(format!("{name}\n{why}"));
+                continue;
+            }
+            let color = if on { theme::text() } else { theme::muted() };
+            if icon_control(ui, place, name, icon, 16.0, color).keys(self, name, command).clicked() {
+                pressed = Some((what, command));
+            }
+        }
+        if let Some((what, command)) = pressed {
+            self.press_button(what, command);
+        }
+        shortcuts.left()
+    }
+
     /// The one button for all that stands beside the chat. The panel then offers what there is, or has it again.
     pub fn panel_button(&mut self, ui: &Ui, place: Rect) {
         let on = self.browser_shown() || self.viewers.shown();

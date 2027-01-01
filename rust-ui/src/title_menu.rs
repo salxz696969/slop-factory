@@ -70,15 +70,16 @@ fn heading() -> theme::Type {
 impl App {
     /// The title of the open thread in the heading, with its menu.
     pub fn thread_title(&mut self, ui: &mut Ui, at: egui::Pos2, width: f32) {
+        let look = if crate::look::current().old_chrome { sm(theme::text()).weight(500.0) } else { heading() };
         let Some(thread) = self.open_thread().cloned() else {
             let title = (self.is_launching() || self.open.is_some())
                 .then_some(self.conversation.thread.title.as_str())
                 .filter(|title| !title.is_empty())
                 .unwrap_or("New thread");
-            heading().within(ui.painter(), at, title, width);
+            look.within(ui.painter(), at, title, width);
             return;
         };
-        let words = heading().lay(ui.painter(), &thread.title, width);
+        let words = look.lay(ui.painter(), &thread.title, width);
         let place = Rect::from_min_size(at - vec2(8.0, 1.0), words.size() + vec2(16.0, 2.0));
         let response = ui.interact(place, ui.scope_id().with(("title", &thread.id)), Sense::click_and_drag());
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));

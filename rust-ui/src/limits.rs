@@ -272,6 +272,47 @@ impl App {
         true
     }
 
+    /// The bar under the chat: the computer on the left, Usage on the right.
+    pub fn old_footer(&mut self, ui: &mut Ui, area: Rect) {
+        if area.width() < 8.0 || area.height() < 8.0 {
+            return;
+        }
+        let painter = ui.painter().clone();
+        theme::fill(&painter, area, 0.0, theme::surface());
+        theme::rule(&painter, area.left(), area.right(), area.top(), theme::border());
+        let line = area.top() + 11.5;
+        let left = area.left() + 12.0;
+        let right = area.right() - 14.0;
+        let mut unseen = painter.clone();
+        unseen.set_invisible();
+        let usage = self.plan_with_keys(&unseen, right, line, left).0;
+        let end = (usage - 12.0).max(left);
+        let wide = (end - left).max(0.0);
+        self.meters(ui, pos2(left, line), [wide, wide], end);
+        self.usage_button(ui, right, line, left);
+    }
+
+    /// Usage, as one button, from the right end of the bar under the chat.
+    fn usage_button(&mut self, ui: &Ui, right: f32, line: f32, most_left: f32) {
+        let painter = ui.painter();
+        let mut unseen = painter.clone();
+        unseen.set_invisible();
+        let (start, _) = self.plan_with_keys(&unseen, right, line, most_left);
+        let button = Rect::from_min_max(pos2(start - 8.0, line - 5.0), pos2(right + 8.0, line + 21.0));
+        let response = ui.interact(button, ui.scope_id().with("usage under the chat"), Sense::click());
+        let near = motion::lit(ui, &response, response.hovered());
+        theme::fill(painter, button, 8.0, tint(theme::hover(), near));
+        let (_, about) = self.plan_with_keys(painter, right, line, most_left);
+        crate::keyboard::ring(painter, &response, 8.0);
+        let enabled = ui.is_enabled();
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, "Usage"));
+        self.peek.record(response.rect, "usage.open");
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(about);
+        if response.clicked() && self.run_command(ui, "usage.open") {
+            self.log_command("usage.open", None);
+        }
+    }
+
     /// The owner knows the shortcut, so it shows only in the tooltip and not beside the rings.
     fn plan_with_keys(&self, painter: &Painter, right: f32, line: f32, most_left: f32) -> (f32, String) {
         let keys = self.shortcuts.label("usage.open");
