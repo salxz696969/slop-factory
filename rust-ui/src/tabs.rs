@@ -135,7 +135,8 @@ impl App {
                 What::Home => BARE,
                 What::Tab(_) => {
                     let name = sm(theme::text()).weight(600.0).lay(ui.painter(), &item.name, NAME);
-                    name.size().x + 62.0 + if item.waiting > 0 { 22.0 } else { 0.0 }
+                    let mark = if item.waiting > 0 { waiting_room(ui.painter(), item.waiting) } else { 0.0 };
+                    name.size().x + 62.0 + mark
                 }
             };
             item.rect = Rect::from_min_size(pos2(left, start.y), vec2(wide, HIGH));
@@ -206,7 +207,12 @@ impl App {
             let look = sm(ink).weight(if item.chosen { 650.0 } else { 550.0 });
             let end = look.within(&painter, pos2(rect.left() + 33.0, rect.top() + 6.0), &item.name, NAME);
             if item.waiting > 0 {
-                badge(&painter, pos2(rect.left() + 33.0 + end + 14.0, rect.center().y), item.waiting);
+                let at = pos2(rect.left() + 33.0 + end, rect.center().y);
+                if crate::look::current().old_chrome {
+                    old_badge(&painter, at.x + 6.0, at.y, item.waiting);
+                } else {
+                    badge(&painter, at + vec2(14.0, 0.0), item.waiting);
+                }
             }
         } else if item.waiting > 0 {
             painter.circle_filled(center + vec2(9.0, -8.0), 3.5, theme::meter_warning());
@@ -243,6 +249,26 @@ impl App {
             }
         }
     }
+}
+
+/// Room for the count after a project name. The old chip is wider than one digit when the count is.
+fn waiting_room(painter: &egui::Painter, count: usize) -> f32 {
+    if crate::look::current().old_chrome { (old_count(painter, count).size().x + 8.0).max(16.0) + 6.0 } else { 22.0 }
+}
+
+/// The old count: amber letters on a faint amber chip, square enough to read as a label.
+fn old_badge(painter: &egui::Painter, left: f32, center_y: f32, count: usize) {
+    let words = old_count(painter, count);
+    let wide = (words.size().x + 8.0).max(16.0);
+    let rect = Rect::from_min_size(pos2(left, center_y - 8.0), vec2(wide, 16.0));
+    theme::fill(painter, rect, 4.0, tint(theme::warning(), 0.16));
+    painter.galley(rect.center() - words.size() / 2.0, words, theme::warning_text());
+}
+
+fn old_count(painter: &egui::Painter, count: usize) -> std::sync::Arc<egui::Galley> {
+    let mut look = sm(theme::warning_text()).size(10.0, 10.0);
+    look.weight = 500.0;
+    look.lay(painter, &count.min(99).to_string(), 40.0)
 }
 
 /// How many agents wait for the person.
