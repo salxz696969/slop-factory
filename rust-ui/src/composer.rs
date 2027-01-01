@@ -259,20 +259,47 @@ fn split_trailing_effort(name: &str) -> (&str, Option<&str>) {
     if head.is_empty() { (trimmed, None) } else { (head, Some(label)) }
 }
 
+/// The mark of an agent, in its own color. Gemini is Google's four-color sparkle.
 pub fn brand(driver: &str) -> Option<(Icon, Color32)> {
-    match driver {
-        "claudeAgent" => Some((Icon('\u{e001}'), rgb(0xd97757))),
-        "codex" => Some((Icon('\u{e000}'), theme::text())),
-        "antigravity" => Some((Icon('\u{e003}'), rgb(0x78a9ff))),
-        "cursor" => Some((Icon('\u{e002}'), theme::text())),
-        driver => theme::agent_mark(driver).map(|icon| (icon, theme::text())),
-    }
+    let icon = match driver {
+        "claudeAgent" => Icon('\u{e001}'),
+        "codex" => Icon('\u{e000}'),
+        "cursor" => Icon('\u{e002}'),
+        "antigravity" | "gemini" => Icon('\u{e003}'),
+        other => return theme::agent_mark(other).map(|icon| (icon, logo_color(other))),
+    };
+    Some((icon, logo_color(driver)))
+}
+
+/// A brand color that can be read on either window. Official black marks take the color people know the product by.
+fn logo_color(driver: &str) -> Color32 {
+    let hex = match driver {
+        "claudeAgent" => 0xd97757,
+        "codex" => 0x10a37f,
+        "cursor" => 0x00b8db,
+        "copilot" => 0x3fb950,
+        "opencode" => 0x5b9bbd,
+        "qwen" => 0x4c6fff,
+        "kimi" => 0x1783ff,
+        "cline" => 0x22c55e,
+        "kilo" => 0x8eacc4,
+        "droid" => 0xff6a3d,
+        "kiro" => 0xff9900,
+        "auggie" => 0x8b5cf6,
+        "vibe" => 0xfa520f,
+        "junie" => 0xfe315d,
+        "goose" => 0xf5a524,
+        // Passed through only so a missing program can fade the four-color sparkle.
+        "antigravity" | "gemini" => 0x4285f4,
+        _ => return theme::text(),
+    };
+    theme::seen(rgb(hex))
 }
 
 /// The logo of a provider beside the name of a model, without the color of an account.
 pub fn provider_logo(painter: &egui::Painter, center: egui::Pos2, driver: &str) {
     let (icon, color) = brand(driver).unwrap_or((icons::BOT, theme::muted()));
-    icon.brand_or_icon(painter, center, 16.0, if driver == "cursor" { theme::icon() } else { color });
+    icon.brand_or_icon(painter, center, 16.0, color);
 }
 
 impl App {
@@ -1654,16 +1681,9 @@ impl App {
         }
     }
 
-    /// Keep Cursor subdued beside model names and preserve the other provider colors.
+    /// The logo beside a model name, in the agent's own color.
     pub fn quiet_mark(&self, painter: &egui::Painter, center: egui::Pos2, size: f32, instance: &str) {
-        let driver = self.config.provider(instance).and_then(|provider| provider["driver"].as_str()).unwrap_or("");
-        match brand(driver) {
-            Some((icon, _)) if driver == "cursor" => icon.brand_or_icon(painter, center, size, theme::icon()),
-            _ => return self.provider_mark(painter, center, size, instance, false),
-        }
-        if let Some(color) = self.account_color(instance) {
-            crate::accounts::account_dot(painter, center, size, color);
-        }
+        self.provider_mark(painter, center, size, instance, false);
     }
 
     fn choose_option(&mut self, choice: &ModelSelection, option: &Value, value: impl Into<Value>) {
