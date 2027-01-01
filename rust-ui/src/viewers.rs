@@ -987,8 +987,9 @@ impl App {
         let painter = ui.painter().clone();
         theme::fill(&painter, area.with_min_y(area.top() + HEADER), 0.0, theme::canvas());
         let shades = self.shades();
-        let top = area.top() + 14.0;
-        let room = Rect::from_min_max(pos2(area.left() + 8.0, top), pos2(area.right() - 141.0, top + 24.0));
+        // A little taller than the old 24, so the name and the cross are not against the edge.
+        let top = area.top() + 12.0;
+        let room = Rect::from_min_max(pos2(area.left() + 8.0, top), pos2(area.right() - 141.0, top + 28.0));
         let strip = Strip::begin(ui, "views", room);
         let mut left = strip.left();
         let (mut front, mut closes, mut opens) = (None, None, None);
@@ -996,11 +997,11 @@ impl App {
             let (icon, name) = view.look();
             let name = self.view_name(&view).unwrap_or(name);
             let glance = matches!(&view, View::File(path) if self.viewers.glance.as_ref() == Some(path));
-            let most = 144.0 - 22.0 - 22.0;
+            let most = 144.0 - 24.0 - 30.0;
             let words =
                 if glance { slanted(&painter, &name, most) } else { xs(theme::text()).lay(&painter, &name, most) };
             let on = place == self.viewers.active;
-            let tab = Rect::from_min_size(pos2(left, top), vec2(22.0 + words.size().x + 22.0, 24.0));
+            let tab = Rect::from_min_size(pos2(left, top), vec2(24.0 + words.size().x + 30.0, 28.0));
             let response = ui.interact(tab, ui.scope_id().with(("view", place)), Sense::click());
             let near = ui.rect_contains_pointer(tab);
             if on || near {
@@ -1011,11 +1012,11 @@ impl App {
             }
             let color = if on || near { theme::text() } else { theme::muted() };
             if let View::File(path) = &view {
-                file_icons::draw(&painter, tab.min + vec2(6.0, 6.0), 12.0, path);
+                file_icons::draw(&painter, tab.min + vec2(8.0, 8.0), 12.0, path);
             } else {
-                icon.at(&painter, tab.min + vec2(6.0, 6.0), 12.0, color);
+                icon.at(&painter, tab.min + vec2(8.0, 8.0), 12.0, color);
             }
-            painter.galley_with_override_text_color(tab.min + vec2(22.0, 4.0), words, color);
+            painter.galley_with_override_text_color(tab.min + vec2(24.0, 6.0), words, color);
             let close = format!("Close {name}");
             let cross = tab_cross(ui, tab, ("view", place), &close, color);
             let cross = if on { cross.keys(self, &close, "rightPanel.close") } else { cross.hint(close) };
@@ -1045,11 +1046,8 @@ impl App {
             return;
         }
         let painter = ui.painter().clone();
-        let plus = icon_control(ui, square(left, top, 24.0), "Open a view", icons::PLUS, 14.0, theme::muted()).keys(
-            self,
-            "Open a view",
-            "rightPanel.toggle",
-        );
+        let plus = icon_control(ui, square(left, top + 2.0, 24.0), "Open a view", icons::PLUS, 14.0, theme::muted())
+            .keys(self, "Open a view", "rightPanel.toggle");
         egui::Popup::menu(&plus).show(|ui| {
             ui.set_width(200.0);
             for (view, icon, name, command) in [

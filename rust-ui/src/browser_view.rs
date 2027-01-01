@@ -155,19 +155,20 @@ impl App {
         let painter = ui.painter().clone();
         theme::fill(&painter, area.with_min_y(area.top() + HEADER), 0.0, theme::canvas());
         let shades = self.shades();
-        let top = area.top() + 14.0;
-        let room = Rect::from_min_max(pos2(area.left() + 8.0, top), pos2(area.right() - 141.0, top + 24.0));
+        // A little taller than the old 24, so the name and the cross are not against the edge.
+        let top = area.top() + 12.0;
+        let room = Rect::from_min_max(pos2(area.left() + 8.0, top), pos2(area.right() - 141.0, top + 28.0));
         let strip = Strip::begin(ui, "browser tabs", room);
         let mut left = strip.left();
         let (mut front, mut closes, mut opens) = (None, None, None);
         for (place, id) in self.browser.order.clone().into_iter().enumerate() {
             let name = self.page_name(&id);
             let sounds = self.browser.tabs.get(&id).is_some_and(|tab| tab.audible);
-            let start = if sounds { 40.0 } else { 22.0 };
-            let most = 144.0 - start - 22.0;
+            let start = if sounds { 40.0 } else { 24.0 };
+            let most = 144.0 - start - 30.0;
             let words = xs(theme::text()).lay(&painter, &name, most);
             let on = place == self.browser.active_tab;
-            let tab = Rect::from_min_size(pos2(left, top), vec2(start + words.size().x + 22.0, 24.0));
+            let tab = Rect::from_min_size(pos2(left, top), vec2(start + words.size().x + 30.0, 28.0));
             let response = ui.interact(tab, ui.scope_id().with(("browser tab", place)), Sense::click());
             let near = ui.rect_contains_pointer(tab);
             if on || near {
@@ -177,8 +178,8 @@ impl App {
                 front = Some((place, tab));
             }
             let color = if on || near { theme::text() } else { theme::muted() };
-            self.page_tab_icon(&painter, square(tab.left() + 6.0, tab.top() + 6.0, 12.0), &id, color);
-            painter.galley_with_override_text_color(tab.min + vec2(start, 4.0), words, color);
+            self.page_tab_icon(&painter, square(tab.left() + 8.0, tab.top() + 8.0, 12.0), &id, color);
+            painter.galley_with_override_text_color(tab.min + vec2(start, 6.0), words, color);
             let close = format!("Close {name}");
             let cross = tab_cross(ui, tab, ("browser tab", place), &close, color);
             let cross = if on { cross.keys(self, &close, "rightPanel.close") } else { cross.hint(close) };
@@ -190,7 +191,7 @@ impl App {
             }
             left = tab.right() + 4.0;
             if sounds {
-                self.sound_button(ui, square(tab.left() + 22.0, top + 4.0, 16.0), &id);
+                self.sound_button(ui, square(tab.left() + 22.0, top + 6.0, 16.0), &id);
             }
             let menu = egui::Popup::context_menu(&response).frame(title_menu::frame());
             menu.show(|ui| self.page_tab_menu(ui, place, &id));
@@ -210,8 +211,12 @@ impl App {
             return;
         }
         let painter = ui.painter().clone();
-        let plus = icon_control(ui, square(left, top, 24.0), "New browser tab", icons::PLUS, 14.0, theme::muted())
-            .keys(self, "New browser tab", "preview.newTab");
+        let plus =
+            icon_control(ui, square(left, top + 2.0, 24.0), "New browser tab", icons::PLUS, 14.0, theme::muted()).keys(
+                self,
+                "New browser tab",
+                "preview.newTab",
+            );
         if plus.clicked() {
             self.open_page_tab("", DEFAULT);
         }
