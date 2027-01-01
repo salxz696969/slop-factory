@@ -188,6 +188,18 @@ impl Shades {
         crate::scene::page(painter, band);
         theme::rule(painter, band.left(), band.right(), band.bottom() - 1.0, self.band_line);
     }
+
+    /// The old bar under the project tabs. Home is the flat gray. A project keeps its mixed band.
+    pub fn paint_old_band(&self, painter: &egui::Painter, area: Rect) {
+        let (fill, line) = if crate::look::is_dark() && self.band == theme::canvas() {
+            (theme::rgb(0x222226), theme::rgb(0x38383d))
+        } else {
+            (self.band, self.band_line)
+        };
+        let band = area.with_max_y(area.top() + HEADER);
+        theme::fill(painter, band, 0.0, fill);
+        theme::rule(painter, band.left(), band.right(), band.bottom() - 1.0, line);
+    }
 }
 
 /// The color and the two letters a project without an icon gets from its name.

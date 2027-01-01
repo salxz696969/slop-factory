@@ -2142,12 +2142,17 @@ impl App {
     fn draft_page(&mut self, ui: &mut Ui, area: Rect, frame: Rect) {
         let Some(project) = self.project_id() else { return };
         let painter = ui.painter().clone();
-        let big = match area.width() {
-            wide if wide < 480.0 => sm(theme::text()).size(23.0, 29.0),
-            wide if wide < 720.0 => sm(theme::text()).size(27.0, 34.0),
-            _ => sm(theme::text()).size(34.0, 41.0),
+        let old = crate::look::current().old_chrome;
+        let big = if old {
+            if area.width() < 560.0 { sm(theme::text()).size(22.0, 28.0) } else { sm(theme::text()).size(30.0, 36.0) }
+        } else {
+            let big = match area.width() {
+                wide if wide < 480.0 => sm(theme::text()).size(23.0, 29.0),
+                wide if wide < 720.0 => sm(theme::text()).size(27.0, 34.0),
+                _ => sm(theme::text()).size(34.0, 41.0),
+            };
+            Type { title: true, ..big.weight(850.0) }
         };
-        let big = Type { title: true, ..big.weight(850.0) };
         let center = area.center().x;
         // Where the window is too low, there is only the box with what stands below it.
         let fits = |height: f32| frame.top() - height >= area.top() + 4.0;
@@ -2161,18 +2166,22 @@ impl App {
                 return self.around_box(ui, frame, &project);
             }
             let line = frame.top() - 85.0;
-            crate::mascot::greet(ui, pos2(center, line), area.top() + self.note_height);
+            if !old {
+                crate::mascot::greet(ui, pos2(center, line), area.top() + self.note_height);
+            }
             painter.galley(pos2(center - words.size().x / 2.0, line), words, theme::text());
-            let below = sm(theme::text()).weight(500.0).lay(&painter, crate::bar::HOME, 200.0);
+            let mut home = sm(theme::text());
+            home.weight = 500.0;
+            let home = if old { home } else { sm(theme::text()).weight(500.0) };
+            let below = home.lay(&painter, crate::bar::HOME, 200.0);
             painter.galley(pos2(center - below.size().x / 2.0, line + 46.0), below, theme::text());
         } else {
             let mut job = egui::text::LayoutJob::default();
             job.append("What should we build in ", 0.0, tight(big));
-            job.append(
-                &self.project_name(&project),
-                0.0,
-                egui::TextFormat { color: theme::focus_line(), ..tight(big) },
-            );
+            let mut named = big;
+            named.weight = 500.0;
+            let named = if old { tight(named) } else { egui::TextFormat { color: theme::focus_line(), ..tight(big) } };
+            job.append(&self.project_name(&project), 0.0, named);
             job.append("?", 0.0, tight(big));
             job.wrap.max_width = area.width() - 40.0;
             job.halign = egui::Align::Center;
@@ -2181,10 +2190,15 @@ impl App {
                 return self.around_box(ui, frame, &project);
             }
             let line = frame.top() - 49.0 - words.size().y;
-            crate::mascot::greet(ui, pos2(center, line), area.top() + self.note_height);
+            if !old {
+                crate::mascot::greet(ui, pos2(center, line), area.top() + self.note_height);
+            }
             let height = words.size().y;
             painter.galley(pos2(center, line), words, theme::text());
-            let below = sm(theme::muted()).weight(500.0).lay(&painter, "or use Home", 200.0);
+            let mut home = sm(theme::muted());
+            home.weight = 500.0;
+            let home = if old { home } else { sm(theme::muted()).weight(500.0) };
+            let below = home.lay(&painter, "or use Home", 200.0);
             let at = pos2(center - below.size().x / 2.0, line + height + 10.0);
             let hit = Rect::from_min_size(at, below.size()).expand2(vec2(8.0, 3.0));
             let response = ui.interact(hit, ui.scope_id().with("laptop"), Sense::click());

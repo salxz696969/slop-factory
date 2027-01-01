@@ -70,7 +70,13 @@ fn heading() -> theme::Type {
 impl App {
     /// The title of the open thread in the heading, with its menu.
     pub fn thread_title(&mut self, ui: &mut Ui, at: egui::Pos2, width: f32) {
-        let look = if crate::look::current().old_chrome { sm(theme::text()).weight(500.0) } else { heading() };
+        let look = if crate::look::current().old_chrome {
+            let mut look = sm(theme::text());
+            look.weight = 500.0;
+            look
+        } else {
+            heading()
+        };
         let Some(thread) = self.open_thread().cloned() else {
             let title = (self.is_launching() || self.open.is_some())
                 .then_some(self.conversation.thread.title.as_str())

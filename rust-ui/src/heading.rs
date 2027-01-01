@@ -132,6 +132,8 @@ impl App {
 
     /// One line: the project, a slash, and the thread. The tools live in the top bar.
     fn old_heading(&mut self, ui: &mut Ui, area: Rect, project: &str) {
+        // Home had a flat gray bar. A project mixes its color into the page, as the old band did.
+        self.shades().paint_old_band(ui.painter(), area);
         let views = !self.viewers.shown() && !self.viewers.tabs.is_empty();
         let mut right = area.right() - 12.0;
         if self.is_narrow() && (views || self.has_hidden_column()) {
@@ -144,7 +146,9 @@ impl App {
         let mut x = area.left() + 40.0;
         let name = self.project_name(project);
         let room = (area.width() * 0.3).min(240.0);
-        x += sm(theme::muted()).weight(500.0).within(ui.painter(), pos2(x, line), &name, room) + 12.0;
+        let mut name_look = sm(theme::muted());
+        name_look.weight = 500.0;
+        x += name_look.within(ui.painter(), pos2(x, line), &name, room) + 12.0;
         x += sm(theme::muted()).at(ui.painter(), pos2(x, line), "/") + 12.0;
         let forked = self.open_thread().filter(|it| it.lineage.relationship_to_parent.as_deref() == Some("fork"));
         let source = forked.filter(|it| !it.lineage.side_chat).and_then(|it| it.lineage.parent_thread_id.clone());
@@ -154,7 +158,9 @@ impl App {
         {
             let shown = if right - x < 340.0 { "...".to_owned() } else { title.clone() };
             let wide = ((right - x) * 0.4).min(240.0);
-            let words = sm(theme::muted()).weight(500.0).lay(ui.painter(), &shown, wide);
+            let mut fork = sm(theme::muted());
+            fork.weight = 500.0;
+            let words = fork.lay(ui.painter(), &shown, wide);
             let place = Rect::from_min_size(pos2(x, line), words.size());
             let response = ui.interact(place, ui.scope_id().with("source"), Sense::click());
             let color = if response.hovered() { theme::text() } else { theme::muted() };

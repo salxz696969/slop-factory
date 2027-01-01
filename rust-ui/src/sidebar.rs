@@ -277,6 +277,9 @@ impl App {
 
     pub fn sidebar(&mut self, ui: &mut Ui, area: Rect) {
         crate::scene::panel(ui.painter(), area);
+        if crate::look::current().old_chrome {
+            self.shades().paint_old_band(ui.painter(), area);
+        }
         crate::glass::seam(ui.painter(), area.right() - 1.0, area.top(), area.bottom());
         let projects = self.list_projects();
         let (top, foot) = if self.is_studio() {
@@ -319,8 +322,10 @@ impl App {
     fn short_head(&mut self, ui: &mut Ui, area: Rect, projects: &[String]) -> f32 {
         if crate::look::current().old_chrome {
             self.search_field(ui, area, projects);
-            let row =
-                Rect::from_min_size(pos2(area.left() + 8.0, area.top() + SHORT_TOOLS), vec2(area.width() - 16.0, 28.0));
+            let row = Rect::from_min_size(
+                pos2(area.left() + 8.0, area.top() + SHORT_TOOLS + 6.0),
+                vec2(area.width() - 16.0, 28.0),
+            );
             self.old_new_thread(ui, row);
             return area.top() + SHORT_TOOLS + 34.0;
         }
@@ -338,7 +343,7 @@ impl App {
         let ink = if response.hovered() { theme::text() } else { theme::icon() };
         icons::SQUARE_PEN.draw(ui.painter(), pos2(rect.left() + 18.0, rect.center().y), 16.0, ink);
         let words = if response.hovered() { theme::text() } else { tint(theme::text(), 0.85) };
-        sm(words).weight(500.0).at(ui.painter(), pos2(rect.left() + 36.0, rect.center().y - 8.0), "New thread");
+        weighed(sm(words), 500.0).at(ui.painter(), pos2(rect.left() + 36.0, rect.center().y - 8.0), "New thread");
         let response = response.on_hover_cursor(CursorIcon::PointingHand);
         if response.keys(self, "New thread", "chat.new").clicked() && self.run_command(ui, "chat.new") {
             self.log_command("chat.new", None);
