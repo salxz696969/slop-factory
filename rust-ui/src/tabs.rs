@@ -63,8 +63,15 @@ impl App {
     }
 
     pub fn top_tabs(&mut self, ui: &mut Ui, area: Rect) {
-        crate::scene::panel(ui.painter(), area);
-        theme::rule(ui.painter(), area.left(), area.right(), area.bottom() - 1.0, theme::border());
+        if crate::look::current().project_bars {
+            let shades = self.shades();
+            theme::fill(ui.painter(), area, 0.0, shades.strip);
+            let line = if shades.strip == theme::ground() { theme::border() } else { shades.front };
+            theme::rule(ui.painter(), area.left(), area.right(), area.bottom() - 1.0, line);
+        } else {
+            crate::scene::panel(ui.painter(), area);
+            theme::rule(ui.painter(), area.left(), area.right(), area.bottom() - 1.0, theme::border());
+        }
         self.drags_window(ui, area);
         let mut left = area.left() + LIGHTS;
         if !cfg!(target_os = "macos") {
@@ -133,7 +140,11 @@ impl App {
         let front = items.iter().position(|it| it.chosen).map(|place| (place, items[place].rect));
         if let Some((_, rect)) = front {
             let place = motion::glide(ui, ui.scope_id().with("project in front"), start, rect);
-            crate::key::still(ui.painter(), place, 9.0, tint(theme::text(), 0.14));
+            if crate::look::current().project_bars {
+                theme::fill(ui.painter(), place, 9.0, self.shades().front);
+            } else {
+                crate::key::still(ui.painter(), place, 9.0, tint(theme::text(), 0.14));
+            }
         }
         for item in &items {
             self.top_item(ui, item);

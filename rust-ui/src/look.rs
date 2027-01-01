@@ -172,7 +172,7 @@ pub struct Theme {
 pub const LOGO: u32 = 0x4c8dff;
 
 /// The first one is what everyone starts with.
-pub const THEMES: [Theme; 16] = [
+pub const THEMES: [Theme; 17] = [
     Theme {
         id: "frosted",
         name: "Frosted Glass",
@@ -302,6 +302,15 @@ pub const THEMES: [Theme; 16] = [
         letters: letters(Face::Archivo, Face::Inter, false),
         corners: Corners::Soft,
     },
+    Theme {
+        id: "yours",
+        name: "Your colors",
+        // The one dark window from before there was a list of themes. Light is that blue on a light page.
+        dark: side(0x08080b, 0x0a0a0d, 0xffffff, 0x0285ff, 0x5f82d8),
+        light: side(0xe7e9f0, 0xf7f8fb, 0x12141c, 0x0169cc, 0x5f82d8),
+        letters: letters(Face::System, Face::System, false),
+        corners: Corners::Round,
+    },
 ];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -348,8 +357,8 @@ pub enum PetPlace {
     Sidebar,
 }
 
-/// The version of what is kept of a look. The looks of version 5.134 and before had other themes and buttons.
-const MADE: u32 = 2;
+/// The version of what is kept of a look. 2 is the list of themes. 3 is the window from before that list.
+const MADE: u32 = 3;
 
 /// What the person chose under "Look".
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -378,6 +387,12 @@ pub struct Choice {
     /// Whether one hears that an agent is done, and that one needs the person.
     pub sound_done: bool,
     pub sound_asks: bool,
+    /// The strip of project tabs takes the color of the open project.
+    pub project_bars: bool,
+    /// A bar for each level of effort on the model button. Off, the effort is a word beside the name.
+    pub effort_bars: bool,
+    /// The ring of how full the thread is, on the model button.
+    pub context_ring: bool,
 }
 
 impl<'de> Deserialize<'de> for Choice {
@@ -388,8 +403,14 @@ impl<'de> Deserialize<'de> for Choice {
         }
         let kept = serde_json::Value::deserialize(from)?;
         let usual = Choice::default();
-        if part(&kept, "made", 0) < MADE {
+        let made = part(&kept, "made", 0);
+        // A file from before the list of themes keeps only whether the mascot was on.
+        if made < 2 {
             return Ok(Choice { mascot: part(&kept, "mascot", true), ..usual });
+        }
+        // The saved look of that list is the window from before it.
+        if made < MADE {
+            return Ok(Choice::yours());
         }
         Ok(Choice {
             made: MADE,
@@ -414,6 +435,9 @@ impl<'de> Deserialize<'de> for Choice {
             typing: part(&kept, "typing", usual.typing),
             sound_done: part(&kept, "sound_done", usual.sound_done),
             sound_asks: part(&kept, "sound_asks", usual.sound_asks),
+            project_bars: part(&kept, "project_bars", usual.project_bars),
+            effort_bars: part(&kept, "effort_bars", usual.effort_bars),
+            context_ring: part(&kept, "context_ring", usual.context_ring),
         })
     }
 }
@@ -437,11 +461,39 @@ impl Default for Choice {
             typing: Some("cream".into()),
             sound_done: true,
             sound_asks: true,
+            project_bars: false,
+            effort_bars: true,
+            context_ring: true,
         }
     }
 }
 
 impl Choice {
+    /// The window from before the list of themes: one dark page, project tabs in their own color, no picture.
+    pub fn yours() -> Self {
+        Choice {
+            made: MADE,
+            layout: Layout::Studio,
+            stats: Vec::new(),
+            theme: "yours".into(),
+            mode: Mode::Dark,
+            corners: Corners::Theme,
+            scene: None,
+            glass: false,
+            mascot: false,
+            pets: false,
+            pet_place: PetPlace::Chat,
+            pet: crate::pets::USUAL.into(),
+            hat: String::new(),
+            typing: None,
+            sound_done: false,
+            sound_asks: false,
+            project_bars: true,
+            effort_bars: false,
+            context_ring: false,
+        }
+    }
+
     /// Another theme and another picture. The rest stays, because it is about how the person works.
     pub fn shuffled(&self, seed: u64) -> Self {
         let others: Vec<&Theme> = THEMES.iter().filter(|theme| theme.id != self.theme).collect();
@@ -467,7 +519,22 @@ impl Choice {
 
     pub fn palette(&self, dark: bool) -> Palette {
         let theme = self.theme();
-        Palette::of(if dark { theme.dark } else { theme.light }, dark)
+        let mut colors = Palette::of(if dark { theme.dark } else { theme.light }, dark);
+        // These are the exact grounds of that window. The rest stays readable on them.
+        if theme.id == "yours" && dark {
+            colors.message = rgb(0x004f99);
+            colors.composer = rgb(0x282828);
+            colors.composer_hover = rgb(0x414141);
+            colors.panel = rgb(0x282828);
+            colors.control_rest = rgb(0x363636);
+            colors.control_hover = rgb(0x414141);
+            colors.code = rgb(0x151518);
+            colors.code_in_box = rgb(0x1e1e1e);
+            colors.field = rgb(0x232327);
+            colors.focus_line = rgb(0x5f82d8);
+            colors.icon = rgb(0x8c91aa);
+        }
+        colors
     }
 
     /// How the corners are, with those of the theme put in.
@@ -649,6 +716,9 @@ pub struct Look {
     pub mascot: bool,
     pub letters: Letters,
     pub glass: bool,
+    pub project_bars: bool,
+    pub effort_bars: bool,
+    pub context_ring: bool,
 }
 
 impl Look {
@@ -659,6 +729,9 @@ impl Look {
             mascot: choice.mascot,
             letters: choice.theme().letters,
             glass: choice.glass,
+            project_bars: choice.project_bars,
+            effort_bars: choice.effort_bars,
+            context_ring: choice.context_ring,
         }
     }
 }
@@ -779,7 +852,9 @@ mod tests {
         let kept = serde_json::to_string(&mine).unwrap();
         assert_eq!(serde_json::from_str::<Choice>(&kept).unwrap(), mine);
         let bare = r#"{"made":2,"meters":false}"#;
-        assert!(serde_json::from_str::<Choice>(bare).unwrap().stats.is_empty());
+        assert_eq!(serde_json::from_str::<Choice>(bare).unwrap(), Choice::yours());
+        let colors = Choice::yours().palette(true);
+        assert_eq!((colors.message, colors.composer, colors.canvas), (rgb(0x004f99), rgb(0x282828), rgb(0x0a0a0d)));
         // A word of a later version costs only that part.
         let later = kept.replace("\"light\"", "\"dusk\"");
         assert_eq!(serde_json::from_str::<Choice>(&later).unwrap(), Choice { mode: Mode::System, ..mine.clone() });

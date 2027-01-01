@@ -44,7 +44,7 @@ own (`cloud/rust-feat-*`); all of them are merged here, and their notes stand be
 - Commands of a shell have colors wherever the chat shows them: in replies, in the lines of what an agent ran, when such a line is open, when an agent asks to run one, and in a message that begins with `!`. `src/highlight_shell.rs` reads them.
 - The list of folders for a new project leaves out those whose names begin with a dot, until one types the dot.
 - Buttons, the message box, menus and dialogs are glass with light on their edge. "Glass" under Look makes them and the strips solid.
-- Under Look there are 16 themes with letters of their own, 18 pictures behind the chat, 18 sounds of typing, and sounds for an agent that is done or needs you. All of it can be turned off, also with `slop look`.
+- Under Look there are 17 themes with letters of their own, 18 pictures behind the chat, 18 sounds of typing, and sounds for an agent that is done or needs you. All of it can be turned off, also with `slop look`. **Your colors** is the window from before that list, and **Reset** returns to it.
 - On a Mac the window has no bar for its title, and the commands are in the menus at the top of the screen.
 
 ## On every computer (January 2027)

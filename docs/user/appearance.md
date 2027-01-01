@@ -1,11 +1,13 @@
 # Look and sound
 
-**Settings → Appearance** changes everything at once, and **Surprise me** picks for you. **Reset** goes back to the first look.
+**Settings → Appearance** changes everything at once, and **Surprise me** picks for you. **Reset** goes back to your window.
 
 - **Layout**: **Messages** has the projects at the left and the agents like mails. **Studio** has the projects as tabs at the top.
-- **Theme**: 16 themes, each in light and dark. **Light or dark** can follow your computer.
+- **Theme**: 17 themes, each in light and dark. **Your colors** is the window from before that list. **Light or dark** can follow your computer.
 - **Background**: 18 moving pictures behind the chat, or none.
 - **Glass**: clear or solid panels.
+- **Project color**: the project tabs take the color of the open project.
+- **Message box**: **Effort bars** draws a bar for each level, or the effort is a word beside the model. **Context ring** shows how full the thread is.
 - **Corners**: as the theme has them, or your own choice.
 - **Bottom bar**: what stands below the list, such as your limits, the cost of today, RAM or CPU. A right-click on the bar opens the
   same choice.

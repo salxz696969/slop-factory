@@ -1547,11 +1547,22 @@ impl App {
     /// How wide the button of the model is when nothing of it is cut.
     fn model_width(&self, ui: &Ui) -> f32 {
         let choice = self.chosen_model();
-        let (name, _) = self.model_button_parts(&choice);
+        let (name, effort) = self.model_button_parts(&choice);
         let wide = |words: &str| sm(theme::text()).weight(500.0).lay(ui.painter(), words, 260.0).size().x;
-        let bars = bars_width(self.effort_levels(&choice).map_or(0, |(_, levels, _)| levels.len()));
+        let look = crate::look::current();
+        let bars = if look.effort_bars {
+            bars_width(self.effort_levels(&choice).map_or(0, |(_, levels, _)| levels.len()))
+        } else {
+            0.0
+        };
         let toggles = self.toggles(&choice).iter().filter(|(.., on)| *on).count() as f32 * 18.0;
-        40.0 + wide(&name) + bars + toggles + self.context_width()
+        let ring = if look.context_ring { self.context_width() } else { 0.0 };
+        if look.effort_bars {
+            40.0 + wide(&name) + bars + toggles + ring
+        } else {
+            let words = sm(theme::muted()).weight(500.0).lay(ui.painter(), &effort, 120.0).size().x;
+            31.0 + wide(&name) + 4.0 + words + toggles + 9.0 + ring
+        }
     }
 
     /// The options of a model that are on or off: the id, the name and whether it is on.
@@ -1571,17 +1582,35 @@ impl App {
         let (name, effort) = self.model_button_parts(&choice);
         let painter = ui.painter().clone();
         let ultra = |id: &str, on: bool| id == "ultracode" && on;
-        // The effort is a part of this button: a bar for each level, lit up to the chosen one.
+        let look = crate::look::current();
+        // Off, the effort is the word beside the name, as the button was. On, a bar for each level.
+        let plain = !look.effort_bars;
         let effort_at = self.effort_levels(&choice).map(|(_, levels, at)| (levels.len(), at));
-        let bars = bars_width(effort_at.map_or(0, |(levels, _)| levels));
+        let bars = if plain { 0.0 } else { bars_width(effort_at.map_or(0, |(levels, _)| levels)) };
+        let wanted = sm(theme::text()).weight(500.0).lay(&painter, &name, 260.0).size().x.min(70.0);
+        let effort_words = if plain {
+            let words = sm(theme::muted()).weight(500.0).lay(&painter, &effort, 120.0);
+            if room - 44.0 - words.size().x >= wanted { words } else { sm(theme::muted()).lay(&painter, "", 0.0) }
+        } else {
+            sm(theme::muted()).lay(&painter, "", 0.0)
+        };
         let ultracode = self.toggles(&choice).iter().any(|(id, _, on)| ultra(id, *on));
         let more = if ultracode { 18.0 } else { 0.0 };
-        let ring = self.context_width();
-        let space = (room - 40.0 - more - bars - ring).clamp(0.0, 260.0);
+        let ring = if look.context_ring { self.context_width() } else { 0.0 };
+        let words = effort_words.size().x;
+        let space = if plain {
+            (room - 44.0 - more - words - ring).clamp(0.0, 260.0)
+        } else {
+            (room - 40.0 - more - bars - ring).clamp(0.0, 260.0)
+        };
         let label = if choice.model.is_empty() { "No agent found" } else { &name };
         let name = sm(theme::text()).weight(500.0).lay(&painter, label, space);
         let bars_left = 31.0 + name.size().x + 7.0;
-        let width = 40.0 + name.size().x + bars + more + ring;
+        let width = if plain {
+            31.0 + name.size().x + 4.0 + words + more + 9.0 + ring
+        } else {
+            40.0 + name.size().x + bars + more + ring
+        };
         let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
         let response = ui.interact(rect, ui.scope_id().with("model"), Sense::click());
         // With full access the choice of it is only there.
@@ -1618,8 +1647,11 @@ impl App {
         theme::fill(&painter, rect, 8.0, tint(theme::composer_hover(), near));
         let driver = self.driver_of(&choice.instance_id).unwrap_or_default();
         provider_logo(&painter, pos2(rect.left() + 17.0, line + 14.0), &driver);
+        let after = name.size().x;
         painter.galley(rect.min + vec2(31.0, 4.0), name, theme::text());
-        if let Some((levels, at)) = effort_at {
+        if plain {
+            painter.galley(rect.min + vec2(35.0 + after, 4.0), effort_words, theme::muted());
+        } else if let Some((levels, at)) = effort_at {
             let lit = crate::motion::toward(ui.ctx(), response.id.with("bars"), at as f32, crate::motion::EFFORT);
             for level in 0..levels {
                 let high = 4.0 + 8.0 * (level as f32 + 1.0) / levels as f32;
@@ -1634,7 +1666,9 @@ impl App {
             let at = pos2(rect.right() - ring - 15.0, line + 14.0);
             icons::WORKFLOW.draw(&painter, at, 12.0, theme::muted());
         }
-        self.context_ring(ui, rect.right() - 5.0, line);
+        if look.context_ring {
+            self.context_ring(ui, rect.right() - 5.0, line);
+        }
         egui::Popup::menu(&response)
             .align(egui::RectAlign::TOP_END)
             .gap(4.0)

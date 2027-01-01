@@ -156,6 +156,7 @@ fn options() -> Value {
         "pet": ids(pets::KINDS.iter().map(|kind| kind.id).collect()),
         "hat": ids(pets::HATS.iter().map(|(id, _)| *id).collect()),
         "typing": typing, "sound_done": either, "sound_asks": either,
+        "project_bars": either, "effort_bars": either, "context_ring": either,
     })
 }
 
@@ -243,11 +244,11 @@ impl App {
             if shuffle.clicked() {
                 next = next.shuffled(self.now.unsigned_abs());
             }
-            if next != Choice::default() && !small {
+            if next != Choice::yours() && !small {
                 let (back, _) =
-                    action(ui, end - 10.0, y - 4.0, icons::REFRESH_CW, "Reset", "Back to how it was at first");
+                    action(ui, end - 10.0, y - 4.0, icons::REFRESH_CW, "Reset", "Your window, as it was");
                 if back.clicked() {
-                    next = Choice::default();
+                    next = Choice::yours();
                 }
             }
             y = head(ui, left, y, "Layout");
@@ -283,8 +284,13 @@ impl App {
             let dark = next.is_dark(ui.ctx().system_theme() != Some(egui::Theme::Light));
             let count = if small { 2 } else { 4 };
             let high = 100.0;
+            let mut themes: Vec<&look::Theme> = THEMES.iter().collect();
+            if let Some(place) = themes.iter().position(|theme| theme.id == "yours") {
+                let theme = themes.remove(place);
+                themes.insert(0, theme);
+            }
             let place = row(left, y, width, count, high + NAME);
-            for (number, theme) in THEMES.iter().enumerate() {
+            for (number, theme) in themes.iter().enumerate() {
                 let rect = place(number);
                 let on = next.theme == theme.id;
                 if tile(ui, rect, theme.name, on).clicked() {
@@ -300,7 +306,7 @@ impl App {
                 window(&painter, rect.with_max_y(rect.top() + high), &shown.palette(dark), bend);
                 name(&painter, rect, theme.name, on);
             }
-            y = place(THEMES.len() - 1).bottom() + 32.0;
+            y = place(themes.len() - 1).bottom() + 32.0;
 
             y = head(ui, left, y, "Light or dark");
             let place = row(left, y, width, 3, 52.0);
@@ -364,7 +370,34 @@ impl App {
             if switch(ui, pos2(strip.right() - 46.0, y + 17.0), "Glass", next.glass).clicked() {
                 next.glass ^= true;
             }
+            y += 52.0 + GAP;
+            let strip = Rect::from_min_size(pos2(left, y), vec2(width, 52.0));
+            theme::fill(&painter, strip, 12.0, theme::popup_card());
+            sm(theme::text()).weight(580.0).label(ui, pos2(left + 16.0, y + 16.0), "Project color");
+            if switch(ui, pos2(strip.right() - 46.0, y + 17.0), "Project color", next.project_bars).clicked() {
+                next.project_bars ^= true;
+            }
             y += 52.0 + 32.0;
+
+            y = head(ui, left, y, "Message box");
+            let box_rows = [("Effort bars", next.effort_bars), ("Context ring", next.context_ring)];
+            let mut picked = None;
+            for (number, (words, on)) in box_rows.into_iter().enumerate() {
+                let top = y + number as f32 * (52.0 + GAP);
+                let strip = Rect::from_min_size(pos2(left, top), vec2(width, 52.0));
+                theme::fill(&painter, strip, 12.0, theme::popup_card());
+                sm(theme::text()).weight(580.0).label(ui, pos2(left + 16.0, top + 16.0), words);
+                if switch(ui, pos2(strip.right() - 46.0, top + 17.0), words, on).clicked() {
+                    picked = Some(number);
+                }
+            }
+            if picked == Some(0) {
+                next.effort_bars ^= true;
+            }
+            if picked == Some(1) {
+                next.context_ring ^= true;
+            }
+            y += 2.0 * 52.0 + GAP + 32.0;
 
             y = head(ui, left, y, "Corners");
             let all = [

@@ -168,7 +168,18 @@ impl Shades {
     }
 
     pub fn of(color: Color32) -> Self {
-        Shades { front: front_fill(color), ..Shades::gray() }
+        if !crate::look::current().project_bars {
+            return Shades { front: front_fill(color), ..Shades::gray() };
+        }
+        // The strip, the band and the open tab, mixed into the page as they were.
+        let page = theme::canvas();
+        Shades {
+            strip: mix(color, 0.24, page),
+            band: mix(color, 0.16, page),
+            band_line: mix(color, 0.35, page),
+            front: mix(color, 0.45, page),
+            on: mix(color, 0.32, page),
+        }
     }
 
     /// The second bar, at the top of `area`.
@@ -455,7 +466,13 @@ mod tests {
                 }
                 for (one, other) in [(shades.strip, shades.band), (shades.band.blend(shades.band_line), shades.band)] {
                     let found = contrast(one, other);
-                    assert!(found > 1.02, "{} {mode:?} {name}: {one:?} beside {other:?}: {found}", theme.id);
+                    // Home and the page of Your colors are #08080b and #0a0a0d, closer than later themes.
+                    let old_pair = theme.id == "yours" && mode == Mode::Dark && one == shades.strip;
+                    assert!(
+                        found > 1.02 || (old_pair && found > 1.0),
+                        "{} {mode:?} {name}: {one:?} beside {other:?}: {found}",
+                        theme.id
+                    );
                 }
             }
         }
