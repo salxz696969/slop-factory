@@ -3703,9 +3703,23 @@ async function readDesktop(start = false) {
     desktop = { ...desktop, busy: updateFrom !== undefined, message };
   } finally {
     askingDesktop = false;
-    if (kind === "desktopUpdate" || kind === "projects") sheet(kind, true);
+    if (kind === "desktopUpdate" || kind === "projects" || kind === "menu") sheet(kind, true);
     watchDesktop();
   }
+}
+
+/** The words beside Desktop app, in Projects and in the thread menu. */
+function desktopStatusHtml() {
+  if (desktop?.busy) return `<span class="subtle" style="font-size:14px">Installing…</span>`;
+  if (desktop?.available && desktop?.target) return `<span class="update-pill num">Update ${esc(desktop.target)}</span>`;
+  return `<span class="subtle" style="font-size:14px">Up to date</span>`;
+}
+
+/** Opens the thread menu and asks whether the laptop app can update. */
+function openThreadMenu(id) {
+  menuThreadId = id;
+  sheet("menu");
+  if (net.connected) void readDesktop(false);
 }
 
 /** Asks again every few seconds while an update that this phone started is under way. */
@@ -3735,9 +3749,7 @@ const SHEETS = {
     const g1 = [laptop ? makeRow(laptop, "Home") : "", makeRow("all", "All projects")].filter(Boolean).join("");
     const g2 = filtered.map((p) => makeRow(p.id, p.title)).join("");
 
-    let deskStatus = `<span class="subtle" style="font-size:14px">Up to date</span>`;
-    if (desktop?.busy) deskStatus = `<span class="subtle" style="font-size:14px">Installing…</span>`;
-    else if (desktop?.available && desktop?.target) deskStatus = `<span class="update-pill num">Update ${esc(desktop.target)}</span>`;
+    const deskStatus = desktopStatusHtml();
 
     // At the bottom, within reach of the thumb and right above the keyboard.
     const filterHtml = showFilter
@@ -3932,12 +3944,14 @@ const SHEETS = {
       .join("");
 
     const g3 = row("menu-shelve", archived ? "archive-restore" : "archive", archived ? "Take out of Archive" : "Move to Archive");
+    const g4 = `<button type="button" class="list-row" data-do="desktopUpdate"><span class="row-ic">${icon("factory", 16)}</span><span class="grow cut">Desktop app</span>${desktopStatusHtml()}<span class="subtle">${icon("chevron-right", 16)}</span></button>`;
 
     return `${GRIP}<div class="menu-head"><button type="button" class="icon-btn plain tap" data-do="close" aria-label="Close">${icon("x", 20)}</button><b>${esc(thread.title || "New thread")}</b><small>${badge(thread.projectId, 14)}<span class="cut">${esc(nameOf(thread.projectId))}${prov ? ` · ${esc(prov)}` : ""}</span></small></div>
     <div class="body">
       <div class="list">${g1}</div>
       <div class="list">${g2}</div>
       <div class="list">${g3}</div>
+      <div class="list">${g4}</div>
     </div>`;
   },
 
@@ -4356,8 +4370,7 @@ const DO = {
   where: () => sheet("where"),
   back,
   menu() {
-    menuThreadId = S.open;
-    sheet("menu");
+    openThreadMenu(S.open);
   },
   "rename-open": () => void renameThread(S.open),
   "menu-btw"() {
@@ -5038,8 +5051,7 @@ const homeRowGestures = setupRowGestures({
   onLongPress: (row) => {
     const id = row.dataset.rowId;
     if (!id) return;
-    menuThreadId = id;
-    sheet("menu");
+    openThreadMenu(id);
   },
 });
 
