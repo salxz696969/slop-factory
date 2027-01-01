@@ -4803,20 +4803,90 @@ function settleModel(element, from) {
 /* ---------- Fullscreen Photo Lightbox (#lightbox) ---------- */
 
 let lightbox = null;
+/** A swipe in progress, or 0. A second swipe waits until this one eases into place. */
+let lbSettle = 0;
+let lbDrag = null;
+/** The next click is the end of a swipe, so it must not zoom or close. */
+let lbDragged = false;
 const isLightboxOpen = () => !!lightbox;
+
+function lightboxItem(offset) {
+  const n = lightbox.items.length;
+  return lightbox.items[(lightbox.index + offset + n) % n];
+}
+
+function lightboxBroken(item) {
+  const open = item.src.startsWith("blob:")
+    ? ""
+    : `<a class="dock-btn primary tap" href="${esc(item.src)}" target="_blank" rel="noopener noreferrer">${icon("external-link", 15)}Open</a>`;
+  return `<div class="lb-error">${icon("circle-alert", 28)}<b>Could not load photo</b><p class="cut">${esc(item.name)}</p><div class="lb-error-acts"><button type="button" class="dock-btn tap" data-lb-retry="1">${icon("refresh-cw", 15)}Retry</button>${open}</div></div>`;
+}
+
+function lightboxSlide(item, current) {
+  const mark = current ? " current" : "";
+  if (!item) return `<div class="lb-slide${mark}"></div>`;
+  if (item.failed) return `<div class="lb-slide${mark}">${lightboxBroken(item)}</div>`;
+  const zoomed = item.zoomed ? ' class="zoomed"' : "";
+  return `<div class="lb-slide${mark}"><img src="${esc(item.src)}" alt="${esc(item.name)}" draggable="false"${zoomed}></div>`;
+}
+
+/** Gives each photo the width of the screen and reports that width. The row is translated in pixels from there. */
+function layoutLightbox() {
+  const stage = $("lightbox").querySelector(".lb-stage");
+  const track = stage?.querySelector(".lb-track");
+  if (!stage || !track) return 0;
+  const width = stage.clientWidth;
+  for (const slide of track.children) {
+    slide.style.width = `${width}px`;
+    slide.style.flexBasis = `${width}px`;
+  }
+  track.style.width = `${width * track.children.length}px`;
+  return width;
+}
+
+/** Parks the row so the current photo fills the screen, with `px` extra from a finger. */
+function placeLightboxTrack(px, transition) {
+  const track = $("lightbox").querySelector(".lb-track");
+  if (!track || !lightbox) return null;
+  const width = layoutLightbox();
+  const pages = lightbox.items.length > 1 ? 1 : 0;
+  track.style.transition = transition || "none";
+  track.style.transform = `translate3d(${Math.round(-width * pages + px)}px, 0, 0)`;
+  return track;
+}
+
+/** Puts the arrows on the vertical middle of the photo. A wide photo sits below the header, not at the screen's middle. */
+function placeLightboxArrows() {
+  const stage = $("lightbox")?.querySelector(".lb-stage");
+  const photo = stage?.querySelector(".lb-slide.current img, .lb-slide.current .lb-error");
+  if (!stage || !photo) return;
+  const box = photo.getBoundingClientRect();
+  if (box.height < 2 || box.width < 2) return;
+  const stageBox = stage.getBoundingClientRect();
+  stage.style.setProperty("--lb-nav-y", `${box.top - stageBox.top + box.height / 2}px`);
+}
 
 function openLightbox(items, index = 0) {
   if (!items?.length) return;
+  lbSettle = 0;
+  lbDrag = null;
   lightbox = { items, index: Math.max(0, Math.min(index, items.length - 1)) };
   renderLightbox();
   const el = $("lightbox");
   el.hidden = false;
-  requestAnimationFrame(() => el.classList.add("on"));
+  placeLightboxTrack(0, "none");
+  placeLightboxArrows();
+  requestAnimationFrame(() => {
+    el.classList.add("on");
+    placeLightboxArrows();
+  });
 }
 
 function closeLightbox() {
   if (!lightbox) return;
   lightbox = null;
+  lbSettle = 0;
+  lbDrag = null;
   const el = $("lightbox");
   el.classList.remove("on");
   setTimeout(() => {
@@ -4827,10 +4897,50 @@ function closeLightbox() {
   }, reducedMotion.matches ? 0 : 180);
 }
 
-function stepLightbox(delta) {
-  if (!lightbox || lightbox.items.length < 2) return;
-  lightbox.index = (lightbox.index + delta + lightbox.items.length) % lightbox.items.length;
+function commitLightbox(delta) {
+  if (!lightbox) return;
+  const n = lightbox.items.length;
+  lightbox.index = (lightbox.index + delta + n) % n;
   renderLightbox();
+}
+
+/** Eases the row to `px` and then swaps in the photo that landed, so the next swipe starts from the middle again. */
+function glideLightbox(px, then) {
+  if (reducedMotion.matches) {
+    then();
+    return;
+  }
+  const track = $("lightbox").querySelector(".lb-track");
+  const width = layoutLightbox();
+  const pages = lightbox && lightbox.items.length > 1 ? 1 : 0;
+  const next = `translate3d(${Math.round(-width * pages + px)}px, 0, 0)`;
+  if (!track || track.style.transform === next) {
+    then();
+    return;
+  }
+  track.style.transition = "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)";
+  track.style.transform = next;
+  const token = ++lbSettle;
+  const done = (event) => {
+    if (token !== lbSettle) return;
+    if (event && event.target !== track) return;
+    if (event?.propertyName && event.propertyName !== "transform") return;
+    lbSettle = 0;
+    track.removeEventListener("transitionend", done);
+    then();
+  };
+  track.addEventListener("transitionend", done);
+  setTimeout(done, 320);
+}
+
+function stepLightbox(delta) {
+  if (!lightbox || lightbox.items.length < 2 || lbSettle || lbDrag) return;
+  const width = layoutLightbox() || 1;
+  if (reducedMotion.matches) {
+    commitLightbox(delta);
+    return;
+  }
+  glideLightbox(delta > 0 ? -width : width, () => commitLightbox(delta));
 }
 
 function renderLightbox() {
@@ -4845,27 +4955,51 @@ function renderLightbox() {
   const openBtn = !current.src.startsWith("blob:")
     ? `<a class="lb-btn tap" href="${esc(current.src)}" target="_blank" rel="noopener noreferrer" aria-label="Open in default app">${icon("external-link", 18)}</a>`
     : "";
-  const stageBody = current.failed
-    ? `<div class="lb-error">${icon("circle-alert", 28)}<b>Could not load photo</b><p class="cut">${esc(current.name)}</p><div class="lb-error-acts"><button type="button" class="dock-btn tap" data-lb-retry="1">${icon("refresh-cw", 15)}Retry</button>${!current.src.startsWith("blob:") ? `<a class="dock-btn primary tap" href="${esc(current.src)}" target="_blank" rel="noopener noreferrer">${icon("external-link", 15)}Open</a>` : ""}</div></div>`
-    : `<img src="${esc(current.src)}" alt="${esc(current.name)}"${current.zoomed ? ' class="zoomed"' : ""}>`;
-  $("lightbox").innerHTML = `<div class="lb-stage">${stageBody}${nav}</div>
+  const slides =
+    items.length > 1
+      ? `${lightboxSlide(lightboxItem(-1), false)}${lightboxSlide(current, true)}${lightboxSlide(lightboxItem(1), false)}`
+      : lightboxSlide(current, true);
+  $("lightbox").innerHTML = `<div class="lb-stage"><div class="lb-track">${slides}</div>${nav}</div>
     <header class="lb-bar">
       <span class="lb-name cut">${esc(current.name)}</span>
       ${count}
       ${openBtn}
       <button type="button" class="lb-btn tap" data-lb-close="1" aria-label="Close preview">${icon("x", 20)}</button>
     </header>`;
+  if (!$("lightbox").hidden) placeLightboxTrack(0, "none");
+  const photo = $("lightbox").querySelector(".lb-slide.current img");
+  if (photo && !photo.complete) photo.addEventListener("load", placeLightboxArrows, { once: true });
+  else placeLightboxArrows();
 }
 
-// Swipe left/right to browse photos, double-tap to zoom, and tap backdrop to close.
+// The row follows the finger, then eases to the next photo or back. A pull down still closes. A double tap zooms.
 (() => {
   const el = $("lightbox");
-  let startX = 0;
-  let startY = 0;
-  let tracking = false;
   let lastTap = 0;
+  const release = (dx, dy, vx, axis) => {
+    if (!lightbox) return;
+    if (axis) lbDragged = true;
+    if (axis === "y") {
+      if (dy > 90 && dy > Math.abs(dx) * 1.5) closeLightbox();
+      return;
+    }
+    if (axis !== "x" || lightbox.items.length < 2) {
+      placeLightboxTrack(0, "none");
+      return;
+    }
+    const width = layoutLightbox() || 1;
+    const next = dx < 0 && (-dx / width > 0.3 || vx < -0.35) && vx <= 0.05;
+    const prev = dx > 0 && (dx / width > 0.3 || vx > 0.35) && vx >= -0.05;
+    if (next || prev) glideLightbox(next ? -width : width, () => commitLightbox(next ? 1 : -1));
+    else glideLightbox(0, () => {});
+  };
   el.addEventListener("click", (event) => {
-    if (event.target === el || event.target.classList.contains("lb-stage")) return void closeLightbox();
+    if (lbDragged) {
+      lbDragged = false;
+      event.stopPropagation();
+      return;
+    }
+    if (event.target.closest("button, a, .lb-bar")) return;
     if (event.target.tagName === "IMG" && lightbox) {
       const now = Date.now();
       if (now - lastTap < 300) {
@@ -4875,39 +5009,75 @@ function renderLightbox() {
           cur.zoomed = !cur.zoomed;
           event.target.classList.toggle("zoomed", cur.zoomed);
         }
-      } else {
-        lastTap = now;
-      }
+      } else lastTap = now;
+      return;
     }
+    closeLightbox();
   });
   el.addEventListener(
     "touchstart",
     (event) => {
+      if (lbSettle) return;
       if (event.touches.length !== 1) {
-        tracking = false;
+        if (lbDrag) {
+          const state = lbDrag;
+          lbDrag = null;
+          release(state.dx, state.dy, 0, state.axis);
+        }
         return;
       }
-      startX = event.touches[0].clientX;
-      startY = event.touches[0].clientY;
-      tracking = true;
+      if (event.target.closest("button, a, .lb-bar")) return;
+      const t = event.touches[0];
+      lbDrag = {
+        x: t.clientX,
+        y: t.clientY,
+        dx: 0,
+        dy: 0,
+        lastX: t.clientX,
+        lastT: event.timeStamp,
+        vx: 0,
+        axis: "",
+      };
     },
     { passive: true },
   );
   el.addEventListener(
-    "touchend",
+    "touchmove",
     (event) => {
-      if (!tracking || !lightbox || event.changedTouches.length !== 1) return;
-      tracking = false;
-      const dx = event.changedTouches[0].clientX - startX;
-      const dy = event.changedTouches[0].clientY - startY;
-      if (Math.abs(dx) > 54 && Math.abs(dx) > Math.abs(dy) * 1.4 && lightbox.items.length > 1) {
-        stepLightbox(dx < 0 ? 1 : -1);
-      } else if (dy > 90 && Math.abs(dy) > Math.abs(dx) * 1.5) {
-        closeLightbox();
+      if (!lbDrag || !lightbox || event.touches.length !== 1) return;
+      const t = event.touches[0];
+      const state = lbDrag;
+      state.dx = t.clientX - state.x;
+      state.dy = t.clientY - state.y;
+      const dt = Math.max(1, event.timeStamp - state.lastT);
+      state.vx = state.vx * 0.4 + ((t.clientX - state.lastX) / dt) * 0.6;
+      state.lastX = t.clientX;
+      state.lastT = event.timeStamp;
+      if (!state.axis) {
+        if (Math.abs(state.dx) < 10 && Math.abs(state.dy) < 10) return;
+        state.axis = Math.abs(state.dx) > Math.abs(state.dy) ? "x" : "y";
+      }
+      if (state.axis === "x" && lightbox.items.length > 1) {
+        event.preventDefault();
+        placeLightboxTrack(state.dx, "none");
       }
     },
-    { passive: true },
+    { passive: false },
   );
+  const finish = (event) => {
+    if (!lbDrag) return;
+    const state = lbDrag;
+    lbDrag = null;
+    if (event.changedTouches.length !== 1 && !state.axis) return;
+    release(state.dx, state.dy, state.vx, state.axis);
+  };
+  el.addEventListener("touchend", finish, { passive: true });
+  el.addEventListener("touchcancel", finish, { passive: true });
+  addEventListener("resize", () => {
+    if (!lightbox || lbSettle || lbDrag) return;
+    placeLightboxTrack(0, "none");
+    placeLightboxArrows();
+  });
 })();
 
 /* ---------- Global Event Delegation & Gestures ---------- */
@@ -4993,11 +5163,14 @@ document.addEventListener(
     }
     if (target.tagName !== "IMG") return;
     if (target.closest("#lightbox") && lightbox) {
-      const cur = lightbox.items[lightbox.index];
-      if (cur && !cur.failed) {
-        cur.failed = true;
-        renderLightbox();
+      const src = target.getAttribute("src");
+      let currentFailed = false;
+      for (const item of lightbox.items) {
+        if (item.src !== src || item.failed) continue;
+        item.failed = true;
+        if (item === lightbox.items[lightbox.index]) currentFailed = true;
       }
+      if (currentFailed && !lbDrag && !lbSettle) renderLightbox();
       return;
     }
     const src = target.getAttribute("src");
