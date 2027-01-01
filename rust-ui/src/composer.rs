@@ -274,7 +274,8 @@ pub fn brand(driver: &str) -> Option<(Icon, Color32)> {
 /// A brand color that can be read on either window. Official black marks take the color people know the product by.
 fn logo_color(driver: &str) -> Color32 {
     let hex = match driver {
-        "claudeAgent" => 0xd97757,
+        // The Claude mark already has this orange. Leave that logo as it is.
+        "claudeAgent" => return rgb(0xd97757),
         "codex" => 0x10a37f,
         "cursor" => 0x00b8db,
         "copilot" => 0x3fb950,
