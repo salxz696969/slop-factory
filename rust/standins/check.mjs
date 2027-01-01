@@ -304,6 +304,22 @@ const both = (check) => async () => {
 };
 
 const checks = {
+  async whatClaudeBringsIsListed() {
+    const list = async () => {
+      const { accounts } = await client.call("mcp.ofClaude", { project: "" });
+      NodeAssert.ok(!JSON.stringify(accounts).includes("top-secret"));
+      const { servers } = accounts.find((one) => one.id === "claudeAgent");
+      return servers.map((one) => [one.title, one.status, one.scope, one.tools]);
+    };
+    NodeAssert.deepEqual(await list(), [
+      ["notes", "needs-auth", "local", 0],
+      ["Drawings", "connected", "claudeai", 2],
+    ]);
+    const one = { account: "claudeAgent", name: "notes", project: "" };
+    const { page } = await client.call("mcp.signIn", one);
+    NodeAssert.equal(page, "https://example.com/sign-in");
+    await client.call("mcp.signedIn", one);
+  },
   async backgroundWorkIsListed() {
     const thread = new Thread("claudeAgent");
     let shown = [];

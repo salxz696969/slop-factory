@@ -17,8 +17,14 @@ in a file that only your user of the computer can read.
 
 **Try** starts it and lists its tools. The switch beside it turns it off without removing it.
 
-An agent that cannot use an MCP at an address gets only those that are commands. MCPs that you set up in the agent itself stay as they
-are.
+An agent that cannot use an MCP at an address gets only those that are commands.
+
+## What Claude brings
+
+**From Claude** lists the connectors of your claude.ai account and the MCPs that you added in Claude Code. Chats with Claude have them
+already, and other agents do not. **Sign in** opens the page of one that asks for it, and **Connectors** opens the list on claude.ai.
+
+One that is marked **From the project** stands in the project's `.mcp.json`. The page shows its name and does not start it.
 
 ## From a terminal
 

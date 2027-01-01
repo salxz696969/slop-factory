@@ -411,6 +411,7 @@ pub mod tests {
             ("tools", |app| {
                 app.new_account = None;
                 app.show_tool_servers(false);
+                app.show_claude_tools();
             }),
             ("tools-add", |app| app.show_tool_servers(true)),
             ("advanced", |app| {
