@@ -5260,7 +5260,7 @@ setupEdgeBack({
     const thread = shell.threads.get(S.open);
     if (!thread || model.group(thread) === "working") return false;
     const archived = model.isArchived(thread);
-    fill($("swipe-under"), `${icon(archived ? "archive-restore" : "archive", 20)}<span>${archived ? "Restore" : "Archive"}</span>`);
+    fill($("swipe-under").querySelector(".swipe-under-word"), `${icon(archived ? "archive-restore" : "archive", 20)}<span>${archived ? "Restore" : "Archive"}</span>`);
     return true;
   },
   onArchive(settle) {

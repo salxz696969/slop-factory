@@ -31,6 +31,16 @@ export function setupEdgeBack({ app, home, thread, shade, under, canStart, onCom
   let dx = 0;
   let raf = 0;
 
+  const underWord = () => under?.querySelector(".swipe-under-word");
+
+  // The word sits on the screen's right edge, so the same x keeps it there as the screen moves.
+  const placeWord = (x, transition = "none") => {
+    const word = underWord();
+    if (!word) return;
+    word.style.transition = transition;
+    word.style.transform = `translateX(${x}px)`;
+  };
+
   const clearInline = () => {
     home.style.transition = "";
     home.style.transform = "";
@@ -43,6 +53,11 @@ export function setupEdgeBack({ app, home, thread, shade, under, canStart, onCom
     if (under) {
       under.style.transition = "";
       under.style.opacity = "";
+    }
+    const word = underWord();
+    if (word) {
+      word.style.transition = "";
+      word.style.transform = "";
     }
   };
 
@@ -58,6 +73,7 @@ export function setupEdgeBack({ app, home, thread, shade, under, canStart, onCom
     if (left) {
       thread.style.transform = `translateX(${dx}px)`;
       if (under) under.style.opacity = String(clamp(-dx / 90, 0, 1));
+      placeWord(dx);
       return;
     }
     const w = Math.max(1, innerWidth);
@@ -107,6 +123,7 @@ export function setupEdgeBack({ app, home, thread, shade, under, canStart, onCom
         thread.style.transition = "none";
         thread.style.willChange = "transform";
         if (under) under.style.transition = "none";
+        placeWord(0);
       } else if (moveX > (fromEdge ? 10 : 16) && moveX > (fromEdge ? 1.2 : 1.8) * Math.abs(moveY)) {
         locked = true;
         left = false;
@@ -148,6 +165,7 @@ export function setupEdgeBack({ app, home, thread, shade, under, canStart, onCom
       if (under) {
         under.style.transition = `opacity ${ease}`;
         under.style.opacity = archive ? "1" : "0";
+        placeWord(archive ? -(under.offsetWidth || w) : 0, `transform ${ease}`);
       }
       setTimeout(() => (archive ? onArchive(settle) : clearInline()), archive ? 236 : 280);
       return;
