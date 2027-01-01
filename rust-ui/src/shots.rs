@@ -411,6 +411,7 @@ pub mod tests {
             ("tools", |app| {
                 app.new_account = None;
                 app.show_tool_servers(false);
+                app.show_claude_tools();
             }),
             ("tools-add", |app| app.show_tool_servers(true)),
             ("advanced", |app| {
@@ -539,6 +540,18 @@ pub mod tests {
             ("work", |app| {
                 work_runs(app, std::env::var("TASKS").map_or(3, |count| count.parse().unwrap()));
                 app.composer.lists_work = app.open.clone().filter(|_| std::env::var("CLOSED").is_err());
+            }),
+            ("screen", |app| {
+                let thread = app.open.clone();
+                app.hear_page_question(
+                    &serde_json::json!({ "id": 1, "do": "screen-ask", "threadId": thread, "account": "Claude" }),
+                );
+            }),
+            ("screen-settings", |app| {
+                app.hear_page_question(
+                    &serde_json::json!({ "id": 1, "do": "screen-ask", "threadId": "x", "account": "Claude" }),
+                );
+                app.open_sheet(Sheet::Settings);
             }),
             // With the files that `FILES` names, one after the other with a comma between.
             ("cards", |app| {

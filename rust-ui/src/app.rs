@@ -74,6 +74,10 @@ pub enum Topic {
     /// The MCP servers. After they were saved with the names of the new ones.
     ToolServers(Option<Vec<String>>),
     ToolServerChecked(String),
+    ClaudeTools,
+    /// An account, and the name of an MCP.
+    ClaudeToolPage((String, String)),
+    ClaudeToolSignedIn((String, String)),
     BackedUp,
     Restored,
     /// A chat as text, to be saved.
@@ -620,6 +624,7 @@ pub struct App {
     pub sign_ins: crate::signin::SignIns,
     pub new_account: Option<crate::new_account::NewAccount>,
     pub tool_servers: crate::tool_servers::ToolServers,
+    pub claude_tools: crate::claude_tools::ClaudeTools,
     pub advanced: crate::advanced::Advanced,
     pub dictation: Option<crate::dictation::Dictation>,
     pub agents: crate::agent_list::AgentList,
@@ -820,6 +825,7 @@ impl App {
             sign_ins: Default::default(),
             new_account: None,
             tool_servers: Default::default(),
+            claude_tools: Default::default(),
             advanced: Default::default(),
             dictation: None,
             agents: Default::default(),
@@ -1281,6 +1287,9 @@ impl App {
             (Some(Topic::Restored), outcome) => self.hear_restored(outcome),
             (Some(Topic::ChatWritten), outcome) => self.hear_chat_written(outcome),
             (Some(Topic::ToolServerChecked(name)), outcome) => self.hear_tool_check(name, outcome),
+            (Some(Topic::ClaudeTools), outcome) => self.hear_claude_tools(outcome),
+            (Some(Topic::ClaudeToolPage(key)), outcome) => self.hear_tool_page(key, outcome),
+            (Some(Topic::ClaudeToolSignedIn(key)), outcome) => self.hear_tool_signed_in(key, outcome),
             (Some(Topic::AgentInstalled(driver)), outcome) => self.hear_agent_installed(driver, outcome),
             (Some(Topic::AccountAdded { id, sign_in }), outcome) => self.hear_new_account(id, sign_in, outcome),
             (Some(Topic::Ordered(number)), outcome) => self.hear_order(number, outcome),
@@ -1995,6 +2004,7 @@ impl App {
         self.keep_look(ui.ctx());
         self.follow_advanced();
         self.follow_dictation();
+        self.share_screen_asks();
         if ui.ctx().text_edit_focused() {
             ui.input(crate::sounds::hear_keys);
         }

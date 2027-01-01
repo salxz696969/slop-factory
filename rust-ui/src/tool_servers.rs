@@ -250,18 +250,19 @@ impl App {
         }
         let painter = ui.painter().clone();
         let mut opens = None;
-        let line = "All agents can use these tools.";
+        let line = "All agents can use the MCPs you add here.";
         sm(theme::muted()).fit(ui, pos2(left, top + 4.0), line, width - 130.0);
         if wide_button(ui, left + width, top, "Add MCP", "add a server", Look::Main, true).0 {
             opens = Some(Form { fresh: true, ..Form::default() });
         }
         let top = top + 44.0;
         let bottom = match self.tool_servers.list.clone() {
-            None => top + 200.0,
+            None => top,
             Some(Err(problem)) => {
                 sm(theme::error_text()).fit(ui, pos2(left, top), &problem, width);
                 top + 40.0
             }
+            Some(Ok(list)) if list.is_empty() && !self.claude_tools.is_empty() => top,
             Some(Ok(list)) if list.is_empty() => {
                 let area = Rect::from_min_size(pos2(left, top), vec2(width, 320.0));
                 let title = "No MCP yet";
@@ -292,7 +293,7 @@ impl App {
         if let Some(form) = opens {
             self.tool_servers.form = Some(form);
         }
-        bottom
+        self.claude_tools_part(ui, left, width, bottom + 24.0)
     }
 
     /// Gives whether it shall be changed.

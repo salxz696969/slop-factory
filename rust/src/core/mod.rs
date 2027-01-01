@@ -37,7 +37,7 @@ pub mod program;
 pub use program::provide_cli;
 pub mod projects;
 mod prompt;
-mod providers;
+pub mod providers;
 mod questions;
 mod recovery;
 mod reset_credits;

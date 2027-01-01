@@ -677,6 +677,7 @@ impl App {
         let room = Rect::from_min_max(pos2(clip.right() + 2.0, clip.top()), pos2(right - 8.0, clip.bottom()));
         self.background_line(ui, room, (works, settles));
         self.background_list(ui, frame, room);
+        self.screen_sheet(ui, frame);
         if draft_page {
             crate::motion::passing(ui, page, (true, false), (crate::motion::COLORS, 0.0), |ui, _| {
                 self.draft_page(ui, area, frame.with_min_y(frame.top() - self.tip_room(area)));
