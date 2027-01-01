@@ -9,6 +9,7 @@ use crate::mascot::Scene;
 use crate::model::ModelSelection;
 use crate::motion::{self, FOLD};
 use crate::order::slot_at;
+use crate::reader::Hint;
 use crate::theme::{self, icons, sm, tint, xs};
 use eframe::egui::{self, CursorIcon, Event, Id, Key, Modifiers, Painter, PointerButton, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -240,7 +241,9 @@ impl App {
         }
 
         let window = ui.ctx().content_rect().size() - vec2(24.0, 28.0);
-        let tall = window.y.clamp(240.0, 600.0);
+        let effort = if self.has_effort() { crate::composer::EFFORT_LINE } else { 0.0 };
+        let effort = effort + self.context_line();
+        let tall = window.y.clamp(240.0 + effort, 600.0);
         let (area, _) = ui.allocate_exact_size(vec2(WIDE.min(window.x), tall), Sense::hover());
         let painter = ui.painter().clone();
         let foot = area.bottom() - 46.0;
@@ -278,21 +281,24 @@ impl App {
                 let under = Rect::from_min_max(pos2(spot.left(), spot.bottom() - 2.0), spot.max);
                 theme::fill(&painter, under, 1.0, theme::primary());
             }
-            if response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Tab").clicked() {
+            if response.on_hover_cursor(CursorIcon::PointingHand).hint("Tab").clicked() {
                 self.composer.picker.all = is_all;
                 self.composer.search.clear();
                 (self.composer.picker.lit, self.composer.picker.show_lit) = (0, true);
             }
             left = spot.right() + 18.0;
         }
-        let aside =
-            if all { "Ctrl+D adds to Favorites" } else { "Drag or Alt+↑↓ to rank · slot 1 starts new chats" };
-        let aside = xs(theme::muted()).lay(&painter, aside, 340.0);
+        let aside = crate::keys::here(if all {
+            "Ctrl+D adds to Favorites"
+        } else {
+            "Drag or Alt+↑↓ to rank · slot 1 starts new chats"
+        });
+        let aside = xs(theme::muted()).lay(&painter, &aside, 340.0);
         painter.galley(pos2(field.right() - aside.size().x, tabs_top + 4.0), aside, theme::muted());
         painter.hline(area.x_range(), tabs_top + 27.0, stroke);
 
         // The lines, with what needs a newer agent below them.
-        let below = self.newer_models(ui, all, &wanted, area.left() + 14.0, area.right() - 14.0, foot);
+        let below = self.newer_models(ui, all, &wanted, area.left() + 14.0, area.right() - 14.0, foot - effort);
         let place = Rect::from_min_max(pos2(area.left() + 6.0, tabs_top + 32.0), pos2(area.right() - 6.0, below - 4.0));
         let mut items = Vec::new();
         let mut last = "";
@@ -319,17 +325,14 @@ impl App {
             }
         }
 
-        // At the end: the switches of the model, the keys and the access.
+        // At the end: the context, the effort, the switches of the model and the access.
+        self.effort_in_picker(ui, area, foot);
         painter.hline(area.x_range(), foot, stroke);
         let choice = self.chosen_model();
-        let end = self.toggles_in_picker(ui, &choice, pos2(area.left() + 12.0, foot + 9.0));
-        let keys =
-            if all { "↑↓ move   Tab favorites   Enter use" } else { "↑↓ move   1–9 slot   Tab all models" };
-        let room = area.right() - 150.0 - end;
-        if room > 120.0 {
-            xs(tint(theme::muted(), 0.85)).within(&painter, pos2(end + 6.0, foot + 15.0), keys, room);
-        }
+        self.toggles_in_picker(ui, &choice, pos2(area.left() + 12.0, foot + 9.0));
         self.mode_in_picker(ui, area, foot);
+        // Last, because its sizes lie over the rest.
+        self.context_in_picker(ui, area, foot - effort + self.context_line());
     }
 
     /// The keys of the list, taken before the field to search in sees them. Gives the line that a key takes.
@@ -432,7 +435,9 @@ impl App {
             if items.is_empty() {
                 let (of, title, line) = match all {
                     true => (Scene::Search, "No model found", ""),
-                    false => (Scene::Sleep, "No favorites yet", "Press Tab and add some with Ctrl+D."),
+                    false => {
+                        (Scene::Sleep, "No favorites yet", &*crate::keys::here("Press Tab and add some with Ctrl+D."))
+                    }
                 };
                 crate::mascot::state(ui, place.with_min_y(whole.top()), of, title, line);
                 return;
@@ -573,8 +578,11 @@ impl App {
         let mut right = row.right() - 8.0;
         let spot = Rect::from_center_size(pos2(right - 12.0, middle), vec2(24.0, 24.0));
         if look.all || response.hovered() || look.lit {
-            let named =
-                if line.slot.is_some() { "Remove from Favorites (Ctrl+D)" } else { "Add to Favorites (Ctrl+D)" };
+            let named = crate::keys::here(if line.slot.is_some() {
+                "Remove from Favorites (Ctrl+D)"
+            } else {
+                "Add to Favorites (Ctrl+D)"
+            });
             let star = ui.interact(spot, ui.scope_id().with(("star", &line.instance, &line.slug)), Sense::click());
             let hover = if star.hovered() { 1.0 } else { 0.55 };
             if look.all {
@@ -591,7 +599,7 @@ impl App {
             } else {
                 icons::X.draw(&painter, spot.center(), 13.0, tint(theme::muted(), hover));
             }
-            if star.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(named).clicked() {
+            if star.on_hover_cursor(CursorIcon::PointingHand).hint(named).clicked() {
                 self.set_favorite_model(&line.instance, &line.slug, line.slot.is_none());
             }
         }

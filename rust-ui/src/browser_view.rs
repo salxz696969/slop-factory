@@ -11,6 +11,7 @@ use crate::keyboard::{field_id, pressed_in};
 use crate::log::Area;
 use crate::motion;
 use crate::peek::Keyed;
+use crate::reader::Hint;
 use crate::strip::Strip;
 #[cfg(not(windows))]
 use crate::theme::rgb;
@@ -19,8 +20,7 @@ use crate::title_menu;
 use crate::viewers::View;
 use crate::webview::Action;
 use eframe::egui::{
-    self, Color32, Key, Modifiers, Painter, Rect, Response, Sense, Shape, Stroke, StrokeKind, TextureHandle, Ui, pos2,
-    vec2,
+    self, Color32, Key, Modifiers, Painter, Rect, Response, Sense, Stroke, StrokeKind, TextureHandle, Ui, pos2, vec2,
 };
 
 fn select_all(ui: &Ui, edit: &Response, text: &str) {
@@ -67,10 +67,10 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Option<&TextureHandle>, co
 fn small_button(ui: &Ui, rect: Rect, name: &str, icon: Icon, on: bool, hint: &str) -> bool {
     if !on {
         icon.draw(ui.painter(), rect.center(), 14.0, tint(theme::text(), 0.4));
-        ui.interact(rect, ui.scope_id().with(("disabled browser button", name)), Sense::hover()).on_hover_text(hint);
+        ui.interact(rect, ui.scope_id().with(("disabled browser button", name)), Sense::hover()).hint(hint);
         return false;
     }
-    icon_control(ui, rect, name, icon, 14.0, theme::text()).on_hover_text(hint).clicked()
+    icon_control(ui, rect, name, icon, 14.0, theme::text()).hint(hint).clicked()
 }
 
 fn line(ui: &mut Ui, text: &str, keys: &str, on: bool) -> bool {
@@ -85,7 +85,7 @@ fn line(ui: &mut Ui, text: &str, keys: &str, on: bool) -> bool {
     let keys = xs(theme::row_small(lit)).lay(ui.painter(), keys, 100.0);
     ui.painter().galley(pos2(rect.right() - 8.0 - keys.size().x, rect.top() + 6.0), keys, theme::muted());
     let clicked = response.clicked();
-    let response = response.on_hover_text(hint);
+    let response = response.hint(hint);
     if on {
         response.on_hover_cursor(egui::CursorIcon::PointingHand);
     }
@@ -110,13 +110,52 @@ impl App {
     /// The dedicated browser panel in `area`, with its own tabs on top, persistent across threads and projects.
     pub fn browser_panel(&mut self, ui: &mut Ui, area: Rect) {
         let painter = ui.painter().clone();
-        theme::fill(&painter, area.with_min_y(area.top() + HEADER), 0.0, theme::canvas());
+        crate::scene::page(&painter, area.with_min_y(area.top() + HEADER));
+        let Some(mut head) = self.panel_head(ui, area, true) else { return };
+        if self.browser.order.len() > 1 {
+            if !self.page_tabs(ui, area.with_min_y(head)) {
+                return;
+            }
+            head += crate::viewers::TABS;
+        }
+        if let Some(id) = self.browser.order.get(self.browser.active_tab).cloned() {
+            self.page_view(ui, area.with_min_y(head), &id);
+        }
+        // A box with the keyboard, such as the address, has its own ring.
+        let focused = self.browser_header_lit(ui.ctx()) && ui.memory(|memory| memory.focused().is_none());
+        let lit = motion::shows(ui.ctx(), ui.scope_id().with("browser glow"), focused, motion::COLORS);
+        if lit > 0.0 {
+            let stroke = Stroke::new(2.0, tint(theme::focus_line(), lit));
+            ui.painter().rect_stroke(area, 0.0, stroke, StrokeKind::Inside);
+        }
+    }
+
+    pub fn new_page_button(&mut self, ui: &mut Ui, place: Rect) {
+        let plus = icon_control(ui, place, "New browser tab", icons::PLUS, 16.0, theme::muted()).keys(
+            self,
+            "New browser tab",
+            "preview.newTab",
+        );
+        if plus.clicked() {
+            self.open_page_tab("", DEFAULT);
+        }
+        let profiles = egui::Popup::context_menu(&plus).frame(title_menu::frame());
+        profiles.show(|ui| {
+            ui.set_width(200.0);
+            self.profile_lines(ui);
+        });
+    }
+
+    /// The pages of the browser, once there are several. Gives whether they are all still there.
+    fn page_tabs(&mut self, ui: &mut Ui, area: Rect) -> bool {
         let shades = self.shades();
-        let top = area.top() + 14.0;
-        let room = Rect::from_min_max(pos2(area.left() + 8.0, top), pos2(area.right() - 141.0, top + 24.0));
+        let top = area.top() + 5.0;
+        let room = Rect::from_min_max(pos2(area.left() + 12.0, top), pos2(area.right() - 12.0, top + 24.0));
         let strip = Strip::begin(ui, "browser tabs", room);
         let painter = ui.painter().clone();
-        let mut left = strip.left();
+        let start = pos2(strip.left(), top);
+        let mut left = start.x;
+        let under = painter.add(egui::Shape::Noop);
         let (mut front, mut closes, mut opens) = (None, None, None);
         for (place, id) in self.browser.order.clone().into_iter().enumerate() {
             let name = self.page_name(&id);
@@ -129,8 +168,8 @@ impl App {
             let tab = Rect::from_min_size(pos2(left, top), vec2(start + words.size().x + 22.0, 24.0));
             let response = ui.interact(tab, ui.scope_id().with(("browser tab", place)), Sense::click());
             let near = ui.rect_contains_pointer(tab);
-            if on || near {
-                theme::fill(&painter, tab, 8.0, if on { shades.front } else { theme::hover() });
+            if near && !on {
+                theme::fill(&painter, tab, 8.0, theme::hover());
             }
             if on {
                 front = Some((place, tab));
@@ -140,8 +179,8 @@ impl App {
             painter.galley_with_override_text_color(tab.min + vec2(start, 4.0), words, color);
             let close = format!("Close {name}");
             let cross = tab_cross(ui, tab, ("browser tab", place), &close, color);
-            let cross = if on { cross.keys(self, &close, "rightPanel.close") } else { cross.on_hover_text(close) };
-            let response = response.on_hover_text(&name);
+            let cross = if on { cross.keys(self, &close, "rightPanel.close") } else { cross.hint(close) };
+            let response = response.hint(&name);
             if response.middle_clicked() || cross.middle_clicked() || cross.clicked() {
                 closes = Some(place);
             } else if response.clicked() {
@@ -154,8 +193,11 @@ impl App {
             let menu = egui::Popup::context_menu(&response).frame(title_menu::frame());
             menu.show(|ui| self.page_tab_menu(ui, place, &id));
         }
-        let left = strip.end(ui, left, front);
-        let painter = ui.painter().clone();
+        if let Some((_, tab)) = front {
+            let mark = motion::glide(ui, ui.scope_id().with("page in front"), start, tab);
+            motion::lay_under(ui, under, |painter| theme::fill(painter, mark, 8.0, shades.front));
+        }
+        strip.end(ui, left, front);
         if let Some(place) = opens {
             self.select_browser_tab(place);
         }
@@ -164,65 +206,9 @@ impl App {
                 self.log_command("rightPanel.close", None);
             }
             self.close_browser_tab(place);
-            return;
+            return false;
         }
-        if !self.browser_shown() {
-            return;
-        }
-        let plus = icon_control(ui, square(left, top, 24.0), "New browser tab", icons::PLUS, 14.0, theme::muted())
-            .keys(self, "New browser tab", "preview.newTab");
-        if plus.clicked() {
-            self.open_page_tab("", DEFAULT);
-        }
-        let profiles = egui::Popup::context_menu(&plus).frame(title_menu::frame());
-        profiles.show(|ui| {
-            ui.set_width(200.0);
-            self.profile_lines(ui);
-        });
-        let right = area.right();
-        let full = self.browser.full || self.is_narrow();
-        let narrow = self.is_narrow();
-        for (from_right, name, icon, on, command) in [
-            (105.0, "Show or hide the chat", icons::MESSAGE_SQUARE, !full, "layout.chat"),
-            (73.0, "Full width", icons::MAXIMIZE_2, full, "rightPanel.toggleMaximized"),
-            (41.0, "Hide the browser", icons::PANEL_LEFT_CLOSE, true, "preview.toggle"),
-        ] {
-            if narrow && icon == icons::MAXIMIZE_2 {
-                continue;
-            }
-            let place = square(
-                right - from_right + if narrow && from_right > 100.0 { 32.0 } else { 0.0 },
-                area.top() + 12.0,
-                28.0,
-            );
-            if on {
-                theme::fill(&painter, place, 8.0, shades.on);
-            }
-            if icon_control(ui, place, name, icon, 16.0, tint(theme::text(), 0.8)).keys(self, name, command).clicked() {
-                if icon == icons::PANEL_LEFT_CLOSE {
-                    self.log_command("preview.toggle", None);
-                    self.hide_browser();
-                    return;
-                }
-                self.log_command("rightPanel.toggleMaximized", None);
-                if self.browser.full || narrow {
-                    self.uncover_chat();
-                } else {
-                    self.browser.full = true;
-                    self.viewers.full = false;
-                }
-            }
-        }
-        let below = area.with_min_y(area.top() + HEADER);
-        if let Some(id) = self.browser.order.get(self.browser.active_tab).cloned() {
-            self.page_view(ui, below, &id);
-        }
-        let focused = self.browser_header_lit(ui.ctx());
-        let lit = motion::shows(ui.ctx(), ui.scope_id().with("browser glow"), focused, motion::COLORS);
-        if lit > 0.0 {
-            let stroke = Stroke::new(2.0, tint(theme::focus_line(), lit));
-            ui.painter().rect_stroke(area, 0.0, stroke, StrokeKind::Inside);
-        }
+        true
     }
 
     /// The browser in `area`, below its tabs.
@@ -232,7 +218,7 @@ impl App {
         let row = Rect::from_min_size(toolbar.min + vec2(0.0, 8.0), vec2(toolbar.width(), 28.0));
         let (loading, since, url) = (tab.loading, tab.since, tab.url.clone());
         let (is_empty, failed, gone) = (url.is_empty(), tab.failed.clone(), tab.gone.clone());
-        theme::fill(ui.painter(), toolbar, 0.0, theme::control_rest());
+        theme::rule(ui.painter(), toolbar.left(), toolbar.right(), toolbar.bottom() - 1.0, theme::border());
         self.address_row(ui, row, id);
         if loading {
             let time = ui.input(|input| input.time) - since;
@@ -416,7 +402,7 @@ impl App {
             let place = square(x, field.top() + 2.0, 24.0);
             let name = if bookmarked { "Remove bookmark" } else { "Bookmark this tab" };
             let color = if bookmarked { theme::primary() } else { theme::muted() };
-            if icon_button(ui, place, name, icons::STAR, 14.0, color).on_hover_text(name).clicked() {
+            if icon_button(ui, place, name, icons::STAR, 14.0, color).hint(name).clicked() {
                 let title = self.browser.tabs.get(id).map(|tab| tab.title.clone()).unwrap_or_default();
                 self.toggle_bookmark(url, &title);
             }
@@ -450,7 +436,7 @@ impl App {
             "{name} is using this tab{}",
             title.map(|it| format!(" for \u{201c}{it}\u{201d}")).unwrap_or_default()
         );
-        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint);
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(hint);
         let fill = if response.hovered() { theme::popup_active() } else { theme::composer() };
         theme::fill(ui.painter(), pill, 8.0, fill);
         ui.painter().rect_stroke(pill, 8.0, Stroke::new(1.0, color.gamma_multiply(0.55)), StrokeKind::Inside);
@@ -536,7 +522,7 @@ impl App {
             ("Open in your own browser", "preview.openOutside", ""),
         ] {
             let on = live || command == "preview.newTab";
-            let keys = if page_keys.is_empty() { self.shortcuts.label(command) } else { page_keys.to_owned() };
+            let keys = if page_keys.is_empty() { self.shortcuts.label(command) } else { crate::keys::here(page_keys) };
             if line(ui, text, &keys, on) {
                 self.log_command(command, None);
                 done = self.page_command(command);
@@ -585,68 +571,51 @@ impl App {
         }
     }
 
-    /// The words of a page that is not there, with buttons below them.
+    /// A page that is not there, in the middle of its place, with its buttons right below the words.
     fn no_page(&mut self, ui: &mut Ui, area: Rect, id: &str, title: &str, words: &str, reason: Option<&str>) {
-        let width = (area.width() - 64.0).clamp(120.0, 512.0);
-        let left = area.center().x - width / 2.0;
+        const TRY: [&str; 3] =
+            ["Check your connection", "See whether the dev server is running", "Check the proxy and the firewall"];
+        const HIGH: f32 = 32.0;
+        let details = reason.is_some() && self.browser.tabs.get(id).is_some_and(|tab| tab.details);
+        let more = if details { 40.0 + TRY.len() as f32 * 22.0 } else { 0.0 };
         let clip = ui.clip_rect();
         ui.shrink_clip_rect(area);
-        let painter = ui.painter().with_clip_rect(area);
-        let text_id = ui.scope_id().with(("browser error", id));
-        let mut top = area.top() + if area.height() > 420.0 { 64.0 } else { 24.0 };
-        if crate::look::current().mascot && area.height() > 360.0 {
-            crate::mascot::paint(ui, pos2(left + 62.0, top + 66.0), 140.0, crate::mascot::Scene::Offline);
-            top += 146.0;
-        } else {
-            broken_page(&painter, pos2(left, top), 48.0, tint(theme::muted(), 0.7));
-            top += 72.0;
+        // The whole of it stands in the middle, not only the words.
+        let words_room = area.with_max_y(area.bottom() - HIGH - 20.0 - more);
+        let mut top = crate::mascot::state(ui, words_room, crate::mascot::Scene::Offline, title, words) + 20.0;
+        let middle = area.center().x.round();
+        let wide = if reason.is_some() { 104.0 + 8.0 + 104.0 } else { 104.0 };
+        let place = Rect::from_min_size(pos2(middle - wide / 2.0, top), vec2(104.0, HIGH));
+        let response = button(ui, place, "", "Reload", true);
+        let label = sm(theme::on_primary()).weight(600.0).lay(ui.painter(), "Reload", 80.0);
+        let left = place.center().x - (label.size().x + 21.0) / 2.0;
+        icons::REFRESH_CW.draw(ui.painter(), pos2(left + 7.0, place.center().y), 14.0, theme::on_primary());
+        ui.painter().galley(pos2(left + 21.0, place.center().y - label.size().y / 2.0), label, theme::on_primary());
+        if response.clicked() {
+            self.act_on_page(id, Action::Reload);
         }
-        let title = sm(theme::text()).size(24.0, 30.0).weight(600.0).wrap(&painter, title, width);
-        let title_height = title.size().y;
-        theme::selectable(ui, pos2(left, top), title, theme::text(), text_id.with("title"));
-        top += title_height + 12.0;
-        let words = sm(theme::muted()).size(14.0, 22.75).wrap(&painter, words, width);
-        let words_height = words.size().y;
-        theme::selectable(ui, pos2(left, top), words, theme::muted(), text_id.with("message"));
-        top += words_height;
-        let details = self.browser.tabs.get(id).is_some_and(|tab| tab.details);
         if let Some(reason) = reason {
-            if details {
-                let frame = Rect::from_min_size(pos2(left, top + 24.0), vec2(width, 120.0));
-                theme::fill(&painter, frame, 8.0, theme::panel());
-                sm(theme::text()).weight(500.0).at(&painter, frame.min + vec2(16.0, 16.0), "Try:");
-                for (place, text) in [
-                    "Checking your connection",
-                    "Confirming the dev server is running",
-                    "Checking the proxy and the firewall",
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let at = frame.min + vec2(16.0, 40.0 + place as f32 * 22.0);
-                    sm(theme::muted()).at(&painter, at, &format!("•  {text}"));
-                }
-                top = frame.bottom();
-            }
-            xs(tint(theme::muted(), 0.7)).selectable(ui, pos2(left, top + 32.0), reason, width, text_id.with("reason"));
-            top += 48.0;
-        }
-        ui.set_clip_rect(clip);
-        let buttons = (area.bottom() - 60.0).max(top + 24.0);
-        if reason.is_some() {
+            let place = place.translate(vec2(112.0, 0.0));
             let name = if details { "Hide details" } else { "Details" };
-            let wide = if details { 104.0 } else { 72.0 };
-            let place = Rect::from_min_size(pos2(left, buttons), vec2(wide, 28.0));
             if button(ui, place, name, "details", false).clicked()
                 && let Some(tab) = self.browser.tabs.get_mut(id)
             {
                 tab.details = !details;
             }
+            if details {
+                top += HIGH + 16.0;
+                let line = |text: &str, look: theme::Type, top: f32| {
+                    let words = look.lay(ui.painter(), text, area.width() - 32.0);
+                    let at = pos2((middle - words.size().x / 2.0).round(), top);
+                    theme::selectable(ui, at, words, look.color, ui.scope_id().with(("browser error", id, text)));
+                };
+                line(reason, xs(tint(theme::muted(), 0.8)), top);
+                for (place, text) in TRY.into_iter().enumerate() {
+                    line(text, sm(theme::muted()), top + 24.0 + place as f32 * 22.0);
+                }
+            }
         }
-        let place = Rect::from_min_size(pos2(left + width - 72.0, buttons), vec2(72.0, 28.0));
-        if button(ui, place, "Reload", "reload", true).clicked() {
-            self.act_on_page(id, Action::Reload);
-        }
+        ui.set_clip_rect(clip);
     }
 
     /// Bookmarks and recently visited pages, or a few words when both are empty.
@@ -921,7 +890,7 @@ impl App {
             false => (icons::VOLUME_2, "Mute tab"),
         };
         let muted = tab.muted;
-        let response = icon_control(ui, rect, &format!("{name} {id}"), icon, 12.0, theme::text()).on_hover_text(name);
+        let response = icon_control(ui, rect, &format!("{name} {id}"), icon, 12.0, theme::text()).hint(name);
         if response.clicked() {
             self.act_on_page(id, Action::Mute(!muted));
         }
@@ -942,22 +911,6 @@ impl App {
 
 fn same_site(one: &str, other: &str) -> bool {
     !one.is_empty() && addresses::host(one) == addresses::host(other)
-}
-
-/// A sheet of paper that is crossed out.
-fn broken_page(painter: &Painter, at: egui::Pos2, size: f32, color: Color32) {
-    let point = |x: f32, y: f32| at + vec2(x, y) * size / 64.0;
-    let stroke = Stroke::new(2.5 * size / 64.0, color);
-    let paper = Rect::from_min_max(point(16.0, 12.0), point(48.0, 52.0));
-    painter.rect_stroke(paper, 0.0, stroke, StrokeKind::Middle);
-    for (from, to) in [
-        ((22.0, 22.0), (42.0, 22.0)),
-        ((22.0, 30.0), (36.0, 30.0)),
-        ((22.0, 38.0), (40.0, 38.0)),
-        ((52.0, 8.0), (12.0, 56.0)),
-    ] {
-        painter.add(Shape::line_segment([point(from.0, from.1), point(to.0, to.1)], stroke));
-    }
 }
 
 /// Where there is no WebView2, a gray sheet shows where the page would be, and lines show its holes.

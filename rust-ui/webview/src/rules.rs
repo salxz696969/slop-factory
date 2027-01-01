@@ -23,6 +23,10 @@ impl Closed {
         Closed { host: None, port }
     }
 
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
     /// A pattern that finds all addresses of this server, and some others.
     pub fn pattern(&self) -> String {
         format!("*://*:{}/*", self.port)

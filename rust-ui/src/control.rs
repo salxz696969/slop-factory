@@ -1,7 +1,9 @@
 //! Handles CLI requests on the desktop UI thread using the same actions as the window.
 use crate::app::{App, Topic};
+use crate::webview::{Area, PageId, Place};
 use eframe::egui::{
-    self, Context, Event, Key, Modifiers, PointerButton, RawInput, Ui, ViewportCommand, ViewportId, pos2, vec2,
+    self, Color32, ColorImage, Context, Event, Key, Modifiers, PointerButton, RawInput, Ui, ViewportCommand,
+    ViewportId, pos2, vec2,
 };
 use image::ImageEncoder;
 use serde_json::json;
@@ -42,6 +44,7 @@ fn install_cli(bundled: &[u8]) -> io::Result<Option<std::path::PathBuf>> {
     std::fs::create_dir_all(&folder)?;
     let temp = folder.join(format!("slop-{}.download", std::process::id()));
     std::fs::write(&temp, bundled)?;
+    crate::update::let_run(&temp)?;
     let result = std::fs::rename(&temp, cli);
     if result.is_err() {
         let _ = std::fs::remove_file(temp);
@@ -157,10 +160,6 @@ impl Control {
                 });
                 let _ = work.answer.send(result);
             }
-            Action::Screen => {
-                let scale = raw.viewport().native_pixels_per_point.unwrap_or(1.0) * ctx.zoom_factor();
-                screenshot(ctx, target, scale, work.answer);
-            }
             _ => *self.draw.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(InFrame { target, work }),
         }
     }
@@ -188,11 +187,48 @@ fn window_command(ctx: &Context, target: ViewportId, command: &str) -> Reply {
     Ok(json!({ "command": command }))
 }
 
-fn screenshot(ctx: &Context, target: ViewportId, scale: f32, answer: Answer) {
+/// A picture of the window that waits for those of its pages, which the window does not draw itself.
+pub struct Taking {
+    answer: Answer,
+    since: i64,
+    pages: Vec<(PageId, Place, Option<ColorImage>)>,
+}
+
+/// So long a page may take to give its picture, in milliseconds.
+const TAKES: i64 = 2_000;
+
+/// Puts the picture of a page where it stands, below what the window has over it.
+fn lay(bytes: &mut [u8], [width, height]: [usize; 2], place: &Place, picture: &ColorImage) {
+    let Area { x, y, width: wide, height: tall } = place.area;
+    let [w, h] = picture.resolution();
+    if wide <= 0 || tall <= 0 || w == 0 || h == 0 {
+        return;
+    }
+    let is_in = |area: &Area, at: i32, down: i32| {
+        (area.x..area.right()).contains(&at) && (area.y..area.bottom()).contains(&down)
+    };
+    for down in y.max(0)..(y + tall).min(height as i32) {
+        for at in x.max(0)..(x + wide).min(width as i32) {
+            if place.holes.iter().any(|hole| is_in(&hole.area, at, down)) {
+                continue;
+            }
+            let (left, top) = ((at - x) as usize * w / wide as usize, (down - y) as usize * h / tall as usize);
+            let start = (down as usize * width + at as usize) * 4;
+            let below = Color32::from_rgb(bytes[start], bytes[start + 1], bytes[start + 2]);
+            let color = below.blend(picture.pixels()[top * w + left]);
+            bytes[start..start + 4].copy_from_slice(&color.to_array());
+        }
+    }
+}
+
+fn screenshot(ctx: &Context, target: ViewportId, scale: f32, pages: Vec<(Place, ColorImage)>, answer: Answer) {
     let capture = egui::ScreenshotCallback::new(move |image| {
         let [width, height] = image.resolution();
         let mut png = Vec::new();
-        let bytes: Vec<_> = image.pixels().iter().flat_map(|pixel| pixel.to_array()).collect();
+        let mut bytes: Vec<_> = image.pixels().iter().flat_map(|pixel| pixel.to_array()).collect();
+        for (place, picture) in &pages {
+            lay(&mut bytes, [width, height], place, picture);
+        }
         let result = image::codecs::png::PngEncoder::new(&mut png)
             .write_image(&bytes, width as u32, height as u32, image::ExtendedColorType::Rgba8)
             .map_err(|error| error.to_string())
@@ -292,77 +328,149 @@ fn answer(stream: &TcpStream, proof: &[u8; 32], send: &SyncSender<Work>, wake: &
 
 impl App {
     fn cli_action(&mut self, ui: &Ui, action: Action, answer: Answer) {
-        let reply =
-            match action {
-                Action::State => {
-                    let projects: Vec<_> = self.shell.projects.iter()
+        let reply = match action {
+            Action::State => {
+                let projects: Vec<_> = self
+                    .shell
+                    .projects
+                    .iter()
                     .map(|project| json!({ "id": project.id, "title": project.title, "path": project.workspace_root }))
                     .collect();
-                    let mut threads: Vec<_> = self.shell.threads.values().collect();
-                    threads.sort_unstable_by(|left, right| left.id.cmp(&right.id));
-                    let threads: Vec<_> = threads
-                        .iter()
-                        .map(|thread| json!({ "id": thread.id, "title": thread.title, "project": thread.project_id }))
-                        .collect();
-                    Ok(json!({
-                        "connected": self.connected, "activeProject": self.stored.active_project(),
-                        "activeTab": self.stored.active, "activeThread": self.open,
-                                                         "lastSpokenLine": self.last_spoken,
-                        "tabs": self.stored.tab_projects(), "projects": projects, "threads": threads,
+                let mut threads: Vec<_> = self.shell.threads.values().collect();
+                threads.sort_unstable_by(|left, right| left.id.cmp(&right.id));
+                let threads: Vec<_> = threads
+                    .iter()
+                    .map(|thread| json!({ "id": thread.id, "title": thread.title, "project": thread.project_id }))
+                    .collect();
+                Ok(json!({
+                    "connected": self.connected, "activeProject": self.stored.active_project(),
+                    "activeTab": self.stored.active, "activeThread": self.open,
+                                                     "lastSpokenLine": self.last_spoken,
+                    "tabs": self.stored.tab_projects(), "projects": projects, "threads": threads,
+                }))
+            }
+            Action::Commands => Ok(json!(
+                crate::commands::ACTIONS
+                    .iter()
+                    .map(|command| json!({
+                        "id": command.id, "name": self.action_name(command), "group": command.part.name(),
+                        "shortcuts": self.shortcuts.labels(command.id), "unavailable": self.why_not(command.id),
                     }))
-                }
-                Action::Commands => Ok(json!(
-                    crate::commands::ACTIONS
-                        .iter()
-                        .map(|command| json!({
-                            "id": command.id, "name": self.action_name(command), "group": command.part.name(),
-                            "shortcuts": self.shortcuts.labels(command.id), "unavailable": self.why_not(command.id),
-                        }))
-                        .collect::<Vec<_>>()
-                )),
-                Action::Run { command } => self.cli_run(ui, &command),
-                Action::OpenProject { path } => {
-                    if !self.connected || self.is_covered(ui.ctx()) {
-                        let _ = answer
-                            .send(Err("Connect the app and close any open dialog before opening a project.".into()));
-                        return;
-                    }
-                    ui.ctx().send_viewport_cmd(ViewportCommand::Focus);
-                    self.cli_project(&path, answer);
+                    .collect::<Vec<_>>()
+            )),
+            Action::Run { command } => self.cli_run(ui, &command),
+            Action::Agents { install } => self.cli_agents(install.as_deref()),
+            Action::Look { part, value } => self.cli_look(part.as_deref(), value.as_deref()),
+            Action::OpenProject { path } => {
+                if !self.connected || self.is_covered(ui.ctx()) {
+                    let _ =
+                        answer.send(Err("Connect the app and close any open dialog before opening a project.".into()));
                     return;
                 }
-                Action::OpenThread { id } if !self.is_covered(ui.ctx()) && self.shell.threads.contains_key(&id) => {
-                    self.go_to_thread(&id);
-                    ui.ctx().send_viewport_cmd(ViewportCommand::Focus);
-                    Ok(json!({ "threadId": id }))
-                }
-                Action::OpenThread { .. } => Err("The thread is unavailable in this window.".into()),
-                Action::OpenFile { path } if !self.is_covered(ui.ctx()) => {
-                    self.open_file_link(&path);
-                    Ok(json!({ "requested": path }))
-                }
-                Action::OpenPage { url } if !self.is_covered(ui.ctx()) => {
-                    if let Some(thread) = self.open.clone() {
-                        let payload = json!({ "command": "open", "threadId": thread, "arguments": { "url": url } });
-                        self.cli_rpc(ui, "slop.browser".into(), payload, false, answer);
-                        return;
+                ui.ctx().send_viewport_cmd(ViewportCommand::Focus);
+                self.cli_project(&path, answer);
+                return;
+            }
+            Action::OpenThread { id } if !self.is_covered(ui.ctx()) && self.shell.threads.contains_key(&id) => {
+                self.go_to_thread(&id);
+                ui.ctx().send_viewport_cmd(ViewportCommand::Focus);
+                Ok(json!({ "threadId": id }))
+            }
+            Action::SplitThread { id, side } if !self.is_covered(ui.ctx()) && self.shell.project(&id).is_some() => {
+                match crate::split::Side::named(&side) {
+                    Some(crate::split::Side::Here) => {
+                        self.show_project_alone(&id);
+                        self.show_project(Some(id.clone()).filter(|id| !self.is_laptop(id)));
+                        self.show_all_projects(false);
+                        Ok(json!({ "projects": self.projects_together(), "threads": self.main_threads() }))
                     }
-                    let url = crate::addresses::whole(&url).ok_or(crate::addresses::ONLY_WEB);
-                    url.map_err(str::to_owned).map(|url| {
-                        let page = self.open_page_tab(&url, crate::browser::DEFAULT);
-                        json!({ "localTabId": page })
-                    })
+                    Some(side) => {
+                        let at = self.focused_thread().map(str::to_owned);
+                        self.add_project_beside(&id, at.as_deref(), side);
+                        Ok(json!({ "projects": self.projects_together(), "threads": self.main_threads() }))
+                    }
+                    None => Err("Name a side: left, right, above, below or here.".into()),
                 }
-                Action::OpenFile { .. } | Action::OpenPage { .. } => Err("Close the open dialog first.".into()),
-                Action::Rpc { method, payload, first } => {
-                    self.cli_rpc(ui, method, payload, first, answer);
+            }
+            Action::SplitThread { id, side } if !self.is_covered(ui.ctx()) && self.shell.threads.contains_key(&id) => {
+                match crate::split::Side::named(&side) {
+                    Some(side) => {
+                        let at = self.focused_thread().map(str::to_owned);
+                        self.split_thread(&id, at.as_deref(), side);
+                        Ok(json!({ "threads": self.main_threads() }))
+                    }
+                    None => Err("Name a side: left, right, above, below or here.".into()),
+                }
+            }
+            Action::PanelThread { id } if !self.is_covered(ui.ctx()) && self.is_thread_in_main(&id) => {
+                self.give_panel(&id);
+                Ok(json!({ "threadId": id }))
+            }
+            Action::PanelThread { .. } => Err("This thread is not on the screen.".into()),
+            Action::OpenThread { .. } | Action::SplitThread { .. } => {
+                Err("The thread is unavailable in this window.".into())
+            }
+            Action::OpenFile { path } if !self.is_covered(ui.ctx()) => {
+                self.open_file_link(&path);
+                Ok(json!({ "requested": path }))
+            }
+            Action::OpenPage { url } if !self.is_covered(ui.ctx()) => {
+                if let Some(thread) = self.open.clone() {
+                    let payload = json!({ "command": "open", "threadId": thread, "arguments": { "url": url } });
+                    self.cli_rpc(ui, "slop.browser".into(), payload, false, answer);
                     return;
                 }
-                Action::Screen | Action::Input { .. } | Action::Windows | Action::Window { .. } | Action::NewWindow => {
-                    Err("This action needs an active desktop frame.".into())
-                }
-            };
+                let url = crate::addresses::whole(&url).ok_or(crate::addresses::ONLY_WEB);
+                url.map_err(str::to_owned).map(|url| {
+                    let page = self.open_page_tab(&url, crate::browser::DEFAULT);
+                    json!({ "localTabId": page })
+                })
+            }
+            Action::OpenFile { .. } | Action::OpenPage { .. } => Err("Close the open dialog first.".into()),
+            Action::Rpc { method, payload, first } => {
+                self.cli_rpc(ui, method, payload, first, answer);
+                return;
+            }
+            Action::Screen => {
+                self.take_screen(answer);
+                ui.ctx().request_repaint();
+                return;
+            }
+            Action::Input { .. } | Action::Windows | Action::Window { .. } | Action::NewWindow => {
+                Err("This action needs an active desktop frame.".into())
+            }
+        };
         let _ = answer.send(reply);
+    }
+
+    fn take_screen(&mut self, answer: Answer) {
+        let pages: Vec<_> = self.placed.iter().map(|(page, place)| (*page, place.clone(), None)).collect();
+        pages.iter().for_each(|(page, ..)| crate::webview::act(*page, crate::webview::Action::Picture));
+        self.taking = Some(Taking { answer, since: self.now, pages });
+    }
+
+    /// Whether this picture of a page was asked for by a picture of the window.
+    pub fn takes_picture(&mut self, page: PageId, picture: &[u8]) -> bool {
+        let pages = self.taking.iter_mut().flat_map(|taking| &mut taking.pages);
+        let Some((.., taken)) = pages.into_iter().find(|(id, _, taken)| *id == page && taken.is_none()) else {
+            return false;
+        };
+        *taken = crate::pictures::decode(picture).ok().or_else(|| Some(ColorImage::default()));
+        true
+    }
+
+    /// Takes the picture of the window once those of its pages are there.
+    pub fn finish_taking(&mut self, ctx: &Context) {
+        let now = crate::clock::now();
+        let ready = |taking: &mut Taking| {
+            now - taking.since > TAKES || taking.pages.iter().all(|(.., picture)| picture.is_some())
+        };
+        if let Some(Taking { answer, pages, .. }) = self.taking.take_if(ready) {
+            let pages = pages.into_iter().filter_map(|(_, place, picture)| Some((place, picture?))).collect();
+            screenshot(ctx, ctx.viewport_id(), ctx.pixels_per_point(), pages, answer);
+        } else if self.taking.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
     }
 
     fn cli_rpc(&mut self, ui: &Ui, method: String, payload: serde_json::Value, first: bool, answer: Answer) {

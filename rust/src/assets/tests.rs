@@ -257,4 +257,6 @@ fn finds_plain_pictures_in_what_a_tool_gave_back() {
         ]
     );
     assert!(pictures(&json!("text")).is_empty());
+    let read = json!({ "type": "image", "file": { "type": "image/png", "base64": "AAAA" } });
+    assert_eq!(pictures(&read), [("image/png".to_owned(), vec![0; 3])]);
 }

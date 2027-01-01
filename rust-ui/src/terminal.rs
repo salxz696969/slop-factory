@@ -574,7 +574,8 @@ impl App {
 
     pub fn terminal_strip(&mut self, ui: &mut Ui, area: Rect) {
         let painter = ui.painter().clone();
-        theme::fill(&painter, area, 0.0, theme::surface());
+        // The picture behind the chat goes on here. Without one it is the color of the theme.
+        crate::scene::page(&painter, area);
         theme::rule(&painter, area.left(), area.right(), area.top(), tint(theme::text(), 0.17));
         let edge = Rect::from_min_max(area.min - vec2(0.0, 3.0), pos2(area.right(), area.top() + 3.0));
         let edge = ui.interact(edge, ui.scope_id().with("terminal edge"), Sense::drag());

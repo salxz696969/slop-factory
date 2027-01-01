@@ -1,12 +1,16 @@
-//! Real web pages in the window of the app, each a WebView2 of its own above what the app draws.
+//! Real web pages in the window of the app, each a WebView2 of its own above what the app draws, or a WKWebView on a Mac.
 //!
-//! WebView2 is part of Windows and is only started with the first page. This is a crate of its own because
+//! Both are parts of the system and are only started with the first page. This is a crate of its own because
 //! talking to it needs `unsafe`, which the rest of the app forbids. Everything here belongs to the thread
 //! of the windows.
 
 mod desktop;
+#[cfg(target_os = "macos")]
+pub mod ears;
 mod fingers;
 mod keyboard;
+#[cfg(target_os = "macos")]
+pub mod mac;
 pub mod notices;
 pub mod rules;
 pub mod tray;
@@ -16,12 +20,16 @@ mod wire;
 mod loader;
 #[cfg(windows)]
 mod owner;
+#[cfg(not(windows))]
+mod stand_in;
 #[cfg(windows)]
 #[path = "webview2.rs"]
 mod system;
-#[cfg(not(windows))]
-#[path = "stand_in.rs"]
+#[cfg(target_os = "macos")]
+#[path = "webkit.rs"]
 mod system;
+#[cfg(not(any(windows, target_os = "macos")))]
+use stand_in as system;
 #[cfg(windows)]
 mod touchpad;
 

@@ -90,9 +90,23 @@ const HERE: &str = "!terminalFocus";
 const PAGE: &str = "previewFocus";
 const NO_PAGE: &str = "!previewFocus";
 const IN_TERMINAL: &str = "terminalFocus";
+const IN_FILES: &str = "filesFocus";
 const USAGE: &str = "usagePageOpen";
 /// Outside a terminal and a page, which both have these keys for themselves.
 const OUTSIDE_PAGE: &str = "!terminalFocus && !previewFocus";
+/// On a Mac Option with an arrow goes from word to word in text.
+const VISITS: &str = if crate::keys::MAC { "!terminalFocus && !previewFocus && !editableFocus" } else { OUTSIDE_PAGE };
+/// So these are the keys that also work while one writes, as in Safari and Finder.
+const BACK: &[(&str, &str)] = if crate::keys::MAC {
+    &[("alt+arrowleft", VISITS), ("ctrl+[", OUTSIDE_PAGE)]
+} else {
+    &[("alt+arrowleft", VISITS)]
+};
+const FORWARD: &[(&str, &str)] = if crate::keys::MAC {
+    &[("alt+arrowright", VISITS), ("ctrl+]", OUTSIDE_PAGE)]
+} else {
+    &[("alt+arrowright", VISITS)]
+};
 
 use Part::{App as Whole, Files, Message, Page, Projects, Terminal, Thread as Open, Threads, Usage, Views};
 use icons::*;
@@ -108,28 +122,14 @@ pub const ACTIONS: &[Action] = &[
         "no project without none laptop computer chat",
         &[("ctrl+alt+n", HERE)],
     ),
-    action("thread.next", Threads, "Next thread", HISTORY, "switch list last recent", &[("ctrl+tab", "")]),
-    action("thread.previous", Threads, "Previous thread", HISTORY, "switch list", &[("ctrl+shift+tab", "")]),
+    action("thread.next", Threads, "Next thread", HISTORY, "switch list last recent", &[("ctrl+tab", "!filesFocus")]),
+    action("thread.previous", Threads, "Previous thread", HISTORY, "switch list", &[("ctrl+shift+tab", "!filesFocus")]),
     action(FIRST[0].0, Threads, "First thread of Recently done", CIRCLE_CHECK, "group top open", &[("alt+1", "")]),
     action(FIRST[1].0, Threads, "First thread of Needs my input", BOT, "group top open", &[("alt+2", "")]),
     action(FIRST[2].0, Threads, "First thread of Working", LOADER, "group top open", &[("alt+3", "")]),
     action(FIRST[3].0, Threads, "First thread of Archive", ARCHIVE, "group top open", &[("alt+4", "")]),
-    action(
-        "navigation.back",
-        Threads,
-        "Back to the thread before",
-        ARROW_LEFT,
-        "history visited",
-        &[("alt+arrowleft", OUTSIDE_PAGE)],
-    ),
-    action(
-        "navigation.forward",
-        Threads,
-        "Forward to the next visited thread",
-        ARROW_RIGHT,
-        "history",
-        &[("alt+arrowright", OUTSIDE_PAGE)],
-    ),
+    action("navigation.back", Threads, "Back to the thread before", ARROW_LEFT, "history visited", BACK),
+    action("navigation.forward", Threads, "Forward to the next visited thread", ARROW_RIGHT, "history", FORWARD),
     action(
         "thread.undo",
         Threads,
@@ -153,6 +153,7 @@ pub const ACTIONS: &[Action] = &[
     action("thread.copyBranch", Open, "Copy branch", GIT_BRANCH, "copy other git", &[]),
     action("thread.copyPath", Open, "Copy path", FOLDER, "copy other folder", &[("alt+shift+c", HERE)]),
     action("thread.newBeside", Open, "New thread on this branch", MESSAGE_SQUARE_PLUS, "worktree folder", &[]),
+    action("thread.export", Open, "Save the chat as a file", DOWNLOAD, "thread export markdown text download", &[]),
     action("thread.pin", Open, "Pin or unpin", PIN, "thread keep top", &[("ctrl+alt+p", HERE)]),
     action(
         "thread.settle",
@@ -246,6 +247,7 @@ pub const ACTIONS: &[Action] = &[
         "size tokens memory summarize compact limit",
         &[("ctrl+alt+c", HERE)],
     ),
+    action("composer.compact", Message, "Compact the chat", GAUGE, "summarize context tokens shorter", &[]),
     action(
         "composer.workspace",
         Message,
@@ -261,6 +263,14 @@ pub const ACTIONS: &[Action] = &[
         GIT_BRANCH,
         "git",
         &[("ctrl+shift+g", HERE)],
+    ),
+    action(
+        crate::dictation::COMMAND,
+        Message,
+        "Write by voice",
+        MIC,
+        "dictate speech microphone talk speak",
+        &[("ctrl+shift+y", HERE)],
     ),
     action("composer.attach", Message, "Attach files", PAPERCLIP, "picture image upload add", &[("ctrl+u", HERE)]),
     action(
@@ -479,6 +489,10 @@ pub const ACTIONS: &[Action] = &[
         "match multiple cursors edit",
         &[("ctrl+shift+l", "fileEditorFocus && !terminalFocus")],
     ),
+    action("file.next", Files, "Last used file", HISTORY, "switch tab recent", &[("ctrl+tab", IN_FILES)]),
+    action("file.previous", Files, "Least used file", HISTORY, "switch tab recent", &[("ctrl+shift+tab", IN_FILES)]),
+    action("file.right", Files, "File to the right", ARROW_RIGHT, "switch tab next", &[("ctrl+shift+]", IN_FILES)]),
+    action("file.left", Files, "File to the left", ARROW_LEFT, "switch tab previous", &[("ctrl+shift+[", IN_FILES)]),
     action("file.save", Files, "Save the open file", SAVE, "write edit", &[("ctrl+s", HERE)]),
     action(
         "file.toggleWrap",
@@ -583,6 +597,14 @@ pub const ACTIONS: &[Action] = &[
         "voice speak read aloud sound mute",
         &[("ctrl+alt+t", "")],
     ),
+    action(
+        crate::outside::COMMAND,
+        Whole,
+        "Chats from outside on or off",
+        FOLDER,
+        "claude code codex copilot terminal sessions other show hide",
+        &[],
+    ),
     action("window.new", Projects, "New window", APP_WINDOW, "open another", &[("ctrl+shift+n", "")]),
     action("commandPalette.toggle", Whole, "Command menu", SEARCH, "palette actions find", &[("ctrl+shift+p", HERE)]),
     action("idea.write", Whole, "Write down an idea", LIGHTBULB, "note suggest feature wish", &[("alt+shift+n", "")]),
@@ -610,6 +632,7 @@ pub const ACTIONS: &[Action] = &[
         "appearance theme themes colors dark light accent corners customize",
         &[],
     ),
+    action("welcome.open", Whole, "Welcome", PLAY, "start begin first setup onboarding agents install", &[]),
     action("look.light", Whole, "Switch between light and dark", SUN, "look theme mode day night appearance", &[]),
     action("settings.open", Whole, "Settings", SETTINGS, "preferences configuration accounts", &[("ctrl+,", "")]),
     action(
@@ -783,13 +806,12 @@ impl App {
         let views = || no(!(self.viewers.shown() || self.browser_shown()), "Nothing is open beside the chat");
         let new_only = || no(self.open.is_some(), "Only for a new thread");
         if let Some((_, group)) = FIRST.iter().find(|(id, _)| *id == command) {
-            let threads = self.project_id().map(|project| self.shell.in_group(&project, *group).len());
-            return no(threads.unwrap_or(0) == 0, &format!("No threads in {}", group.name()));
+            return no(self.listed(*group).is_empty(), &format!("No threads in {}", group.name()));
         }
         match command {
             "thread.next" | "thread.previous" => {
-                let threads = self.project_id().map(|project| self.threads_to_switch(&project).len());
-                no(threads.unwrap_or(0) == 0, "No other thread in the list")
+                let threads = self.threads_to_switch().len();
+                no(threads == 0, "No other thread in the list")
             }
             "navigation.back" | "navigation.forward" => {
                 let there = |id: &str| self.shell.threads.contains_key(id);
@@ -824,21 +846,18 @@ impl App {
             "composer.effort" | "composer.decreaseEffort" | "composer.increaseEffort" => {
                 no(!self.has_effort(), "The model has no effort to choose")
             }
+            "composer.compact" => no(!self.can_compact(), "There is nothing to compact"),
             "composer.workspace" | "composer.branch" => {
                 new_only().or_else(|| no(!self.has_git(), "The project has no Git repository"))
             }
-            "diff.toggle" => {
-                let shown = self.viewers.tabs.contains(&View::Changes);
-                no(!self.has_git() && !shown, "The project has no Git repository")
-            }
-            "repo.toggle" => {
-                let shown = self.viewers.tabs.contains(&View::Repo);
-                no(!self.has_repo_remote() && !shown, "The repository has no remote URL")
-            }
+            "diff.toggle" | "repo.toggle" => no(self.view_folder().is_empty(), "No project is open"),
             "layout.files" | "filePicker.toggle" | "projectSearch.toggle" => {
                 no(self.view_folder().is_empty(), "No project is open")
             }
             "file.selectNext" | "file.selectAllMatches" => no(!self.focused_editor(), "Focus a file editor"),
+            "file.next" | "file.previous" | "file.right" | "file.left" => {
+                no(self.open_files().len() < 2, "No other file is open")
+            }
             "file.save" => no(!self.has_unsaved_file(), "No changed file is open"),
             "file.toggleWrap" | "file.toggleTree" | "file.refresh" => {
                 let active = self.viewers.shown()
@@ -859,8 +878,9 @@ impl App {
                     && matches!(
                         self.viewers.tabs.get(self.viewers.active),
                         Some(View::File(path)) if crate::viewers::is_markdown(path)
+                            || (command == "file.togglePreview" && self.has_both_ways(path))
                     );
-                no(!active, "No markdown file is open")
+                no(!active, "No file with a preview is open")
             }
             "diff.toggleSplit" | "diff.toggleWhitespace" => {
                 let active =
@@ -890,7 +910,7 @@ impl App {
             "project.next" | "project.previous" => no(self.stored.tabs.is_empty(), "Only Home is open"),
             "project.close" => no(self.stored.active.is_none(), "Home always stays open"),
             "project.new" => no(self.config.new_projects.is_empty(), "This server has no folder for new projects"),
-            "update.open" => no(!self.update.is_able(), "Only in a released program for Windows"),
+            "update.open" => no(!self.update.is_able(), "Only in a released program"),
             _ => None,
         }
     }

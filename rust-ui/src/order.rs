@@ -24,8 +24,6 @@ const PULL: f32 = 10.0;
 /// Near an edge of the page a drag scrolls it.
 const EDGE: f32 = 48.0;
 
-pub const NOBODY: &str = "No account is in the order yet. Drag them into the order you like to see them in.";
-
 /// The list as the settings have it.
 pub fn list(settings: &Value) -> Vec<ModelSelection> {
     let all = settings["accountPriority"].as_array().into_iter().flatten();
@@ -81,8 +79,7 @@ fn drivers(list: &[ModelSelection], providers: &[Value], settings: &Value) -> Ve
             model if model.starts_with("gpt") || model.contains("codex") => Some("codex"),
             _ => None,
         };
-        let usual = crate::new_account::AGENTS.iter().map(|(driver, _)| *driver);
-        let usual = || usual.clone().find(|driver| *driver == one.instance_id);
+        let usual = || slop_factory_server::agents::of(&one.instance_id).map(|agent| agent.driver);
         driver.or_else(usual).or_else(by_model).map(str::to_owned)
     };
     let known: Vec<Option<String>> = list.iter().map(known).collect();
@@ -375,7 +372,7 @@ impl Picture<'_> {
 
 fn height(heights: &HashMap<String, f32>, row: &Row) -> f32 {
     match row {
-        Row::Line => LINE,
+        Row::Line => heights.get("").copied().unwrap_or(LINE),
         Row::One(one) => heights.get(&one.key).copied().unwrap_or(32.0),
     }
 }
@@ -387,10 +384,7 @@ fn mark_of_grip(ui: &Ui, center: Pos2, response: &Response) {
 
 /// The name of a provider.
 pub fn name_of(driver: &str) -> &str {
-    if driver == "antigravity" {
-        return "Google";
-    }
-    crate::new_account::AGENTS.iter().find(|(known, _)| *known == driver).map_or(driver, |(_, name)| name)
+    slop_factory_server::agents::of(driver).map_or(driver, |agent| agent.name)
 }
 
 impl App {
@@ -452,28 +446,19 @@ impl App {
         }
     }
 
-    pub fn is_order_empty(&self) -> bool {
-        list(&self.config.settings).is_empty()
-    }
-
-    /// What the order does now, in a sentence.
-    pub fn about_order(&self) -> &'static str {
-        if self.is_order_empty() {
-            NOBODY
-        } else {
-            "Drag the accounts into the order you like to see them in. Chats do not move to another account by themselves."
-        }
-    }
-
     /// The whole order from `top` on. Gives where it ends.
     pub fn order_list(&mut self, ui: &mut Ui, page: Page, left: f32, width: f32, top: f32) -> f32 {
         let now = self.shelves();
-        let heights: HashMap<String, f32> = now
+        let mut heights: HashMap<String, f32> = now
             .iter()
             .flat_map(|shelf| &shelf.rows)
             .filter_map(|row| if let Row::One(one) = row { Some(one) } else { None })
             .map(|one| (one.key.clone(), self.order_row_height(page, one)))
             .collect();
+        // The line says nothing as long as there is no order, except where something can be dropped.
+        if flat(&now).is_empty() && self.order.held.is_none() {
+            heights.insert(String::new(), 0.0);
+        }
         let (shown, held) = self.follow_drag(ui, page, top, &now, &heights);
         let picture =
             Picture { page, left, width, top, shelves: &shown, heights: &heights, held, empty: flat(&now).is_empty() };
@@ -652,7 +637,7 @@ impl App {
             }
         }
         let id = picture.id(&item).with("line");
-        let shows = motion::shows(ui.ctx(), id, line_at.is_some(), COLORS);
+        let shows = motion::shows(ui.ctx(), id, line_at.is_some() && picture.height(&Row::Line) > 0.0, COLORS);
         if shows > 0.0 {
             let words = xs(tint(theme::muted(), 0.8 * shows)).lay(&painter, "Not in the order", width);
             let at = pos2(left + SIDE + 46.0, line_at.unwrap_or(start + goal) + 6.0);
@@ -1014,14 +999,13 @@ mod tests {
     #[test]
     fn the_keyboard_moves_the_row_that_has_the_focus() {
         let (mut app, mut wire) = window(json!([]));
-        assert!(app.about_order().starts_with("No account"));
         let mut time = 0.0;
         let page = Page::Settings;
         let press =
             |key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::ALT };
-        // Nobody is in the order: the line is the first row of Codex, from 40, and `x` stands from 68.
+        // Nobody is in the order: the line has no room, and `x` stands from 40.
         for events in
-            [vec![], vec![Event::PointerMoved(at(84.0))], vec![button(at(84.0), true)], vec![button(at(84.0), false)]]
+            [vec![], vec![Event::PointerMoved(at(56.0))], vec![button(at(56.0), true)], vec![button(at(56.0), false)]]
         {
             draw(&mut app, &mut time, page, events);
         }

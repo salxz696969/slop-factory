@@ -2,6 +2,7 @@
 //! `ClaudeAdapter.ts`, which uses the Agent SDK for the same messages.
 
 use super::accounts::{self, Account};
+use super::background;
 use super::claude_end::why_failed;
 use super::events::{Event, Table, get};
 use super::models;
@@ -13,6 +14,7 @@ use super::{context_size, ids, prompt, store};
 use crate::App;
 use crate::db::Failure;
 use crate::extra::agent_tools::credentials::Credentials;
+use crate::mcp_servers::Servers;
 use crate::time;
 use futures_util::future::BoxFuture;
 use regex::Regex;
@@ -42,6 +44,8 @@ struct Launch {
     account: Account,
     /// How much the model remembers, when the list of models says so.
     window: Option<i64>,
+    /// The tools of the person.
+    servers: Servers,
     /// It browses in the person's own Chrome, with Claude in Chrome, instead of the browser of the app.
     outside: bool,
 }
@@ -75,6 +79,16 @@ struct State {
     /// An end that came while such a message was not read yet, and how long to wait for its answer.
     held: Option<(Value, Instant)>,
     session: Value,
+    /// What it left running, as the conversation holds it.
+    tasks: Vec<Value>,
+}
+
+impl State {
+    /// The turn that is open, or else the one before.
+    fn last_turn(&self) -> Option<&Turn> {
+        let active = self.turn.as_ref().map(|active| &active.turn);
+        active.or(self.last.as_ref())
+    }
 }
 
 struct Steer {
@@ -180,6 +194,7 @@ fn launch(app: &App, plan: &Plan) -> Result<Launch, Failure> {
         cwd: plan.turn.cwd.clone(),
         settings,
         account,
+        servers: crate::mcp_servers::on(app),
         outside: crate::previews::outside(app, &plan.turn.thread),
     })
 }
@@ -327,14 +342,16 @@ async fn open(
         "appendSystemPrompt": format!("{about}\n\n{computer}").trim_end(),
         "title": plan.thread["title"],
     })));
-    program.send(&control(json!({
-        "subtype": "mcp_set_servers",
-        "servers": { TOOLS_SERVER: {
-            "type": "http",
-            "url": format!("http://127.0.0.1:{}/mcp", app.identity.port),
-            "headers": { "Authorization": issued.authorization },
-        }},
-    })));
+    let mut servers = crate::mcp_servers::for_claude(&launch.servers);
+    let own = json!({
+        "type": "http",
+        "url": format!("http://127.0.0.1:{}/mcp", app.identity.port),
+        "headers": { "Authorization": issued.authorization },
+    });
+    servers.insert(TOOLS_SERVER.to_owned(), own);
+    program.send(&control(
+        json!({ "subtype": "mcp_set_servers", "servers": servers }),
+    ));
     let record = session_record(plan, &launch, resume.is_some());
     let session = Arc::new(Session {
         program,
@@ -381,6 +398,8 @@ impl Session {
         runs::store_running(app, plan, &self.native, events).await?;
         state.turn = Some(Active::new(plan.turn.clone(), Mode::of(app), &self.launch));
         state.stopping = false;
+        // The plan was made a moment ago, and another program may have left its own.
+        background::keep(app, &plan.turn, &state.tasks).await?;
         if !self.program.send(&user_message(&content)) {
             return Err("Claude Code ended before it got the message.".into());
         }
@@ -415,8 +434,23 @@ impl Session {
         if let Err(error) = self.ended(&app).await {
             eprintln!("the end of Claude could not be stored: {error}");
         }
+        if let Err(error) = self.left_nothing(&app).await {
+            eprintln!("the end of background work could not be stored: {error}");
+        }
         app.shared::<Credentials>().revoke_session(&self.credential);
         self.ends.send_modify(|count| *count += 1);
+    }
+
+    /// What it had running ended with the program.
+    async fn left_nothing(&self, app: &App) -> Result<(), Failure> {
+        let mut state = self.state.lock().await;
+        if std::mem::take(&mut state.tasks).is_empty() {
+            return Ok(());
+        }
+        match state.last_turn() {
+            Some(turn) => background::keep(app, turn, &[]).await,
+            None => Ok(()),
+        }
     }
 
     /// The agent said nothing for a moment, so what was held back is shown.
@@ -672,6 +706,20 @@ impl Session {
             && super::providers::asks_usage(app, &self.launch.account.id, is_end)
         {
             self.program.send(&super::providers::usage_question());
+        }
+        if message["type"] == "system" {
+            let state = &mut *state;
+            let active = state.turn.as_ref();
+            let run = active.map(|active| active.turn.run.as_str());
+            let tool = |call: &str| {
+                let tool = active?.tools.get(call)?;
+                Some((tool.name.as_str(), &tool.input))
+            };
+            if background::heard(&mut state.tasks, &message, run, tool)
+                && let Some(turn) = state.last_turn()
+            {
+                return background::keep(app, turn, &state.tasks).await;
+            }
         }
         // What a helper agent does belongs to the call that started it.
         if !message["parent_tool_use_id"].is_null() {
@@ -1625,7 +1673,7 @@ impl Active {
 }
 
 /// The text in a tool's answer, which is a text or a list of blocks.
-fn content_text(content: &Value) -> String {
+pub fn content_text(content: &Value) -> String {
     match content {
         Value::String(text) => text.clone(),
         Value::Array(blocks) => blocks
@@ -1644,6 +1692,21 @@ fn exit_code(output: &str) -> Option<i64> {
         .strip_prefix("Exit code ")?;
     let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
     rest[..digits].parse().ok()
+}
+
+/// The same for a call that was read from a file.
+pub fn tool_fields_of(
+    name: &str,
+    input: &Value,
+    status: &str,
+    output: Option<(&Value, &Value)>,
+) -> (&'static str, Value) {
+    let tool = Tool {
+        name: name.to_owned(),
+        input: input.clone(),
+        started: String::new(),
+    };
+    tool_fields(&tool, status, output)
 }
 
 /// How the timeline shows a tool: as a command, a change to a file, a search or something else.

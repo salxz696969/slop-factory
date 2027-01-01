@@ -24,6 +24,11 @@ static CAPABILITIES: LazyLock<Value> =
     LazyLock::new(|| serde_json::from_str(include_str!("capabilities.json")).expect("valid JSON"));
 
 pub fn capabilities(driver: &str) -> Value {
+    // All agents of the same protocol can do the same here.
+    let driver = match CAPABILITIES[driver].is_null() {
+        true => accounts::GOOGLE,
+        false => driver,
+    };
     CAPABILITIES[driver].clone()
 }
 
@@ -247,6 +252,11 @@ pub async fn refresh(app: &App) {
     look_at(app, |_| true, false).await;
 }
 
+/// Looks at the accounts of one agent, after it was installed.
+pub async fn look_at_driver(app: &App, driver: &str) {
+    look_at(app, |account| account.driver == driver, false).await;
+}
+
 /// Looks at one account, after its sign-in changed.
 pub async fn look_again(app: &App, id: &str) {
     look_at(app, |account| account.id == id, false).await;
@@ -303,6 +313,11 @@ async fn look_at(app: &App, wanted: impl Fn(&Account) -> bool, only_limits: bool
         {
             return None;
         }
+        if only_limits && account.driver != accounts::GOOGLE && accounts::speaks_acp(account.driver)
+        {
+            // They tell no limits, and a whole look starts their program.
+            return before;
+        }
         let mut now = look(app, account, only_limits).await;
         if let Some(before) = before.filter(|before| before["driver"] == now["driver"]) {
             let has_limits = now["usageLimits"].is_object();
@@ -358,9 +373,7 @@ fn others(settings: &Value) -> Vec<Value> {
         .flatten();
     instances
         .filter(|(id, value)| {
-            id.as_str() != accounts::GOOGLE
-                && value["driver"] != accounts::CODEX
-                && value["driver"] != accounts::CLAUDE
+            id.as_str() != accounts::GOOGLE && crate::agents::of(text(value, "driver")).is_none()
         })
         .map(|(id, value)| {
             json!({
@@ -392,6 +405,9 @@ async fn look(app: &App, account: &Account, only_limits: bool) -> Value {
         } else {
             super::google::provider(account).await
         };
+    }
+    if accounts::speaks_acp(driver) {
+        return super::acp_probe::provider(app, account).await;
     }
     let home = if driver == "codex" {
         ".codex"
@@ -532,7 +548,7 @@ async fn wait_for(output: &mut Output, is_it: impl Fn(&Value) -> bool) -> Result
             return Ok(message);
         }
     }
-    Err("The program ended before it answered.".into())
+    Err("It closed before it was ready. Check that it opens in a terminal, then try again.".into())
 }
 
 /// Nothing is sent to the model. Without `skip_behaviors` Claude reads all transcripts first.
@@ -610,7 +626,8 @@ async fn claude(
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|command| command["name"].is_string())
+        // Those with two lines before their name are for Claude Code itself.
+        .filter(|command| command["name"].as_str().is_some_and(|name| !name.starts_with("__")))
         .map(|command| {
             let mut out = json!({ "name": command["name"], "description": command["description"].as_str().unwrap_or_default() });
             if let Some(hint) = command["argumentHint"].as_str().filter(|hint| !hint.is_empty()) {

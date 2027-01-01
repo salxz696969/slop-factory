@@ -1,6 +1,6 @@
-# Slop Factory CLI
+# Command line
 
-Run `slop --help` to control the running Slop Factory desktop app. `slop.exe` is bundled inside `slop-factory.exe` and extracted to `cli/<version>/slop.exe` beside the app on startup; agents started by Slop Factory already have it on their path. For a separate terminal, add that folder to your path. Use `--state-dir <folder>` before the command if your desktop app uses a separate window state directory.
+`slop` controls the running app from a terminal, and `slop --help` lists all of it. Agents that Slop Factory started already have it on their path. For your own terminal, add its folder to your path: on Windows and Linux `cli/<version>` beside the app, on a Mac `Slop Factory.app/Contents/MacOS`. Use `--state-dir <folder>` before the command if your desktop app uses a separate window state directory.
 
 ```powershell
 slop app 'D:\UserData\Coding\snapkh'
@@ -8,12 +8,45 @@ slop state
 slop commands
 slop run layout.files
 slop thread $threadId
+slop split $threadId right
+slop split $projectId right
+slop panel $threadId
 slop file 'D:\UserData\Coding\snapkh\README.md'
 ```
 
-`state` returns project and thread IDs and the open project tabs. `commands` lists the actions in the desktop command menu and explains why an action is unavailable. `run` follows the same path as the command menu, including confirmation dialogs.
+`state` returns project and thread IDs and the open project tabs. `commands` lists the actions in the desktop command menu and explains why an action is unavailable. `run` follows the same path as the command menu, including confirmation dialogs. `split` opens a thread at the `left`, `right`, `above` or `below` of the chat that has the keyboard, or `here` in its place. There is room for three in each direction. With the ID of a project it puts that project beside the one in front, and `here` shows it alone.
 
-Use `slop run modelPicker.toggle` to choose a model and `slop run composer.effort` to open its effort slider. Use `slop run composer.increaseEffort` or `slop run composer.decreaseEffort` for one step. Verify the level with `slop screen effort.png`. The commands are disabled for models without adjustable effort.
+Use `slop run modelPicker.toggle` to choose a model and `slop run composer.effort` to open the same list with the keyboard on its effort slider. `slop run composer.compact` has the agent of the open chat summarize it. Use `slop run composer.increaseEffort` or `slop run composer.decreaseEffort` for one step. Verify the level with `slop screen effort.png`. The commands are disabled for models without adjustable effort.
+
+## Agents
+
+`slop agents` lists all agents, and which of them are on this computer and signed in. `slop agents install <id>` installs one with the command of its maker. Signing in needs a person: `slop run settings.open` opens the settings, where **Providers** has the button. `slop run welcome.open` shows the welcome window again.
+
+## MCP
+
+`slop mcp` lists the MCPs that every agent gets.
+
+```sh
+slop mcp add tests npx -y @playwright/mcp@latest
+slop mcp add notes https://example.com/mcp
+slop mcp check tests
+slop mcp off tests
+slop mcp on tests
+slop mcp remove tests
+```
+
+`check` starts it and prints its tools. A change counts for agents that start afterwards; `slop run thread.restart` restarts the one of the open chat. See [MCP](./tools.md).
+
+## Changes
+
+`slop repos [folder]` lists the Git repos in a folder with their branch and how much is not committed. `slop edits <thread-id>` shows
+what the agent of a chat edited, with or without Git.
+
+## Backup and export
+
+`slop backup <file>` writes all chats and settings into one new file, without passwords, sign-ins and MCPs. `slop restore <file>` puts it back at the next start of the app, and keeps what was there before in a folder beside it.
+
+`slop export <thread-id> [file]` writes one chat as Markdown, or prints it without a file.
 
 ## App services
 
@@ -29,7 +62,31 @@ The method registrations and handlers in the Rust server define the JSON fields.
 
 ## Live talk
 
-`slop voice live` lets the app say aloud what the agent of the open chat does while it works. With `slop voice matters` it only says which chat is finished, failed or needs you. `slop voice off` ends both, and `slop voice` shows what is chosen. The last line that was said is `lastSpokenLine` in `slop state`.
+`slop voice live` lets the app say aloud what the agent of the open chat does while it works. With `slop voice matters` it only says which chat is finished, failed or needs you. `slop voice off` ends both, and `slop voice` shows what is chosen. `slop voice conversational` lets it think out loud like a coworker, `slop voice calm` keeps it to one short sentence. On a Mac with the voice engine a name such as `slop voice paul` chooses who speaks, also when a reply is read aloud, and `slop voice mac` takes the voice of the Mac. `slop voice system:<name>` takes one of the voices of the computer, on a Mac and on Windows. The last line that was said is `lastSpokenLine` in `slop state`.
+
+## Chats from outside
+
+`slop outside on` also lists the chats of agents that this app did not start: Claude Code, Codex and Copilot in a terminal or in another app. They are below your own agents, by folder or project, and move along while their agent works. `slop thread <id>` opens one. A message to it starts an agent here that goes on from a copy, so the other program keeps its chat as it was. Copilot chats, and chats whose folder is gone, can only be read. The chats of a project stand among its own agents. When a message here went on from a chat, the original leaves the list until somebody writes there again. `slop outside off` hides them.
+
+## Folders that moved
+
+On a Mac and Windows a project and its chats go along when you move or rename their folder. For one that moved before the app knew it, or to another disk, `slop moved <old folder> <new folder>` says where it is now. It also works when something is left at the old place. `slop moved <old folder> back` takes that back. No file is changed.
+
+## Look and pets
+
+`slop look` shows how the app looks now under `look`, and everything there is to choose under `options`. `slop look <part> <value>` changes one part in all windows at once. Use `on` or `off` for a switch, and `none` for no background, no typing sound or no hat. `layout` is `messages` (projects at the left) or `studio` (projects as tabs at the top, short rows in groups, and the limits below them). `stats` is what stands at the foot of the list, with commas between: `five` and `week` for the limits, `context`, `cost`, `tokens`, `agents`, `ram`, `cpu`, `gpu`, `network`, `disk`, or `none`.
+
+```powershell
+slop look theme angkor
+slop look scene rain
+slop look typing none
+slop look layout studio
+slop look stats five,week,ram,cpu
+```
+
+`slop look pets off` hides the pet, `slop look pet_place sidebar` or `chat` says where it walks, and `slop look pet fox` chooses another one. Verify it with the answer or with `slop screen look.png`.
+
+`slop file <path>` opens a file, also a video or a document, and `slop run file.togglePreview` switches between its text and its preview. `slop run file.next`, `file.previous`, `file.left` and `file.right` go through the open files.
 
 ## Phone step details and alerts
 

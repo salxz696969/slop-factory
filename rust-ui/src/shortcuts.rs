@@ -16,7 +16,7 @@ use std::collections::HashMap;
 /// The web app writes its usual keys into the file, so they are no choice of the person. Where this app has other usual
 /// keys for the same command, such entries do not count. The settings write "ctrl" and never "mod", so what is chosen
 /// there always counts. Nor can Ctrl+Enter be chosen there, which the message box has for itself.
-const OF_WEB_APP: [(&str, &[&str]); 13] = [
+const OF_WEB_APP: [(&str, &[&str]); 15] = [
     ("chat.new", &["ctrl+n", "ctrl+shift+o"]),
     ("composer.effort", &["ctrl+shift+e"]),
     ("navigation.back", &["ctrl+["]),
@@ -30,6 +30,8 @@ const OF_WEB_APP: [(&str, &[&str]); 13] = [
     ("preview.zoomIn", &["ctrl+=", "ctrl++"]),
     ("rightPanel.toggleMaximized", &["ctrl+alt+e"]),
     ("thread.steerQueuedMessage", &["ctrl+shift+enter", "ctrl+enter"]),
+    ("thread.next", &["ctrl+tab"]),
+    ("thread.previous", &["ctrl+shift+tab"]),
 ];
 
 /// The condition of an entry that takes all keys from its command. The web app knows it too.
@@ -145,7 +147,7 @@ fn holds(when: &Value, is: &impl Fn(&str) -> bool) -> bool {
 fn constant(name: &str) -> Option<bool> {
     match name {
         "true" | "isDesktop" => Some(true),
-        "isMac" => Some(cfg!(target_os = "macos")),
+        "isMac" => Some(crate::keys::MAC),
         NEVER => Some(false),
         _ => None,
     }
@@ -183,6 +185,7 @@ fn place_name(when: &Value) -> &'static str {
         () if is("usagePageOpen") => "on the usage page",
         () if is("previewFocus") => "in a page of the browser",
         () if is("fileEditorFocus") => "in the file editor",
+        () if is("filesFocus") => "in the files",
         () if is("terminalFocus") => "in the terminal",
         () if is("composerFocus") => "in the message box",
         () if is("composerEmpty") => "with an empty message box",
@@ -234,7 +237,7 @@ impl Shortcuts {
         let mut own: Vec<Rule> = rules.as_array().into_iter().flatten().filter_map(own_rule).collect();
         let from_web = |rule: &Rule| {
             let known = OF_WEB_APP.iter().find(|(command, _)| *command == rule.command);
-            let from_web = rule.is_mod || rule.chord.text() == "ctrl+enter";
+            let from_web = rule.is_mod || matches!(&*rule.chord.text(), "ctrl+enter" | "ctrl+tab" | "ctrl+shift+tab");
             from_web && known.is_some_and(|(_, keys)| keys.contains(&&*rule.chord.text()))
         };
         let chosen: Vec<String> = own.iter().filter(|rule| !from_web(rule)).map(|rule| rule.command.clone()).collect();
@@ -448,6 +451,7 @@ impl App {
     pub fn holds_now(&self, ui: &Ui, name: &str, undoes: bool) -> bool {
         match name {
             "fileEditorFocus" => self.focused_editor(),
+            "filesFocus" => self.is_in_files(),
             "terminalFocus" => self.terminals.shown && self.area == Area::Terminal,
             "terminalOpen" => self.terminals.shown,
             "editableFocus" => ui.ctx().egui_wants_keyboard_input() && !undoes,
@@ -510,6 +514,10 @@ impl App {
                 self.log_command(&command, Some(&label));
             }
         }
+        let in_terminal = self.terminals.shown && self.area == Area::Terminal;
+        if cfg!(target_os = "macos") && !in_terminal {
+            ui.input_mut(|input| crate::keys::give_back_command(&mut input.events));
+        }
     }
 
     /// An agent waits for one of several answers.
@@ -525,10 +533,9 @@ impl App {
             self.uncover_chat();
         }
         if let Some((_, group)) = FIRST.iter().find(|(id, _)| *id == command) {
-            let Some(project) = self.project_id() else { return false };
-            let first = self.shell.in_group(&project, *group).first().map(|thread| thread.id.clone());
+            let first = self.listed(*group).first().map(|thread| thread.id.clone());
             match first {
-                Some(first) => self.show_thread(&first),
+                Some(first) => self.go_to_thread(&first),
                 None => self.say(format!("No threads in {}.", group.name())),
             }
             return true;
@@ -538,6 +545,7 @@ impl App {
             crate::floating::COMMAND => self.toggle_float(ui.ctx()),
             "sidebar.toggle" => self.toggle_list(),
             crate::talk::COMMAND => self.toggle_talk(),
+            crate::outside::COMMAND => self.toggle_outside(),
             "navigation.back" | "navigation.forward" => {
                 let threads = &self.shell.threads;
                 let there = |id: &str| threads.contains_key(id);
@@ -546,8 +554,7 @@ impl App {
                 }
             }
             "terminal.toggle" => self.toggle_terminals(),
-            "rightPanel.toggle" if self.viewers.shown() => self.close_views(),
-            "rightPanel.toggle" => self.viewers.show_empty_or_again(),
+            "rightPanel.toggle" => self.toggle_panel(),
             "rightPanel.toggleMaximized" if self.viewers.shown() || self.browser_shown() => self.toggle_full_views(),
             "rightPanel.close" if self.open_float().is_some() && self.has_keyboard_in_float(ui.ctx()) => {
                 let id = self.open_float().unwrap_or_default().to_owned();
@@ -565,9 +572,7 @@ impl App {
                 self.end_side(&id);
             }
             "view.reopenClosed" => return self.reopen_closed(),
-            "diff.toggle" if !self.has_git() && !self.viewers.tabs.contains(&View::Changes) => {}
             "diff.toggle" => self.toggle_view(View::Changes),
-            "repo.toggle" if !self.has_repo_remote() && !self.viewers.tabs.contains(&View::Repo) => {}
             "repo.toggle" => self.toggle_view(View::Repo),
             "layout.files" => self.toggle_view(View::Files),
             "layout.chat" => {
@@ -628,7 +633,7 @@ impl App {
             "thread.cancelQueuedMessage" => return self.cancel_last_waiting(),
             "thread.approve" => return self.decide_open_approval("accept"),
             "thread.decline" => return self.decide_open_approval("decline"),
-            "chat.new" => self.show_draft(),
+            "chat.new" => self.new_agent(),
             "chat.newWithoutProject" => {
                 self.stored.active = None;
                 self.show_draft();
@@ -646,12 +651,17 @@ impl App {
             "composer.increaseEffort" => return self.step_effort(true),
             "composer.mode" => self.composer.opens = Some("mode"),
             "composer.context" => self.composer.opens = Some("context"),
+            "composer.compact" => return self.compact(),
             "composer.workspace" if self.open.is_none() => self.composer.opens = Some("workspace"),
             "composer.branch" if self.open.is_none() => self.composer.opens = Some("branch"),
             "thread.next" | "thread.previous" => return self.switch_threads(ui, command == "thread.previous"),
             "thread.settle" => self.settle_open(),
             "thread.undo" => return self.undo_last(),
             "thread.pin" => self.toggle_pin(),
+            "thread.export" => match self.open.clone() {
+                Some(id) => self.save_chat(&id),
+                None => return false,
+            },
             "thread.copyReference" => match self.open.clone() {
                 Some(thread) => {
                     ui.copy_text(self.thread_link(&thread));
@@ -692,9 +702,11 @@ impl App {
                 self.question = Some(crate::actions::Question::DeleteThread { id, title });
             }
             "composer.attach" => self.choose_files(),
+            crate::dictation::COMMAND => self.toggle_dictation(),
             "file.selectNext" | "file.selectAllMatches" => {
                 return self.select_matches(command == "file.selectAllMatches");
             }
+            "file.next" | "file.previous" | "file.right" | "file.left" => return self.step_file(command),
             "file.save" => return self.save_front_file(),
             "file.toggleWrap" => return self.toggle_view_wrap(),
             "file.toggleTree" => return self.toggle_view_tree(),
@@ -721,6 +733,7 @@ impl App {
             "activity.open" => self.open_sheet(Sheet::Activity),
             "settings.open" => self.open_sheet(Sheet::Settings),
             "look.open" => self.open_look_page(),
+            "welcome.open" => self.open_welcome(),
             "look.light" => self.turn_light(ui.ctx()),
             "shortcuts.open" => self.open_shortcut_page(),
             "upstream.open" => self.open_sheet(Sheet::Upstream),

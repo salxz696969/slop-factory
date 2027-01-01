@@ -11,14 +11,10 @@ use serde_json::json;
 /// How long after its last step an agent still counts as using a tab, in milliseconds.
 const USING: i64 = 8_000;
 
-const ABOUT: &str = "In the app, agents use the browser tab here, each account with its own sign-ins, and you can watch \
-                     them. Outside the app, Claude uses your own Chrome through Claude in Chrome, which has to be signed \
-                     in to the same Claude account. Other agents have no browser outside the app yet. A thread can \
-                     change this for itself from the agent's name beside the address of a page it uses.";
+const ABOUT: &str = "In the app you can watch them. Outside the app, Claude uses your own Chrome through Claude in \
+                     Chrome.";
 
-const SCREEN: &str = "On Windows, any agent can see your screen, click and type, for desktop programs and for your own \
-                      browser. Each thread asks you first, only one thread holds the screen at a time, and Esc on the \
-                      keyboard stops it.";
+const SCREEN: &str = "Each thread asks you first. Esc on the keyboard stops it.";
 
 impl App {
     /// Whether agents use a browser outside the app when a thread chose nothing of its own.
@@ -120,7 +116,8 @@ impl App {
         }
         if let Some(place) = self.browser.order.iter().position(|known| known == id) {
             self.browser.active_tab = place;
-            self.browser.open = true;
+            // What the person reads in the side panel stays there.
+            self.browser.open |= !self.viewers.shown();
             self.viewers.full = false;
         }
     }

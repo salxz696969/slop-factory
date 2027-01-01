@@ -91,7 +91,16 @@ fn threads_sql() -> String {
             FROM orchestration_v2_projection_provider_turns pt
             WHERE pt.run_attempt_id = json_extract(latest.payload_json, '$.activeAttemptId')
               AND pt.thread_id = t.thread_id
-            ORDER BY pt.ordinal DESC LIMIT 1)
+            ORDER BY pt.ordinal DESC LIMIT 1),
+           (SELECT json_group_array(json(work.value))
+            -- Written like its index, or every conversation would be read.
+            FROM orchestration_v2_projection_provider_threads p,
+              json_each(p.payload_json, '$.pendingBackgroundTasks') work
+            WHERE p.thread_id = t.thread_id
+              AND CASE WHEN json_valid(p.payload_json)
+                THEN json_array_length(p.payload_json, '$.pendingBackgroundTasks') > 0 ELSE 0 END
+              AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_sessions s
+                WHERE s.provider_session_id = p.provider_session_id AND s.status = 'stopped'))
          FROM orchestration_v2_projection_threads t
          LEFT JOIN orchestration_v2_projection_runs latest ON latest.run_id = (
            SELECT r.run_id FROM orchestration_v2_projection_runs r
@@ -228,7 +237,7 @@ fn thread_shell(row: &Row) -> Result<ShellThread, Failure> {
         || row.get::<_, Option<String>>(12)?.is_some();
     let _ = write!(
         out,
-        r#""latestRunId":{},"status":"{}","latestRunRequestedAt":{},"latestRunStartedAt":{},"latestRunCompletedAt":{},"latestRunStopRequested":{},"latestRunBackgroundWake":false,"latestRunQuiet":false,"activeRunId":{},"activityRunStatus":{},"activityRunStartedAt":{},"blockedOnThreadWait":false,"lastError":{},"lastErrorClass":{},"lastErrorCode":{},"usageLimitResetAt":{reset_at},"pendingRuntimeRequest":{},"pendingGuestMessageCount":0,"latestVisibleMessage":null,"latestUserMessageAt":{},"latestUserAuthoredMessageAt":{},"hasActionableProposedPlan":{},"pendingBackgroundTasks":[],"providerInstanceHistory":{},"goal":null,"itemCount":{count},"visibleItemCount":{count}}}"#,
+        r#""latestRunId":{},"status":"{}","latestRunRequestedAt":{},"latestRunStartedAt":{},"latestRunCompletedAt":{},"latestRunStopRequested":{},"latestRunBackgroundWake":false,"latestRunQuiet":false,"activeRunId":{},"activityRunStatus":{},"activityRunStartedAt":{},"blockedOnThreadWait":false,"lastError":{},"lastErrorClass":{},"lastErrorCode":{},"usageLimitResetAt":{reset_at},"pendingRuntimeRequest":{},"pendingGuestMessageCount":0,"latestVisibleMessage":null,"latestUserMessageAt":{},"latestUserAuthoredMessageAt":{},"hasActionableProposedPlan":{},"pendingBackgroundTasks":{},"providerInstanceHistory":{},"goal":null,"itemCount":{count},"visibleItemCount":{count}}}"#,
         text(row.get(2)?),
         latest.as_deref().unwrap_or("idle"),
         text(row.get(4)?),
@@ -245,6 +254,7 @@ fn thread_shell(row: &Row) -> Result<ShellThread, Failure> {
         text(row.get(13)?),
         text(row.get(14)?),
         row.get::<_, bool>(15)?,
+        raw(row.get(20)?),
         raw(row.get(16)?),
     );
     Ok(ShellThread {
@@ -828,6 +838,40 @@ pub mod tests {
         run(&connection, "deep", "running");
         let one = [item("thread.updated", &["deep"])];
         assert_eq!(seen(&follower.changes(&connection).unwrap()), one);
+        drop(connection);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_thread_shows_what_its_agent_left_running_until_that_agent_ends() {
+        let (folder, connection) = database();
+        thread(&connection, "one", None);
+        let tasks = json!([{ "taskId": "t", "kind": "command", "description": "Dev server" }]);
+        let conversation = json!({ "id": "p", "pendingBackgroundTasks": tasks });
+        connection
+            .execute(
+                "INSERT INTO orchestration_v2_projection_provider_threads
+                   (provider_thread_id, thread_id, provider, driver, provider_instance_id,
+                    provider_session_id, status, updated_at, payload_json)
+                 VALUES ('p', 'one', 'c', 'claudeAgent', 'c', 's', 'idle', 'a', ?1)",
+                [conversation.to_string()],
+            )
+            .unwrap();
+        let shown = || {
+            let rows = threads(&connection, "", &[]).unwrap();
+            let row: Value = serde_json::from_str(&rows[0]).unwrap();
+            row["pendingBackgroundTasks"].clone()
+        };
+        assert_eq!(shown(), tasks);
+        connection
+            .execute(
+                "INSERT INTO orchestration_v2_projection_provider_sessions
+                   (provider_session_id, provider, driver, provider_instance_id, status, updated_at, payload_json)
+                 VALUES ('s', 'c', 'claudeAgent', 'c', 'stopped', 'a', '{}')",
+                [],
+            )
+            .unwrap();
+        assert_eq!(shown(), json!([]));
         drop(connection);
         std::fs::remove_dir_all(folder).unwrap();
     }

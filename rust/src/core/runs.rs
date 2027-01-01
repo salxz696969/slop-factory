@@ -77,6 +77,17 @@ fn folder(tx: &rusqlite::Connection, thread: &Value) -> Result<String, Failure> 
         .query_row([text(thread, "projectId")], |row| row.get(0))?)
 }
 
+/// The conversation of another program that the first run of a thread goes on from.
+fn outside(thread: &Value, run: &Value, driver: &str) -> Option<super::fork::Copy> {
+    let source = &thread["continues"];
+    let native = source["native"].as_str()?;
+    (run["ordinal"] == 1 && source["driver"] == driver).then(|| super::fork::Copy {
+        native: native.to_owned(),
+        until: None,
+        from: json!({ "providerThreadId": native }),
+    })
+}
+
 fn plan(tx: &rusqlite::Connection, thread_id: &str, run_id: &str) -> Result<Option<Plan>, Failure> {
     let (Some(thread), Some(run)) = (
         get(tx, Table::Threads, thread_id)?,
@@ -97,16 +108,17 @@ fn plan(tx: &rusqlite::Connection, thread_id: &str, run_id: &str) -> Result<Opti
             "SELECT count(*) FROM orchestration_v2_projection_provider_turns WHERE provider_thread_id = ?1",
         )?
         .query_row([text(&provider_thread, "id")], |row| row.get(0))?;
-    let driver = match text(&provider_thread, "driver") {
-        "claudeAgent" => "claudeAgent",
-        "codex" => "codex",
-        super::accounts::GOOGLE => super::accounts::GOOGLE,
-        other => return Err(format!("no agent for {other}").into()),
-    };
+    let driver = text(&provider_thread, "driver");
+    let driver = crate::agents::of(driver)
+        .ok_or_else(|| format!("no agent for {driver}"))?
+        .driver;
     let owned = |value: &Value, name: &str| text(value, name).to_owned();
     let attempt = owned(&run, "activeAttemptId");
     let copy = if provider_thread["nativeThreadRef"].is_null() {
-        super::fork::to_copy(tx, &run)?
+        match super::fork::to_copy(tx, &run)? {
+            Some(copy) => Some(copy),
+            None => outside(&thread, &run, driver),
+        }
     } else {
         None
     };
@@ -190,15 +202,15 @@ async fn begin(app: &App, thread: &str, run: &str) -> Result<(), Failure> {
         .before_turn(thread, Path::new(&plan.turn.cwd), plan.turn.run_ordinal - 1)
         .await;
     let started = match plan.turn.driver {
-        super::accounts::GOOGLE => {
-            if let Some(old) = agent.take_if(|old| !matches!(old, Agent::Google(_))) {
+        driver if super::accounts::speaks_acp(driver) => {
+            if let Some(old) = agent.take_if(|old| !matches!(old, Agent::Acp(_))) {
                 old.close().await;
             }
             let known = match agent.take() {
-                Some(Agent::Google(known)) => Some(known),
+                Some(Agent::Acp(known)) => Some(known),
                 _ => None,
             };
-            Agent::Google(super::google::begin(app, &plan, known).await?)
+            Agent::Acp(super::acp::begin(app, &plan, known).await?)
         }
         "codex" => {
             if let Some(old) = agent.take_if(|old| !matches!(old, Agent::Codex(_))) {

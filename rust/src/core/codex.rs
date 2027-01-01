@@ -2,6 +2,7 @@
 //! many threads and speaks JSON-RPC. The original is `CodexAdapter.ts`.
 
 use super::accounts::{self, Account};
+use super::background;
 use super::events::{Event, Table, get};
 use super::limits;
 use super::program::{self, Program};
@@ -13,6 +14,7 @@ use super::{context_size, ids, prompt, store};
 use crate::App;
 use crate::db::Failure;
 use crate::extra::agent_tools::credentials::Credentials;
+use crate::mcp_servers::Servers;
 use crate::time;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -276,7 +278,7 @@ impl Shared {
         match tokio::time::timeout(limit, answer).await {
             Ok(Ok(Ok(result))) => Ok(result),
             Ok(Ok(Err(message))) => Err(message.into()),
-            Ok(Err(_)) => Err("Codex ended before it answered.".into()),
+            Ok(Err(_)) => Err("Codex closed before it was ready. Check that it opens in a terminal, then try again.".into()),
             Err(_) => Err(format!("Codex did not answer {method} in time.").into()),
         }
     }
@@ -300,6 +302,8 @@ pub struct Conversation {
     native: String,
     /// Codex takes this only when it opens the conversation.
     context: Option<i64>,
+    /// The tools of the person, which it takes only then too.
+    servers: Servers,
     credential: String,
     state: Mutex<State>,
     ends: watch::Sender<u64>,
@@ -312,6 +316,10 @@ struct State {
     turn: Option<Active>,
     /// Commands that run, with the name of their process. Some go on after their turn.
     commands: HashMap<String, String>,
+    /// The same commands as the conversation lists them once their turn is over.
+    jobs: Vec<Value>,
+    /// The turn before, which that list belongs to.
+    last: Option<Turn>,
     waiting: HashMap<String, Waiting>,
     /// What a person allowed until the agent ends or the access mode changes.
     allowed: HashSet<String>,
@@ -411,9 +419,10 @@ pub async fn begin(
 ) -> Result<Arc<Conversation>, Failure> {
     let shared = programs.get(app, &plan.turn.instance).await?;
     let context = chosen_size(&shared, plan);
+    let servers = crate::mcp_servers::on(app);
     if let Some(known) = known {
         if Arc::ptr_eq(&known.shared, &shared) && plan.native_thread() == Some(&known.native) {
-            if known.context == context {
+            if known.context == context && known.servers == servers {
                 known.turn(app, plan, None).await?;
                 return Ok(known);
             }
@@ -444,6 +453,10 @@ pub async fn begin(
             },
         },
     });
+    merge(
+        &mut params["config"],
+        &crate::mcp_servers::for_codex(&servers).into(),
+    );
     if let Some(context) = context {
         // It summarizes at nine tenths of this by itself.
         params["config"]["model_context_window"] = json!(context);
@@ -506,6 +519,7 @@ pub async fn begin(
         shared,
         native,
         context,
+        servers,
         credential: issued.session_id,
         state: Mutex::new(State {
             session: record.clone(),
@@ -681,7 +695,11 @@ impl Conversation {
     async fn ended(&self, app: &App, code: Option<i32>) -> Result<(), Failure> {
         let mut state = self.state.lock().await;
         let Some(active) = state.turn.take() else {
-            return Ok(());
+            state.jobs.clear();
+            return match &state.last {
+                Some(last) => background::keep(app, last, &[]).await,
+                None => Ok(()),
+            };
         };
         if active.stopping {
             return self
@@ -778,6 +796,11 @@ impl Conversation {
                 "maxTokens": active.usage["modelContextWindow"],
             });
         }
+        if cut_off {
+            state.jobs.clear();
+        }
+        conversation[background::FIELD] = json!(state.jobs);
+        state.last = Some(active.turn.clone());
         state.waiting.clear();
         let end = End {
             status,
@@ -802,9 +825,22 @@ impl Conversation {
             match (method, item["processId"].as_str()) {
                 ("item/started", Some(process)) => {
                     state.commands.insert(id.to_owned(), process.to_owned());
+                    let run = state.turn.as_ref().map(|active| active.turn.run.as_str());
+                    let job = json!({
+                        "taskId": id, "nativeItemId": id, "kind": "command", "runId": run,
+                        "command": item["command"], "startedAt": time::now(),
+                    });
+                    state.jobs.push(job);
                 }
                 ("item/completed", _) => {
                     state.commands.remove(id);
+                    state.jobs.retain(|job| job["taskId"] != id);
+                    // In its turn the command is a step there, and not in the list.
+                    if state.turn.is_none()
+                        && let Some(last) = &state.last
+                    {
+                        background::keep(app, last, &state.jobs).await?;
+                    }
                 }
                 _ => {}
             }
@@ -1104,6 +1140,7 @@ impl Conversation {
             stopped &= ended;
             if ended {
                 state.commands.remove(item);
+                state.jobs.retain(|job| job["taskId"] != item.as_str());
             }
         }
         stopped

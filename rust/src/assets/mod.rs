@@ -710,28 +710,46 @@ async fn tool_picture(
     Ok(pictures(&item["output"]).into_iter().nth(index))
 }
 
+/// How many pictures `pictures` finds in what a tool gave back, without decoding them.
+pub fn count_pictures(output: &str) -> usize {
+    if !output.contains("\"image/") {
+        return 0;
+    }
+    serde_json::from_str(output).map_or(0, |output| picture_texts(&output).len())
+}
+
 fn pictures(output: &Value) -> Vec<(String, Vec<u8>)> {
+    let decode = |(kind, data): (String, Option<&str>)| {
+        let bytes =
+            data.and_then(|data| base64::engine::general_purpose::STANDARD.decode(data).ok());
+        (kind, bytes.unwrap_or_default())
+    };
+    picture_texts(output).into_iter().map(decode).collect()
+}
+
+/// The kind of each picture and its Base64 text. One that is too large still counts for the numbers of the others.
+fn picture_texts(output: &Value) -> Vec<(String, Option<&str>)> {
     let blocks = match (output, &output["content"]) {
         (Value::Array(blocks), _) | (_, Value::Array(blocks)) => blocks.as_slice(),
         _ => std::slice::from_ref(output),
     };
-    let read = |block: &Value| {
-        let source = &block["source"];
+    fn read(block: &Value) -> Option<(String, Option<&str>)> {
+        let (source, file) = (&block["source"], &block["file"]);
         let (kind, data) = if source.is_object() {
             (source["type"] == "base64").then_some(())?;
             (&source["media_type"], &source["data"])
+        } else if file.is_object() {
+            // What Claude Code says about a picture that it read.
+            (&file["type"], &file["base64"])
         } else {
             (&block["mimeType"], &block["data"])
         };
         let kind = kind.as_str()?.to_lowercase();
         let plain = ["image/gif", "image/jpeg", "image/png", "image/webp"];
         (block["type"] == "image" && plain.contains(&kind.as_str())).then_some(())?;
-        // One that was left out still counts for the numbers of the others.
         let data = data.as_str().filter(|data| data.len() <= MAX_IMAGE_TEXT);
-        let bytes =
-            data.and_then(|data| base64::engine::general_purpose::STANDARD.decode(data).ok());
-        Some((kind, bytes.unwrap_or_default()))
-    };
+        Some((kind, data))
+    }
     let found = blocks.iter().filter_map(read).take(8);
     found.collect()
 }

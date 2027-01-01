@@ -22,5 +22,18 @@
   <string>12.0</string>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsArbitraryLoadsInWebContent</key>
+    <true/>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+  </dict>
+  <key>NSCameraUsageDescription</key>
+  <string>A page in the browser asks for the camera.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>To write what you say, or for a page in the browser that asks for it.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>To write what you say. It stays on this Mac.</string>
 </dict>
 </plist>

@@ -39,6 +39,14 @@ fn serve_status() -> std::io::Result<Output> {
         }
         Command::new("tailscale.exe").creation_flags(0x0800_0000).args(["serve", "status", "--json"]).output()
     }
+    // The app from the store of a Mac puts nothing on the path.
+    #[cfg(target_os = "macos")]
+    {
+        let app = std::path::Path::new("/Applications/Tailscale.app/Contents/MacOS/Tailscale");
+        if app.is_file() {
+            return Command::new(app).env("TAILSCALE_BE_CLI", "1").args(["serve", "status", "--json"]).output();
+        }
+    }
     #[cfg(not(windows))]
     Command::new("tailscale").args(["serve", "status", "--json"]).output()
 }
@@ -149,6 +157,7 @@ impl App {
         let mut close = ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape));
         let mut retry = false;
         let now = clock::now();
+        crate::pages::to_front(ui.ctx(), "connect iphone");
         let modal = egui::Modal::new(egui::Id::unique("connect iphone")).frame(sheet_frame(16));
         let shown = modal.backdrop_color(crate::palette::scrim()).show(ui.ctx(), |ui| {
             let wide = crate::room::width(ui.ctx(), 360.0);

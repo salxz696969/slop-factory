@@ -313,7 +313,7 @@ async function run(name, input, work, held) {
   }
   await sleep(120);
   if (stopped) return;
-  const [content, extra] = work(input);
+  const [content, extra] = work(input, tool.id);
   toolResult(tool.id, content, extra);
   return content;
 }
@@ -411,6 +411,19 @@ const scenarios = {
             : `You chose ${Object.values(answers ?? {}).join(", ")}.`,
       },
     ]);
+  },
+  // Leaves a command running for a moment after the turn, and says so as Claude Code 2.1.358 does.
+  async background() {
+    const list = (tasks) =>
+      event({ type: "system", subtype: "background_tasks_changed", tasks });
+    const task = { task_id: "b1", task_type: "local_bash", description: "Dev server" };
+    await run("Bash", { command: "npm run dev", run_in_background: true }, (_, id) => {
+      list([{ ...task, start_time: Date.now() }]);
+      event({ type: "system", subtype: "task_started", ...task, tool_use_id: id });
+      return ["Command running in background with ID: b1", { backgroundTaskId: "b1" }];
+    });
+    await say([{ type: "text", text: "It runs." }]);
+    setTimeout(() => list([]), 1500);
   },
   async todo() {
     const todos = (a, b) => ({

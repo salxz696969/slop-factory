@@ -485,7 +485,7 @@ impl Browser {
 
 /// The keys that belong to the app also while a page has the keyboard, by their commands. A page gets all
 /// others, such as Ctrl+P.
-const OVER_PAGE: [&str; 49] = [
+pub(crate) const OVER_PAGE: [&str; 49] = [
     crate::commands::FOCUS_PAGE,
     "idea.write",
     "layout.chat",
@@ -606,7 +606,7 @@ fn numbers(key: Key) -> Vec<u32> {
     }
 }
 
-fn key_of(chord: Chord) -> Option<Key> {
+pub(crate) fn key_of(chord: Chord) -> Option<Key> {
     let letter = char::from_u32(chord.key).filter(|sign| sign.is_ascii_uppercase() || sign.is_ascii_digit());
     let name = |sign: char| Key::from_name(sign.encode_utf8(&mut [0; 4]));
     // Ctrl and + is Ctrl and Shift and = on many keyboards.
@@ -616,7 +616,7 @@ fn key_of(chord: Chord) -> Option<Key> {
     letter.and_then(name).or_else(|| known().map(|(key, _)| *key))
 }
 
-fn modifiers_of(chord: Chord) -> Modifiers {
+pub(crate) fn modifiers_of(chord: Chord) -> Modifiers {
     let Chord { ctrl, alt, shift, .. } = chord;
     Modifiers { ctrl, alt, shift, command: ctrl, mac_cmd: false }
 }
@@ -674,7 +674,7 @@ impl App {
         self.shortcuts.command_of(key, modifiers, &["previewFocus", "rightPanelOpen"])
     }
 
-    fn set_up_pages(&self) {
+    pub(crate) fn set_up_pages(&self) {
         let ctx = self.ctx.clone();
         let mut closed: Vec<Closed> = Closed::at(&self.address).into_iter().collect();
         closed.extend(crate::status::port().map(Closed::here));
@@ -687,7 +687,7 @@ impl App {
 
     /// Whether the browser panel is shown on the screen.
     pub fn browser_shown(&self) -> bool {
-        self.browser.open && !self.browser.order.is_empty() && !self.choosing
+        self.browser.open && !self.browser.order.is_empty()
     }
 
     /// The tab of the browser that is in front, if one is.
@@ -900,7 +900,7 @@ impl App {
         self.browser.active = false;
         self.browser.key_from_page = false;
         self.browser.page_keys = 0;
-        if self.browser.has_pages()
+        if (self.browser.has_pages() || self.files_page.has_page())
             && let Some(window) = self.browser.window()
         {
             webview::check_keyboard(window);
@@ -923,6 +923,12 @@ impl App {
         let now = ui.input(|input| input.time);
         let disturbs = event == Event::FocusAlone && self.page_disturbs(ui);
         let clicked = event == Event::Focus;
+        if let Event::Picture(picture) = &event
+            && let Some(page) = self.browser.page(id)
+            && self.takes_picture(page, picture)
+        {
+            return;
+        }
         let Some(tab) = self.browser.tabs.get_mut(id) else { return };
         match event {
             Event::State(state) => {
@@ -1006,6 +1012,8 @@ impl App {
                     self.offer_tabs();
                 }
             }
+            // Only pages of the app itself talk with it, and those are no tabs.
+            Event::Said(_) => {}
             Event::Icon(icon) => {
                 let picture = icon.and_then(|icon| crate::pictures::decode(&icon).ok());
                 tab.icon =
@@ -1175,7 +1183,7 @@ impl App {
     fn keyboard_follows_front(&mut self) {
         let view = self.viewers.tabs.get(self.viewers.active).filter(|_| self.viewers.shown()).cloned();
         let front = Some((self.open.clone(), self.front_page().map(str::to_owned), view));
-        if self.browser.has_pages() && self.browser.front != front {
+        if (self.browser.has_pages() || self.files_page.has_page()) && self.browser.front != front {
             self.take_keyboard_back();
         }
         self.browser.front = front;
@@ -1379,7 +1387,11 @@ impl App {
             let area = covers::in_pixels(area.translate(-sight.corner), sight.dots);
             let grown = (sight.grown * 1000.0).round() as u32;
             (tab.place, tab.grown) = (area, grown);
-            webview::place(page, window, Place { area, shown: true, covered, holes, grown });
+            let place = Place { area, shown: true, covered, holes, grown };
+            if !covered {
+                self.placed.push((page, place.clone()));
+            }
+            webview::place(page, window, place);
             if self.browser.to_page.take_if(|wanted| wanted == id).is_some() && !covers.dimmed {
                 focus = Some(page);
             }
@@ -1423,6 +1435,7 @@ impl App {
         if let Some(window) = self.browser.window() {
             let pages = self.browser.tabs.values().filter_map(|tab| tab.page);
             pages.for_each(|page| webview::hide(page, window));
+            self.files_page.hide(window);
         }
     }
 }
@@ -1480,7 +1493,7 @@ mod tests {
         let (tab, id) = front(&app);
         let place = page(id).unwrap().place;
         assert!(place.shown && !place.covered && place.holes.is_empty());
-        assert!(place.area.x >= 256 && place.area.right() <= 1400 - 280, "{place:?}");
+        assert!(place.area.x as f32 >= app.left_room() + 280.0 && place.area.right() <= 1400, "{place:?}");
         assert_eq!(app.page_name(&tab), "Stand-in for example.com");
         assert_eq!(app.visits()[0].url, "https://example.com/");
         app.close_browser_tab(0);
@@ -1536,29 +1549,29 @@ mod tests {
     }
 
     #[test]
-    fn browser_is_separate_from_files_and_stands_right_of_sidebar() {
+    fn the_browser_and_the_files_take_turns_in_the_side_panel() {
         let (mut app, _wire) = window();
         app.open_page_tab("https://example.com/", DEFAULT);
         draw(&mut app);
         let (_, id) = front(&app);
         let alone = page(id).unwrap().place.area;
-        assert_eq!(alone.x, 258);
+        assert_eq!(alone.right(), 1398);
         assert!(app.viewers.tabs.is_empty());
-        // Opening files puts them between the browser and the chat.
         app.open_view(View::Files);
         draw(&mut app);
-        let beside_files = page(id).unwrap().place.area;
-        assert_eq!(beside_files.x, 258, "browser stays right of the sidebar");
-        assert!(beside_files.width < alone.width, "files open right of the browser");
-        let chat = app.composer.place.unwrap();
-        assert!(chat.left() > beside_files.right() as f32 + 200.0, "files stand between browser and chat");
-        assert!(app.browser_shown() && app.viewers.shown());
-        assert_eq!((app.browser.order.len(), app.viewers.tabs.len()), (1, 1));
-        // Closing files leaves the browser open.
-        app.close_views();
+        assert!(app.viewers.shown() && !app.browser_shown());
+        app.show_browser();
         draw(&mut app);
         assert!(app.browser_shown() && !app.viewers.shown());
+        assert_eq!((app.browser.order.len(), app.viewers.tabs.len()), (1, 1), "both keep what is open in them");
         assert_eq!(page(id).unwrap().place.area.width, alone.width);
+        // The panel comes back with what was in it last.
+        app.toggle_panel();
+        draw(&mut app);
+        assert!(!app.browser_shown() && !app.viewers.shown());
+        app.toggle_panel();
+        draw(&mut app);
+        assert!(app.browser_shown() && !app.viewers.shown());
     }
 
     #[test]
@@ -1783,7 +1796,7 @@ mod tests {
         // Making the chat wider can be repeated: the page keeps the keyboard.
         assert!(press(id, chord(0x25, true, true, false)));
         draw(&mut app);
-        assert!(webview::has_keyboard(id) && app.stored.chat_width == Some(460.0));
+        assert!(webview::has_keyboard(id) && app.stored.chat_width == Some(app.usual_chat + 40.0));
         assert!(press(id, chord(b'L', true, false, false)));
         draw(&mut app);
         assert!(!webview::has_keyboard(id) && app.browser.typed.is_some());
@@ -1833,8 +1846,8 @@ mod tests {
     #[test]
     fn clicking_outside_the_browser_leaves_it_open_without_focus() {
         let (mut app, _wire, id) = in_page();
-        // Sidebar, project bar, footer and chat.
-        for at in [pos2(80.0, 600.0), pos2(700.0, 22.0), pos2(700.0, 880.0), pos2(1200.0, 400.0)] {
+        // The list, the strip at the left, the heading and the chat.
+        for at in [pos2(200.0, 600.0), pos2(40.0, 600.0), pos2(600.0, 8.0), pos2(600.0, 400.0)] {
             assert!(gets_keys(id) && app.browser_header_lit(&app.ctx));
             click(&mut app, at);
             draw(&mut app);
@@ -1846,7 +1859,7 @@ mod tests {
         assert!(app.page_command("preview.focusUrl"));
         draw(&mut app);
         assert!(app.browser.typed.is_some());
-        click(&mut app, pos2(80.0, 600.0));
+        click(&mut app, pos2(200.0, 600.0));
         draw(&mut app);
         assert!(app.browser.typed.is_none() && !app.is_in_browser());
         let area = page(id).unwrap().place.area;
@@ -2174,8 +2187,8 @@ mod tests {
             if deep {
                 let at = match name {
                     "terminal" => pos2(700.0, 780.0),
-                    "side chat" => pos2(760.0, 790.0),
-                    _ => pos2(760.0, 400.0),
+                    "side chat" => pos2(1100.0, 840.0),
+                    _ => pos2(1250.0, 400.0),
                 };
                 click(&mut app, at);
                 draw(&mut app);

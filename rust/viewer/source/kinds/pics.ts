@@ -1,0 +1,23 @@
+/* Pictures a browser can't show by itself: TIFF, TGA, EXR, HDR and Photoshop (.psd). HEIC opens where the system knows it. canvas(blob, ext), png(blob, ext) */
+import type { DataTextureLoaderTexData } from "three";
+import { TIFFLoader } from "three/examples/jsm/loaders/TIFFLoader.js";
+import { TGALoader } from "three/examples/jsm/loaders/TGALoader.js";
+import { EXRLoader } from "three/examples/jsm/loaders/EXRLoader.js";
+import { HDRLoader } from "three/examples/jsm/loaders/HDRLoader.js";
+import { FloatType, DataUtils } from "three";
+
+const put = (w: any, h: number | undefined, d: ArrayBufferView | undefined) => { const c = document.createElement("canvas"); c.width = w; c.height = h!; c.getContext("2d")!.putImageData(new ImageData(((d instanceof Uint8ClampedArray ? d : new Uint8ClampedArray(d!.buffer, d!.byteOffset, w * h! * 4)) as ImageDataArray), w, h), 0, 0); return c; };
+/* light that is brighter than a screen: bring it down softly */
+function tone(t: DataTextureLoaderTexData, flip: boolean) { const { width: w, height: h, data: a } = t, n = a!.length / (w! * h!), half = a instanceof Uint16Array, o = new Uint8ClampedArray(w! * h! * 4), v = (i: number) => (half ? DataUtils.fromHalfFloat(a[i]) : a![i]); let s = 0, m = 0; for (let i = 0; i < w! * h!; i += 7) { const l = .21 * v(i * n) + .72 * v(i * n + (n > 2 ? 1 : 0)) + .07 * v(i * n + (n > 2 ? 2 : 0)); if (l > 0 && Number.isFinite(l)) { s += Math.log(l); m++; } } const k = .18 / Math.max(1e-6, Math.exp(s / Math.max(1, m))), g = Math.min(4, Math.max(.05, k)); for (let y = 0; y < h!; y++) for (let x = 0; x < w!; x++) { const i = ((flip ? h! - 1 - y : y) * w! + x) * n, j = (y * w! + x) * 4; for (let c = 0; c < 3; c++) { let q = Math.max(0, v(i + (n > 2 ? c : 0)) * g); q = q * (1 + q / 16) / (1 + q); o[j + c] = 255 * (q <= .0031308 ? 12.92 * q : 1.055 * q ** (1 / 2.4) - .055); } o[j + 3] = n === 4 ? Math.round(Math.min(1, v(i + 3)) * 255) : 255; } return put(w, h, o); }
+function psd(buf: ArrayBuffer) {
+  const v = new DataView(buf); if (v.getUint32(0) !== 0x38425053) throw new Error("not psd"); const big = v.getUint16(4) === 2, n = v.getUint16(12), h = v.getUint32(14), w = v.getUint32(18), bits = v.getUint16(22), mode = v.getUint16(24); let p = 26; const pal = p + 4; p += 4 + v.getUint32(p); p += 4 + v.getUint32(p); p += big ? 8 + Number(v.getBigUint64(p)) : 4 + v.getUint32(p); const zip = v.getUint16(p); p += 2; if (zip > 1 || (bits !== 8 && bits !== 16)) throw new Error("this psd is kept in a way that isn't read here");
+  const bpp = bits / 8, C: Uint8Array<ArrayBuffer>[] = []; if (zip === 0) for (let c = 0; c < n; c++) { C.push(new Uint8Array(buf, p, w * h * bpp)); p += w * h * bpp; } else { const L = []; for (let i = 0; i < n * h; i++, p += big ? 4 : 2) L.push(big ? v.getUint32(p) : v.getUint16(p)); const u = new Uint8Array(buf); for (let c = 0; c < n; c++) { const o = new Uint8Array(w * h * bpp); let q = 0; for (let y = 0; y < h; y++) { const e = p + L[c * h + y]; while (p < e) { const b = v.getInt8(p++); if (b >= 0) { o.set(u.subarray(p, p + b + 1), q); p += b + 1; q += b + 1; } else if (b !== -128) { o.fill(u[p++], q, q + 1 - b); q += 1 - b; } } } C.push(o); } }
+  const o = new Uint8ClampedArray(w * h * 4), P = new Uint8Array(buf, pal, 768); for (let i = 0; i < w * h; i++) { const g = (c: number) => C[c][i * bpp], j = i * 4; let a = 255; if (mode === 3) { o[j] = g(0); o[j + 1] = g(1); o[j + 2] = g(2); if (n > 3) a = g(3); } else if (mode === 4) { const k = g(3) / 255; for (let c = 0; c < 3; c++) o[j + c] = g(c) * k; if (n > 4) a = g(4); } else if (mode === 2) { const x = g(0); o[j] = P[x]; o[j + 1] = P[x + 256]; o[j + 2] = P[x + 512]; } else { o[j] = o[j + 1] = o[j + 2] = g(0); if (n > 1) a = g(1); } o[j + 3] = a; } return put(w, h, o);
+}
+export async function canvas(blob: File, ext: string) {
+  if (/^hei[cf]$/.test(ext)) { const b = await createImageBitmap(blob), c = document.createElement("canvas"); c.width = b.width; c.height = b.height; c.getContext("2d")!.drawImage(b, 0, 0); return c; } const buf = await blob.arrayBuffer();
+  if (/^tiff?$/.test(ext)) { const t = new TIFFLoader().parse(buf); return put(t.width, t.height, t.data); }
+  if (ext === "tga") { const t = new TGALoader().parse(buf); return put(t.width, t.height, t.data); }
+  if (ext === "exr") return tone(new EXRLoader().setDataType(FloatType).parse(buf), true); if (ext === "hdr") return tone(new HDRLoader().setDataType(FloatType).parse(buf), false); return psd(buf);
+}
+export async function png(blob: File, ext: string) { const c = await canvas(blob, ext); return new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error("memory"))), "image/png")); }

@@ -4,7 +4,7 @@ import { LOST, Net } from "./net.js";
 import { esc, highlightMatch, markdown, plain, plainSnippet, speechChunks, splitReference } from "./words.js";
 import * as model from "./model.js";
 import { ReplyReveal, settled, visibleProse } from "./writing.js";
-import { sloppy } from "./sloppy.js";
+import { mascot } from "./mascot.js";
 import { closeDialog, confirmDialog, isDialogOpen, promptDialog } from "./dialog.js";
 import { attachSheetDrag, setupEdgeBack, setupRowGestures } from "./gestures.js";
 
@@ -1266,7 +1266,7 @@ function home() {
     if (!rows.length) {
       rows.push([
         "empty-search",
-        `<div class="empty-state">${sloppy("search")}<b>No matches</b><p>Try a different title or project name.</p></div>`,
+        `<div class="empty-state">${mascot("search")}<b>No matches</b><p>Try a different title or project name.</p></div>`,
       ]);
     }
     patch($("group"), rows);
@@ -1297,7 +1297,7 @@ function home() {
     if (!currentList.length) {
       rows.push([
         `empty-${S.tab}`,
-        `<div class="empty-state">${sloppy(shell.loaded ? emptyScene : net.connected ? "work" : "offline")}<b>${shell.loaded ? esc(emptyTitle) : "Loading…"}</b><p>${shell.loaded ? esc(emptySub) : "Connecting to your laptop."}</p></div>`,
+        `<div class="empty-state">${mascot(shell.loaded ? emptyScene : net.connected ? "work" : "offline")}<b>${shell.loaded ? esc(emptyTitle) : "Loading…"}</b><p>${shell.loaded ? esc(emptySub) : "Connecting to your laptop."}</p></div>`,
       ]);
     }
     if (currentList.length > most) {
@@ -1547,6 +1547,7 @@ class Talk {
           if (block?.type !== "image") continue;
           delete block.data;
           if (block.source?.type === "base64") delete block.source.data;
+          if (block.file) delete block.file.base64;
         }
       }
       Object.assign(request, { state: "ready", data });
@@ -1627,7 +1628,7 @@ class Talk {
         for (const block of blocks) {
           if (block?.type === "image") {
             if (block.source && block.source.type !== "base64") continue;
-            const mediaType = String(block.source?.media_type ?? block.mimeType ?? "").toLowerCase();
+            const mediaType = String(block.source?.media_type ?? block.file?.type ?? block.mimeType ?? "").toLowerCase();
             if (["image/gif", "image/jpeg", "image/png", "image/webp"].includes(mediaType) && imgIndex < 8) {
               const key = `tool-img ${this.id} ${item.id} ${imgIndex}`;
               const entry = pictureEntry(key, { _tag: "tool-output-image", threadId: this.id ?? "", itemId: item.id, index: imgIndex });
@@ -4123,7 +4124,7 @@ function drawIdeas() {
     for (const item of mine) rows.push([item.source, ideaRowHtml(item)]);
   }
   if (!openList.length) {
-    rows.push(["none", `<div class="empty-state">${sloppy("idea")}<b>${doneList.length ? "No open ideas" : "No ideas yet"}</b><p>Write one below.</p></div>`]);
+    rows.push(["none", `<div class="empty-state">${mascot("idea")}<b>${doneList.length ? "No open ideas" : "No ideas yet"}</b><p>Write one below.</p></div>`]);
   }
   if (doneList.length) {
     rows.push([
@@ -5284,7 +5285,7 @@ addEventListener("online", wake);
 function door(problem) {
   const element = $("door");
   element.hidden = false;
-  element.innerHTML = `${sloppy("lock", 148)}
+  element.innerHTML = `${mascot("lock", 148)}
     <h1>Slop Factory</h1>
     <p class="door-sub">Connect this phone</p>
     <div class="door-steps">

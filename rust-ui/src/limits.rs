@@ -5,12 +5,16 @@ use crate::bar::{icon_button, square};
 use crate::clock;
 use crate::motion;
 use crate::order::{Drawn, One, Page};
+use crate::peek::Keyed;
+use crate::reader::Hint;
 use crate::theme::{self, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, Id, Painter, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 use serde_json::{Value, json};
 
 /// Limits that were read so many milliseconds ago are read again when the person looks at them.
 const OLD: i64 = 120_000;
+/// The same while they only stand below the list.
+const LATER: i64 = 600_000;
 
 #[derive(Debug, PartialEq)]
 pub struct Reading {
@@ -21,6 +25,10 @@ pub struct Reading {
 }
 
 impl Reading {
+    pub fn is(&self, kind: &str) -> bool {
+        self.kind == kind
+    }
+
     fn name(&self) -> &str {
         match self.kind.as_str() {
             "session" => "5-hour limit",
@@ -116,6 +124,20 @@ pub fn groups(limits: &Value, now: i64) -> Vec<Group> {
     if readings.is_empty() { Vec::new() } else { vec![Group { name: None, readings }] }
 }
 
+/// The group that stands for the account where there is room for one: Gemini for Antigravity.
+pub fn front(groups: &[Group]) -> Option<&Group> {
+    let is_gemini = |group: &&Group| group.name.as_deref().is_some_and(|it| it.to_ascii_lowercase().contains("gemini"));
+    groups.iter().find(is_gemini).or_else(|| groups.first())
+}
+
+/// What the two layers of the ring in the strip show: the long limit outside and the short one inside. An account with
+/// several pools shows the fullest of each, and one with a single limit has one ring.
+fn layers(groups: &[Group]) -> (Option<f32>, Option<f32>) {
+    let readings = || groups.iter().flat_map(|group| &group.readings);
+    let most = |short: bool| readings().filter(|it| it.is("session") == short).map(|it| it.used).reduce(f32::max);
+    (most(false), most(true))
+}
+
 /// Why an account shows no limits.
 fn notice(limits: &Value) -> &str {
     let given = limits["unavailable"]["message"].as_str();
@@ -149,45 +171,105 @@ pub fn ring(painter: &Painter, center: Pos2, used: f32) {
     ring_in(painter, center, used, color(used));
 }
 
+pub fn wide_ring(painter: &Painter, center: Pos2, radius: f32, used: f32) {
+    arc_in(painter, center, radius, used, color(used));
+}
+
 /// A ring of which so many percent have this color.
 pub fn ring_in(painter: &Painter, center: Pos2, used: f32, color: Color32) {
-    painter.circle_stroke(center, 7.0, egui::Stroke::new(2.0, tint(theme::text(), 0.15)));
+    arc_in(painter, center, 7.0, used, color);
+}
+
+fn arc_in(painter: &Painter, center: Pos2, radius: f32, used: f32, color: Color32) {
+    painter.circle_stroke(center, radius, egui::Stroke::new(2.0, tint(theme::text(), 0.15)));
     if used >= 0.5 {
         let steps = 32;
         let arc: Vec<Pos2> = (0..=steps)
             .map(|step| step as f32 / steps as f32 * used / 100.0 * std::f32::consts::TAU)
-            .map(|angle| center + Vec2::angled(angle - std::f32::consts::FRAC_PI_2) * 7.0)
+            .map(|angle| center + Vec2::angled(angle - std::f32::consts::FRAC_PI_2) * radius)
             .collect();
         painter.line(arc, egui::Stroke::new(2.0, color));
     }
 }
 
 impl App {
-    /// The account that is chosen in the message box with its rings, from the right end of the bottom bar to `most_left`. All of it is one
-    /// button for the usage page.
-    pub fn plan_button(&mut self, ui: &Ui, right: f32, line: f32, most_left: f32) {
+    /// How much of its limit the account of the message box used, as a ring in the strip at the left: the
+    /// week outside, the five hours and their number inside. It opens the usage page.
+    pub fn limits_button(&mut self, ui: &Ui, rect: Rect) {
         let painter = ui.painter();
-        let behind = painter.add(egui::Shape::Noop);
-        let (left, about) = self.plan_with_keys(painter, right, line, most_left);
-        let button = Rect::from_min_max(pos2(left - 8.0, line - 5.0), pos2(right + 8.0, line + 21.0));
-        let response = ui.interact(button, ui.scope_id().with("usage"), Sense::click());
+        let mut unseen = painter.clone();
+        unseen.set_invisible();
+        let (_, about) = self.plan_with_keys(&unseen, 0.0, 0.0, -10_000.0);
+        let response = ui.interact(rect, ui.scope_id().with("usage"), Sense::click());
         let near = crate::motion::lit(ui, &response, response.hovered());
-        painter.set(behind, egui::Shape::rect_filled(button, 8.0, tint(theme::hover(), near)));
+        painter.rect_filled(rect, 8.0, tint(theme::hover(), near));
         crate::keyboard::ring(painter, &response, 8.0);
+        let provider = self.config.provider(&self.chosen_model().instance_id).map(|it| &it["usageLimits"]);
+        let groups = provider.filter(|limits| !limits.is_null()).map(|limits| groups(limits, self.now));
+        let (outer, inner) = layers(groups.as_deref().unwrap_or_default());
+        match outer.or(inner) {
+            Some(only) => {
+                wide_ring(painter, rect.center(), 13.0, only);
+                if let Some(inner) = inner.filter(|_| outer.is_some()) {
+                    wide_ring(painter, rect.center(), 9.5, inner);
+                }
+                let number = inner.unwrap_or(only);
+                let size = if number >= 99.5 { 6.5 } else { 8.0 };
+                let words = xs(theme::text()).size(size, 10.0).weight(700.0);
+                let words = words.lay(painter, &format!("{number:.0}"), 24.0);
+                painter.galley(rect.center() - words.size() / 2.0, words, theme::text());
+            }
+            None => icons::GAUGE.draw(painter, rect.center(), 18.0, theme::icon()),
+        }
         let enabled = ui.is_enabled();
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, "Usage"));
         self.peek.record(response.rect, "usage.open");
-        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(about);
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(about);
         if response.clicked() && self.run_command(ui, "usage.open") {
             self.log_command("usage.open", None);
         }
     }
 
-    /// Where the button begins when it has all the room it wants.
-    pub fn plan_left(&self, painter: &Painter, right: f32, line: f32) -> f32 {
-        let mut unseen = painter.clone();
-        unseen.set_invisible();
-        self.plan_with_keys(&unseen, right, line, right - 10_000.0).0 - 8.0
+    /// A small bar for each account that tells of its plan, as far as there is room. Gives whether there are any.
+    pub fn limit_bars(&mut self, ui: &Ui, area: Rect) -> bool {
+        let accounts = self.config.providers.iter().filter_map(|provider| {
+            let id = provider["instanceId"].as_str()?;
+            let used =
+                self.groups_of(id).iter().flat_map(|group| &group.readings).map(|it| it.used).reduce(f32::max)?;
+            Some((id.to_owned(), used))
+        });
+        let accounts: Vec<_> = accounts.take(3).collect();
+        if accounts.is_empty() {
+            return false;
+        }
+        let wide = (area.width() - 12.0 * (accounts.len() as f32 - 1.0)) / accounts.len() as f32;
+        let painter = ui.painter();
+        let response = ui.interact(area, ui.scope_id().with("usage"), Sense::click());
+        for (number, (id, used)) in accounts.iter().enumerate() {
+            let left = area.left() + number as f32 * (wide + 12.0);
+            self.provider_mark(painter, pos2(left + 6.0, area.top() + 8.0), 12.0, id, false);
+            let color = if response.hovered() { theme::text() } else { theme::muted() };
+            let part = xs(color).size(11.0, 14.0).lay(painter, &format!("{used:.0}%"), 40.0);
+            let end = left + wide - part.size().x;
+            xs(color).size(11.0, 14.0).within(
+                painter,
+                pos2(left + 16.0, area.top() + 1.0),
+                &self.config.account_name(id),
+                end - left - 20.0,
+            );
+            painter.galley(pos2(end, area.top() + 1.0), part, color);
+            let bar = Rect::from_min_size(pos2(left, area.top() + 20.0), vec2(wide, 5.0));
+            theme::fill(painter, bar, 2.5, tint(theme::text(), 0.12));
+            let full = (wide * (used / 100.0).clamp(0.0, 1.0)).max(5.0);
+            theme::fill(painter, bar.with_max_x(left + full), 2.5, self::color(*used));
+        }
+        crate::keyboard::ring(painter, &response, 6.0);
+        crate::keyboard::named(ui, &response, "Usage");
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if response.keys(self, "Usage", "usage.open").clicked() && self.run_command(ui, "usage.open") {
+            self.log_command("usage.open", None);
+        }
+        true
     }
 
     /// The owner knows the shortcut, so it shows only in the tooltip and not beside the rings.
@@ -241,15 +323,7 @@ impl App {
             |reading: &Reading| reading.left.as_ref().map(|left| xs(theme::muted()).lay(painter, left, 80.0));
         // In the bottom bar, show only the primary group (Gemini for Google Antigravity) just like single-pool
         // accounts, with reset times and no extra group prefix. Clicking still opens all groups on the Usage page.
-        let bar_group = if groups.len() > 1 {
-            groups
-                .iter()
-                .find(|group| group.name.as_deref().is_some_and(|n| n.to_ascii_lowercase().contains("gemini")))
-                .or_else(|| groups.first())
-        } else {
-            groups.first()
-        };
-        let bar_readings = bar_group.map(|group| group.readings.as_slice()).unwrap_or_default();
+        let bar_readings = front(&groups).map(|group| group.readings.as_slice()).unwrap_or_default();
         // With little room the times go first, and then what is left over. The words of the mouse still say all.
         let has_times = {
             let rings: f32 = bar_readings.iter().map(|reading| number(reading).size().x + 36.0).sum();
@@ -310,13 +384,17 @@ impl App {
             return;
         }
         let shown = focused.then(|| self.chosen_model().instance_id);
-        if shown == self.limits_seen {
+        // While they stand below the list they are kept fresh there too.
+        let stays = shown == self.limits_seen;
+        let in_foot = self.stored.look.stats.iter().any(|it| it == "five" || it == "week");
+        if stays && (!in_foot || self.now - self.limits_asked < LATER) {
             return;
         }
         self.limits_seen.clone_from(&shown);
         let Some(id) = shown else { return };
         let checked = self.config.provider(&id).and_then(|provider| provider["usageLimits"]["checkedAt"].as_str());
-        if checked.and_then(clock::parse).is_some_and(|at| self.now - at > OLD) {
+        if checked.and_then(clock::parse).is_some_and(|at| self.now - at > if stays { LATER } else { OLD }) {
+            self.limits_asked = self.now;
             self.ask("server.refreshProviders", json!({ "limitsOnly": true, "instanceId": id }), Topic::Quiet);
         }
     }
@@ -449,7 +527,6 @@ impl App {
         let width = (area.width() - 48.0).min(720.0);
         let left = area.center().x - width / 2.0;
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area));
-        let mut notices = Vec::new();
         let (mut newest, mut any) = (0, false);
         for provider in &self.config.providers {
             let limits = &provider["usageLimits"];
@@ -461,16 +538,12 @@ impl App {
             if !groups(limits, self.now).is_empty() {
                 newest = newest.max(limits["checkedAt"].as_str().and_then(clock::parse).unwrap_or(0));
             }
-            let silent = limits["unavailable"]["reason"] == "unsupported" && limits["unavailable"]["message"].is_null();
-            if !self.has_place_in_order(id) && !silent {
-                notices.push(format!("{}: {}", self.title_of(id).0, notice(limits)));
-            }
         }
         let mut again = false;
         egui::ScrollArea::vertical().id_salt("usage").auto_shrink(false).show(&mut inside, |ui| {
             let top = ui.max_rect().top();
             let painter = ui.painter().clone();
-            let mut y = top + 20.0;
+            let mut y = top + 8.0;
             if newest > 0 {
                 let ago = clock::ago(newest, self.now);
                 let words = if ago == "now" { "Checked just now".into() } else { format!("Checked {ago} ago") };
@@ -480,18 +553,11 @@ impl App {
             again = icon_button(ui, button, "Refresh limits", icons::REFRESH_CW, 14.0, theme::muted()).clicked();
             y += 36.0;
             if any {
-                let words = xs(theme::muted()).wrap(&painter, self.about_order(), width);
-                let tall = words.size().y;
-                theme::label(ui, pos2(left, y), words, theme::muted());
-                y = self.order_list(ui, Page::Usage, left, width, y + tall + 10.0);
-            } else if notices.is_empty() {
+                y = self.order_list(ui, Page::Usage, left, width, y);
+            } else {
                 let words = sm(theme::muted()).lay(&painter, "None of your agents reports a plan limit.", width);
                 theme::label(ui, pos2(left + (width - words.size().x) / 2.0, y + 48.0), words, theme::muted());
                 y += 116.0;
-            }
-            for notice in &notices {
-                xs(theme::muted()).fit(ui, pos2(left, y), notice, width);
-                y += 24.0;
             }
             ui.allocate_rect(Rect::from_min_max(pos2(left, top), pos2(left + width, y + 48.0)), Sense::hover());
         });
@@ -527,9 +593,8 @@ mod tests {
     }
 
     #[test]
-    fn the_whole_account_at_the_right_opens_the_usage_page() {
-        // At its ends and between its parts.
-        for x in [1190.0, 1150.0, 1120.0, 1092.0] {
+    fn the_ring_in_the_strip_at_the_left_opens_the_usage_page() {
+        for x in [26.0, 40.0, 54.0] {
             let mut app = with_accounts();
             let ctx = app.ctx.clone();
             let draw = |app: &mut App, events: Vec<egui::Event>| {
@@ -537,7 +602,7 @@ mod tests {
                 let input = egui::RawInput { screen_rect, events, ..Default::default() };
                 ctx.run_ui(input, |ui| app.window(ui)).textures_delta.clear();
             };
-            let at = pos2(x, 783.0);
+            let at = pos2(x, 695.0);
             let press = |pressed| egui::Event::PointerButton {
                 pos: at,
                 button: egui::PointerButton::Primary,
@@ -585,6 +650,25 @@ mod tests {
         assert_eq!(notice(&json!({ "unavailable": { "reason": "probeFailed" } })), "Could not read limits.");
         let given = json!({ "unavailable": { "reason": "unsupported", "message": "Look there." } });
         assert_eq!(notice(&given), "Look there.");
+    }
+
+    #[test]
+    fn the_week_is_the_outer_layer_and_the_five_hours_the_inner_one() {
+        let of = |windows: Value| layers(&groups(&json!({ "windows": windows }), 0));
+        let five = json!({ "kind": "session", "label": "Session", "usedPercent": 30 });
+        let week = json!({ "kind": "weekly", "label": "Weekly", "usedPercent": 70 });
+        assert_eq!(of(json!([five, week])), (Some(70.0), Some(30.0)));
+        assert_eq!(of(json!([week])), (Some(70.0), None));
+        assert_eq!(of(json!([five])), (None, Some(30.0)));
+        assert_eq!(of(json!([])), (None, None));
+        let of_pool = |window: &Value, pool: &str, used: i64| {
+            let mut window = window.clone();
+            (window["group"], window["usedPercent"]) = (json!(pool), json!(used));
+            window
+        };
+        let pools =
+            json!([of_pool(&five, "A", 10), of_pool(&week, "A", 80), of_pool(&five, "B", 60), of_pool(&week, "B", 20)]);
+        assert_eq!(of(pools), (Some(80.0), Some(60.0)));
     }
 
     #[test]

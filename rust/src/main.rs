@@ -1,9 +1,11 @@
 //! The Slop Factory server in Rust, written to compare with the original in `apps/server`.
 
 mod activity;
+pub mod agents;
 mod assets;
 mod attachments;
 mod auth;
+mod backup;
 mod branches;
 mod clients;
 mod config;
@@ -11,12 +13,17 @@ mod core;
 mod db;
 mod extra;
 mod files;
+mod folder_commands;
 mod forge;
 mod git_actions;
 mod home;
+pub mod keychain;
+mod mcp_servers;
 mod media;
 mod message_search;
 mod meters;
+mod moved;
+mod outside;
 mod paths;
 mod phone_page;
 mod phone_push;
@@ -25,6 +32,7 @@ mod pressure;
 mod previews;
 mod registry;
 mod removals;
+mod repositories;
 mod reservations;
 mod review;
 mod rpc;
@@ -37,7 +45,9 @@ mod terminal;
 mod thread;
 mod time;
 pub mod tips;
+mod upkeep;
 mod usage;
+mod viewer_page;
 mod wire;
 mod workspaces;
 
@@ -87,6 +97,7 @@ fn modules(
     rpc::register(registry);
     registry::register(registry);
     phone_page::register(registry);
+    viewer_page::register(registry);
     phone_push::register(registry);
     previews::register(registry);
     activity::register(registry);
@@ -95,6 +106,7 @@ fn modules(
     files::register(registry);
     forge::register(registry);
     search::register(registry);
+    repositories::register(registry);
     review::register(registry);
     branches::register(registry);
     git_actions::register(registry);
@@ -108,6 +120,11 @@ fn modules(
     secrets::register(registry, config);
     core::register(registry, config);
     usage::register(registry);
+    outside::register(registry);
+    backup::register(registry);
+    moved::register(registry, data_dir);
+    mcp_servers::register(registry, data_dir);
+    folder_commands::register(registry);
     Ok(())
 }
 
@@ -226,6 +243,7 @@ pub fn check_allowed(folder: &Path) -> Result<PathBuf, Failure> {
 }
 
 /// The account of the list that a new thread takes when the wanted one is nearly used, for the window.
+pub use backup::put_in_place;
 pub use core::for_new_thread;
 pub use core::provide_cli;
 pub use phone_page::{provide_bar_colors, provide_look, provide_update};
@@ -412,6 +430,13 @@ async fn history(
         // Only the original folds work away, so nobody can ask this server for the rest of it.
         return broken("folded work can only be read by the server that folded it".into());
     }
+    if outside::is_outside(&thread_id) {
+        return match outside::older(&app, &thread_id, given("cursor")).await {
+            Ok(Some(page)) => json_response(StatusCode::OK, page),
+            Ok(None) => no_thread(),
+            Err(error) => broken(error),
+        };
+    }
     let asked = thread::Asked {
         cursor: given("cursor").trim().to_owned(),
         through: Some(given("throughEntryId").trim().to_owned()).filter(|id| !id.is_empty()),
@@ -544,7 +569,9 @@ async fn serve(
     tokio::spawn(activity::follow_threads(app.clone()));
     tokio::spawn(preferences::follow(app.clone()));
     tokio::spawn(shortcuts::follow(app.clone()));
+    tokio::spawn(moved::follow(app.clone()));
     tokio::spawn(secrets::sweep(app.clone()));
+    tokio::spawn(upkeep::follow(app.clone()));
     tokio::spawn(core::settle_quiet_threads(app.clone()));
     tokio::spawn(core::judge_endings(app.clone()));
     tokio::spawn(core::close_idle_agents(app.clone()));

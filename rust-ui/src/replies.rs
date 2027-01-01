@@ -5,6 +5,7 @@ use crate::bar::{icon_button, square};
 use crate::composer::{button, take_shortcut};
 use crate::minimap::plain;
 use crate::model::Item;
+use crate::reader::Hint;
 use crate::theme::{self, Icon, icons, sm, tint, xs};
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -215,7 +216,7 @@ impl App {
             let response = ui.interact(files, ui.scope_id().with("files too"), Sense::click());
             crate::keyboard::ring(&painter, &response, 8.0);
             if !with_files {
-                response.on_hover_text("Only a thread with a worktree of its own can take its files back.");
+                response.hint("Only a thread with a worktree of its own can take its files back.");
             } else if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 answer = Some(Some(true));
             }
@@ -330,9 +331,7 @@ pub fn strip(ui: &Ui, frame: Rect, icon: Icon, end: &str) -> (Rect, bool) {
     let cross = square(strip.right() - 27.0, strip.top() + 4.0, 24.0);
     (
         strip,
-        crate::bar::icon_control(ui, cross, end, icons::X, 14.0, theme::muted())
-            .on_hover_text(format!("{end} (Esc)"))
-            .clicked(),
+        crate::bar::icon_control(ui, cross, end, icons::X, 14.0, theme::muted()).hint(format!("{end} (Esc)")).clicked(),
     )
 }
 

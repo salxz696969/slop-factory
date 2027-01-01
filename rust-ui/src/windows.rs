@@ -2,12 +2,12 @@
 //! inside, the fonts and the pictures are there once.
 
 use crate::app::App;
-use crate::composer::take_shortcut;
 use crate::notices::Notices;
 use crate::stored::Stored;
 use crate::tab_drag::{ActiveCrossDrag, PendingDrop, TabTransfer};
 use crate::theme::{self, icons, sm};
-use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2};
+use crate::webview::notices::Choice;
+use eframe::egui::{self, Rect, Ui, ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -25,7 +25,7 @@ pub fn waker(ctx: &egui::Context) -> impl Fn() + Send + 'static {
 }
 
 /// The same after a dialog of Windows. Its window comes to the front, also when another one was used meanwhile.
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(windows)]
 pub fn answered(ctx: &egui::Context) -> impl Fn() + Send + 'static {
     let (ctx, window) = (ctx.clone(), ctx.viewport_id());
     move || ctx.send_viewport_cmd_to(window, ViewportCommand::Focus)
@@ -54,6 +54,8 @@ pub struct Windows {
     noted: i64,
     notices: Notices,
     talk: crate::talk::Talk,
+    #[cfg(target_os = "macos")]
+    menu_bar: crate::menu_bar::MenuBar,
 }
 
 impl Windows {
@@ -73,6 +75,8 @@ impl Windows {
             noted: 0,
             notices,
             talk: Default::default(),
+            #[cfg(target_os = "macos")]
+            menu_bar: Default::default(),
         }
     }
 
@@ -94,6 +98,7 @@ impl Windows {
         } else if let Some(near) = near {
             builder = builder.with_position(near.min + vec2(32.0, 32.0));
         }
+        let builder = crate::under_title_bar(builder);
         self.extras.push(Extra { id, number: self.count, builder, app: Arc::new(Mutex::new(app)) });
         ctx.request_repaint();
     }
@@ -166,9 +171,22 @@ impl Windows {
             seen.extend(app.thread_in_front(extra.id));
         }
         let news = self.notices.follow(&self.main.shell, in_app, &seen, ctx);
+        if let Some((thread, _)) = news.first() {
+            let asks = |id: &String| {
+                self.main.shell.threads.get(id).is_some_and(|it| it.group() == crate::model::Group::Input)
+            };
+            crate::sounds::tell(asks(thread) || news.iter().any(|(id, _)| asks(id)));
+        }
         self.talk(&news, ctx);
-        while let Some(thread) = self.notices.clicked() {
-            self.show_clicked(ctx, &thread);
+        while let Some((thread, asked, choice)) = self.notices.clicked() {
+            let request = self.main.shell.threads.get(&thread).and_then(|it| it.pending_runtime_request.as_ref());
+            let still_asks = request.is_some_and(|request| request.id == asked && !asked.is_empty());
+            match choice {
+                Choice::Allow if still_asks => self.main.decide_for(&thread, &asked, "accept"),
+                Choice::No if still_asks => self.main.decide_for(&thread, &asked, "decline"),
+                // Also when it was answered elsewhere: the person sees what became of it.
+                _ => self.show_clicked(ctx, &thread),
+            }
         }
     }
 
@@ -183,6 +201,24 @@ impl Windows {
             None => self.talk.follow(&mut self.main, ctx),
         }
         self.talk.tell_news(news, &self.main.shell, &self.main.config.settings);
+    }
+
+    /// What was chosen in the menus is for the window in front.
+    #[cfg(target_os = "macos")]
+    fn follow_menu_bar(&mut self, ctx: &egui::Context) {
+        let chosen = self.menu_bar.follow(&self.main, ctx);
+        if chosen.is_empty() {
+            return;
+        }
+        for extra in &self.extras {
+            let mut app = extra.app.lock().unwrap_or_else(PoisonError::into_inner);
+            if app.is_in_front(extra.id) {
+                app.chosen_in_menus.extend(chosen);
+                return ctx.request_repaint_of(extra.id);
+            }
+        }
+        self.main.chosen_in_menus.extend(chosen);
+        ctx.request_repaint_of(ViewportId::ROOT);
     }
 
     /// Handles clicks on the Windows tray icon, also while the window is minimized.
@@ -345,7 +381,7 @@ fn paint_drag_tab(p: &egui::Painter, area: Rect, drag: &ActiveCrossDrag) {
     let shades = crate::bar::Shades::of(drag.color);
     // Fill flush past the viewport bounds so Windows 11 DWM's rounded frame and border
     // form a single crisp edge without dark corner gaps or a competing inner outline.
-    theme::fill(p, area.expand(2.0), 0.0, shades.strip_front);
+    theme::fill(p, area.expand(2.0), 0.0, shades.front);
     #[cfg(not(windows))]
     theme::outline(p, area, 0.0, theme::tint(theme::text(), 0.22));
     p.circle_filled(pos2(area.left() + 18.0, area.center().y), 6.0, drag.color);
@@ -393,6 +429,8 @@ impl eframe::App for Windows {
         }
         self.notify(ctx);
         self.follow_tray(ctx);
+        #[cfg(target_os = "macos")]
+        self.follow_menu_bar(ctx);
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
@@ -426,6 +464,10 @@ impl eframe::App for Windows {
             self.note();
         }
         self.main.has_closed_windows = !self.closed.is_empty();
+        if let Some(on) = crate::reader::chosen(&ctx) {
+            self.main.stored.screen_reader = on;
+        }
+        crate::reader::follow(&ctx, self.main.stored.screen_reader);
         self.main.window(ui);
         let mut reopen_window = std::mem::take(&mut self.main.wants_reopen_window);
         let new = std::mem::take(&mut self.main.wanted_windows);
@@ -507,88 +549,6 @@ impl App {
         app.update = self.update.share();
         app.cross_drag = self.cross_drag.clone();
         app
-    }
-
-    /// The page of a new window or new tab: the project it is for.
-    /// Any non-archived project can be opened, even if it is already open in another tab.
-    pub fn choose_project(&mut self, ui: &mut Ui, area: Rect) {
-        let laptop = self.laptop.clone();
-        let projects =
-            self.shell.projects.iter().filter(|it| it.archived_at.is_none() && Some(&it.id) != laptop.as_ref());
-        let choices: Vec<(String, String)> = projects.map(|it| (it.id.clone(), it.title.clone())).collect();
-        let painter = ui.painter().clone();
-        let hint: &[&str] = if choices.is_empty() {
-            &["No projects yet. Add one below,", "or press Esc to go back."]
-        } else {
-            &["Press Esc to go back."]
-        };
-        let art = if choices.len() < 6 && crate::look::current().mascot && area.height() > 560.0 { 150.0 } else { 0.0 };
-        let height = art + 100.0 + hint.len() as f32 * 20.0 + choices.len() as f32 * 42.0 + 36.0;
-        let wide = (area.width() - 40.0).min(384.0);
-        let left = area.center().x - wide / 2.0;
-        let mut top = (area.center().y - height / 2.0).max(area.top() + 24.0);
-        if art > 0.0 {
-            crate::mascot::paint(ui, pos2(area.center().x, top + art / 2.0), art, crate::mascot::Scene::Folder);
-            top += art + 6.0;
-        }
-        let mut middle = |look: theme::Type, words: &str, down: f32| {
-            let words = look.lay(&painter, words, area.width() - 40.0);
-            painter.galley(pos2(area.center().x - words.size().x / 2.0, top), words, look.color);
-            top += down;
-        };
-        let title = sm(theme::text()).size(30.0, 36.0).weight(850.0);
-        middle(title, "Which project", 36.0);
-        middle(title, "is this tab for?", 40.0);
-        for words in hint {
-            middle(sm(theme::muted()), words, 20.0);
-        }
-        top += 24.0;
-        let list = Rect::from_min_max(pos2(left, top), pos2(left + wide, area.bottom() - 16.0));
-        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
-        let mut chosen = None;
-        let mut add = false;
-        egui::ScrollArea::vertical().id_salt("choose").auto_shrink(false).show(&mut inside, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            // The ring around the line with the keyboard is a little larger than the line.
-            ui.set_clip_rect(ui.clip_rect().expand(4.0));
-            let mut first = None;
-            for (id, title) in &choices {
-                let (space, response) = ui.allocate_exact_size(vec2(wide, 42.0), Sense::click());
-                let row = space.with_max_y(space.bottom() - 6.0);
-                let since = crate::motion::mark(ui);
-                crate::key::plain(ui, &response, row, 10.0);
-                self.project_icon(ui, crate::bar::square(row.left() + 12.0, row.top() + 8.0, 20.0), id);
-                sm(theme::text()).weight(500.0).within(ui.painter(), row.min + vec2(40.0, 8.0), title, wide - 54.0);
-                crate::motion::press(ui, &response, since);
-                first.get_or_insert(response.id);
-                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    chosen = Some(id.clone());
-                }
-            }
-            let (space, response) = ui.allocate_exact_size(vec2(131.5, 36.0), Sense::click());
-            let row = space.with_min_y(space.top() + 8.0);
-            if response.hovered() {
-                theme::fill(ui.painter(), row, 8.0, theme::hover());
-            }
-            crate::keyboard::ring(ui.painter(), &response, 8.0);
-            icons::FOLDER_PLUS.at(ui.painter(), row.min + vec2(8.0, 6.0), 16.0, theme::text());
-            sm(theme::text()).weight(500.0).at(ui.painter(), row.min + vec2(28.0, 4.0), "New project…");
-            // The keyboard begins at the first line, and the arrows go on from there.
-            if ui.memory(|memory| memory.focused()).is_none() {
-                ui.memory_mut(|memory| memory.request_focus(first.unwrap_or(response.id)));
-            }
-            add = response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
-        });
-        if ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape)) {
-            self.choosing = false;
-        }
-        if add {
-            self.choosing = false;
-            self.open_add_project();
-        }
-        if let Some(id) = chosen {
-            self.open_new_project_tab(id, None, None);
-        }
     }
 }
 

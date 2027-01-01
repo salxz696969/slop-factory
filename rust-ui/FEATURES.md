@@ -22,12 +22,61 @@ own (`cloud/rust-feat-*`); all of them are merged here, and their notes stand be
 | 9     | Small windows                                | Done                                            |
 | 5, 15 | The browser in two places                    | Postponed by the owner. Nothing of it was built |
 
+## The window as an inbox
+
+- The strip at the left edge has "All" and a button for each open project, with the number of agents that wait for an answer. Below stand the limits, the activity and the settings.
+- The list beside it has all agents like mails: the title, when, the project and what it does now. A request can be answered there with "Allow" or "No".
+- "Studio" under Look, Layout is the other way to stand: the projects as tabs at the top, short rows in groups, and the limits below them. "Messages" is the one above.
+- A pet walks now and then on the message box or below the list of agents, or is off: "Pet" under Look. It reads while an agent works, is glad when the work is done, and can be patted and carried.
+- The heading over the chat has one button for the side panel, which has a tab each for changes, files, the browser and the repo. Its edge and that of the agents list can be dragged, and close them when they are pushed together. The terminal is behind the three dots.
+- A project is one folder. Several can stand beside each other: drag one from the edge over the chat, or choose "Open beside" in its menu or in the window behind "+". Each keeps its own side: an agent opens where its project is. Closing the last chat of a project, or "Take out of the split", ends it.
+- With more than one project in the list each has a heading with its agents below. A click closes it, and the pencil on it starts an agent there.
+- "+" opens a window with all projects over whatever is open. Typing finds one, Enter opens it, Cmd+Enter puts it beside.
+- On a Mac a project and its chats go along when their folder is moved or renamed. For older moves there is "Change folder..." in the menu of a project, and "Folder moved..." on a folder of chats from outside.
+- The answer to `/usage` is one line in the chat, and says when a limit is reached. A click shows all of it.
+- The ring at the limits has two layers: the week outside, the five hours inside with its number.
+- `/login`, `/logout`, `/new`, `/resume` and `/settings` belong to the window and are in the `/` list, as are the commands and skills in the project's own `.claude` folder (`projects.listCommands`). A sign-in opens its page in the browser by itself, once.
+- A dialog over the settings always comes to the front (`pages::to_front`). A quick tap brought both to the front together, and the settings hid it.
+- A picture opens with room around it, and a small one is not blown up.
+- Chats of agents that this app did not start (Claude Code, Codex and Copilot in a terminal or elsewhere) are among the agents of their project, or below the list by folder, when "Show chats from outside Slop Factory" is on in the settings. They can be read while they go on. A message starts an agent here that continues from a copy.
+- An agent dragged from the list over the chat splits it like the editor of VS Code: at the left, right, top or bottom, whichever is near the mouse, up to three in each direction. In the middle it opens there. The edges between them can be dragged, and a double click makes them even.
+- With several agents on the screen the side panel names the one whose files, changes and repo it shows. A click there chooses another, and what was in front stays in front.
+- Commands of a shell have colors wherever the chat shows them: in replies, in the lines of what an agent ran, when such a line is open, when an agent asks to run one, and in a message that begins with `!`. `src/highlight_shell.rs` reads them.
+- The list of folders for a new project leaves out those whose names begin with a dot, until one types the dot.
+- Buttons, the message box, menus and dialogs are glass with light on their edge. "Glass" under Look makes them and the strips solid.
+- Under Look there are 16 themes with letters of their own, 18 pictures behind the chat, 18 sounds of typing, and sounds for an agent that is done or needs you. All of it can be turned off, also with `slop look`.
+- On a Mac the window has no bar for its title, and the commands are in the menus at the top of the screen.
+
+## On every computer (January 2027)
+
+- One app for a Mac with Apple silicon or Intel, a setup for Windows, and a program for Linux. All update themselves.
+- Settings, MCP: tools that every agent gets, as a command or an address, with "Try" to see what they offer. Also `slop mcp`.
+- Settings, Advanced: the computer stays awake while agents work, projects can look for new commits, worktrees of deleted chats can go. All
+  chats and settings fit in one file with "Back up", and come back with "Restore...". Also `slop backup` and `slop restore`.
+- "Save as a file" in the menu of a chat, or `slop export`, writes it as Markdown.
+- The microphone in the message box writes what is said (Ctrl+Shift+Y), on a Mac and Windows. The sound stays on the computer.
+- "Screen reader support" under Advanced gives every button, field and text a name for VoiceOver, Narrator and Orca. Off at first.
+- On Windows a moved project folder is found again as on a Mac, and its voices can be chosen.
+
 ## Editing and reading
 
 - In a Markdown file, the columns button shows a live preview beside the source, or below it in a narrow pane.
-- In a file editor, Ctrl+D selects the word under the cursor and then adds the next match. Ctrl+Shift+L selects all matches. Type to replace them together or press Escape to return to one cursor.
+- In a file the keys of VS Code work: Ctrl+D adds the next match, Ctrl+Shift+L all of them, Alt+click and Ctrl+Alt+Up or Down more cursors, Alt+Up and Down move a line, Ctrl+/ makes a comment, F1 lists all of it. Ctrl+Tab goes to the file used before, Ctrl+Shift+[ and ] to the one beside it. On a Mac Ctrl is Command, but not for Ctrl+Tab.
+- The terminal shows the picture behind the chat, or the color of the theme without one.
+- On a Mac the browser beside the chat uses the web engine of the system. Agents use its pages there as on Windows: they read, click, type, drag, upload and take pictures, without the pointer of the person.
+- Agents can use the whole screen of a Mac too, after your yes for each thread. macOS asks once for Screen Recording and Accessibility. Esc on the keyboard takes the screen back.
+- On a Mac files are attached with the dialog of the system, and files copied in the Finder can be pasted into the message.
+- The person chooses what stands at the foot of the list (Settings → Appearance → Bottom bar, a right-click on it, or `slop look stats five,week,ram`): the 5-hour and 7-day limits, context, cost and tokens of today, working agents, RAM, CPU, GPU, network and disk. What does not fit on one line takes another.
+- A folder of chats from outside, and the archive, hide the open chat too when they are closed; their line is then bright.
+- On a Mac the meters show the graphics card, the disk, and Wi-Fi or cable too.
+- Files open in the Monaco editor, with colors for many languages and suggestions while you type. Suggestions come from the open files and the words of the language, not from the whole project.
+- Videos, sounds, 3D models, Word, Excel and PowerPoint files, tables, notebooks, diagrams, archives, fonts, books and maps open as a preview. For kinds that are also text, the eye button (`slop run file.togglePreview`) switches between preview and text.
+- Files that a finished reply names show as cards below it, with a first picture on a Mac. A click on a card or on a file you sent opens it beside the chat.
+- Pictures that an agent looked at, also screenshots that a tool gave back, show small below the line of the call. They are the ones the agent saw, also when the file is gone. A click opens one large.
+- Changes and Repo work in a folder with several repositories: a button chooses one of them, all, or what the agent of this chat edited, which needs no Git (`slop repos`, `slop edits`). A repository that Git cannot read says why.
+- Messages that wait for their turn stand back until the pointer is over them.
 - Hover over an assistant reply and click the speaker to read it aloud using the voice of the computer. Click again to stop.
-- Live talk says aloud what the agent of the open chat does while it works, in plain words, and sums up its reply. Other chats only say when they are finished, failed or need you. Turn it on with the speaker in the heading of a chat, with Ctrl+Alt+T, in the settings, or with `slop voice live`. It is off at first. Each line is a short question to the model for small texts, and none is asked when little is left of the plan.
+- Live talk says aloud what the agent of the open chat does while it works, in plain words, and sums up its reply. Other chats only say when they are finished, failed or need you. Turn it on with the speaker in the heading of a chat, with Ctrl+Alt+T, in the settings, or with `slop voice live`. It is off at first. In the settings you choose how it talks, calm or conversational, and on a Mac with the voice engine one of 17 voices, which you hear as you choose. The same voice reads replies aloud. Each line is a short question to the model for small texts, and none is asked when little is left of the plan.
 - Choose the destination project in the Ideas popup or full page before saving.
 
 ## New shortcuts
@@ -82,7 +131,7 @@ of its own, `/api/ideas`, because a phone may not read the activity log that `/a
 - **2:** Without known limits the button says "Usage", so that the page can always be reached.
 - **7:** Closing a tab worked only on its words, or at the end of a menu behind an arrow. A middle click on that arrow, where a cross
   stands elsewhere, did nothing. The cross took its place, and the menu opens with a right click.
-- **8:** "New window" and "New project" are not in the menu any more, but in the command palette. Ctrl+T and its page stay as they were.
+- **8:** "New window" and "New project" are not in the menu any more, but in the command palette. Ctrl+T opens the window behind "+".
   Without the dialog of Windows, or with a server on another computer, "Open folder" opens the list of folders in the window.
 
 - **21:** The buttons over a single terminal have the color of the terminal behind them and the same faint line around them, so that no words run
@@ -113,7 +162,7 @@ of its own, `/api/ideas`, because a phone may not read the activity log that `/a
   list of accounts, and a field below its words.
 - In a low window the message box scrolls after fewer lines, a question with its answers scrolls above the box, and the page for a
   new thread leaves out its heading.
-- The effort button shrinks to a gauge before the model name is cut.
+- The effort is a part of the button for the model: a bar for each level beside the name, and the slider at the end of the list of models.
 - The buttons over changes get a row of their own. The tree beside a file goes; the view "Files" has it too.
 
 Filmed afterwards at 480x320, 640x480 and 960x600: the message box still glides when it grows and is emptied, and a reply is still written out.
@@ -266,7 +315,7 @@ in the main chat" in the command palette.
 Choices:
 
 - It is for the window of the app, and nothing listens to the key while another program is in front.
-- A new tab that asks for its project closes, as with Escape.
+- The window behind "+" closes, as with Escape.
 - In a dialog that forgets its text when it is closed, such as "Add project", the text is gone as after Escape.
 
 Merged: `cloud/rust-features` had a version of its own, made at the same time. This one stayed. Taken over from there: its name `chat.focus`, that
@@ -343,6 +392,7 @@ Claude Code). A number that the model cannot do is refused with the range that i
 - "Recommended" sends nothing, so a later version of the agent decides anew. An account with a size of its own shows that as "Set for this account".
 - The percentage is of the chosen size. What Codex reports is 95% of it, because it keeps a rest for itself.
 - An own size stays with its thread: a new thread does not take it over. Another model of the same maker keeps it if it can do it.
+- "Compact" below the sizes has the agent summarize the chat now, or after its turn. `slop run composer.compact` does the same.
 - Another size counts from the next message on. A command that Codex left running in the background ends when it opens the conversation again.
 - A model that is in none of the lists shows what its agent says and offers no sizes.
 

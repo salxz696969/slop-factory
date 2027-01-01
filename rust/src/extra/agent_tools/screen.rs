@@ -1,5 +1,5 @@
-//! Agents use the whole screen of the laptop: they see it, click, type and press keys. No official CLI can do this on
-//! Windows, so every agent gets the same tools from here, whatever its account.
+//! Agents use the whole screen of the laptop: they see it, click, type and press keys. No official CLI can do this everywhere,
+//! so every agent gets the same tools from here, whatever its account.
 //!
 //! The mouse and the keyboard are one, so one thread at a time holds the screen. The person says yes once for each
 //! thread, in a card of the window, and takes the screen back with Esc on the keyboard or Stop in the window.
@@ -98,10 +98,10 @@ fn is_off(call: &ToolCall) -> bool {
 
 /// The screen is this thread's from here on, once the person said yes.
 async fn take(call: &ToolCall) -> Result<(), Refusal> {
-    if !cfg!(windows) {
+    if !slop_factory_screen::WORKS {
         return Err(refuse(
             "screen_unavailable",
-            "Screen control works only on Windows.",
+            "Screen control works only on Windows and on a Mac.",
         ));
     }
     if is_off(call) {

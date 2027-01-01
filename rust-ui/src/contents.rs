@@ -6,6 +6,7 @@ use crate::highlight;
 use crate::keyboard::field_id;
 use crate::mascot::Scene;
 use crate::palette::{foot, sheet_frame};
+use crate::reader::Hint;
 use crate::room;
 use crate::theme::{self, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
@@ -267,7 +268,7 @@ impl App {
                     painter.hline(line.x..=line.x + words.size().x, line.y, egui::Stroke::new(1.0, color));
                 }
                 painter.galley(at, words, color);
-                let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name);
+                let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(name);
                 if response.clicked() {
                     contents.wanted.ways[place] = !on;
                 }

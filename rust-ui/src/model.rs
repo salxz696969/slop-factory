@@ -113,6 +113,21 @@ pub struct Thread {
     pub last_visited_at: Option<i64>,
     #[serde(deserialize_with = "time")]
     pub deleted_at: Option<i64>,
+    pub outside: Option<Outside>,
+}
+
+/// Where a chat is from that another program started.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Outside {
+    /// The name of its program.
+    pub agent: String,
+    /// The folder it is listed under, and its name.
+    pub group: String,
+    pub name: String,
+    pub project: Option<String>,
+    /// An agent of this app can go on from a copy.
+    pub continues: bool,
 }
 
 /// How a reply that ended normally left the work, as a small model of the server read it.
@@ -167,8 +182,6 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Group; 4] = [Group::Done, Group::Input, Group::Working, Group::Archive];
-
     pub fn name(self) -> &'static str {
         match self {
             Group::Done => "Recently done",
@@ -192,11 +205,15 @@ impl Thread {
     }
 
     fn runtime(&self) -> Option<&str> {
+        // While the agent works itself, that counts more than what it has running beside that.
+        if let Some(active) = &self.activity_run_status {
+            return Some(active);
+        }
         let idle = self.status != "failed" && self.holds_completion();
-        if self.latest_run_id.is_none() && !idle && self.activity_run_status.is_none() {
+        if self.latest_run_id.is_none() && !idle {
             return None;
         }
-        Some(if idle { "idle" } else { self.activity_run_status.as_deref().unwrap_or(&self.status) })
+        Some(if idle { "idle" } else { &self.status })
     }
 
     fn asks(&self) -> Option<&str> {
@@ -269,8 +286,10 @@ impl Thread {
         self.settled_at.is_some()
     }
 
+    /// Whether an agent of this app works.
     pub fn is_running(&self) -> bool {
-        matches!(self.runtime(), Some("preparing" | "queued" | "starting" | "running" | "waiting"))
+        self.outside.is_none()
+            && matches!(self.runtime(), Some("preparing" | "queued" | "starting" | "running" | "waiting"))
     }
 
     /// Whether it can go on in another project: not while it works or asks something, and not when it
@@ -312,7 +331,8 @@ impl Thread {
 
     /// Helpers of a thread have rows of their own nowhere in the list.
     pub fn is_listed(&self) -> bool {
-        self.deleted_at.is_none()
+        self.outside.is_none()
+            && self.deleted_at.is_none()
             && self.archived_at.is_none()
             && self.lineage.relationship_to_parent.as_deref() != Some("subagent")
             && !self.lineage.side_chat
@@ -324,6 +344,8 @@ impl Thread {
 #[derive(Default)]
 pub struct Shell {
     pub loaded: bool,
+    /// The list of the chats from outside came. It takes a little longer than the other one.
+    pub outside_loaded: bool,
     pub projects: Vec<Project>,
     pub threads: HashMap<String, Thread>,
     /// How often the server told something new.
@@ -331,10 +353,15 @@ pub struct Shell {
 }
 
 impl Shell {
+    /// Whether there is such a thread, or could be.
+    pub fn may_have(&self, id: &str) -> bool {
+        self.threads.contains_key(id) || (!self.outside_loaded && id.starts_with("outside:"))
+    }
+
     /// The projects that were used last, at most eight.
     pub fn recent_projects(&self) -> Vec<String> {
         let mut latest: BTreeMap<&str, i64> = BTreeMap::new();
-        for thread in self.threads.values().filter(|thread| thread.deleted_at.is_none()) {
+        for thread in self.threads.values().filter(|it| it.deleted_at.is_none() && it.outside.is_none()) {
             let used = thread.latest_user_message_at.or(thread.created_at).unwrap_or(0);
             let known = latest.entry(&thread.project_id).or_insert(used);
             *known = used.max(*known);
@@ -357,8 +384,19 @@ impl Shell {
                 let snapshot = &mut item["snapshot"];
                 self.projects = read(snapshot["projects"].take());
                 let threads: Vec<Thread> = read(snapshot["threads"].take());
-                self.threads = threads.into_iter().map(|thread| (thread.id.clone(), thread)).collect();
+                self.threads.retain(|_, thread| thread.outside.is_some());
+                let threads = threads.into_iter().map(|thread| (thread.id.clone(), thread));
+                self.threads.extend(threads);
                 self.loaded = true;
+            }
+            Some("outside") => {
+                self.outside_loaded = true;
+                for id in item["removed"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                    self.threads.remove(id);
+                }
+                for thread in read::<Thread>(item["threads"].take()) {
+                    self.threads.insert(thread.id.clone(), thread);
+                }
             }
             Some("project.updated") => {
                 if let Some(project) = known(item["project"].take()) {
@@ -393,10 +431,16 @@ impl Shell {
 
     /// The threads of a project in one group, in the order of the list.
     pub fn in_group(&self, project: &str, group: Group) -> Vec<&Thread> {
+        self.listed(&[project], group)
+    }
+
+    /// The same for several projects.
+    pub fn listed(&self, projects: &[impl AsRef<str>], group: Group) -> Vec<&Thread> {
+        let is_there = |thread: &Thread| projects.iter().any(|project| project.as_ref() == thread.project_id);
         let mut threads: Vec<_> = self
             .threads
             .values()
-            .filter(|thread| thread.project_id == project && thread.is_listed() && thread.group() == group)
+            .filter(|thread| is_there(thread) && thread.is_listed() && thread.group() == group)
             .collect();
         threads.sort_by_key(|thread| {
             let time = match group {

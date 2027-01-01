@@ -25,27 +25,26 @@
   color-scheme: dark;
 
   /* The look of the window (rust-ui/src/look.rs). look.js puts another chosen one over these. */
-  --ground: #0a1020;
-  --paper: #111a2e;
-  --t1: #f4f8ff;
-  --t2: #c0c4cd;
-  --accent: #b6f03c;
-  --on: #060e22;
-  --focus: #b6f03c;
-  --second: #ffc14a;
-  --slime: #b6f03c;
-  --bubble: #3c5232;
-  --sheet: #1c2538;
-  --composer: #222b3e;
+  --ground: #0f0f1b;
+  --paper: #1a1a2b;
+  --t1: #ffffff;
+  --t2: #c4c4c9;
+  --accent: #2f69ec;
+  --on: #ffffff;
+  --focus: #2f69ec;
+  --second: #4c8dff;
+  --bubble: #274ca4;
+  --sheet: #252536;
+  --composer: #2b2b3b;
   --done: #2fd68c;
   --input: #ffc233;
   --info: #97c8ff;
   --danger: #ffb1b1;
-  --link: #bfdeff;
-  --link-here: #9bedb9;
-  --link-file: #ffd298;
-  --link-mail: #e2d2ff;
-  --link-thread: #86e9e3;
+  --link: #c9e4ff;
+  --link-here: #a5efc0;
+  --link-file: #ffdcae;
+  --link-mail: #e7d9ff;
+  --link-thread: #a0ede9;
   --u-warn: #ffc233;
   --u-crit: #ff6b6b;
 
@@ -62,26 +61,23 @@
   --glass-hi: color-mix(in srgb, var(--sheet) 84%, transparent);
   --blur: saturate(180%) blur(22px);
 
-  /* Keys (rust-ui/src/key.rs): how far a cap stands above its case, the wall below it and the line around both */
-  --up: 4px;
-  --wall: 45%;
-  --night: #000;
-  --rim: color-mix(in srgb, var(--ground) 45%, #000);
-  --shine: rgb(255 255 255 / 0.2);
+  /* Buttons (rust-ui/src/key.rs): the light on their edge */
+  --lit: rgb(255 255 255 / 0.5);
+  --unlit: rgb(255 255 255 / 0.12);
   --cap: var(--control);
 
-  /* Sloppy (rust-ui/src/mascot.rs) */
-  --sl-b: var(--slime);
+  /* Stack (rust-ui/src/mascot.rs) */
+  --sl-b: #4c8dff;
   --sl-k: #10203c;
-  --sl-d: color-mix(in srgb, var(--slime) 76%, var(--sl-k));
-  --sl-h: var(--second);
+  --sl-d: color-mix(in srgb, var(--sl-b) 76%, var(--sl-k));
+  --sl-h: #ffcf4a;
   --sl-w: #fff;
-  --sl-a: #5ea8ff;
+  --sl-a: #a99bff;
   --sl-r: #ff7b86;
   --sl-p: #ffd9b8;
   --sl-t: #c9d3e6;
   --sl-g: #9aa9c4;
-  --sl-s: color-mix(in srgb, var(--slime) 50%, #fff);
+  --sl-s: color-mix(in srgb, var(--sl-b) 50%, #fff);
 
   /* Hairlines */
   --hair: 0.5px;
@@ -177,16 +173,11 @@
   --control: color-mix(in srgb, var(--t1) 8%, var(--paper));
   --work: #0a5fd0;
   --dim: 0.3;
-  --wall: 28%;
-  --night: var(--t1);
-  --rim: color-mix(in srgb, var(--t1) 58%, var(--paper));
-  --shine: rgb(255 255 255 / 0.55);
+  --lit: rgb(255 255 255 / 0.9);
+  --unlit: color-mix(in srgb, var(--t1) 16%, transparent);
   --cap: color-mix(in srgb, #fff 72%, var(--control));
   /* The hues of tools are pale on purpose, and deeper here. */
   --hue-ink: 46%;
-}
-:root[data-keys="low"] {
-  --up: 1.5px;
 }
 :root[data-corners="sharp"] {
   --r-xs: 3px;
@@ -1106,7 +1097,7 @@ img.brand {
   padding: 56px 32px 40px;
   gap: 8px;
 }
-.empty-state .sloppy {
+.empty-state .mascot {
   margin-bottom: 8px;
 }
 .empty-state b {
@@ -4784,9 +4775,9 @@ img.brand {
   fill: currentColor;
 }
 
-/* ---------- Keys ---------- */
+/* ---------- Buttons ---------- */
 
-/* Buttons are caps that stand in their case and go down under the finger, as in the window (rust-ui/src/key.rs). */
+/* Pieces of glass with light on their edge, as in the window (rust-ui/src/key.rs). */
 .send,
 #new-thread,
 #chat-options,
@@ -4800,12 +4791,11 @@ img.brand {
 .btn-danger,
 #door .door-go {
   --c: var(--cap);
-  background: var(--c);
+  background: linear-gradient(rgb(255 255 255 / 0.14), transparent) var(--c);
   box-shadow:
-    inset 0 1px 0 var(--shine),
-    0 var(--up) 0 color-mix(in srgb, var(--night) var(--wall), var(--c)),
-    0 0 0 1px var(--rim),
-    0 var(--up) 0 1px var(--rim);
+    inset 1px 1px 0 -0.5px var(--lit),
+    inset -1px -1px 0 -0.5px color-mix(in srgb, var(--lit) 45%, transparent),
+    inset 0 0 0 0.5px var(--unlit);
   transition:
     transform var(--d-press) var(--ease-out),
     box-shadow var(--d-press) var(--ease-out),
@@ -4842,17 +4832,7 @@ img.brand {
 .btn-ghost:active,
 .btn-danger:active,
 #door .door-go:active {
-  transform: translateY(var(--up));
-  box-shadow:
-    inset 0 1px 0 var(--shine),
-    0 0 0 transparent,
-    0 0 0 1px var(--rim),
-    0 0 0 1px var(--rim);
-}
-:root[data-keys="flat"]
-  :is(.send, #new-thread, #chat-options, #project-pick, .dock-btn, .full-primary, .idea-add, .btn-primary, .btn-2, .btn-ghost, .btn-danger, .door-go) {
-  --up: 0px;
-  box-shadow: none;
+  transform: scale(0.97);
 }
 .send {
   border-radius: var(--r-md);
@@ -4868,13 +4848,13 @@ img.brand {
   border-radius: var(--r-md);
 }
 
-/* ---------- Sloppy ---------- */
+/* ---------- Stack ---------- */
 
-.sloppy {
+.mascot {
   display: block;
   flex: none;
 }
-.no-sloppy .sloppy {
+.no-mascot .mascot {
   display: none;
 }
 @media (prefers-reduced-motion: no-preference) {

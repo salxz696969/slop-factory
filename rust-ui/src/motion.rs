@@ -15,7 +15,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 static STILL: AtomicBool = AtomicBool::new(false);
 
 pub fn follow_system() {
-    STILL.store(!slop_factory_webview::animations(), Ordering::Relaxed);
+    // The tests measure motion, also on a computer that has it switched off.
+    STILL.store(!cfg!(test) && !slop_factory_webview::animations(), Ordering::Relaxed);
 }
 
 /// The person wants no motion on this computer.
@@ -91,12 +92,16 @@ pub const ROOM: Motion = motion(130, POPUP);
 /// The effort thumb settles on a stop after a click or drag.
 const GLIDE: Curve = Curve(0.2, 0.0, 0.0, 1.0);
 pub const EFFORT: Motion = motion(300, GLIDE);
-pub const CHEVRON: Motion = motion(200, GLIDE);
 /// Words that say something for some seconds.
 pub const NOTE: Motion = motion(200, TAILWIND_OUT);
 /// Panes of the main chat making room for a thread that is dragged in, and settling where it was let go.
 /// Slower than a popup and with a soft landing, like a window that Windows snaps to a side.
 pub const PANES: Motion = motion(340, Curve(0.25, 1.0, 0.5, 1.0));
+/// The mark of the chosen tab: the end that goes ahead, and the one that is pulled along.
+const AHEAD: Motion = motion(190, POPUP);
+const BEHIND: Motion = motion(330, POPUP);
+/// A page that takes the place of another one.
+const ENTER: Motion = motion(240, POPUP);
 /// The thumb of a switch.
 pub const THUMB: Motion = motion(150, EASE);
 
@@ -151,7 +156,6 @@ impl Glide {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
     Popup,
-    Effort,
     Rise,
     Media,
     Tooltip,
@@ -197,7 +201,6 @@ struct Layer {
 
 #[derive(Default)]
 struct Moving {
-    effort: Option<LayerId>,
     values: HashMap<Id, (Glide, f64)>,
     layers: HashMap<LayerId, Layer>,
     passing: HashMap<Id, Passing>,
@@ -205,6 +208,9 @@ struct Moving {
     around: Vec<Id>,
     /// Where the mouse was pressed last, and when.
     pressed: Option<(Pos2, f64)>,
+    /// The look of the last picture, and how many pictures more what is behind a dialog changes with it.
+    worn: Option<u64>,
+    recolors: u8,
 }
 
 type Shared = std::sync::Arc<egui::mutex::Mutex<Moving>>;
@@ -248,13 +254,51 @@ fn value(ctx: &Context, id: Id, first: Option<f32>, goal: f32, motion: Motion) -
     value
 }
 
-pub fn effort_popup(ui: &Ui) {
-    moving(ui.ctx()).lock().effort = Some(ui.layer_id());
-}
-
 /// A value that starts at its goal, as a thing in the web app that was just made.
 pub fn toward(ctx: &Context, id: Id, goal: f32, motion: Motion) -> f32 {
     value(ctx, id, None, goal, motion)
+}
+
+/// Where the mark of the chosen one of several is. It glides there from the one before, and stretches on the way.
+/// `origin` is a point that moves with all of them, so that nothing glides when only the window moves.
+pub fn glide(ui: &Ui, id: Id, origin: Pos2, goal: Rect) -> Rect {
+    let goal = goal.translate(-origin.to_vec2());
+    let now = goal.left() + goal.top();
+    let (last, on) = ui.data(|data| data.get_temp::<(f32, bool)>(id)).unwrap_or((now, true));
+    let on = if now == last { on } else { now > last };
+    ui.data_mut(|data| data.insert_temp(id, (now, on)));
+    let (first, second) = if on { (BEHIND, AHEAD) } else { (AHEAD, BEHIND) };
+    let part = |name: &str, goal: f32, motion: Motion| toward(ui.ctx(), id.with(name), goal, motion);
+    let min = pos2(part("left", goal.left(), first), part("top", goal.top(), first));
+    let max = pos2(part("right", goal.right(), second), part("bottom", goal.bottom(), second));
+    Rect::from_min_max(min, max).translate(origin.to_vec2())
+}
+
+/// How much shows of a page that has the place of another one since `page` changed. The first one is there at once.
+pub fn enters(ui: &Ui, id: Id, page: &str) -> f32 {
+    let now = soon(ui.ctx());
+    let kept = ui.data(|data| data.get_temp::<(String, f64)>(id));
+    let start = match kept {
+        Some((last, start)) if last == page => start,
+        kept => {
+            let start = if kept.is_some() { now } else { f64::NEG_INFINITY };
+            ui.data_mut(|data| data.insert_temp(id, (page.to_owned(), start)));
+            start
+        }
+    };
+    since(ui.ctx(), start, ENTER)
+}
+
+/// Paints below what stands there already, at a place that was kept with an empty shape.
+pub fn lay_under(ui: &Ui, place: ShapeIdx, paint: impl FnOnce(&egui::Painter)) {
+    let since = mark(ui);
+    paint(ui.painter());
+    let shapes = painted(ui, since).into_iter().map(|it| it.shape).collect();
+    ui.ctx().graphics_mut(|graphics| {
+        let Some(list) = graphics.get_mut(ui.layer_id()) else { return };
+        (since..list.next_idx().0).for_each(|it| list.reset_shape(ShapeIdx(it)));
+    });
+    ui.painter().set(place, Shape::Vec(shapes));
 }
 
 /// A value that is there at once, such as a thing that the mouse holds. `toward` goes on from it afterwards.
@@ -468,11 +512,7 @@ pub fn is_held(response: &Response) -> bool {
 pub fn press(ui: &Ui, response: &Response, since: usize) {
     let part = shows(ui.ctx(), response.id.with("held"), is_held(response), COLORS);
     if part > 0.0 {
-        // A key goes down in its case.
-        let change = match crate::key::travel(ui, response) {
-            Some(height) => TSTransform::from_translation(vec2(0.0, height * part)),
-            None => about(response.rect.center(), 1.0 - 0.03 * part),
-        };
+        let change = about(response.rect.center(), 1.0 - 0.03 * part);
         ui.ctx().graphics_mut(|graphics| {
             if let Some(list) = graphics.get_mut(ui.layer_id()) {
                 let end = list.next_idx();
@@ -580,7 +620,6 @@ impl Layer {
 
     fn timing(kind: Kind, open: bool) -> Motion {
         match (kind, open) {
-            (Kind::Effort, _) => motion(130, GLIDE),
             (Kind::Popup, true) => OPEN,
             (Kind::Popup, false) => CLOSE,
             (Kind::Rise, true) => ROOM,
@@ -610,10 +649,6 @@ impl Layer {
     fn change(&self, now: f64, screen: Rect, scale: f32) -> (TSTransform, f32) {
         let shown = self.shown.value(now);
         match self.kind {
-            Kind::Effort => {
-                let lift = TSTransform::from_translation(vec2(0.0, 4.0 * (1.0 - shown)));
-                (lift * about(self.origin, 0.985 + 0.015 * shown), shown)
-            }
             Kind::Popup | Kind::Media => {
                 let least = match (self.kind, self.closing) {
                     (Kind::Popup, false) => 0.97,
@@ -660,6 +695,11 @@ impl Layer {
     }
 }
 
+/// What is behind the open dialogs is looked at again, in this picture and the next one.
+pub fn look_behind(ctx: &Context) {
+    moving(ctx).lock().recolors = 2;
+}
+
 /// Moves what opened, and draws what closed a little longer. Called once at the end of each picture.
 ///
 /// A web page lies above all that is drawn, with holes for menus. Something half transparent in such a hole would show
@@ -691,12 +731,20 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
     });
     let mut kinds: HashMap<LayerId, Kind> = known.collect();
     kinds.extend(loose());
-    if let Some(layer) = moving.effort.take() {
-        kinds.insert(layer, Kind::Effort);
-    }
     let pressed = moving.pressed.filter(|(_, at)| now - at < 0.5).map(|(pos, _)| pos);
     let mut again = passed(ctx, &mut moving, now);
     let (ctx_window, scale) = (ctx.viewport_id(), ctx.pixels_per_point());
+    let glass = crate::glass::Over::now(scale);
+    // What is behind an open dialog has other colors after a change of the look, and all of them one picture later.
+    let worn = crate::look::worn();
+    if moving.worn.replace(worn).is_some_and(|before| before != worn) {
+        moving.recolors = 2;
+    }
+    if moving.recolors > 0 {
+        moving.recolors -= 1;
+        eframe::egui_glow::blur::look_again();
+        again = true;
+    }
     ctx.graphics_mut(|graphics| {
         for (layer, kind) in kinds {
             let list = graphics.get(layer);
@@ -733,6 +781,12 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
                 if known.moves(now) && (still || over(&known.shapes)) {
                     (known.shown, known.backdrop) = (Glide::at(1.0), Glide::at(1.0));
                 }
+                let glass = if over(&known.shapes) { glass.solid() } else { glass };
+                let list = graphics.entry(layer);
+                let mut is_glass = false;
+                for place in 0..list.next_idx().0 {
+                    list.mutate_shape(ShapeIdx(place), |it| is_glass |= glass.glaze(&mut it.shape, known.behind));
+                }
                 if known.moves(now) {
                     again = true;
                     let (change, shown) = known.change(seen, screen, scale);
@@ -748,6 +802,9 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
                         .entry(layer)
                         .mutate_shape(ShapeIdx(dark), |it| soften(&mut it.shape, screen, shown, known.behind));
                 }
+                if is_glass {
+                    graphics.entry(layer).mutate_shape(ShapeIdx(0), |it| glass.first(&mut it.shape, known.behind));
+                }
             } else if let Some(known) = moving.layers.get_mut(&layer) {
                 if !known.closing {
                     known.go(false, now);
@@ -759,7 +816,10 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
                 again = true;
                 let (change, shown) = known.change(seen, screen, scale);
                 let list = graphics.entry(layer);
+                let start = list.next_idx();
+                let mut is_glass = false;
                 for mut it in known.shapes.iter().cloned() {
+                    is_glass |= glass.glaze(&mut it.shape, known.behind);
                     known.move_shape(&mut it, seen, screen, change, shown);
                     if known.kind == Kind::Popup && is_backdrop(&it.shape, screen) {
                         soften(&mut it.shape, screen, known.backdrop.value(seen), known.behind);
@@ -768,6 +828,9 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
                     list.mutate_shape(place, |added| {
                         added.transform_after_tessellation = it.transform_after_tessellation;
                     });
+                }
+                if is_glass {
+                    list.mutate_shape(start, |it| glass.first(&mut it.shape, known.behind));
                 }
             }
         }
@@ -974,7 +1037,7 @@ mod tests {
         let show_menu = |ui: &mut Ui| {
             let mut child = ui.new_child(egui::UiBuilder::new().layer_id(menu_layer).max_rect(place));
             child.set_clip_rect(place);
-            child.painter().rect_filled(place, 12.0, Color32::WHITE);
+            child.painter().rect_filled(place, 12.0, Color32::RED);
         };
         let panel = |shapes: &[ClippedShape]| {
             shapes.iter().find_map(|it| match &it.shape {
@@ -1014,7 +1077,7 @@ mod tests {
         let notice_layer = LayerId::new(Order::Foreground, Id::unique("notice"));
         let place = Rect::from_min_size(pos2(10.0, 500.0), vec2(200.0, 40.0));
         let show = |ui: &mut Ui| {
-            ui.ctx().layer_painter(notice_layer).rect_filled(place, 12.0, Color32::WHITE);
+            ui.ctx().layer_painter(notice_layer).rect_filled(place, 12.0, Color32::RED);
         };
         let panel = |shapes: &[ClippedShape]| {
             shapes.iter().find_map(|it| match &it.shape {

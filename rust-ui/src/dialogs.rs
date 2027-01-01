@@ -4,6 +4,7 @@ use crate::app::{App, Topic, new_id};
 use crate::composer::button;
 use crate::keyboard::field_id;
 use crate::palette::{foot, sheet_frame};
+use crate::reader::Hint;
 use crate::room;
 use crate::theme::{self, Icon, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
@@ -166,10 +167,11 @@ const HAS_FOLDER_DIALOG: bool = cfg!(any(windows, all(target_os = "macos", not(t
 #[cfg(target_os = "macos")]
 fn ask_for_folder(ctx: &egui::Context, start: &str) -> std::sync::mpsc::Receiver<Option<std::path::PathBuf>> {
     let (send, receive) = std::sync::mpsc::channel();
-    let (start, answered) = (start.to_owned(), crate::windows::answered(ctx));
-    std::thread::spawn(move || {
-        let _ = send.send(crate::mac::choose_folder(&start));
-        answered();
+    let ctx = ctx.clone();
+    let start = Some(std::path::Path::new(start)).filter(|start| start.is_dir());
+    crate::webview::mac::choose("Open folder", start, true, move |chosen| {
+        let _ = send.send(chosen.into_iter().next());
+        ctx.request_repaint();
     });
     receive
 }
@@ -271,6 +273,17 @@ impl App {
     /// The folder dialog of Windows, which begins where the folder of the current project is. A folder that is a
     /// project already opens that one.
     pub fn open_folder(&mut self) {
+        self.moving_folder = None;
+        self.ask_folder();
+    }
+
+    /// Asks where this folder is now. Its project and the chats of agents in it go along.
+    pub fn find_moved_folder(&mut self, from: &str) {
+        self.moving_folder = Some(from.to_owned());
+        self.ask_folder();
+    }
+
+    fn ask_folder(&mut self) {
         let root = self.project_id().and_then(|id| self.root_of(&id)).filter(|_| self.stored.active.is_some());
         let start = root.and_then(|root| parent(&root)).unwrap_or_else(|| self.config.home.clone());
         let is_here = ["//127.0.0.1", "//localhost", "//[::1]"].iter().any(|host| self.address.contains(host));
@@ -303,6 +316,13 @@ impl App {
         }
     }
 
+    /// The window for a new project, at the address of a repository.
+    pub fn open_clone(&mut self) {
+        let mut dialog = NewProject { step: Step::Address, ..NewProject::default() };
+        dialog.begin();
+        self.new_project = Some(dialog);
+    }
+
     /// The same, at the name of a new project.
     pub fn open_new_project(&mut self) {
         let mut dialog = NewProject { step: Step::Name, ..NewProject::default() };
@@ -316,7 +336,12 @@ impl App {
             Ok(answer) => {
                 let part = |entry: &Value, name: &str| entry[name].as_str().unwrap_or_default().to_owned();
                 let entries = answer["entries"].as_array().into_iter().flatten();
-                dialog.folders = entries.map(|entry| (part(entry, "name"), part(entry, "fullPath"))).collect();
+                // Folders that programs hide for themselves are only there for a person who types their dot.
+                let hidden = split(asked).1.starts_with('.');
+                dialog.folders = entries
+                    .map(|entry| (part(entry, "name"), part(entry, "fullPath")))
+                    .filter(|(name, _)| hidden || !name.starts_with('.'))
+                    .collect();
                 dialog.problem = None;
             }
             Err(problem) => {
@@ -526,6 +551,11 @@ impl App {
         }
     }
 
+    pub fn open_as_project(&mut self, folder: &str) {
+        self.moving_folder = None;
+        self.submit_project(Step::Folder, folder);
+    }
+
     /// `~` at the start is the home folder of the computer with the server.
     fn whole_path(&self, path: &str) -> String {
         let path = cut_end(path.trim());
@@ -547,6 +577,11 @@ impl App {
             Step::Folder => {
                 let folder = self.whole_path(typed);
                 self.new_project = None;
+                if let Some(from) = self.moving_folder.take() {
+                    let payload = json!({ "from": from, "to": folder });
+                    self.ask("folders.move", payload, Topic::Action("The folder was not changed"));
+                    return;
+                }
                 let known = self.shell.projects.iter().find(|project| same_folder(&project.workspace_root, &folder));
                 match known.map(|project| project.id.clone()) {
                     Some(id) => self.show_project(Some(id)),
@@ -777,7 +812,7 @@ fn submit_button(ui: &Ui, rect: Rect, words: &str, keys: &str, enabled: bool) ->
     painter.galley(pos2(place.left() + 7.0, place.top() + 4.0), words, theme::text());
     painter.galley(pos2(cap.left() + 5.0, place.top() + 4.0), keys, theme::muted());
     crate::motion::press(ui, &response, since);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked()
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(hint).clicked()
 }
 
 #[cfg(test)]
@@ -825,6 +860,23 @@ mod tests {
         assert_eq!((&asked["title"], &asked["remoteUrl"]), (&json!("tea"), &json!("https://github.com/acme/tea.git")));
         app.finish(id, Ok(json!({ "projectId": "q" })));
         assert_eq!(app.project_id().as_deref(), Some("q"));
+    }
+
+    #[test]
+    fn hidden_folders_show_only_when_their_dot_is_typed() {
+        let (mut app, _wire) = window();
+        app.open_add_project();
+        let mut names = |typed: &str| {
+            let dialog = app.new_project.as_mut().unwrap();
+            dialog.go(Step::Folder);
+            typed.clone_into(&mut dialog.asked);
+            let entries = [".ssh", "work"].map(|name| json!({ "name": name, "fullPath": format!("/home/me/{name}") }));
+            app.hear_folders(typed, Ok(json!({ "entries": entries })));
+            app.new_project.as_ref().unwrap().folders.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(names("/home/me/"), ["work"]);
+        assert_eq!(names("/home/.me/"), ["work"]);
+        assert_eq!(names("/home/me/."), [".ssh", "work"]);
     }
 
     #[test]

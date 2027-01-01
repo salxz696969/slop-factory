@@ -12,6 +12,7 @@ use crate::mascot::Scene;
 use crate::pdf::Pdf;
 use crate::peek::Keyed;
 use crate::pictures::Picture;
+use crate::reader::Hint;
 use crate::review::{self, Written};
 use crate::strip::Strip;
 use crate::theme::{self, Icon, Type, icons, sm, tint, xs};
@@ -21,6 +22,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::mpsc;
 
 const CODE_LINE: f32 = 20.0;
+/// For so many milliseconds after Ctrl+Tab the next one goes further back in the files used before.
+const STEPS_FOR: i64 = 1_200;
 fn added_color() -> Color32 {
     theme::success()
 }
@@ -84,6 +87,9 @@ pub struct Viewers {
     pub parked: Vec<String>,
     /// The window has no room for both, and the person wants the main chat and not the side chat.
     pub chat_first: bool,
+    /// The open files, the last used one first, and where Ctrl+Tab is in them: its files, the place, and since when.
+    recent: Vec<String>,
+    stepping: Option<(Vec<String>, usize, i64)>,
     /// The views that were closed, the last one at the end.
     pub closed: Vec<View>,
     /// The field for looking for files gets the keyboard in the next picture.
@@ -118,6 +124,8 @@ pub struct Viewers {
     whole: HashMap<String, mpsc::Receiver<Option<Content>>>,
     /// Markdown files that are shown at one of their lines, and so not as a page.
     pub as_source: BTreeSet<String>,
+    /// Files that can be shown in both ways, and whether the person wants their text.
+    pub as_text: BTreeMap<String, bool>,
     split_markdown: BTreeSet<String>,
     pub changes: Option<Result<Vec<diff::File>, String>>,
     /// Folders that are closed in the tree of the changes.
@@ -126,6 +134,17 @@ pub struct Viewers {
     /// The comment being written on a changed line.
     pub comment: Option<review::Draft>,
     pub compare: Compare,
+    /// Whose changes are shown, and the repository that was chosen, as seen from the folder.
+    pub scope: crate::repos::Scope,
+    pub repo: Option<String>,
+    /// The folder they were chosen in.
+    pub repo_of: String,
+    /// The repositories in the folder, once they are known.
+    pub repos: Option<Vec<crate::repos::Repository>>,
+    /// What was asked for last, with how many edits the chat had then.
+    pub asked_scope: (crate::repos::Scope, usize),
+    /// The branches of a chosen repository below the folder.
+    pub nested: crate::branches::Branches,
     /// The branch to compare with, if it is not the usual one.
     pub base: Option<String>,
     /// The branch the server compared with.
@@ -225,6 +244,9 @@ impl Viewers {
             comment: self.comment.take(),
             compare: std::mem::take(&mut self.compare),
             base: self.base.take(),
+            scope: self.scope,
+            repo: self.repo.take(),
+            repo_of: std::mem::take(&mut self.repo_of),
             whitespace: self.whitespace,
             ..Viewers::default()
         };
@@ -361,6 +383,11 @@ impl App {
             return false;
         }
         let Some(View::File(path)) = self.viewers.tabs.get(self.viewers.active).cloned() else { return false };
+        if self.has_both_ways(&path) {
+            let viewed = self.is_viewed(&path);
+            self.viewers.as_text.insert(path, viewed);
+            return true;
+        }
         if !is_markdown(&path) {
             return false;
         }
@@ -470,7 +497,13 @@ impl App {
         }
         self.viewers.forget_contents();
         self.forget_file_pictures();
+        // After a lost connection it is the same folder again, with the same repository.
+        if self.viewers.repo_of != folder {
+            (self.viewers.scope, self.viewers.repo) = Default::default();
+            self.viewers.repo_of = folder.clone();
+        }
         self.viewers.folder = folder;
+        self.viewers.repos = None;
         self.refresh_views();
         self.branches();
         self.inspect_repo();
@@ -527,6 +560,7 @@ impl App {
     pub fn open_view(&mut self, view: View) {
         if let View::File(path) = &view
             && crate::links::audio(path)
+            && !self.is_only_viewed(path)
         {
             let file = std::path::Path::new(&self.view_folder()).join(path);
             if !file.is_file() {
@@ -579,6 +613,62 @@ impl App {
         }
     }
 
+    pub fn open_files(&self) -> Vec<String> {
+        let file = |view: &View| if let View::File(path) = view { Some(path.clone()) } else { None };
+        if self.viewers.shown() { self.viewers.tabs.iter().filter_map(file).collect() } else { Vec::new() }
+    }
+
+    /// Whether the keys are for the files now.
+    pub fn is_in_files(&self) -> bool {
+        self.area == Area::View
+            && self.viewers.shown()
+            && matches!(self.viewers.tabs.get(self.viewers.active), Some(View::File(_) | View::Files))
+    }
+
+    /// Notes the file in front as the last used one, but not while Ctrl+Tab goes past it.
+    fn note_recent(&mut self, path: &str) {
+        self.viewers.stepping.take_if(|(.., since)| self.now - *since > STEPS_FOR);
+        if self.viewers.stepping.is_none() && self.viewers.recent.first().is_none_or(|first| first != path) {
+            self.viewers.recent.retain(|known| known != path);
+            self.viewers.recent.insert(0, path.to_owned());
+        }
+    }
+
+    /// To another open file: by its place among the tabs, or by when it was used, as in VS Code.
+    pub fn step_file(&mut self, command: &str) -> bool {
+        let tabs = self.open_files();
+        let Some(View::File(front)) = self.viewers.tabs.get(self.viewers.active).cloned() else {
+            let Some(last) = self.viewers.recent.iter().find(|path| tabs.contains(path)).or(tabs.first()) else {
+                return false;
+            };
+            self.open_view(View::File(last.clone()));
+            return true;
+        };
+        if tabs.len() < 2 {
+            return false;
+        }
+        let step = |place: usize, back: bool, count: usize| (place + if back { count - 1 } else { 1 }) % count;
+        let back = matches!(command, "file.previous" | "file.left");
+        let to = if matches!(command, "file.right" | "file.left") {
+            let place = tabs.iter().position(|path| *path == front).unwrap_or(0);
+            tabs[step(place, back, tabs.len())].clone()
+        } else {
+            self.note_recent(&front);
+            let (files, place, _) = self.viewers.stepping.take().unwrap_or_else(|| {
+                let mut files: Vec<String> =
+                    self.viewers.recent.iter().filter(|path| tabs.contains(path)).cloned().collect();
+                files.extend(tabs.iter().filter(|path| !self.viewers.recent.contains(path)).cloned());
+                (files, 0, self.now)
+            });
+            let place = step(place, back, files.len());
+            let to = files[place].clone();
+            self.viewers.stepping = Some((files, place, self.now));
+            to
+        };
+        self.open_view(View::File(to));
+        true
+    }
+
     pub fn close_view(&mut self, place: usize) {
         self.viewers.empty = false;
         if place >= self.viewers.tabs.len() {
@@ -593,6 +683,10 @@ impl App {
             self.viewers.pdfs.remove(&path);
             self.viewers.files.remove(&path);
             self.viewers.whole.remove(&path);
+            self.viewers.as_text.remove(&path);
+            self.viewers.recent.retain(|known| *known != path);
+            self.viewers.stepping = None;
+            self.files_page.drop_file(&crate::edit::place_of(&self.view_folder(), &path));
             self.viewers.documents.remove(&path);
             let picture = self.picture_key(&path);
             self.pictures.forget(&picture);
@@ -640,7 +734,10 @@ impl App {
 
     fn load_file(&mut self, path: &str) {
         if is_picture(path) || is_pdf(path) {
-            let resource = json!({ "_tag": "draft-workspace-file", "cwd": self.view_folder(), "path": path });
+            let resource = match crate::chat_files::attached(path) {
+                Some((id, name)) => crate::chat_files::resource_of_attached(id, name),
+                None => json!({ "_tag": "draft-workspace-file", "cwd": self.view_folder(), "path": path }),
+            };
             let topic = if is_pdf(path) {
                 Topic::Pdf(path.to_owned())
             } else {
@@ -653,6 +750,10 @@ impl App {
                 Topic::Picture(key)
             };
             self.ask("assets.createUrl", json!({ "resource": resource }), topic);
+            return;
+        }
+        self.link_file(path);
+        if self.is_only_viewed(path) {
             return;
         }
         self.viewers.files.entry(path.to_owned()).or_insert(Content::Loading);
@@ -846,15 +947,47 @@ impl App {
             self.viewers.documents.clear();
         }
         let painter = ui.painter().clone();
-        theme::fill(&painter, area.with_min_y(area.top() + HEADER), 0.0, theme::canvas());
+        crate::scene::page(&painter, area.with_min_y(area.top() + HEADER));
+        let Some(mut head) = self.panel_head(ui, area, false) else { return };
+        let is_tab = |view: &View| matches!(view, View::File(_) | View::Side(_));
+        if self.viewers.tabs.get(self.viewers.active).is_some_and(|view| is_tab(view) || *view == View::Files)
+            && self.viewers.tabs.iter().any(is_tab)
+        {
+            if !self.file_tabs(ui, area.with_min_y(head)) {
+                return;
+            }
+            head += TABS;
+        }
+        let below = area.with_min_y(head);
+        // The gray buttons of these rows do not touch the line of the bar.
+        let body = below.with_min_y(below.top() + BELOW_BAR);
+        let (since, before) = (crate::motion::mark(ui), ui.opacity());
+        let kind = self.viewers.tabs.get(self.viewers.active).map_or(String::new(), |view| match view {
+            View::Files | View::File(_) => "files".to_owned(),
+            view => view.look().1,
+        });
+        let shown = crate::motion::enters(ui, ui.scope_id().with("panel enters"), &kind);
+        ui.multiply_opacity(shown);
+        self.view_body(ui, below, body);
+        ui.set_opacity(before);
+        crate::motion::slide(ui.ctx(), ui.layer_id(), since, vec2(0.0, 12.0 * (1.0 - shown)), below);
+    }
+
+    /// The open files and side chats, below the tabs of the panel. Gives whether they are all still there.
+    fn file_tabs(&mut self, ui: &mut Ui, area: Rect) -> bool {
         let shades = self.shades();
-        let top = area.top() + 14.0;
-        let room = Rect::from_min_max(pos2(area.left() + 8.0, top), pos2(area.right() - 141.0, top + 24.0));
+        let top = area.top() + 5.0;
+        let room = Rect::from_min_max(pos2(area.left() + 12.0, top), pos2(area.right() - 12.0, top + 24.0));
         let strip = Strip::begin(ui, "views", room);
         let painter = ui.painter().clone();
-        let mut left = strip.left();
+        let start = pos2(strip.left(), top);
+        let mut left = start.x;
+        let under = painter.add(egui::Shape::Noop);
         let (mut front, mut closes, mut opens) = (None, None, None);
         for (place, view) in self.viewers.tabs.clone().into_iter().enumerate() {
+            if !matches!(view, View::File(_) | View::Side(_)) {
+                continue;
+            }
             let (icon, name) = view.look();
             let name = self.view_name(&view).unwrap_or(name);
             let glance = matches!(&view, View::File(path) if self.viewers.glance.as_ref() == Some(path));
@@ -865,8 +998,8 @@ impl App {
             let tab = Rect::from_min_size(pos2(left, top), vec2(22.0 + words.size().x + 22.0, 24.0));
             let response = ui.interact(tab, ui.scope_id().with(("view", place)), Sense::click());
             let near = ui.rect_contains_pointer(tab);
-            if on || near {
-                theme::fill(&painter, tab, 8.0, if on { shades.front } else { theme::hover() });
+            if near && !on {
+                theme::fill(&painter, tab, 8.0, theme::hover());
             }
             if on {
                 front = Some((place, tab));
@@ -880,8 +1013,8 @@ impl App {
             painter.galley_with_override_text_color(tab.min + vec2(22.0, 4.0), words, color);
             let close = format!("Close {name}");
             let cross = tab_cross(ui, tab, ("view", place), &close, color);
-            let cross = if on { cross.keys(self, &close, "rightPanel.close") } else { cross.on_hover_text(close) };
-            let response = response.on_hover_text(&name);
+            let cross = if on { cross.keys(self, &close, "rightPanel.close") } else { cross.hint(close) };
+            let response = response.hint(&name);
             if response.double_clicked() && glance {
                 self.viewers.glance = None;
             }
@@ -892,8 +1025,11 @@ impl App {
             }
             left = tab.right() + 4.0;
         }
-        let left = strip.end(ui, left, front);
-        let painter = ui.painter().clone();
+        if let Some((_, tab)) = front {
+            let mark = crate::motion::glide(ui, ui.scope_id().with("file in front"), start, tab);
+            crate::motion::lay_under(ui, under, |painter| theme::fill(painter, mark, 8.0, shades.front));
+        }
+        strip.end(ui, left, front);
         if let Some(view) = opens {
             self.open_view(view);
         }
@@ -902,69 +1038,19 @@ impl App {
             if place == self.viewers.active {
                 self.log_command("rightPanel.close", None);
             }
+            // The files stay in the panel without an open one.
+            let last = self.viewers.tabs.iter().filter(|view| matches!(view, View::File(_))).count() == 1;
+            let was_file = matches!(self.viewers.tabs[place], View::File(_));
             self.close_tab_of_view(place);
-            return;
+            if last && was_file && !self.viewers.tabs.contains(&View::Files) {
+                self.open_view(View::Files);
+            }
+            return false;
         }
-        if !self.viewers.shown() {
-            return;
-        }
-        let plus = icon_control(ui, square(left, top, 24.0), "Open a view", icons::PLUS, 14.0, theme::muted()).keys(
-            self,
-            "Open a view",
-            "rightPanel.toggle",
-        );
-        egui::Popup::menu(&plus).show(|ui| {
-            ui.set_width(200.0);
-            for (view, icon, name, command) in [
-                (View::Files, icons::FOLDER, "Files", "layout.files"),
-                (View::Changes, icons::FILE_DIFF, "Diff", "diff.toggle"),
-                (View::Repo, icons::GIT_BRANCH, "Repo", "repo.toggle"),
-            ] {
-                if view == View::Changes && !self.has_git() {
-                    continue;
-                }
-                if view == View::Repo && !self.has_repo_remote() {
-                    continue;
-                }
-                if crate::title_menu::line(ui, icon, name, &self.shortcuts.label(command), false) {
-                    self.log_command(command, None);
-                    self.open_view(view);
-                }
-            }
-        });
-        let right = area.right();
-        let full = self.views_cover_chat();
-        let narrow = self.is_narrow();
-        for (from_right, name, icon, on, command) in [
-            (105.0, "Show or hide the chat", icons::MESSAGE_SQUARE, !full, "layout.chat"),
-            (73.0, "Full width", icons::MAXIMIZE_2, full, "rightPanel.toggleMaximized"),
-            (41.0, "Close the views", icons::PANEL_RIGHT, true, "rightPanel.toggle"),
-        ] {
-            // Where the chat has no room beside the views, they always have the full width.
-            if narrow && icon == icons::MAXIMIZE_2 {
-                continue;
-            }
-            let place = square(
-                right - from_right + if narrow && from_right > 100.0 { 32.0 } else { 0.0 },
-                area.top() + 12.0,
-                28.0,
-            );
-            if on {
-                theme::fill(&painter, place, 8.0, shades.on);
-            }
-            if icon_control(ui, place, name, icon, 16.0, tint(theme::text(), 0.8)).keys(self, name, command).clicked() {
-                if icon == icons::PANEL_RIGHT {
-                    self.log_command("rightPanel.toggle", None);
-                    self.close_views();
-                    return;
-                }
-                self.log_command("rightPanel.toggleMaximized", None);
-                self.toggle_full_views();
-            }
-        }
-        let below = area.with_min_y(area.top() + HEADER);
-        // The gray buttons of these rows do not touch the line of the bar.
-        let body = below.with_min_y(below.top() + BELOW_BAR);
+        true
+    }
+
+    fn view_body(&mut self, ui: &mut Ui, below: Rect, body: Rect) {
         match self.viewers.tabs.get(self.viewers.active).cloned() {
             Some(View::Files) if crate::file_tree::has_tree_room(body) => {
                 let rest = self.tree_beside(ui, body, None);
@@ -1000,6 +1086,7 @@ impl App {
             Some(View::Changes) => self.change_list(ui, body),
             Some(View::Repo) => self.repo_view(ui, body),
             Some(View::File(path)) => {
+                self.note_recent(&path);
                 let body = if crate::links::absolute(&path) { body } else { self.tree_beside(ui, body, Some(&path)) };
                 self.file_view(ui, body, &path);
                 self.finish_open(&path);
@@ -1014,7 +1101,9 @@ impl App {
         if self.viewers.opening.as_deref() != Some(path) {
             return;
         }
-        let failed = if is_picture(path) {
+        let failed = if self.is_viewed(path) {
+            false
+        } else if is_picture(path) {
             match self.pictures.get(&self.picture_key(path)) {
                 Some(Picture::Broken(_)) => true,
                 Some(Picture::Ready(_)) => false,
@@ -1045,9 +1134,10 @@ impl App {
         self.take_whole(path);
         let has_text = matches!(self.viewers.files.get(path), Some(Content::Code { .. }));
         let markdown = is_markdown(path);
+        let viewed = self.is_viewed(path);
         let split = markdown && self.viewers.split_markdown.contains(path);
         let as_source = split || self.stored.markdown_source || self.viewers.as_source.contains(path);
-        let right = self.file_head(ui, area, path, has_text, !markdown || as_source);
+        let right = self.file_head(ui, area, path, has_text, !viewed && (!markdown || as_source));
         let body = area.with_min_y(area.top() + 32.0);
         if is_picture(path) {
             let key = self.picture_key(path);
@@ -1060,6 +1150,20 @@ impl App {
         if let Some(pdf) = self.viewers.pdfs.get_mut(path) {
             pdf.show(ui, body);
             return;
+        }
+        let both = self.has_both_ways(path);
+        if both {
+            let (icon, name) =
+                if viewed { (icons::CODE_XML, "Show the text") } else { (icons::EYE, "Show the preview") };
+            if icon_control(ui, square(right - 28.0, area.top() + 2.0, 24.0), name, icon, 14.0, theme::muted())
+                .keys(self, name, "file.togglePreview")
+                .clicked()
+            {
+                self.viewers.as_text.insert(path.to_owned(), viewed);
+            }
+        }
+        if viewed {
+            return self.show_file(ui, body, path);
         }
         if markdown {
             let preview = square(right - 56.0, area.top() + 2.0, 24.0);
@@ -1096,7 +1200,7 @@ impl App {
                 self.stored.markdown_source = !as_source;
             }
         }
-        let right = right - if markdown { 56.0 } else { 0.0 };
+        let right = right - if markdown { 56.0 } else { 0.0 } - if both { 28.0 } else { 0.0 };
         if markdown && !as_source {
             if self.markdown_edit_view(ui, area, right, path) {
                 return;
@@ -1115,6 +1219,16 @@ impl App {
         }
         if self.edit_view(ui, area, right, path) {
             return;
+        }
+        if let Some(content) = self.viewers.files.remove(path) {
+            let shown = match &content {
+                Content::Code { text, cut: false, .. } => self.show_code(ui, body, path, text, true),
+                _ => false,
+            };
+            self.viewers.files.insert(path.to_owned(), content);
+            if shown {
+                return;
+            }
         }
         let asked = |topic: &Topic| matches!(topic, Topic::Whole(asked) if asked == path);
         let loads = self.viewers.whole.contains_key(path) || self.topics.values().any(|it| asked(&it.topic));
@@ -1236,12 +1350,22 @@ impl App {
     }
 
     fn change_list(&mut self, ui: &mut Ui, area: Rect) {
+        self.follow_scope();
+        let nothing = !matches!(&self.viewers.changes, Some(Ok(files)) if !files.is_empty());
+        if self.is_without_git() && nothing {
+            return self.no_git_page(ui, area);
+        }
         let painter = ui.painter().clone();
         // Three buttons stand behind those that are drawn from here to the left.
         let right = area.right() - 90.0;
         // Where the choice and the buttons do not fit in one row, there are two.
-        let row = area.top() + if area.width() < 560.0 { 34.0 } else { 0.0 };
-        self.compare_choice(ui, area.left() + 8.0, area.top() + 1.5);
+        let scoped = self.scope_choice(ui, area.left() + 8.0, area.top() + 1.5);
+        let is_one = self.scope() == crate::repos::Scope::One;
+        let room = if is_one { 560.0 + scoped - area.left() - 8.0 } else { 380.0 };
+        let row = area.top() + if area.width() < room { 34.0 } else { 0.0 };
+        if is_one {
+            self.compare_choice(ui, scoped, area.top() + 1.5);
+        }
         let wraps = !self.stored.long_lines;
         let name = if wraps { "Disable line wrapping" } else { "Enable line wrapping" };
         let wrap_rect = square(right - 4.0, row - 0.5, 28.0);
@@ -1286,6 +1410,10 @@ impl App {
             self.load_changes();
         }
         let body = area.with_min_y(row + 40.0);
+        if let Some(why) = self.repo_problem().filter(|_| is_one) {
+            crate::mascot::state(ui, body, Scene::Folder, "Git can’t read this repo", why);
+            return;
+        }
         let files = match &self.viewers.changes {
             Some(Ok(files)) if files.is_empty() && matches!(self.viewers.compare, Compare::Turn(_)) => {
                 crate::mascot::state(
@@ -1372,7 +1500,7 @@ impl App {
                         let name = format!("Copy path of {}", file.path);
                         let place = square(head.right() - 128.0, head.top() + 4.0, 24.0);
                         let copy = icon_control(ui, place, &name, icons::COPY, 12.0, theme::muted());
-                        if copy.on_hover_text("Copy path").clicked() {
+                        if copy.hint("Copy path").clicked() {
                             ui.copy_text(file.path.clone());
                         }
                     }
@@ -1649,9 +1777,27 @@ pub fn draw_picture(ui: &Ui, area: Rect, picture: Option<&Picture>) {
     draw_picture_in(ui, area, picture, picture_rect);
 }
 
-/// A picture in the middle of its place, scaled to fill as much space as possible.
-pub fn draw_picture_fit(ui: &Ui, area: Rect, picture: Option<&Picture>) {
-    draw_picture_in(ui, area, picture, picture_rect_fit);
+/// A large picture fits into its place, and a small one is not blown up until it is blurred.
+pub fn picture_rect_calm(area: Rect, picture: Option<&Picture>) -> Option<Rect> {
+    let place = picture_rect_fit(area, picture)?;
+    let Some(Picture::Ready(texture)) = picture else { return None };
+    let size = texture.resolution_vec2();
+    let most = (280.0 / size.x.max(size.y)).clamp(1.0, 4.0);
+    Some(Rect::from_center_size(place.center(), place.size().min(size * most)))
+}
+
+/// The same with round corners, in the window over all others.
+pub fn draw_picture_calm(ui: &Ui, area: Rect, picture: Option<&Picture>) {
+    if let (Some(Picture::Ready(texture)), Some(place)) = (picture, picture_rect_calm(area, picture)) {
+        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        egui::Image::from_texture(egui::load::SizedTexture::new(texture.id(), place.size()))
+            .uv(whole)
+            .corner_radius(10.0)
+            .paint_at(ui, place);
+        crate::glass::edge(ui.painter(), place, 10.0);
+    } else {
+        draw_picture_in(ui, area, picture, picture_rect_fit);
+    }
 }
 
 fn draw_picture_in(ui: &Ui, area: Rect, picture: Option<&Picture>, fit: fn(Rect, Option<&Picture>) -> Option<Rect>) {
@@ -1669,12 +1815,31 @@ fn draw_picture_in(ui: &Ui, area: Rect, picture: Option<&Picture>, fit: fn(Rect,
 
 /// How far the first row of files and changes is below the second bar.
 pub const BELOW_BAR: f32 = 4.0;
+/// The row with the open files, or with the pages of the browser.
+pub const TABS: f32 = 34.0;
 
 /// The line between a view and the chat. In the second bar it has the color of the line there.
 pub fn border(ui: &Ui, area: Rect, in_band: Color32) {
     let (band, rest) = area.with_max_x(area.left() + 1.0).split_top_bottom_at_y(area.top() + HEADER);
     theme::fill(ui.painter(), band, 0.0, in_band);
     theme::fill(ui.painter(), rest, 0.0, theme::border());
+}
+
+/// What the mouse takes to move the edge of a part of the window.
+pub fn edge_at(x: f32, area: Rect) -> Rect {
+    Rect::from_min_max(pos2(x - 4.0, area.top()), pos2(x + 4.0, area.bottom()))
+}
+
+/// An edge lights up under the mouse and while it is held.
+pub fn edge_light(ui: &Ui, edge: &egui::Response, x: f32, area: Rect) {
+    let near = crate::motion::lit(ui, edge, edge.hovered() || edge.dragged());
+    if near > 0.0 {
+        let line = Rect::from_center_size(pos2(x, area.center().y), vec2(2.0, area.height()));
+        ui.painter().rect_filled(line, 0.0, tint(theme::focus_line(), 0.8 * near));
+    }
+    if edge.hovered() || edge.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+    }
 }
 
 #[cfg(test)]
@@ -1736,7 +1901,7 @@ mod tests {
             widths
         };
         let click = |app: &mut App, x: f32, button: egui::PointerButton| {
-            let pos = egui::pos2(x, 26.0);
+            let pos = egui::pos2(x, HEADER + TABS / 2.0);
             press(app, vec![egui::Event::PointerMoved(pos)]);
             for pressed in [true, false] {
                 let modifiers = egui::Modifiers::NONE;
@@ -1747,15 +1912,15 @@ mod tests {
         let widths = click(&mut app, 690.0, egui::PointerButton::Primary);
         assert!(widths[0] > 130.0 && widths[0] <= 144.0, "a long name is cut before the cross: {widths:?}");
         let names = |app: &App| app.viewers.tabs.iter().map(|tab| tab.look().1).collect::<Vec<_>>();
-        let second = 8.0 + widths[0] + 4.0;
+        let second = 12.0 + widths[0] + 4.0;
         click(&mut app, second + 12.0, egui::PointerButton::Primary);
         assert_eq!((names(&app).len(), app.viewers.active), (3, 1), "the icon opens the tab");
         click(&mut app, second + widths[1] + 4.0 + widths[1] - 12.0, egui::PointerButton::Primary);
         assert_eq!((names(&app)[1].as_str(), names(&app).len(), app.viewers.active), ("b.txt", 2, 1));
-        click(&mut app, 8.0 + widths[0] - 12.0, egui::PointerButton::Primary);
+        click(&mut app, 12.0 + widths[0] - 12.0, egui::PointerButton::Primary);
         assert_eq!((names(&app), app.viewers.active), (vec!["b.txt".to_owned()], 0));
-        click(&mut app, 8.0 + widths[1] - 12.0, egui::PointerButton::Middle);
-        assert!(app.viewers.tabs.is_empty());
+        click(&mut app, 12.0 + widths[1] - 12.0, egui::PointerButton::Middle);
+        assert_eq!(app.viewers.tabs, [View::Files], "the panel stays with the files");
     }
 
     #[test]
@@ -1844,6 +2009,35 @@ mod tests {
         app.open_view(View::File(path.into()));
         app.refresh_views();
         assert!(app.viewers.opening.is_none());
+    }
+
+    #[test]
+    fn control_and_tab_go_through_the_files_by_when_they_were_used() {
+        let (mut app, _wire) = crate::app::fake::window();
+        let front = |app: &App| match &app.viewers.tabs[app.viewers.active] {
+            View::File(path) => path.clone(),
+            _ => String::new(),
+        };
+        for path in ["a.rs", "b.rs", "c.rs"] {
+            app.open_view(View::File(path.into()));
+            app.note_recent(path);
+        }
+        assert!(app.is_in_files());
+        // Twice in a row goes further back, and later once goes to the one before.
+        app.step_file("file.next");
+        assert_eq!(front(&app), "b.rs");
+        app.step_file("file.next");
+        assert_eq!(front(&app), "a.rs");
+        app.now += STEPS_FOR + 1;
+        app.note_recent("a.rs");
+        app.step_file("file.next");
+        assert_eq!(front(&app), "c.rs");
+        app.now += STEPS_FOR + 1;
+        app.step_file("file.left");
+        assert_eq!(front(&app), "b.rs");
+        app.step_file("file.right");
+        app.step_file("file.right");
+        assert_eq!(front(&app), "a.rs");
     }
 
     #[test]

@@ -3,6 +3,7 @@
 use crate::actions::Question;
 use crate::app::App;
 use crate::bar::menu_label;
+use crate::reader::Hint;
 use crate::theme::{self, Icon, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::json;
@@ -34,7 +35,7 @@ fn line_of(ui: &mut Ui, icon: Icon, text: &str, keys: &str, danger: bool) -> Res
     let keys = xs(theme::row_small(lit)).lay(ui.painter(), keys, 120.0);
     sm(color).within(ui.painter(), rect.min + vec2(32.0, 4.0), text, rect.width() - 48.0 - keys.size().x);
     ui.painter().galley(pos2(rect.right() - 8.0 - keys.size().x, rect.top() + 6.0), keys, theme::muted());
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint)
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(hint)
 }
 
 /// A line of a menu to choose from, with something small at its end.
@@ -47,7 +48,7 @@ pub fn option(ui: &mut Ui, text: &str, detail: &str, chosen: bool) -> Response {
     let detail = xs(theme::row_small(lit)).lay(ui.painter(), detail, 120.0);
     sm(theme::text()).within(ui.painter(), rect.min + vec2(8.0, 4.0), text, rect.width() - 24.0 - detail.size().x);
     ui.painter().galley(pos2(rect.right() - 8.0 - detail.size().x, rect.top() + 6.0), detail, theme::muted());
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(text)
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(text)
 }
 
 /// A line that opens another menu beside this one.
@@ -57,9 +58,13 @@ pub fn more(ui: &mut Ui, text: &str, inside: impl FnOnce(&mut Ui)) {
     egui::containers::menu::SubMenu::new().show(ui, &line, inside);
 }
 
-fn divider(ui: &mut Ui) {
+pub fn divider(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
     theme::rule(ui.painter(), rect.left() + 8.0, rect.right() - 8.0, rect.top() + 4.0, theme::border());
+}
+
+fn heading() -> theme::Type {
+    sm(theme::text()).size(15.0, 20.0).weight(700.0)
 }
 
 impl App {
@@ -70,11 +75,11 @@ impl App {
                 .then_some(self.conversation.thread.title.as_str())
                 .filter(|title| !title.is_empty())
                 .unwrap_or("New thread");
-            sm(theme::text()).weight(500.0).within(ui.painter(), at, title, width);
+            heading().within(ui.painter(), at, title, width);
             return;
         };
-        let words = sm(theme::text()).weight(500.0).lay(ui.painter(), &thread.title, width);
-        let place = Rect::from_min_size(at - vec2(8.0, 4.0), words.size() + vec2(16.0, 8.0));
+        let words = heading().lay(ui.painter(), &thread.title, width);
+        let place = Rect::from_min_size(at - vec2(8.0, 1.0), words.size() + vec2(16.0, 2.0));
         let response = ui.interact(place, ui.scope_id().with(("title", &thread.id)), Sense::click_and_drag());
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
         let near = response.hovered() || open;
@@ -95,10 +100,10 @@ impl App {
             egui::Stroke::NONE,
         );
         egui::Popup::menu(&response).frame(frame()).gap(4.0).show(|ui| self.title_menu(ui));
-        response.on_hover_text("Click for the thread menu, or drag to select the title");
+        response.hint("Click for the thread menu, or drag to select the title");
     }
 
-    fn title_menu(&mut self, ui: &mut Ui) {
+    pub fn title_menu(&mut self, ui: &mut Ui) {
         let Some(thread) = self.open_thread().cloned() else { return };
         ui.set_width(240.7);
         if line(ui, icons::TEXT_SEARCH, "Find in thread", &self.shortcuts.label("chat.find"), false) {
@@ -130,13 +135,13 @@ impl App {
             let command = json!({ "type": "thread.metadata.update", "threadId": thread.id, "regenerateTitle": true });
             self.command("The title was not made again", command);
         }
-        if thread.can_be_unread() && line(ui, icons::MAIL_OPEN, "Mark unread", "", false) {
-            self.mark_unread(&thread.id);
-        }
         divider(ui);
         if line(ui, icons::MESSAGE_SQUARE, "Copy link", &self.shortcuts.label("thread.copyReference"), false) {
             self.log_command("thread.copyReference", None);
             ui.copy_text(self.thread_link(&thread.id));
+        }
+        if thread.outside.is_none() && line(ui, icons::DOWNLOAD, "Save as a file", "", false) {
+            self.save_chat(&thread.id);
         }
         let more = line_of(ui, icons::COPY, "Copy other", "", false);
         icons::CHEVRON_RIGHT.at(ui.painter(), more.rect.right_top() + vec2(-22.0, 7.0), 14.0, theme::muted());
@@ -165,7 +170,7 @@ impl App {
             if light == now {
                 icons::CHECK.draw(ui.painter(), hit.center(), 12.0, Color32::WHITE);
             }
-            if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name).clicked() {
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(name).clicked() {
                 self.color_project(&project, name);
             }
         }
@@ -173,6 +178,22 @@ impl App {
             self.open_icon_picker(&project);
         }
         divider(ui);
+        if self.is_together(&project) {
+            if line(ui, icons::SQUARE, "Show only this project", "", false) {
+                self.show_project_alone(&project);
+            }
+            if line(ui, icons::X, "Take out of the split", "", false) {
+                self.put_project_away(&project);
+            }
+        } else if self.project_id().is_some_and(|front| front != project)
+            && line(ui, icons::COLUMNS_2, "Open beside", "", false)
+        {
+            let at = self.focused_thread().map(str::to_owned);
+            self.add_project_beside(&project, at.as_deref(), crate::split::Side::Right);
+        }
+        if line(ui, icons::FOLDER_OPEN, "Change folder…", "", false) {
+            self.find_moved_folder(&known.workspace_root);
+        }
         if line(ui, icons::COPY, "Duplicate tab", "", false) {
             self.duplicate_tab(tab_id);
         }

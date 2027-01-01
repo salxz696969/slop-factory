@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub const WAIT: Duration = Duration::from_secs(30);
-const LIMIT: u64 = 16 << 20;
+const LIMIT: u64 = 96 << 20;
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -18,8 +18,12 @@ pub enum Action {
     NewWindow,
     Commands,
     Run { command: String },
+    Look { part: Option<String>, value: Option<String> },
+    Agents { install: Option<String> },
     OpenProject { path: String },
     OpenThread { id: String },
+    SplitThread { id: String, side: String },
+    PanelThread { id: String },
     OpenFile { path: String },
     OpenPage { url: String },
     Rpc { method: String, payload: Value, first: bool },

@@ -3,7 +3,7 @@ name = "slop-factory-screen"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "The screen of Windows for agents: pictures of it, its windows, the mouse and the keyboard. Apart from the server, because asking Windows needs `unsafe`"
+description = "The screen of Windows or a Mac for agents: pictures of it, its windows, the mouse and the keyboard. Apart from the server, because asking the system needs `unsafe`"
 
 [dependencies]
 png = "0.18"
@@ -18,6 +18,24 @@ windows = { version = "0.62", default-features = false, features = [
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+  "std",
+  "NSRunningApplication",
+  "libc",
+] }
+objc2-application-services = { version = "0.3", default-features = false, features = [
+  "std",
+  "AXError",
+  "AXUIElement",
+  "AXValue",
+  "HIServices",
+  "libc",
+] }
+objc2-core-foundation = "0.3"
+objc2-core-graphics = "0.3"
 
 [lints.clippy]
 all = "warn"

@@ -2,6 +2,8 @@
 //! `providerAuthFlow.ts`, `ClaudeAuth.ts` and `CodexCliAuth.ts`: the agent's own program does it and
 //! keeps what it gets. Nothing of that is read, stored or printed here.
 
+mod others;
+
 use super::accounts::{self, Account, CLAUDE, CODEX};
 use super::program::{self, Output, Program};
 use super::runs::text;
@@ -67,8 +69,10 @@ fn held<T>(lock: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(|held| held.into_inner())
 }
 
-fn methods(driver: &str) -> Value {
-    if driver == CLAUDE {
+fn methods(app: &App, account: &Account) -> Value {
+    if accounts::speaks_acp(account.driver) {
+        others::methods(app, account)
+    } else if account.driver == CLAUDE {
         json!([
             { "id": "claudeai", "name": "Claude subscription", "type": "agent",
               "description": "Use a Claude Pro, Max, Team, or Enterprise plan." },
@@ -85,18 +89,18 @@ fn methods(driver: &str) -> Value {
     }
 }
 
-fn idle(account: &Account) -> Value {
+fn idle(app: &App, account: &Account) -> Value {
     json!({
         "instanceId": account.id, "phase": "idle", "flowId": null, "authorizationUrl": null,
         "expiresAt": null, "message": null, "interaction": null, "credentialOwner": "provider",
-        "methods": methods(account.driver),
+        "methods": methods(app, account),
     })
 }
 
 /// Whether an account signs in with its own program. One that ChatGPT looks after does not.
 pub fn is_own(app: &App, account: &Account) -> bool {
-    if account.driver == accounts::GOOGLE {
-        return false;
+    if accounts::speaks_acp(account.driver) {
+        return others::can(app, account);
     }
     let settings = app.settings.get();
     settings["providerInstances"][&account.id]["config"]["setupMode"] != "managed"
@@ -161,7 +165,7 @@ fn known(app: &App, account: &Account) -> Arc<SignIn> {
         Arc::new(SignIn {
             shown: watch::Sender::new(Shown {
                 owner: None,
-                state: idle(account),
+                state: idle(app, account),
                 was_out: false,
             }),
             flow: Mutex::default(),
@@ -266,7 +270,7 @@ async fn start(call: &Call) -> Said<Value> {
     }
     let id = time::uuid();
     let ends = time::now_ms() + LIMIT.as_millis() as i64;
-    let mut state = idle(&account);
+    let mut state = idle(app, &account);
     merge(
         &mut state,
         &json!({
@@ -278,7 +282,8 @@ async fn start(call: &Call) -> Said<Value> {
     let method = match call.payload["methodId"].as_str() {
         Some(method) => method.to_owned(),
         None if account.driver == CLAUDE => "claudeai".to_owned(),
-        None => "chatgpt".to_owned(),
+        None if account.driver == CODEX => "chatgpt".to_owned(),
+        None => text(&methods(app, &account)[0], "id").to_owned(),
     };
     let was_out = super::providers::is_signed_out(app, &account.id);
     let mut current = held(&sign_in.flow);
@@ -361,17 +366,17 @@ async fn logout(call: &Call) -> Said<Value> {
         flow.task.abort();
     }
     stop_agents(app, &account).await;
-    let outcome = if account.driver == CLAUDE {
-        claude_logout(&account).await
-    } else {
-        codex_logout(&account).await
+    let outcome = match account.driver {
+        CLAUDE => claude_logout(&account).await,
+        CODEX => codex_logout(&account).await,
+        _ => others::sign_out(&account).await,
     };
     look_at_all(app, &account).await;
-    let mut state = idle(&account);
+    let mut state = idle(app, &account);
     let done = json!({ "message": match (&outcome, account.driver) {
-        (Err(_), _) => "Could not sign out. Try again.",
-        (_, CLAUDE) => "Signed out of Claude Code.",
-        _ => "Signed out of Codex.",
+        (Err(_), _) => "Could not sign out. Try again.".to_owned(),
+        (_, CLAUDE) => "Signed out of Claude Code.".to_owned(),
+        _ => format!("Signed out of {}.", account.agent_name()),
     }});
     merge(&mut state, &done);
     if outcome.is_err() {
@@ -394,7 +399,7 @@ async fn stop_agents(app: &App, account: &Account) {
     for other in all.iter().filter(|other| other.id != account.id) {
         let sign_in = known(app, other);
         if !sign_in.is_busy() {
-            let mut state = idle(other);
+            let mut state = idle(app, other);
             state["message"] = json!("This provider's shared sign-in changed.");
             sign_in.shown.send_replace(Shown {
                 owner: None,
@@ -536,16 +541,16 @@ impl Drop for Running {
 
 impl Try {
     async fn sign_in(&mut self) -> Said<()> {
-        let all = methods(self.account.driver);
+        let all = methods(&self.app, &self.account);
         let known = |all: &Vec<Value>| all.iter().any(|one| one["id"] == self.method.as_str());
         if !all.as_array().is_some_and(known) {
             return Err("The provider did not advertise this sign-in method.".to_owned());
         }
         stop_agents(&self.app, &self.account).await;
-        if self.account.driver == CODEX {
-            self.codex().await
-        } else {
-            self.claude().await
+        match self.account.driver {
+            CODEX => self.codex().await,
+            CLAUDE => self.claude().await,
+            _ => self.other().await,
         }
     }
 

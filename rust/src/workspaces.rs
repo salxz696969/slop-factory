@@ -51,7 +51,7 @@ fn read(connection: &Connection) -> Result<Known, Failure> {
 }
 
 /// Where this server keeps worktrees: the folder in the settings now, those from before, and its own.
-fn managed(app: &App) -> Vec<PathBuf> {
+pub fn managed(app: &App) -> Vec<PathBuf> {
     let data_dir = app.identity.data_dir.as_path();
     let own = data_dir.parent().unwrap_or(data_dir).join("worktrees");
     let settings = app.settings.get();

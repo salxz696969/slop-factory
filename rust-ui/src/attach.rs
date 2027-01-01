@@ -6,6 +6,7 @@ use crate::bar::{icon_button, icon_control, square};
 use crate::client;
 use crate::motion;
 use crate::pictures::{Picture, Pictures, decode};
+use crate::reader::Hint;
 use crate::theme::{self, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Rect, Sense, Ui, pos2, vec2};
 use serde::{Deserialize, Serialize};
@@ -407,7 +408,21 @@ fn copied_files(ui: &Ui, held: &mut f64, wanted: bool) -> Vec<PathBuf> {
     arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get().file_list()).unwrap_or_default()
 }
 
-#[cfg(not(windows))]
+/// Files that were copied in the Finder. It gives their names and pictures too, which are then not pasted.
+#[cfg(target_os = "macos")]
+fn copied_files(ui: &Ui, _: &mut f64, wanted: bool) -> Vec<PathBuf> {
+    let pastes = |event: &egui::Event| matches!(event, egui::Event::Paste(_) | egui::Event::PasteImage(_));
+    if cfg!(test) || !wanted || !ui.input(|input| input.events.iter().any(pastes)) {
+        return Vec::new();
+    }
+    let files = arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get().file_list()).unwrap_or_default();
+    if !files.is_empty() {
+        ui.input_mut(|input| input.events.retain(|event| !pastes(event)));
+    }
+    files
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn copied_files(_: &Ui, _: &mut f64, _: bool) -> Vec<PathBuf> {
     Vec::new()
 }
@@ -427,6 +442,17 @@ impl App {
                 let _ = send.send(News::Chosen(key, paths.unwrap_or_default()));
                 answered();
             });
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let (send, key, ctx) = (self.attachments.send.clone(), self.draft_key(), self.ctx.clone());
+            let asks = crate::webview::mac::choose("Attach files", None, false, move |paths| {
+                let _ = send.send(News::Chosen(key.clone(), paths));
+                ctx.request_repaint();
+            });
+            if asks {
+                return;
+            }
         }
         #[cfg(not(windows))]
         self.say("Drop the files on this window to attach them.");
@@ -691,6 +717,9 @@ impl App {
         }
         // What is pasted into another field or a terminal is not for the message.
         let pastes = self.box_takes_words(ui);
+        for path in copied_files(ui, &mut self.attachments.held, pastes) {
+            self.attach_path(&draft, path);
+        }
         let pasted: Vec<_> = ui.input(|input| {
             let pictures = input.events.iter().filter_map(|event| match event {
                 egui::Event::PasteImage(image) if pastes => Some(image.clone()),
@@ -700,9 +729,6 @@ impl App {
         });
         for image in pasted {
             self.attach_picture(&image);
-        }
-        for path in copied_files(ui, &mut self.attachments.held, pastes) {
-            self.attach_path(&draft, path);
         }
         if ui.input(|input| !input.raw.hovered_files.is_empty()) {
             let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("drop"));
@@ -767,7 +793,7 @@ impl App {
                         theme::fill(&painter, tile, 8.0, tint(Color32::BLACK, 0.6));
                         let retry = square(x + 20.0, y + 20.0, 24.0);
                         let retry = icon_control(ui, retry, "Send again", icons::REFRESH_CW, 14.0, theme::warning());
-                        if retry.on_hover_text(why).clicked() {
+                        if retry.hint(why).clicked() {
                             again = Some(file.key.clone());
                         }
                     }
@@ -1025,12 +1051,17 @@ impl App {
         let has_marks = self.attachments.marks.get(&key).is_some_and(|list| !list.is_empty());
         let saved_marks = self.attachments.marks.get(&key).cloned().unwrap_or_default();
         let drawing_now = self.attachments.drawing.clone();
-        let modal = egui::Modal::new(egui::Id::unique("enlarged")).frame(egui::Frame::NONE);
-        let shown = modal.backdrop_color(tint(Color32::BLACK, 0.82)).show(ui.ctx(), |ui| {
-            let (rect, response) = ui.allocate_exact_size(area.size() - vec2(16.0, 16.0), Sense::click());
-            let frame = rect.with_min_y(rect.top() + 36.0);
-            crate::viewers::draw_picture_fit(ui, frame, picture);
-            let place = crate::viewers::picture_rect_fit(frame, picture);
+        let whole =
+            egui::Modal::default_area(egui::Id::unique("enlarged")).anchor(egui::Align2::LEFT_TOP, vec2(0.0, 0.0));
+        crate::pages::to_front(ui.ctx(), "enlarged");
+        let modal = egui::Modal::new(egui::Id::unique("enlarged")).frame(egui::Frame::NONE).area(whole);
+        let shown = modal.backdrop_color(tint(Color32::BLACK, 0.72)).show(ui.ctx(), |ui| {
+            let (rect, response) = ui.allocate_exact_size(area.size(), Sense::click());
+            // Room on all sides, so that the window behind it stays in sight. A small window has less of it.
+            let room = vec2((area.width() * 0.09).min(120.0), (area.height() * 0.08).clamp(56.0, 96.0));
+            let frame = rect.shrink2(room);
+            crate::viewers::draw_picture_calm(ui, frame, picture);
+            let place = crate::viewers::picture_rect_calm(frame, picture);
             let mut toolbar_rect = None;
             if own && let Some(place) = place {
                 let draw_zone = ui
@@ -1079,7 +1110,8 @@ impl App {
                 }
                 // Compact top-center highlight toolbar.
                 let bar_w = 248.0;
-                let bar = Rect::from_min_size(pos2(rect.center().x - bar_w * 0.5, rect.top() + 2.0), vec2(bar_w, 30.0));
+                let bar =
+                    Rect::from_min_size(pos2(rect.center().x - bar_w * 0.5, rect.top() + 14.0), vec2(bar_w, 30.0));
                 toolbar_rect = Some(bar);
                 theme::float_in(ui.painter(), bar, 8.0, theme::popup(), theme::popup_line());
                 for (i, color) in MARK_COLORS.iter().enumerate() {
@@ -1135,17 +1167,20 @@ impl App {
             });
             if let Some(i) = index {
                 let label = format!("{} / {}", i + 1, gallery.len());
-                let words = xs(theme::muted()).weight(500.0).lay(ui.painter(), &label, 90.0);
-                ui.painter().galley(
-                    pos2(rect.right() - 48.0 - words.size().x, rect.top() + 8.0),
-                    words,
-                    theme::muted(),
-                );
+                let words = xs(tint(Color32::WHITE, 0.6)).weight(500.0).lay(ui.painter(), &label, 90.0);
+                let at = pos2(rect.center().x - words.size().x / 2.0, frame.bottom() + 14.0);
+                ui.painter().galley(at, words, theme::muted());
                 for (target, x, icon, key, hint) in [
-                    (i.checked_sub(1), frame.left() + 20.0, icons::ARROW_LEFT, egui::Key::ArrowLeft, "Previous photo"),
+                    (
+                        i.checked_sub(1),
+                        rect.left() + room.x / 2.0,
+                        icons::ARROW_LEFT,
+                        egui::Key::ArrowLeft,
+                        "Previous photo",
+                    ),
                     (
                         (i + 1 < gallery.len()).then_some(i + 1),
-                        frame.right() - 20.0,
+                        rect.right() - room.x / 2.0,
                         icons::ARROW_RIGHT,
                         egui::Key::ArrowRight,
                         "Next photo",
@@ -1163,20 +1198,22 @@ impl App {
                 }
             }
 
-            let look = sm(tint(Color32::WHITE, 0.9)).weight(500.0);
-            let title_room = if own {
-                (rect.width() * 0.5 - 140.0).max(80.0)
-            } else {
-                rect.width() - if index.is_some() { 148.0 } else { 48.0 }
-            };
-            look.within(ui.painter(), rect.min + vec2(0.0, 6.0), &name, title_room);
-            let close = square(rect.right() - 32.0, rect.top(), 32.0);
+            // The name stands below the picture, away from the buttons of the window.
+            let look = xs(tint(Color32::WHITE, 0.6)).weight(500.0);
+            if index.is_none() && !own {
+                let words = look.lay(ui.painter(), &name, frame.width());
+                let below = place.map_or(frame.bottom(), |place| place.bottom());
+                ui.painter().galley(pos2(rect.center().x - words.size().x / 2.0, below + 12.0), words, look.color);
+            }
+            let close = square(rect.right() - 52.0, rect.top() + 14.0, 34.0);
+            theme::fill(ui.painter(), close, 17.0, tint(Color32::WHITE, 0.12));
+            crate::glass::edge(ui.painter(), close, 17.0);
             let outside_click = response.clicked()
                 && (!own
                     || response.interact_pointer_pos().is_none_or(|at| {
                         place.is_none_or(|p| !p.contains(at)) && toolbar_rect.is_none_or(|b| !b.contains(at))
                     }));
-            icon_button(ui, close, "Close picture", icons::X, 18.0, theme::text()).clicked() || outside_click
+            icon_button(ui, close, "Close picture", icons::X, 16.0, Color32::WHITE).clicked() || outside_click
         });
         if let Some(i) = pick_color {
             self.attachments.mark_color = i;

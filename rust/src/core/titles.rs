@@ -286,7 +286,7 @@ fn writer(app: &App, chosen: &Value) -> Result<(Account, Value), String> {
     }
     let all = accounts::known(app);
     let works = |account: &&Account| {
-        account.driver != accounts::GOOGLE && account.enabled && account.program().is_ok()
+        !accounts::speaks_acp(account.driver) && account.enabled && account.program().is_ok()
     };
     if let Some(account) = all
         .iter()

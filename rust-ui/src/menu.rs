@@ -14,6 +14,8 @@ use std::sync::mpsc;
 
 const ROW: f32 = 28.0;
 const MOST_ROWS: usize = 9;
+/// What people use most stands first, before they type a letter.
+const OFTEN: [&str; 8] = ["compact", "clear", "context", "usage", "goal", "init", "code-review", "mcp"];
 /// How far the list stands in from the sides of the message box.
 const INSET: f32 = 22.0;
 
@@ -36,6 +38,8 @@ struct Word {
 struct Choice {
     name: String,
     about: String,
+    /// The words that a command takes.
+    hint: String,
     /// What replaces the word.
     text: String,
     folder: bool,
@@ -49,6 +53,8 @@ pub struct Menu {
     /// The word whose list was closed with Escape.
     closed: Option<Word>,
     loading: bool,
+    /// A folder and the commands that Claude finds in it.
+    in_folder: (String, Vec<Value>),
 }
 
 impl Menu {
@@ -236,22 +242,32 @@ impl App {
         let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
         let mut all = Vec::new();
         if word.kind == Kind::Command {
-            for (name, about) in crate::side::COMMANDS {
-                all.push(Choice {
-                    text: format!("/{name} "),
-                    name: format!("/{name}"),
-                    about: about.into(),
-                    folder: false,
-                });
-            }
-            for command in list("slashCommands") {
-                let name = text(&command["name"]);
-                if crate::side::COMMANDS.iter().any(|(own, _)| *own == name) {
+            let own = |(name, about): &(&str, &str)| Choice {
+                text: format!("/{name} "),
+                name: format!("/{name}"),
+                about: (*about).into(),
+                hint: String::new(),
+                folder: false,
+            };
+            // Most of its own stand last, so that those of the agent are seen without scrolling.
+            let (first, last) = crate::side::COMMANDS.split_at(crate::side::FIRST);
+            all.extend(first.iter().map(own));
+            let in_folder =
+                if provider["driver"] == "claudeAgent" { self.menu.in_folder.1.clone() } else { Vec::new() };
+            let mut commands = list("slashCommands");
+            commands.sort_by_key(|it| OFTEN.iter().position(|name| it["name"] == *name).unwrap_or(OFTEN.len()));
+            let often = commands.partition_point(|it| OFTEN.iter().any(|name| it["name"] == *name));
+            // The ones of the project come after those that everybody uses.
+            commands.splice(often..often, in_folder);
+            for command in commands {
+                let name = format!("/{}", text(&command["name"]));
+                if all.iter().any(|one: &Choice| one.name == name) || last.iter().any(|(own, _)| *own == &name[1..]) {
                     continue;
                 }
-                let about = text(&command["description"]);
-                all.push(Choice { text: format!("/{name} "), name: format!("/{name}"), about, folder: false });
+                let (about, hint) = (text(&command["description"]), text(&command["input"]["hint"]));
+                all.push(Choice { text: format!("{name} "), name, about, hint, folder: false });
             }
+            all.extend(last.iter().map(own));
         }
         for skill in list("skills") {
             if skill["enabled"] == false {
@@ -260,7 +276,8 @@ impl App {
             let name = text(&skill["name"]);
             let about =
                 skill["shortDescription"].as_str().or(skill["description"].as_str()).unwrap_or_default().to_owned();
-            all.push(Choice { text: format!("${name} "), name: format!("${name}"), about, folder: false });
+            let hint = String::new();
+            all.push(Choice { text: format!("${name} "), name: format!("${name}"), about, hint, folder: false });
         }
         let mut all: Vec<_> =
             all.into_iter().filter_map(|one| Some((fit(&one.name[1..], &one.about, &word.query)?, one))).collect();
@@ -300,11 +317,33 @@ impl App {
             }
             Some(word) => {
                 self.menu.loading = false;
+                let begins = !self.menu.word.as_ref().is_some_and(|before| before.kind == Kind::Command);
+                if word.kind == Kind::Command && begins {
+                    let folder = self.view_folder();
+                    if self.menu.in_folder.0 != folder {
+                        self.menu.in_folder = (folder.clone(), Vec::new());
+                    }
+                    self.ask("projects.listCommands", json!({ "cwd": folder }), Topic::FolderCommands(folder));
+                }
                 self.menu.choices = self.choices_for(word);
             }
             None => self.menu.choices.clear(),
         }
         self.menu.word = word;
+    }
+
+    pub fn hear_folder_commands(&mut self, folder: String, outcome: Result<Value, String>) {
+        let Some(found) = outcome.ok().and_then(|answer| answer["commands"].as_array().cloned()) else { return };
+        if self.menu.in_folder.0 != folder || self.menu.in_folder.1 == found {
+            return;
+        }
+        self.menu.in_folder.1 = found;
+        if let Some(word) = self.menu.word.clone().filter(|word| word.kind == Kind::Command) {
+            let marked = self.menu.choices.get(self.menu.place).map(|it| it.name.clone());
+            self.menu.choices = self.choices_for(&word);
+            let place = self.menu.choices.iter().position(|it| Some(&it.name) == marked.as_ref());
+            self.menu.place = place.unwrap_or(0);
+        }
     }
 
     pub fn hear_mention(&mut self, query: &str, outcome: Result<Value, String>) {
@@ -321,7 +360,7 @@ impl App {
                 let (about, name) = path.rsplit_once('/').unwrap_or(("", path));
                 let text = format!("{} ", file_link(path));
                 let folder = entry["kind"] == "directory";
-                Some(Choice { name: name.into(), about: about.into(), text, folder })
+                Some(Choice { name: name.into(), about: about.into(), hint: String::new(), text, folder })
             })
             .collect();
     }
@@ -329,7 +368,7 @@ impl App {
     /// Takes the keys of the list before the text gets them. Gives the new place of the cursor
     /// if something was chosen.
     pub fn menu_keys(&mut self, ui: &Ui, text: &mut String) -> Option<usize> {
-        self.menu.word.as_ref()?;
+        self.menu.word.as_ref().filter(|_| !self.is_covered(ui.ctx()))?;
         let key = |key| ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, key));
         if key(Key::Escape) {
             self.menu.closed = self.menu.word.take();
@@ -355,7 +394,7 @@ impl App {
             return None;
         }
         // These need no more words, so choosing them is enough.
-        if word.kind == Kind::Command && matches!(choice.name.as_str(), "/model" | "/fork") {
+        if word.kind == Kind::Command && crate::side::is_alone(&choice.name[1..]) {
             let name = choice.name.clone();
             if self.run_own_command(&name) {
                 text.clear();
@@ -373,9 +412,10 @@ impl App {
     /// The list, or the command that runs, right over the message box.
     pub fn menu_list(&mut self, ui: &mut Ui, frame: Rect, text: &mut String) -> Option<usize> {
         self.run_bar(ui, frame);
-        let word = self.menu.word.clone()?;
-        // Below the project tabs, and at least two of them.
-        let rows = ((frame.top() - crate::app::BAR - 40.0) / ROW).clamp(2.0, MOST_ROWS as f32) as usize;
+        // Not over a dialog.
+        let word = self.menu.word.clone().filter(|_| !self.is_covered(ui.ctx()))?;
+        // Below the heading, and at least two of them.
+        let rows = ((frame.top() - 86.0) / ROW).clamp(2.0, MOST_ROWS as f32) as usize;
         let shown = self.menu.choices.len().min(rows);
         let more = self.menu.choices.len() > rows;
         // The next row looks out below when there are more.
@@ -425,7 +465,12 @@ impl App {
             let faint = if line == shown { 0.5 } else { 1.0 };
             let look = xs(tint(theme::text(), faint)).weight(500.0);
             let name = look.within(&painter, row.min + vec2(left, 6.0), &choice.name, row.width() * 0.45);
-            let after = left + 8.0 + name;
+            let mut after = left + 8.0 + name;
+            if !choice.hint.is_empty() {
+                let look = xs(tint(theme::row_small(lit), 0.7 * faint));
+                let hint = look.within(&painter, row.min + vec2(after, 6.0), &choice.hint, row.width() * 0.25);
+                after += hint + 8.0;
+            }
             let about = xs(tint(theme::row_small(lit), faint));
             about.within(&painter, row.min + vec2(after, 6.0), &choice.about, row.width() - 8.0 - after);
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -516,6 +561,20 @@ mod tests {
         for text in ["", "costs $10k", "a@b.example", "/usr/bin", "then /compact", "@main.rs:12", "done @a "] {
             assert_eq!(found(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn the_commands_of_the_project_stand_after_those_that_everybody_uses() {
+        let (mut app, mut wire) = crate::app::fake::window();
+        app.config.providers = vec![json!({ "instanceId": app.chosen_model().instance_id, "driver": "claudeAgent",
+            "enabled": true, "slashCommands": [{ "name": "zebra" }, { "name": "compact" }] })];
+        app.find_word("/", 1);
+        let (id, asked) = wire.asked("projects.listCommands");
+        assert_eq!(asked["cwd"], app.view_folder());
+        app.finish(id, Ok(json!({ "commands": [{ "name": "ship", "input": { "hint": "[version]" } }] })));
+        let names: Vec<_> = app.menu.choices.iter().map(|it| it.name.as_str()).collect();
+        assert_eq!(names[..7], ["/model", "/login", "/fork", "/side", "/compact", "/ship", "/zebra"]);
+        assert!(names.contains(&"/logout"));
     }
 
     #[test]

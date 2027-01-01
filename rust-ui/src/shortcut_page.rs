@@ -7,6 +7,7 @@ use crate::composer::button;
 use crate::keyboard::field_id;
 use crate::keys::{as_typed, read};
 use crate::pages::Sheet;
+use crate::reader::Hint;
 use crate::shortcuts::usual_chords;
 use crate::theme::{self, icons, sm, xs};
 use eframe::egui::{self, Key, Rect, Sense, Ui, pos2, vec2};
@@ -233,7 +234,7 @@ impl App {
             let usual = usual_chords(id);
             let usual = if usual.is_empty() { "No keys".to_owned() } else { as_typed(&usual) };
             let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-            if response.on_hover_text(format!("The usual keys: {usual}")).clicked() {
+            if response.hint(format!("The usual keys: {usual}")).clicked() {
                 self.forget_shortcuts(&[id]);
             }
             end = back.left() - 10.0;
@@ -438,7 +439,7 @@ impl App {
 fn fixed_row(ui: &Ui, row: &Row, y: f32, (name, keys, about): &(&str, &str, &str)) -> f32 {
     let painter = ui.painter();
     let (left, right) = (row.left + 17.0, row.left + row.width - 16.0);
-    let words = sm(theme::muted()).lay(painter, keys, 160.0);
+    let words = sm(theme::muted()).lay(painter, &crate::keys::here(keys), 160.0);
     let end = right - words.size().x;
     let id = ui.scope_id().with(("fixed shortcut", name));
     theme::selectable(ui, pos2(end, y + 10.0), words, theme::muted(), id.with("keys"));
@@ -481,7 +482,8 @@ mod tests {
         app.open_shortcut_page();
         app.shortcut_page.search = search.into();
         (0..3).for_each(|_| draw(&mut app, vec![]));
-        for _ in 0..12 {
+        // The list of the pages comes before.
+        for _ in 0..24 {
             press(&mut app, Key::Tab, Modifiers::NONE);
             let is_box = |id: egui::Id| egui::TextEdit::load_state(&app.ctx, id).is_some();
             if app.writes_shortcut() && app.ctx.memory(|memory| memory.focused()).is_some_and(is_box) {

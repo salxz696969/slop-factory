@@ -370,6 +370,7 @@ impl App {
         let mut close = ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape));
         let mut create = ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Enter));
         let height = (ui.ctx().content_rect().height() - 40.0).clamp(400.0, 864.0);
+        crate::pages::to_front(ui.ctx(), "pairing link");
         let modal = egui::Modal::new(egui::Id::unique("pairing link")).frame(sheet_frame(16));
         let shown = modal.backdrop_color(crate::palette::scrim()).show(ui.ctx(), |ui| {
             let wide = crate::room::width(ui.ctx(), 446.0);

@@ -6,6 +6,7 @@ use crate::drafts::{Editing, Unsent, answer_key};
 use crate::keyboard::line as menu_line;
 use crate::model::{Conversation, ModelSelection, Request, Thread};
 use crate::peek::Keyed;
+use crate::reader::Hint;
 use crate::theme::{self, Icon, Type, body, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -14,8 +15,6 @@ use std::collections::{BTreeMap, BTreeSet};
 const PLACEHOLDER: &str = "Ask anything. @ files, $ skills, / commands, ! shell";
 /// The box grows with its text up to this height, and scrolls after that.
 const MOST_TEXT: f32 = 230.0;
-/// Room for both buttons when the effort is just its icon.
-const LEAST_MODEL: f32 = 138.0;
 /// How much of the page above the box is for a tip: 2 above its card of 34, and 8 below it.
 pub const PLACE_FOR_TIP: f32 = 44.0;
 /// A question that is only one line.
@@ -48,10 +47,16 @@ pub struct Composer {
     pub show_models: bool,
     /// The choice of the access lies over the list of models.
     pub picks_mode: bool,
+    /// The sizes of the context lie over it.
+    pub picks_size: bool,
+    /// The thread whose work in the background is listed over the box.
+    pub lists_work: Option<String>,
     /// What is typed as an own size of the context.
     pub own_size: String,
     /// The menu of the box that a key asked for: "mode", "context", "workspace" or "branch".
     pub opens: Option<&'static str>,
+    /// The list of models opens with the keyboard on the slider of the effort.
+    takes_effort: bool,
     /// The menu that a key opened begins at the line that is chosen now.
     marks: bool,
     /// The next new thread starts behind the page for new ones.
@@ -144,17 +149,20 @@ impl Composer {
     }
 }
 
-fn effort_slider(ui: &mut Ui, levels: &[&Value], at: usize) -> usize {
+/// The line under the list of models that sets the effort: its name, the slider, and the level. Gives the level that
+/// is chosen now. `take` gives it the keyboard.
+fn effort_slider(ui: &mut Ui, area: Rect, levels: &[&Value], at: usize, take: bool) -> usize {
     use crate::motion;
-    motion::effort_popup(ui);
-    let width = (ui.ctx().content_rect().width() - 26.0).clamp(90.0, 300.0);
-    ui.set_width(width);
-    let (card, _) = ui.allocate_exact_size(vec2(width, 90.0), Sense::hover());
-    let center = card.center() + vec2(0.0, 20.0);
-    let track = Rect::from_center_size(center, vec2(width - 22.0, 26.0));
+    let painter = ui.painter().clone();
+    let middle = area.center().y;
+    icons::GAUGE.draw(&painter, pos2(area.left() + 21.0, middle), 15.0, theme::muted());
+    let named = sm(theme::muted()).weight(500.0).lay(&painter, "Effort", 80.0);
+    let name_end = area.left() + 34.0 + named.size().x;
+    painter.galley(pos2(area.left() + 34.0, middle - named.size().y / 2.0), named, theme::muted());
+    let track = Rect::from_min_max(pos2(name_end + 18.0, middle - 11.0), pos2(area.right() - 104.0, middle + 11.0));
     let id = ui.scope_id().with("effort slider");
-    let response = ui.interact(track.expand2(vec2(5.0, 9.0)), id, Sense::click_and_drag());
-    if !response.has_focus() && !ui.input(|input| input.key_pressed(Key::Tab)) {
+    let response = ui.interact(track.expand2(vec2(5.0, 7.0)), id, Sense::click_and_drag());
+    if take {
         response.request_focus();
     }
     let last = levels.len() - 1;
@@ -183,35 +191,44 @@ fn effort_slider(ui: &mut Ui, levels: &[&Value], at: usize) -> usize {
             ui.close();
         }
     }
-    let start = track.left() + 13.0;
-    let travel = track.width() - 26.0;
+    let start = track.left() + 11.0;
+    let travel = track.width() - 22.0;
     if (response.is_pointer_button_down_on() || response.clicked() || response.drag_stopped())
         && let Some(pos) = response.interact_pointer_pos()
     {
         response.request_focus();
         next = (((pos.x - start) / travel).clamp(0.0, 1.0) * last as f32).round() as usize;
     }
-    response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    let painter = ui.painter();
     let label = levels[next]["label"].as_str().or_else(|| levels[next]["id"].as_str()).unwrap_or_default();
-    let words = sm(theme::text()).size(15.0, 20.0).weight(600.0).lay(painter, label, track.width());
-    painter.galley(card.center() - vec2(0.0, 21.0) - words.size() / 2.0, words, theme::text());
+    let enabled = ui.is_enabled();
+    response.widget_info(|| egui::WidgetInfo::slider(enabled, next as f64, format!("Effort: {label}")));
+    crate::keyboard::ring(&painter, &response, 11.0);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let words = sm(theme::text()).weight(600.0).lay(&painter, label, 88.0);
+    painter.galley(pos2(area.right() - 14.0 - words.size().x, middle - words.size().y / 2.0), words, theme::text());
     let part = motion::toward(ui.ctx(), id.with("thumb"), next as f32 / last as f32, motion::EFFORT);
-    let thumb = pos2(start + travel * part, center.y);
-    theme::fill(painter, track, 13.0, theme::popup_control());
-    theme::fill(painter, track.with_max_x(thumb.x + 13.0), 13.0, theme::primary());
-    theme::outline(painter, track, 13.0, tint(theme::text(), 0.08));
+    let thumb = pos2(start + travel * part, middle);
+    theme::fill(&painter, track, 11.0, theme::popup_control());
+    theme::fill(&painter, track.with_max_x(thumb.x + 11.0), 11.0, theme::primary());
+    theme::outline(&painter, track, 11.0, tint(theme::text(), 0.08));
     for i in 0..=last {
         let x = start + travel * i as f32 / last as f32;
-        painter.circle_filled(
-            pos2(x, center.y),
-            2.0,
-            if x < thumb.x { tint(theme::on_primary(), 0.55) } else { tint(theme::text(), 0.3) },
-        );
+        let color = if x < thumb.x { tint(theme::on_primary(), 0.55) } else { tint(theme::text(), 0.3) };
+        painter.circle_filled(pos2(x, middle), 2.0, color);
     }
-    painter.circle_filled(thumb + vec2(0.0, 1.0), 10.5, tint(Color32::BLACK, 0.18));
-    painter.circle_filled(thumb, 10.0, theme::on_primary());
+    painter.circle_filled(thumb + vec2(0.0, 1.0), 8.8, tint(Color32::BLACK, 0.18));
+    painter.circle_filled(thumb, 8.3, theme::on_primary());
     next
+}
+
+/// How high the line of the effort is in the list of models.
+pub const EFFORT_LINE: f32 = 46.0;
+/// A bar for each level of the effort beside the name of the model, and the step from one to the next.
+const BAR: (f32, f32) = (3.0, 5.0);
+
+/// How wide the bars of so many levels are, with the space before them.
+fn bars_width(levels: usize) -> f32 {
+    if levels == 0 { 0.0 } else { 7.0 + levels as f32 * BAR.1 }
 }
 
 fn text_of(value: &Value) -> String {
@@ -248,7 +265,7 @@ pub fn brand(driver: &str) -> Option<(Icon, Color32)> {
         "codex" => Some((Icon('\u{e000}'), theme::text())),
         "antigravity" => Some((Icon('\u{e003}'), rgb(0x78a9ff))),
         "cursor" => Some((Icon('\u{e002}'), theme::text())),
-        _ => None,
+        driver => theme::agent_mark(driver).map(|icon| (icon, theme::text())),
     }
 }
 
@@ -366,7 +383,8 @@ impl App {
     }
 
     pub fn ui_busy(&self) -> bool {
-        self.conversation.live_run().is_some() || self.open_thread().is_some_and(Thread::is_running)
+        let works = self.conversation.live_run().is_some() && !self.is_outside_open();
+        works || self.open_thread().is_some_and(Thread::is_running)
     }
 
     /// A new thread was just sent from this draft page and is already shown as a conversation.
@@ -473,7 +491,17 @@ impl App {
             crate::motion::passing(ui, page, (false, false), (crate::motion::PAGE, -10.0), |_, _| {});
         }
         let painter = ui.painter().clone();
-        theme::fill(&painter, frame, 16.0, theme::composer());
+        // The pet stands on the box when nothing else does.
+        let look = &self.stored.look;
+        let has_pet = look.pets && look.pet_place == crate::look::PetPlace::Chat;
+        let has_pet = has_pet && !self.is_side && !draft_page && up < 0.01 && width >= 380.0;
+        if has_pet && strips < 1.0 {
+            let mood = self.open_thread().map_or(crate::pets::Mood::Awake, |thread| self.mood_of(thread));
+            // "Scroll to end" has its place at the right end.
+            let floor = frame.with_min_y(self.tip_top(frame)).with_max_x(frame.right() - 120.0);
+            crate::pets::on_floor(ui, floor, &look.pet, &look.hat, mood, self.conversation.items.len());
+        }
+        crate::glass::pane(&painter, frame, 16.0, theme::composer());
         if let Some(ring) = self.composer_ring {
             theme::outline_of(&painter, frame, 16.0, 2.0, ring);
         } else {
@@ -487,6 +515,7 @@ impl App {
             }
             Some(_) if !self.stored.editing.contains_key(&key) => "Send feedback to decline this request",
             // In the narrowest side chat the whole one would run into the buttons below.
+            _ if self.is_outside_open() => "Go on from here",
             _ if width < 230.0 => "Ask anything",
             _ => PLACEHOLDER,
         };
@@ -508,6 +537,9 @@ impl App {
         {
             self.choose_files();
         }
+        // Left of the names of the model and the rest. What runs in the background needs at least its number there.
+        let works = !self.background_work().is_empty();
+        let tools = if works { 45.0 + crate::work::LEAST } else { 45.0 };
 
         let busy = self.ui_busy();
         let mut right = frame.right();
@@ -545,11 +577,7 @@ impl App {
                 ui.painter().galley(submit.center() - words.size() / 2.0, words, theme::on_primary());
                 crate::motion::press(ui, &response, since);
             });
-            if ready
-                && response
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text("Submit answer (Enter)")
-                    .clicked()
+            if ready && response.on_hover_cursor(egui::CursorIcon::PointingHand).hint("Submit answer (Enter)").clicked()
             {
                 self.send(false);
                 return taken;
@@ -588,27 +616,37 @@ impl App {
         let line = if question.is_some() { 37.0 } else { 41.0 };
         let line = bottom - ahead(ui, "line", line, crate::motion::FOLD, settles);
         right = frame.right() - ahead(ui, "right", frame.right() - right, crate::motion::FOLD, settles);
+        if crate::dictation::CAN_HEAR && width >= 320.0 {
+            let place = square(right - 28.0, line, 28.0);
+            right -= 32.0;
+            let (on, words) = (self.is_dictating(), "Write by voice");
+            let ink = if on { theme::on_primary() } else { theme::muted() };
+            if on {
+                crate::key::still(ui.painter(), place, 8.0, theme::primary());
+            }
+            let mic = icon_control(ui, place, words, icons::MIC, 16.0, ink);
+            if mic.keys(self, if on { "Stop listening" } else { words }, crate::dictation::COMMAND).clicked() {
+                self.toggle_dictation();
+                self.composer.focus = true;
+            }
+        }
         // In a narrow box the access is only its icon, then the name of the model gets short.
-        let room = right - left - 45.0;
-        let rings = self.context_widths(ui);
+        let room = right - left - tools;
         if self.open.is_some() && self.chosen_mode() != "full-access" {
             let look = sm(theme::text()).weight(500.0);
-            let whole = rings[0] + self.model_width(ui) + self.mode_width(ui, look, 16.0) + 8.0;
+            let whole = self.model_width(ui) + self.mode_width(ui, look, 16.0) + 8.0;
             right = self.mode_button(ui, right, line, look, 16.0, whole <= room);
         }
-        let rest = right - left - 45.0;
-        // The ring keeps all its words while the model does, and never goes away as a whole.
-        let model = self.model_width(ui);
-        let ring = rings.into_iter().find(|ring| ring + model <= rest);
-        let ring = ring.or_else(|| rings.into_iter().find(|ring| ring + LEAST_MODEL <= rest)).unwrap_or(rings[2]);
-        right = self.model_button(ui, right, line, rest - ring);
-        right = self.context_button(ui, right, line, ring);
+        right = self.model_button(ui, right, line, right - left - tools);
         if let Some(thread) = self.open_thread()
             && let Some(warning) = self.cache_warning(thread)
             && self.chosen_model() == thread.model_selection
         {
-            warning.show(ui, right, line, right - left - 45.0);
+            right = warning.show(ui, right, line, right - left - tools);
         }
+        let room = Rect::from_min_max(pos2(clip.right() + 2.0, clip.top()), pos2(right - 8.0, clip.bottom()));
+        self.background_line(ui, room, (works, settles));
+        self.background_list(ui, frame, room);
         if draft_page {
             crate::motion::passing(ui, page, (true, false), (crate::motion::COLORS, 0.0), |ui, _| {
                 self.draft_page(ui, area, frame.with_min_y(frame.top() - self.tip_room(area)));
@@ -968,11 +1006,13 @@ impl App {
             }
             return;
         }
-        if let Some(command) = text.trim_start().strip_prefix('!') {
+        let outside = self.is_outside_open();
+        if let Some(command) = text.trim_start().strip_prefix('!').filter(|_| !outside) {
             self.start_command(command.trim());
             return;
         }
-        if self.run_own_command(&text) {
+        let for_window = crate::side::command_in(&text).is_some_and(|(name, _)| crate::side::is_for_window(name));
+        if (!outside || for_window) && self.run_own_command(&text) {
             return;
         }
         let files = match self.files_to_send() {
@@ -995,6 +1035,12 @@ impl App {
         }
         let unsent = self.take_draft(&key, &text);
         self.composer.height = 0.0;
+        if outside {
+            // The model of the chat can be one that is not offered any more.
+            let model = if self.model_entry(&model).is_some() { model } else { self.new_model() };
+            let mode = self.chosen_mode();
+            return self.continue_outside(unsent, &model, &mode, &files);
+        }
         if self.open.is_none() {
             let mode = self.chosen_mode();
             self.launch(unsent, &model, &mode, files);
@@ -1170,7 +1216,12 @@ impl App {
 
     pub fn decide(&mut self, request: &str, decision: &str) {
         let Some(thread) = self.open.clone() else { return };
-        let mut command = respond(&thread, request);
+        self.decide_for(&thread, request, decision);
+    }
+
+    /// The same for a thread that does not have to be open.
+    pub fn decide_for(&mut self, thread: &str, request: &str, decision: &str) {
+        let mut command = respond(thread, request);
         command["decision"] = decision.into();
         self.command("The answer did not reach the agent", command);
     }
@@ -1277,7 +1328,7 @@ impl App {
         if self.can_dismiss(request) {
             let cross = square(right - 24.0, panel.top() + 9.0, 24.0);
             let cross = icon_control(ui, cross, "Dismiss the question", icons::X, 14.0, theme::muted());
-            if cross.on_hover_text("Dismiss question without answering").clicked() {
+            if cross.hint("Dismiss question without answering").clicked() {
                 let dismiss =
                     json!({ "type": "thread.user-input.dismiss", "threadId": self.open, "requestId": request.id });
                 self.command("The question was not dismissed", dismiss);
@@ -1309,7 +1360,7 @@ impl App {
             );
         });
         let about = if is_small { "Show the question and its options" } else { "Hide the question and its options" };
-        if line.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(about).clicked() {
+        if line.on_hover_cursor(egui::CursorIcon::PointingHand).hint(about).clicked() {
             self.stored.answers.entry(key.clone()).or_default().small = (!is_small).then_some(place);
         }
         // It goes down with the upper edge of the panel.
@@ -1365,7 +1416,7 @@ impl App {
                             panel.right() - 19.0,
                             top + 10.0,
                             60.0,
-                            &format!("Alt+{}", place + 1),
+                            &crate::keys::here(&format!("Alt+{}", place + 1)),
                             near > 0.5 || chosen,
                         );
                     }
@@ -1383,10 +1434,12 @@ impl App {
                     let by_key = number.get(place).is_some_and(|key| {
                         ui.input_mut(|input| !input.modifiers.shift && take_shortcut(input, Modifiers::ALT, *key))
                     });
-                    let hint =
-                        if has_keys && place < 9 { format!("{label} (Alt+{})", place + 1) } else { label.clone() };
-                    if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() || by_key
-                    {
+                    let hint = if has_keys && place < 9 {
+                        format!("{label} ({})", crate::keys::here(&format!("Alt+{}", place + 1)))
+                    } else {
+                        label.clone()
+                    };
+                    if response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(hint).clicked() || by_key {
                         let answers = self.stored.answers.entry(key.clone()).or_default();
                         let picked = answers.picked.entry(id.clone()).or_default();
                         if !many {
@@ -1418,7 +1471,15 @@ impl App {
         let painter = ui.painter().clone();
         let entry = self.conversation.items.iter().rev().find(|item| item.request_id.as_ref() == Some(&request.id));
         let prompt = entry.map(|item| item.field("prompt").to_owned()).unwrap_or_default();
-        let words = sm(theme::text()).size(12.0, 20.0).mono().wrap(&painter, &prompt, width - 48.0);
+        let look = sm(theme::text()).size(12.0, 20.0).mono();
+        let words = if request.kind == "command" {
+            let mut job = egui::text::LayoutJob::default();
+            job.wrap.max_width = width - 48.0;
+            crate::highlight::command_into(&mut job, &prompt, look);
+            painter.layout_job(job)
+        } else {
+            look.wrap(&painter, &prompt, width - 48.0)
+        };
         let box_height = words.rows.len().max(1) as f32 * 20.0 + 18.0;
         let height = 43.0 + box_height + 51.0;
         if !draw {
@@ -1475,10 +1536,11 @@ impl App {
     /// How wide the button of the model is when nothing of it is cut.
     fn model_width(&self, ui: &Ui) -> f32 {
         let choice = self.chosen_model();
-        let (name, effort) = self.model_button_parts(&choice);
+        let (name, _) = self.model_button_parts(&choice);
         let wide = |words: &str| sm(theme::text()).weight(500.0).lay(ui.painter(), words, 260.0).size().x;
-        let extra = if effort.is_empty() { 0.0 } else { 30.0 + wide(&effort) };
-        40.0 + wide(&name) + extra + self.toggles(&choice).iter().filter(|(.., on)| *on).count() as f32 * 18.0
+        let bars = bars_width(self.effort_levels(&choice).map_or(0, |(_, levels, _)| levels.len()));
+        let toggles = self.toggles(&choice).iter().filter(|(.., on)| *on).count() as f32 * 18.0;
+        40.0 + wide(&name) + bars + toggles + self.context_width()
     }
 
     /// The options of a model that are on or off: the id, the name and whether it is on.
@@ -1498,26 +1560,41 @@ impl App {
         let (name, effort) = self.model_button_parts(&choice);
         let painter = ui.painter().clone();
         let ultra = |id: &str, on: bool| id == "ultracode" && on;
-        let end = self.effort_button(ui, &choice, &effort, right, line, room);
-        let room = room - (right - end);
-        let right = end;
+        // The effort is a part of this button: a bar for each level, lit up to the chosen one.
+        let effort_at = self.effort_levels(&choice).map(|(_, levels, at)| (levels.len(), at));
+        let bars = bars_width(effort_at.map_or(0, |(levels, _)| levels));
         let ultracode = self.toggles(&choice).iter().any(|(id, _, on)| ultra(id, *on));
         let more = if ultracode { 18.0 } else { 0.0 };
-        let space = (room - 40.0 - more).clamp(0.0, 260.0);
+        let ring = self.context_width();
+        let space = (room - 40.0 - more - bars - ring).clamp(0.0, 260.0);
         let label = if choice.model.is_empty() { "No agent found" } else { &name };
         let name = sm(theme::text()).weight(500.0).lay(&painter, label, space);
-        let width = 40.0 + name.size().x + more;
+        let bars_left = 31.0 + name.size().x + 7.0;
+        let width = 40.0 + name.size().x + bars + more + ring;
         let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
         let response = ui.interact(rect, ui.scope_id().with("model"), Sense::click());
         // With full access the choice of it is only there.
-        let mode = self.composer.opens == Some("mode") && self.open.is_some();
+        let mode = self.composer.opens == Some("mode") && (self.open.is_some() || self.chosen_mode() == "full-access");
         if mode {
             self.composer.opens = None;
         }
+        // The key for the effort opens the list with the slider in hand.
+        let effort_key = self.composer.opens == Some("effort");
+        if effort_key {
+            self.composer.opens = None;
+            self.composer.takes_effort = effort_at.is_some();
+        }
+        let effort_key = effort_key && effort_at.is_some();
+        let size_key = self.composer.opens == Some("context");
+        if size_key {
+            self.composer.opens = None;
+            self.log_command("composer.context", None);
+        }
         let is_open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
-        if std::mem::take(&mut self.composer.show_models) || mode {
+        if std::mem::take(&mut self.composer.show_models) || mode || effort_key || size_key {
             self.composer.picks_mode = mode;
-            if is_open && !mode {
+            self.composer.picks_size = size_key;
+            if is_open && !mode && !effort_key && !size_key {
                 egui::Popup::close_all(ui.ctx());
             } else {
                 self.open_popup(&response);
@@ -1525,22 +1602,44 @@ impl App {
         }
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
         self.composer.picks_mode &= open;
+        self.composer.picks_size &= open;
         let near = crate::motion::lit(ui, &response, response.hovered() || open);
         theme::fill(&painter, rect, 8.0, tint(theme::composer_hover(), near));
         let driver = self.driver_of(&choice.instance_id).unwrap_or_default();
         provider_logo(&painter, pos2(rect.left() + 17.0, line + 14.0), &driver);
         painter.galley(rect.min + vec2(31.0, 4.0), name, theme::text());
-        if ultracode {
-            icons::WORKFLOW.draw(&painter, pos2(rect.right() - 15.0, line + 14.0), 12.0, theme::muted());
+        if let Some((levels, at)) = effort_at {
+            let lit = crate::motion::toward(ui.ctx(), response.id.with("bars"), at as f32, crate::motion::EFFORT);
+            for level in 0..levels {
+                let high = 4.0 + 8.0 * (level as f32 + 1.0) / levels as f32;
+                let left = rect.left() + bars_left + level as f32 * BAR.1;
+                let bar = Rect::from_min_max(pos2(left, line + 20.0 - high), pos2(left + BAR.0, line + 20.0));
+                let part = (lit - level as f32 + 1.0).clamp(0.0, 1.0);
+                let color = crate::motion::blend(tint(theme::text(), 0.24), theme::text(), part);
+                theme::fill(&painter, bar, 1.5, color);
+            }
         }
+        if ultracode {
+            let at = pos2(rect.right() - ring - 15.0, line + 14.0);
+            icons::WORKFLOW.draw(&painter, at, 12.0, theme::muted());
+        }
+        self.context_ring(ui, rect.right() - 5.0, line);
         egui::Popup::menu(&response)
             .align(egui::RectAlign::TOP_END)
             .gap(4.0)
             .frame(theme::frame(12))
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| self.model_picker(ui, &choice));
-        let hint = "Choose the model";
-        if response.on_hover_cursor(egui::CursorIcon::PointingHand).keys(self, hint, "modelPicker.toggle").clicked() {
+        let mut hint = if effort.is_empty() {
+            "Choose the model".to_owned()
+        } else {
+            format!("Choose the model and the effort ({effort})")
+        };
+        if let Some(context) = self.context_hint() {
+            hint = format!("{hint}\n{context}");
+        }
+        self.peek.record(rect, "composer.effort");
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).keys(self, &hint, "modelPicker.toggle").clicked() {
             self.log_command("modelPicker.toggle", None);
         }
         rect.left()
@@ -1608,62 +1707,17 @@ impl App {
         true
     }
 
-    fn effort_button(
-        &mut self,
-        ui: &mut Ui,
-        choice: &ModelSelection,
-        label: &str,
-        right: f32,
-        line: f32,
-        room: f32,
-    ) -> f32 {
-        use crate::motion;
-        if self.effort_levels(choice).is_none() {
-            if self.composer.opens == Some("effort") {
-                self.composer.opens = None;
-            }
-            return right;
+    /// The effort of the chosen model at the end of its list, in a line above `foot`.
+    pub fn effort_in_picker(&mut self, ui: &mut Ui, area: Rect, foot: f32) {
+        let choice = self.chosen_model();
+        let take = std::mem::take(&mut self.composer.takes_effort);
+        let Some((option, levels, at)) = self.effort_levels(&choice) else { return };
+        let line = Rect::from_min_max(pos2(area.left(), foot - EFFORT_LINE), pos2(area.right(), foot));
+        ui.painter().hline(line.x_range(), line.top(), egui::Stroke::new(1.0, theme::border()));
+        let next = effort_slider(ui, line, &levels, at, take);
+        if next != at {
+            self.choose_option(&choice, &option.clone(), levels[next]["id"].clone());
         }
-        let label = if label.is_empty() { "Effort" } else { label };
-        let painter = ui.painter();
-        let words = sm(theme::text()).weight(500.0).lay(painter, label, 120.0);
-        let compact = room < 140.0 + words.size().x;
-        let width = if compact { 28.0 } else { words.size().x + 30.0 };
-        let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
-        let response = ui.interact(rect, ui.scope_id().with("effort"), Sense::click());
-        self.open_menu(&response, "effort");
-        let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
-        let near = motion::lit(ui, &response, response.hovered() || open);
-        theme::fill(painter, rect, 14.0, tint(theme::composer_hover(), near));
-        if compact {
-            icons::GAUGE.draw(painter, rect.center(), 16.0, theme::text());
-        } else {
-            painter.galley(rect.min + vec2(8.0, 4.0), words, theme::text());
-            let turn = motion::shows(ui.ctx(), response.id.with("turn"), open, motion::CHEVRON);
-            let center = pos2(rect.right() - 12.0, rect.center().y);
-            let rotate = egui::emath::Rot2::from_angle(turn * std::f32::consts::PI);
-            let points = [vec2(-3.2, -1.6), vec2(0.0, 1.6), vec2(3.2, -1.6)].map(|p| center + rotate * p);
-            painter.line(points.to_vec(), egui::Stroke::new(1.5, theme::text()));
-        }
-        let hint = format!("Choose effort ({label})");
-        crate::keyboard::named(ui, &response, &hint);
-        crate::keyboard::ring(painter, &response, 14.0);
-        egui::Popup::menu(&response)
-            .align(egui::RectAlign::TOP_END)
-            .gap(6.0)
-            .frame(theme::frame(18))
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| {
-                let Some((option, levels, at)) = self.effort_levels(choice) else { return };
-                let next = effort_slider(ui, &levels, at);
-                if next != at {
-                    self.choose_option(choice, &option.clone(), levels[next]["id"].clone());
-                }
-            });
-        if response.on_hover_cursor(egui::CursorIcon::PointingHand).keys(self, &hint, "composer.effort").clicked() {
-            self.log_command("composer.effort", None);
-        }
-        rect.left()
     }
 
     /// Opens the menu of this button if a key asked for it.
@@ -1740,6 +1794,7 @@ impl App {
             ui.interact(square(arrow.x - 10.0, foot + 9.0, 28.0), ui.scope_id().with("arrow"), Sense::click());
         if response.clicked() || on_arrow.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.composer.picks_mode = !self.composer.picks_mode;
+            self.composer.picks_size = false;
         }
         if !self.composer.picks_mode {
             return;
@@ -1772,7 +1827,7 @@ impl App {
             if response.hovered() {
                 shown = kind;
             }
-            if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(*name).clicked() {
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(*name).clicked() {
                 self.change_mode(id);
                 self.composer.picks_mode = false;
             }
@@ -1783,8 +1838,7 @@ impl App {
     }
 
     /// The options of the model that are on or off, at the left end of the list of models.
-    /// Gives where they end.
-    pub fn toggles_in_picker(&mut self, ui: &mut Ui, choice: &ModelSelection, corner: egui::Pos2) -> f32 {
+    pub fn toggles_in_picker(&mut self, ui: &mut Ui, choice: &ModelSelection, corner: egui::Pos2) {
         let mut left = corner.x;
         for (id, label, on) in self.toggles(choice) {
             let words = xs(theme::muted()).lay(ui.painter(), &label, 160.0);
@@ -1801,7 +1855,6 @@ impl App {
                 self.choose_option(choice, &json!({ "id": id }), !on);
             }
         }
-        left
     }
 
     /// How much the agent may do without asking.
@@ -1920,7 +1973,7 @@ impl App {
             wide if wide < 720.0 => sm(theme::text()).size(27.0, 34.0),
             _ => sm(theme::text()).size(34.0, 41.0),
         };
-        let big = big.weight(850.0);
+        let big = Type { title: true, ..big.weight(850.0) };
         let center = area.center().x;
         // Where the window is too low, there is only the box with what stands below it.
         let fits = |height: f32| frame.top() - height >= area.top() + 4.0;
@@ -1934,7 +1987,7 @@ impl App {
                 return self.around_box(ui, frame, &project);
             }
             let line = frame.top() - 85.0;
-            crate::mascot::greet(ui, pos2(center, line), area.top());
+            crate::mascot::greet(ui, pos2(center, line), area.top() + self.note_height);
             painter.galley(pos2(center - words.size().x / 2.0, line), words, theme::text());
             let below = sm(theme::text()).weight(500.0).lay(&painter, crate::bar::HOME, 200.0);
             painter.galley(pos2(center - below.size().x / 2.0, line + 46.0), below, theme::text());
@@ -1954,7 +2007,7 @@ impl App {
                 return self.around_box(ui, frame, &project);
             }
             let line = frame.top() - 49.0 - words.size().y;
-            crate::mascot::greet(ui, pos2(center, line), area.top());
+            crate::mascot::greet(ui, pos2(center, line), area.top() + self.note_height);
             let height = words.size().y;
             painter.galley(pos2(center, line), words, theme::text());
             let below = sm(theme::muted()).weight(500.0).lay(&painter, "or use Home", 200.0);
@@ -1980,9 +2033,12 @@ impl App {
         self.around_box(ui, frame, &project);
     }
 
-    /// The access, the folder and the branch for a new thread, below the box.
+    /// The folder and the branch for a new thread, below the box, and the access when it is not the full one.
     fn around_box(&mut self, ui: &mut Ui, frame: Rect, project: &str) {
-        let right = self.mode_button(ui, frame.right() - 8.0, frame.bottom() + 6.0, xs(theme::muted()), 12.0, true);
+        let mut right = frame.right() - 8.0;
+        if self.chosen_mode() != "full-access" {
+            right = self.mode_button(ui, right, frame.bottom() + 6.0, xs(theme::muted()), 12.0, true);
+        }
         if !self.is_laptop(project) {
             self.workspace_choice(ui, frame.left() + 8.0, frame.bottom() + 8.0, right + 4.0);
         }
@@ -2006,6 +2062,12 @@ impl App {
             let goal = place as f32 * row_height;
             let top = corner.y + crate::motion::ahead(ui.ctx(), id, goal, crate::motion::FOLD, settles);
             crate::motion::passing(ui, id, (true, settles), (crate::motion::COLORS, 4.0), |ui, down| {
+                // They are not sent yet, so they stand back until the pointer is over them.
+                let row = Rect::from_min_size(pos2(corner.x, top + down), vec2(width, row_height));
+                let near = ui.rect_contains_pointer(row);
+                let near =
+                    crate::motion::toward(ui.ctx(), id.with("near"), f32::from(u8::from(near)), crate::motion::COLORS);
+                ui.multiply_opacity(0.5 + 0.5 * near);
                 let painter = ui.painter().clone();
                 let top = top + down;
                 let right = corner.x + width;
@@ -2028,7 +2090,7 @@ impl App {
                 let remove = if is_last {
                     remove.keys(self, "Remove waiting message", "thread.cancelQueuedMessage")
                 } else {
-                    remove.on_hover_text("Remove waiting message")
+                    remove.hint("Remove waiting message")
                 };
                 if remove.clicked() {
                     if is_last {
@@ -2048,7 +2110,7 @@ impl App {
                 let edit = if is_last && !self.has_text() {
                     edit.keys(self, "Edit waiting message with an empty message box", "thread.editQueuedMessage")
                 } else {
-                    edit.on_hover_text("Edit waiting message")
+                    edit.hint("Edit waiting message")
                 };
                 if edit.clicked() {
                     if is_last {
@@ -2077,11 +2139,11 @@ impl App {
                 let hint = if place == 0 {
                     let keys = self.shortcuts.label("thread.steerQueuedMessage");
                     let hint = crate::shortcuts::key_hint("Send waiting message now", &keys);
-                    format!("{hint}\nCtrl+Enter also works in an empty message box")
+                    format!("{hint}\n{} also works in an empty message box", crate::keys::here("Ctrl+Enter"))
                 } else {
                     "Send waiting message now".to_owned()
                 };
-                if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() {
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(hint).clicked() {
                     if place == 0 {
                         self.log_command("thread.steerQueuedMessage", None);
                     }
@@ -2170,6 +2232,7 @@ fn newer_notice(provider: &Value, wanted: &str) -> Option<String> {
         Some("claudeAgent") => "Claude Code",
         Some("codex") => "the Codex CLI",
         Some("antigravity") => "Google Antigravity CLI",
+        Some(driver) if slop_factory_server::agents::of(driver).is_some() => crate::order::name_of(driver),
         _ => provider["displayName"].as_str().unwrap_or("the agent"),
     };
     let needed = needed.trim_start_matches('v');
@@ -2251,11 +2314,12 @@ fn round_button(ui: &Ui, rect: Rect, what: Round, on: bool, settles: bool, stop_
     if on {
         motion::press(ui, &response, since);
     }
+    crate::reader::name(&response, about);
     if !on {
         return false;
     }
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    response.on_hover_text(about).clicked()
+    response.hint(about).clicked()
 }
 
 fn stop_button(ui: &Ui, rect: Rect, hint: &str) -> bool {
@@ -2264,7 +2328,7 @@ fn stop_button(ui: &Ui, rect: Rect, hint: &str) -> bool {
     crate::key::main(ui, &response, rect, 9.0);
     theme::fill(ui.painter(), Rect::from_center_size(rect.center(), vec2(11.0, 11.0)), 2.0, theme::on_primary());
     crate::motion::press(ui, &response, since);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked()
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(hint).clicked()
 }
 
 /// A button with words: in the color of the theme for the main one, gray for the others.
@@ -2283,7 +2347,7 @@ pub fn button(ui: &Ui, rect: Rect, text: &str, name: &str, main: bool) -> Respon
     painter.galley(rect.center() - words.size() / 2.0, words, color);
     crate::motion::press(ui, &response, since);
     let hint = if text.is_empty() { name } else { text };
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint)
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(hint)
 }
 
 #[cfg(test)]

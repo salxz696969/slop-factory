@@ -1,36 +1,38 @@
 # Slop Factory, written only in Rust
 
-One Windows program with a real window. There is no web page or Node inside, and the Rust server of `../rust` runs in
-the same program. The browser tab uses the WebView2 of Windows, which starts with the first page. The owner chose this
-version on 25 December 2026. Its programs are on the Releases page of the repo.
+One program with a real window for Mac, Windows and Linux. There is no Electron or Node inside, and the Rust server of `../rust` runs in
+the same program. The browser tab uses the WebView2 of Windows or the WebKit of macOS, which starts with the first page. How to
+install it: [install.md](../docs/user/install.md). What it can do: [the help](../docs/user/README.md).
 
-## Trying it on the laptop
+## Trying it beside your own
 
-1. Take `slop-factory.exe` and `VERSION.txt` from the branch `cloud/rust-full-build`:
-   `git fetch origin cloud/rust-full-build`, then
-   `git worktree add ../slop-factory-rust-build origin/cloud/rust-full-build`.
-2. Compare the file with `VERSION.txt`: `Get-FileHash slop-factory.exe`.
-3. Make a copy of the threads. The original is only read, and may be in use:
-   `slop-factory.exe import <folder that holds settings.json> C:\slop-rust\userdata`
-   A small window says when it is done.
-4. Start it: `slop-factory.exe --data-dir C:\slop-rust\userdata --port 14073`.
-   It refuses every folder named `.t3`, and a folder that another program has open.
-5. **It uses the real Claude and Codex** of the laptop, with their accounts. Start with a project under Git.
+It keeps its data in `~/.slop-factory-rust-full`. To try something, give it another place and port:
+
+```sh
+cargo run --release -- --data-dir /tmp/slop/userdata --state-dir /tmp/slop/window --port 14093
+```
+
+`slop-factory import <from> <to>` copies a data folder; the original is only read, and may be in use. The app refuses every folder
+named `.t3`, and one that another program has open. It uses the real agents of the computer, with their accounts.
 
 `--status-port <number>`, with `--status-key <text>` for the session, tells a measuring program on the same computer what the window shows; see NOTES.md.
 
 `--server http://127.0.0.1:13773` shows the threads of a server that runs already; the window then asks for
 its pairing link. `--state-dir` and `--size <width>x<height>` are for tests.
 
-## On a Mac
+## Making the programs
 
-Take `slop-factory-mac-arm64.zip` from the Releases page (Apple silicon, macOS 12 or later), open it and move the app to
-Applications. It has no Apple certificate, so macOS refuses it the first time: choose "Open Anyway" in System Settings under
-Privacy & Security. From then on it updates itself, without that question.
+| System  | Command                                                      | Where it puts it                   |
+| ------- | ------------------------------------------------------------ | ---------------------------------- |
+| Mac     | `mac/package.sh --install`, or `--pack` for both processors  | `~/Applications`, or `target/mac`  |
+| Linux   | `linux/package.sh`, then `linux/try.sh <file.tar.gz>`        | `target/linux`                     |
+| Windows | the job "Program" in `.github/workflows/build.yml`           | the files of the run               |
 
-`rust-ui/mac/package.sh --install` builds it here instead and puts it into `~/Applications`. Command does what Ctrl does on Windows. Live talk and "read aloud" use
-[Pocket TTS](https://github.com/kyutai-labs/pocket-tts) when `~/.local/bin/pocket-tts` is there, and otherwise the voice of
-macOS. Missing: the browser tab, notifications, the tray icon, and agents that use the screen.
+The app has no certificate of Apple or Microsoft. Linux needs `pkg-config libfontconfig1-dev libxkbcommon-dev libwayland-dev` to build.
+
+On a Mac, Command does what Ctrl does on Windows. Live talk and "read aloud" use [Pocket TTS](https://github.com/kyutai-labs/pocket-tts)
+when `~/.local/bin/pocket-tts` is there, and otherwise the voice of the system. Linux has no browser tab, no voice typing, and no agents
+that use the screen.
 
 ## What to look at there, because it could not be tried in the cloud
 
@@ -72,8 +74,7 @@ All of it was tried on Linux. The program from `20f8dc9e` was only started, type
 
 ## What is missing
 
-See "Known differences" in [NOTES.md](NOTES.md). The most important: speech and pull
-requests. [WISHES.md](WISHES.md) lists the wishes of the owner one by one. The Rust server has its own list of missing parts in [its README](../rust/README.md).
+See "Known differences" in [NOTES.md](NOTES.md). [WISHES.md](WISHES.md) lists the wishes of the owner one by one. The Rust server has its own list of missing parts in [its README](../rust/README.md).
 
 ## Numbers
 

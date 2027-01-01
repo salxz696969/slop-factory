@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The session with each server, by its address. Whoever has one can use the server, so on Windows the file
-/// holds them only as this user of the computer can read them. Elsewhere only this user can open the file.
+/// holds them only as this user of the computer can read them, and on a Mac with a key from its keychain. Elsewhere
+/// only this user can open the file.
 #[derive(Clone, Default)]
 pub struct Sessions {
     open: BTreeMap<String, String>,
@@ -39,14 +40,7 @@ fn unseal(text: &str) -> Option<String> {
 }
 
 #[cfg(not(windows))]
-fn seal(secret: &str) -> Option<String> {
-    Some(secret.to_owned())
-}
-
-#[cfg(not(windows))]
-fn unseal(text: &str) -> Option<String> {
-    Some(text.to_owned())
-}
+use slop_factory_server::keychain::{seal, unseal};
 
 impl Sessions {
     pub fn get(&self, address: &str) -> Option<&String> {
@@ -54,7 +48,7 @@ impl Sessions {
     }
 
     pub fn insert(&mut self, address: String, session: String) {
-        // Without the help of Windows it is not written down, and the next start signs in again.
+        // Without the help of the system it is not written down, and the next start signs in again.
         match seal(&session) {
             Some(sealed) => self.sealed.insert(address.clone(), sealed),
             None => self.sealed.remove(&address),
@@ -150,10 +144,8 @@ pub struct Stored {
     /// The project tabs in order. The laptop's Home tab is always first and not listed here.
     #[serde(deserialize_with = "deserialize_tabs")]
     pub tabs: Vec<ProjectTab>,
-    /// Order of open project groups in the sidebar (top to bottom, including Home).
-    pub sidebar_order: Vec<String>,
-    /// Project groups that are collapsed in the sidebar.
-    pub collapsed_projects: BTreeSet<String>,
+    /// The list shows the agents of the project in front only, and not those of all.
+    pub one_project: bool,
     pub active: Option<String>,
     /// When each project was opened last, for the list of them.
     pub used: BTreeMap<String, i64>,
@@ -164,13 +156,27 @@ pub struct Stored {
     /// Extra threads shown alongside the primary thread in the main chat grid, keyed by tab id (or "home").
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extra_threads: BTreeMap<String, Vec<String>>,
-    pub collapsed: BTreeSet<String>,
-    /// Archive is closed again at each start, per project.
-    #[serde(skip)]
-    pub open_archives: BTreeSet<String>,
+    /// How those threads share the main chat area, by the same id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub splits: BTreeMap<String, crate::split::Split>,
+    /// The projects that are on the screen together with the one of a tab, by the same id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub together: BTreeMap<String, Vec<String>>,
+    /// The projects of which the list shows only the name.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub projects_closed: BTreeSet<String>,
+    /// The folders of chats from outside that show only their names.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub outside_closed: BTreeSet<String>,
     /// How large everything is drawn, on top of the text size of Windows: 1.25 is 125%.
     pub zoom: Option<f32>,
     pub sidebar_hidden: bool,
+    /// Buttons and words are described to a screen reader.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub screen_reader: bool,
+    /// How wide the person made the thread list, in each layout.
+    pub list_width: Option<f32>,
+    pub short_list_width: Option<f32>,
     /// What the person chose under "Appearance".
     pub look: crate::look::Choice,
     /// How wide the chat is beside a view.
@@ -287,12 +293,13 @@ impl Stored {
         Stored {
             sessions: self.sessions.clone(),
             tabs: project.iter().cloned().map(ProjectTab::of).collect(),
-            collapsed_projects: self.collapsed_projects.clone(),
+            one_project: project.is_some(),
             active: project,
             started: true,
-            collapsed: self.collapsed.clone(),
             used: self.used.clone(),
             look: self.look.clone(),
+            list_width: self.list_width,
+            short_list_width: self.short_list_width,
             chat_width: self.chat_width,
             browser_width: self.browser_width,
             side_width: self.side_width,
@@ -438,17 +445,12 @@ mod tests {
         assert!(stored.save().unwrap() && !stored.save().unwrap());
         // What could not be written is tried again, and not taken for written.
         std::fs::create_dir(folder.join("window.new")).unwrap();
-        stored.collapsed.insert("c".into());
-        stored.collapsed_projects.insert("a".into());
-        stored.sidebar_order = vec!["a".into()];
-        stored.open_archives.insert("a".into());
+        stored.one_project = true;
         assert!(stored.save().is_err());
         std::fs::remove_dir(folder.join("window.new")).unwrap();
         assert!(stored.save().unwrap());
         let again = Stored::read(&folder);
-        assert!(again.collapsed.contains("c") && again.collapsed_projects.contains("a"));
-        assert!(again.open_archives.is_empty());
-        assert_eq!(again.sidebar_order, ["a"]);
+        assert!(again.one_project);
         assert_eq!(again.tab_projects(), ["a"]);
         assert_eq!(again.sessions.get("http://a").unwrap(), "t3_session=secret");
         #[cfg(windows)]

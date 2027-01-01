@@ -11,7 +11,6 @@ use eframe::egui::{self, Color32, Mesh, Pos2, Rect, Sense, Stroke, Ui, pos2, vec
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const TABS: [&str; 3] = ["Limits", "Cost", "Tokens"];
 const PERIODS: [(u16, &str); 4] = [(1, "Past 24h"), (7, "7 days"), (30, "30 days"), (90, "90 days")];
 const SHOWN_MODELS: usize = 5;
 const PLOT: f32 = 224.0;
@@ -271,6 +270,23 @@ fn period_name(name: &str) -> String {
     hour.map(|at| at.format("%-I %p").to_string()).unwrap_or_default()
 }
 
+/// What all agents used since midnight.
+#[derive(Default)]
+pub struct Today {
+    asked: i64,
+    amount: Option<Amount>,
+}
+
+impl Today {
+    pub fn hear(&mut self, answer: &Value) {
+        self.amount = Some(read(answer, 0, Vec::new()).whole);
+    }
+
+    pub fn words(&self, cost: bool) -> Option<String> {
+        self.amount.map(|it| if cost { dollars(it.cost) } else { tokens(it.tokens) })
+    }
+}
+
 impl Spend {
     /// What was read before may count another account now.
     pub fn forget(&mut self) {
@@ -279,6 +295,20 @@ impl Spend {
 }
 
 impl App {
+    /// Asks what was used today every ten minutes, if the person wants to see it below the list.
+    pub fn keep_today(&mut self, focused: bool) {
+        let wanted = self.stored.look.stats.iter().any(|it| it == "cost" || it == "tokens");
+        let looked = focused || self.today.amount.is_none();
+        if !wanted || !looked || self.is_nested() || !self.connected || self.now - self.today.asked < 600_000 {
+            return;
+        }
+        self.today.asked = self.now;
+        let (mut input, _) = period(2, Local::now());
+        input["sinceDay"] = input["untilDay"].clone();
+        input["maxStaleMs"] = 300_000.into();
+        self.ask("server.getUsageSummary", input, Topic::Today);
+    }
+
     pub fn usage_days(&self) -> u16 {
         PERIODS.iter().map(|(days, _)| *days).find(|days| *days == self.stored.usage_days).unwrap_or(30)
     }
@@ -355,15 +385,7 @@ impl App {
         let on = PERIODS.iter().position(|(known, _)| *known == days).unwrap_or(2);
         let commands = ["usage.period.day", "usage.period.week", "usage.period.month", "usage.period.quarter"];
         let hints = std::array::from_fn::<_, 4, _>(|i| self.with_keys(PERIODS[i].1, commands[i]));
-        let chosen = segments(
-            ui,
-            right - 36.0,
-            top,
-            &PERIODS.map(|(_, name)| name),
-            on,
-            &hints,
-            &commands.map(|c| self.shortcuts.label(c)),
-        );
+        let chosen = segments(ui, right - 36.0, top, &PERIODS.map(|(_, name)| name), on, &hints);
         let fresh = again.clicked();
         if let Some(chosen) = chosen {
             self.stored.usage_days = PERIODS[chosen].0;

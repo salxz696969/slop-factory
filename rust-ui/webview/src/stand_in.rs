@@ -1,4 +1,4 @@
-//! There is WebView2 only on Windows, so on other systems a page says that it cannot be there. For tests and
+//! Windows has WebView2 and a Mac has WebKit, so on other systems a page says that it cannot be there. For tests and
 //! for looking at the window in the cloud, a stand-in answers like a page does, without loading anything:
 //! with `pretend`, or with the environment variable `SLOP_FACTORY_STAND_IN_PAGES`.
 
@@ -45,6 +45,11 @@ fn host<T>(look: impl FnOnce(&mut Host) -> T) -> T {
 /// From now on pages of this thread are pretended.
 pub fn pretend() {
     host(|host| host.pretends = true);
+}
+
+/// Whether the pages of this thread are pretended.
+pub fn pretends() -> bool {
+    host(|host| host.pretends)
 }
 
 /// The page as the app made it, or nothing when it is closed.
@@ -102,6 +107,20 @@ pub fn want_keys(keys: impl IntoIterator<Item = (Chord, bool)>) {
     host(|host| host.keys = keys.into_iter().collect());
 }
 
+#[cfg(not(target_os = "macos"))]
+pub fn want_own_keys(_: impl IntoIterator<Item = (Chord, bool)>) {}
+
+/// Whether there are pages of the app itself.
+#[cfg(not(target_os = "macos"))]
+pub fn shows_files() -> bool {
+    false
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn edit(_: &str) -> bool {
+    false
+}
+
 pub fn has_keyboard(id: PageId) -> bool {
     host(|host| host.keyboard == Some(id))
 }
@@ -152,7 +171,7 @@ pub fn window_being_drawn() -> Option<Window> {
 pub fn open(window: Window, url: &str, profile: Profile, zoom: f64) -> PageId {
     let id = PageId::new();
     if !host(|host| host.pretends) {
-        tell(id, Event::Gone("The browser needs WebView2, which is only in Windows.".into()));
+        tell(id, Event::Gone("The browser works on Windows and on a Mac.".into()));
         return id;
     }
     let state = State {
@@ -177,6 +196,14 @@ pub fn open(window: Window, url: &str, profile: Profile, zoom: f64) -> PageId {
     };
     host(|host| host.pages.insert(id, page));
     go(id, url);
+    id
+}
+
+/// A page of the app itself, which may reach the servers of the app and talk with the window.
+pub fn open_own(window: Window, url: &str) -> PageId {
+    let closed = host(|host| std::mem::take(&mut host.closed));
+    let id = open(window, url, Profile { name: "own".into(), private: true }, 1.0);
+    host(|host| host.closed = closed);
     id
 }
 

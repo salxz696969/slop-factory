@@ -5,6 +5,7 @@ use crate::app::{App, Topic};
 use crate::bar::{icon_button, square};
 use crate::clock;
 use crate::keyboard::field_id;
+use crate::model::Thread;
 use crate::peek::Keyed;
 use crate::theme::{self, icons, sm, tint, xs};
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
@@ -170,16 +171,16 @@ impl App {
     /// The field over the list, or its name while it is not used.
     pub fn search_field(&mut self, ui: &mut Ui, area: Rect, projects: &[String]) {
         let top = area.top() + 10.0;
-        let field = Rect::from_min_size(pos2(8.0, top), vec2(area.width() - 16.0, 32.0));
-        let icon = pos2(16.0, top + 8.0);
+        let field = Rect::from_min_size(pos2(area.left() + 14.0, top), vec2(area.width() - 28.0, 32.0));
+        let icon = pos2(field.left() + 9.0, top + 8.0);
         if !self.search.open {
             let response = ui.interact(field, ui.scope_id().with("search"), Sense::click());
-            let fill = if response.hovered() { theme::control_hover() } else { theme::typing() };
+            let fill = tint(theme::text(), if response.hovered() { 0.13 } else { 0.08 });
             theme::fill(ui.painter(), field, 10.0, fill);
             theme::outline(ui.painter(), field, 10.0, theme::border());
             let color = if response.hovered() { theme::text() } else { theme::muted() };
             icons::SEARCH.at(ui.painter(), icon, 16.0, theme::icon());
-            let label_w = sm(color).weight(500.0).at(ui.painter(), pos2(40.0, top + 6.5), "Search");
+            let label_w = sm(color).weight(500.0).at(ui.painter(), pos2(field.left() + 32.0, top + 6.5), "Search");
             // Its keys are shown on the way in, and not all the time.
             if response.hovered() {
                 crate::bar::keys(
@@ -202,10 +203,10 @@ impl App {
             return;
         }
         let ground = theme::typing();
-        theme::fill(ui.painter(), field, 10.0, ground);
+        theme::fill(ui.painter(), field, 10.0, tint(theme::text(), 0.08));
         theme::outline(ui.painter(), field, 10.0, theme::border());
         icons::SEARCH.at(ui.painter(), icon, 16.0, theme::readable(theme::icon(), ground, theme::FOR_ICONS));
-        let place = Rect::from_min_size(pos2(40.0, top + 6.0), vec2(field.width() - 64.0, 20.0));
+        let place = Rect::from_min_size(pos2(field.left() + 32.0, top + 6.0), vec2(field.width() - 64.0, 20.0));
         let edit = egui::TextEdit::singleline(&mut self.search.text).frame(egui::Frame::NONE);
         let edit = edit.id(field_id(ui, "search"));
         let edit =
@@ -264,7 +265,8 @@ impl App {
     fn search_results(&self, projects: &[String]) -> Vec<(String, Option<Hit>)> {
         let query = self.search.text.trim().to_lowercase();
         let hits = &self.search.messages.hits;
-        let there = self.shell.threads.values().filter(|it| projects.contains(&it.project_id) && it.is_listed());
+        let own = |it: &Thread| projects.contains(&it.project_id) && it.is_listed();
+        let there = self.shell.threads.values().filter(|it| own(it) || it.outside.is_some());
         let mut titled: Vec<_> = there.filter(|it| in_title(&it.title, &query)).collect();
         titled.sort_by_key(|it| (-it.active_at(), it.id.clone()));
         let mut found: Vec<_> = titled.into_iter().map(|it| (it.id.clone(), None)).collect();
@@ -296,8 +298,8 @@ impl App {
         for (place, (id, hit)) in results.into_iter().enumerate() {
             let Some(thread) = self.shell.threads.get(&id).cloned() else { continue };
             let height = if hit.is_some() { 44.0 } else { 36.0 };
-            let (space, response) = ui.allocate_exact_size(vec2(255.0, height + 1.0), Sense::click());
-            let row = Rect::from_min_size(space.min + vec2(8.0, 0.0), vec2(239.0, height));
+            let (space, response) = ui.allocate_exact_size(vec2(ui.available_width(), height + 1.0), Sense::click());
+            let row = Rect::from_min_size(space.min + vec2(8.0, 0.0), vec2(space.width() - 15.0, height));
             let painter = ui.painter().clone();
             if response.hovered() && ui.input(|input| input.pointer.is_moving()) {
                 self.search.place = place;
@@ -310,10 +312,15 @@ impl App {
             let when = hit.as_ref().and_then(|hit| hit.at).unwrap_or_else(|| thread.active_at());
             let line = if hit.is_some() { row.top() + 4.0 } else { row.top() + 8.0 };
             let ago = xs(tint(theme::muted(), 0.55)).lay(&painter, &clock::ago(when, self.now), 40.0);
-            sm(theme::text()).weight(500.0).within(&painter, pos2(row.left() + 36.0, line), &thread.title, 151.0);
+            sm(theme::text()).weight(500.0).within(
+                &painter,
+                pos2(row.left() + 36.0, line),
+                &thread.title,
+                row.width() - 88.0,
+            );
             painter.galley(pos2(row.right() - 10.0 - ago.size().x, line + 2.0), ago, theme::muted());
             if let Some(hit) = &hit {
-                said(&painter, pos2(row.left() + 36.0, line + 20.0), hit, &query, 193.0);
+                said(&painter, pos2(row.left() + 36.0, line + 20.0), hit, &query, row.width() - 46.0);
             }
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.open_found(&id, hit);

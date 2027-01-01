@@ -65,7 +65,7 @@ new thread, files, changes, terminal, settings, Usage, Activity. A live reply al
 
 ## Still different
 
-- The colors, the keys and Sloppy, voice and pull requests: on purpose.
+- The colors, the keys and Stack, voice and pull requests: on purpose.
 - `/clear` (11): the Rust server cannot start a fresh session in a thread yet. `/secret` and `/usage-limits` are missing too.
 - Drawing on a picture (18).
 - A long word with a hyphen in it goes to the next line as a whole, and Chrome breaks it after the hyphen.

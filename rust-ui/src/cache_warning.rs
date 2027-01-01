@@ -2,6 +2,7 @@
 use crate::app::App;
 use crate::clock;
 use crate::model::Thread;
+use crate::reader::Hint;
 use crate::theme::{self, icons, sm, tint};
 use eframe::egui::{Color32, Rect, Sense, Ui, pos2, vec2};
 use serde_json::Value;
@@ -86,9 +87,10 @@ impl Warning {
         }
     }
 
-    pub fn show(self, ui: &mut Ui, right: f32, line: f32, room: f32) {
+    /// Gives where its left end is.
+    pub fn show(self, ui: &mut Ui, right: f32, line: f32, room: f32) -> f32 {
         if room < 28.0 {
-            return;
+            return right;
         }
         let words = match self {
             Self::Soon(seconds) => {
@@ -109,7 +111,8 @@ impl Warning {
         if full {
             text.at(ui.painter(), rect.min + vec2(26.0, 3.0), &words);
         }
-        ui.interact(rect, ui.scope_id().with("cache"), Sense::hover()).on_hover_text(format!("{words}\n{hint}"));
+        ui.interact(rect, ui.scope_id().with("cache"), Sense::hover()).hint(format!("{words}\n{hint}"));
+        rect.left()
     }
 }
 

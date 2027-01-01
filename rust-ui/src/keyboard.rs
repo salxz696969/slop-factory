@@ -139,6 +139,7 @@ pub fn letter_keys(ui: &Ui) {
 
 /// Tells a line of a menu what is written in it, so that a typed letter finds it.
 pub fn named(ui: &Ui, line: &Response, words: &str) {
+    crate::reader::name(line, words);
     let id = Id::unique("letter for a menu");
     let Some(mut letter) = ui.data(|data| data.get_temp::<Letter>(id)) else { return };
     let fits = words.to_lowercase().starts_with(&letter.typed);
@@ -197,6 +198,8 @@ impl App {
             || self.rewind.is_some()
             || self.update.open
             || self.new_project.is_some()
+            || self.welcome.is_some()
+            || self.choosing
             || self.icon_picker.is_some()
             || self.sheet.is_some()
             || self.enlarged.is_some()
@@ -263,7 +266,7 @@ impl App {
             let only = rctrl && !m.alt && !m.shift && !input.key_down(Key::ControlLeft);
             (page_ctrl || only, page_ctrl || rctrl, input.time, action)
         });
-        let blocked = self.switcher.is_some() || self.is_covered(ui.ctx()) || self.choosing;
+        let blocked = self.switcher.is_some() || self.is_covered(ui.ctx());
         if !any_rctrl {
             self.keyboard.ctrl_since = None;
             self.keyboard.ctrl_used = false;
@@ -602,12 +605,14 @@ mod tests {
         assert_eq!(app.composer.worktrees.get("new:p").map(String::as_str), Some("main"));
         assert!(!eframe::egui::Popup::is_any_open(&app.ctx));
         assert!(!sent(&mut wire));
-        // The access, and the keyboard afterwards.
+        // The access, which stands there when it is not the full one, and the keyboard afterwards.
+        app.change_mode("auto-accept-edits");
+        draw(&mut app, Vec::new());
         draw(&mut app, vec![key(Key::A, CTRL_SHIFT)]);
         press(&mut app, Key::ArrowUp);
         draw(&mut app, vec![enter()]);
         draw(&mut app, Vec::new());
-        assert_eq!(app.chosen_mode(), "auto");
+        assert_eq!(app.chosen_mode(), "approval-required");
         write(&mut app, "!");
         assert_eq!(app.stored.draft("new:p"), "words!");
         assert!(!sent(&mut wire));
@@ -616,8 +621,9 @@ mod tests {
     #[test]
     fn a_letter_goes_to_the_next_line_that_begins_with_it() {
         let (mut app, _wire) = with_branches();
+        app.change_mode("approval-required");
+        draw(&mut app, Vec::new());
         draw(&mut app, vec![key(Key::A, CTRL_SHIFT)]);
-        // From "Full access" to "Auto-accept edits", which is above it, and then to "Auto".
         for (letter, mode) in [("a", "auto-accept-edits"), ("a", "auto"), ("s", "approval-required")] {
             draw(&mut app, vec![Event::Text(letter.into())]);
             draw(&mut app, Vec::new());
@@ -862,7 +868,7 @@ mod tests {
         let (mut app, _wire) = window();
         app.shell.threads.get_mut("a").unwrap().title = "A thread with a long title".into();
         draw(&mut app, Vec::new());
-        let at = pos2(400.0, 71.0);
+        let at = pos2(500.0, 16.0);
         let click = |pressed| Event::PointerButton {
             pos: at,
             button: PointerButton::Primary,
@@ -915,11 +921,11 @@ mod tests {
     fn nothing_that_is_open_lets_words_or_enter_through_to_the_agent() {
         type Open = fn(&mut App);
         let popups: [(&str, Open); 5] = [
-            ("title", |app| click(app, 400.0, 71.0, PointerButton::Primary)),
-            ("tab", |app| click(app, 170.0, 22.0, PointerButton::Secondary)),
+            ("title", |app| click(app, 500.0, 16.0, PointerButton::Primary)),
+            ("tab", |app| click(app, 40.0, crate::rail::TOP + 85.0, PointerButton::Secondary)),
             ("model", |app| draw(app, vec![key(Key::M, CTRL_SHIFT)])),
             ("access", |app| draw(app, vec![key(Key::A, CTRL_SHIFT)])),
-            ("thread", |app| click(app, 100.0, crate::sidebar::first_thread_y(), PointerButton::Secondary)),
+            ("thread", |app| click(app, 200.0, crate::sidebar::first_thread_y(), PointerButton::Secondary)),
         ];
         let others: [(&str, Open); 16] = [
             ("new account", |app| {

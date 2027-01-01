@@ -3,16 +3,25 @@
 
 #![expect(unsafe_code)]
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use glow::HasContext as _;
 
 const FIRST: u64 = 1 << 62;
+/// The picture is for glass: blurred much more, with stronger colors, and never too bright or too dark for words.
+const GLASS: u64 = 1 << 61;
+/// The glass is dark.
+const DARK: u64 = 1 << 60;
+/// The brightest that dark glass shows and the darkest that light glass shows.
+pub const BRIGHTEST: u8 = 140;
+pub const DARKEST: u8 = 176;
 /// Each side of the picture has so much fewer pixels: nobody sees it once it is blurred.
 const SMALLER: u32 = 4;
 /// How far the light goes, in points: `blur(4px)` behind the dialogs of the web app.
 pub(crate) const WIDTH: f32 = 4.0;
+/// The same for one of the two rounds of glass. The second goes twice as far.
+const GLASS_WIDTH: f32 = 8.0;
 /// The picture of a dialog that is gone goes with the next painting after this time.
 const KEPT: Duration = Duration::from_secs(2);
 
@@ -26,7 +35,19 @@ pub fn look_again() {
 
 /// The texture that shows what is behind. Another dialog needs another key.
 pub fn behind(key: u64) -> egui::TextureId {
-    egui::TextureId::User(FIRST | (key >> 2))
+    egui::TextureId::User(FIRST | (key >> 4))
+}
+
+/// The same as seen through glass.
+pub fn glass(key: u64, dark: bool) -> egui::TextureId {
+    egui::TextureId::User(FIRST | GLASS | if dark { DARK } else { 0 } | (key >> 4))
+}
+
+static MISSING: AtomicBool = AtomicBool::new(false);
+
+/// Whether the driver can blur. Known after the first picture was asked for.
+pub fn works() -> bool {
+    !MISSING.load(Ordering::Relaxed)
 }
 
 pub(crate) fn is_behind(id: egui::TextureId) -> bool {
@@ -62,6 +83,8 @@ out vec4 f_color;
 uniform sampler2D u_picture;
 uniform vec2 u_step;
 uniform float u_width;
+uniform float u_colors;
+uniform vec2 u_range;
 void main() {
     vec3 sum = vec3(0.0);
     float all = 0.0;
@@ -71,12 +94,20 @@ void main() {
         sum += share * texture(u_picture, clamp(v_at + u_step * float(place), 0.0, 1.0)).rgb;
         all += share;
     }
-    f_color = vec4(sum / all, 1.0);
+    vec3 color = sum / all;
+    color = mix(vec3(dot(color, vec3(0.299, 0.587, 0.114))), color, u_colors);
+    f_color = vec4(clamp(color, u_range.x, u_range.y), 1.0);
 }";
 
 impl Blur {
     /// Nothing if the driver is too old. Then the window behind stays sharp.
     pub(crate) fn new(gl: &glow::Context) -> Option<Self> {
+        let made = Self::make(gl);
+        MISSING.store(made.is_none(), Ordering::Relaxed);
+        made
+    }
+
+    fn make(gl: &glow::Context) -> Option<Self> {
         let version = gl.version();
         if version.is_embedded || (version.major, version.minor) < (3, 3) {
             return None;
@@ -172,9 +203,25 @@ impl Blur {
             gl.viewport(0, 0, size[0], size[1]);
             let uniform = |name: &str| gl.get_uniform_location(self.program, name);
             gl.uniform_1_i32(uniform("u_picture").as_ref(), 0);
-            gl.uniform_1_f32(uniform("u_width").as_ref(), (width / SMALLER as f32).max(0.5));
-            let steps = [(first, second, [1.0 / size[0] as f32, 0.0]), (second, last, [0.0, 1.0 / size[1] as f32])];
-            for (from, to, step) in steps {
+            let kind = if let egui::TextureId::User(id) = id { id } else { 0 };
+            let is_glass = kind & GLASS != 0;
+            let width = if is_glass { width * GLASS_WIDTH / WIDTH } else { width };
+            // More than half of the places it looks at, and the light would end at once.
+            gl.uniform_1_f32(uniform("u_width").as_ref(), (width / SMALLER as f32).clamp(0.5, 4.0));
+            let [across, down] = size.map(|side| 1.0 / side as f32);
+            let mut steps = vec![(first, second, [across, 0.0]), (second, last, [0.0, down])];
+            if is_glass {
+                steps.extend([(last, second, [across * 2.0, 0.0]), (second, last, [0.0, down * 2.0])]);
+            }
+            let end = steps.len() - 1;
+            for (number, (from, to, step)) in steps.into_iter().enumerate() {
+                let (colors, range) = match (is_glass && number == end, kind & DARK != 0) {
+                    (false, _) => (1.0, [0.0, 1.0]),
+                    (true, true) => (1.6, [0.0, f32::from(BRIGHTEST) / 255.0]),
+                    (true, false) => (1.6, [f32::from(DARKEST) / 255.0, 1.0]),
+                };
+                gl.uniform_1_f32(uniform("u_colors").as_ref(), colors);
+                gl.uniform_2_f32(uniform("u_range").as_ref(), range[0], range[1]);
                 draw_to(to);
                 gl.bind_texture(glow::TEXTURE_2D, Some(from));
                 gl.uniform_2_f32(uniform("u_step").as_ref(), step[0], step[1]);

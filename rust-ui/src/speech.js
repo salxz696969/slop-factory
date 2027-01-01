@@ -32,20 +32,32 @@ function line() {
     }
 }
 
-// The voice engine beside the app speaks best. Without it the Mac's own voice does.
+const given = name => $.NSProcessInfo.processInfo.environment.objectForKey(name).js || ''
+
+// The voice engine beside the app speaks best. Without it, or without the name of a voice, the Mac's own voice does.
 function spoken(text) {
     const folder = shell.doShellScript('mktemp -d')
     try {
         const words = folder + '/words.txt'
         $(text).writeToFileAtomicallyEncodingError(words, true, UTF8, null)
         const wav = folder + '/speech.wav'
-        try {
-            shell.doShellScript(`curl -s -f -m 120 -o ${quoted(wav)} -F ${quoted('text=<' + words)} -F voice_url=azelma http://localhost:8000/tts`)
+        const wanted = given('SLOP_VOICE')
+        const system = wanted.startsWith('system:') ? wanted.slice(7) : ''
+        const voice = system ? '' : wanted
+        const waits = given('SLOP_VOICE_WAITS') ? '--retry 15 --retry-delay 1 --retry-connrefused' : ''
+        if (voice) try {
+            shell.doShellScript(`curl -s -f -m 120 ${waits} -o ${quoted(wav)} -F ${quoted('text=<' + words)} -F ${quoted('voice_url=' + voice)} http://localhost:8000/tts`)
             const data = $.NSData.dataWithContentsOfFile(wav)
             if (!data.isNil() && data.length > 44) return data
         } catch (error) {}
         const own = folder + '/speech.aiff'
-        shell.doShellScript(`say -f ${quoted(words)} -o ${quoted(own)}`)
+        const say = `say -f ${quoted(words)} -o ${quoted(own)}`
+        try {
+            shell.doShellScript(system ? `${say} -v ${quoted(system)}` : say)
+        } catch (error) {
+            // The person removed that voice.
+            shell.doShellScript(say)
+        }
         return $.NSData.dataWithContentsOfFile(own)
     } finally {
         shell.doShellScript(`rm -r ${quoted(folder)}`)

@@ -1,4 +1,4 @@
-// The look that is chosen in the window: its colors, light or dark, keys and corners. This runs before the page is drawn,
+// The look that is chosen in the window: its colors, light or dark, and corners. This runs before the page is drawn,
 // so that the last known look is there from the first picture on.
 (() => {
   const KEPT = "slop-look";
@@ -10,9 +10,8 @@
     const root = document.documentElement;
     const isLight = look.mode === "light" || (look.mode === "system" && light.matches);
     root.classList.toggle("light", isLight);
-    root.dataset.keys = look.keys;
     root.dataset.corners = look.corners;
-    root.classList.toggle("no-sloppy", !look.mascot);
+    root.classList.toggle("no-mascot", !look.mascot);
     const colors = isLight ? look.light : look.dark;
     for (const [name, color] of Object.entries(colors)) root.style.setProperty(`--${name}`, color);
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", colors.ground);

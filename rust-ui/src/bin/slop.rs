@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 use slop_factory::cli_wire::{self, Action, Input};
+use slop_factory::voices;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -12,6 +13,10 @@ Usage: slop [--state-dir <folder>] [--window <id>] <command>
   commands                List desktop commands and their availability
   run <command-id>        Run a command from the desktop command menu
   thread <id>             Open a thread
+  split <id> <side>       Open a thread or project at the left, right, above or below of the one with the
+                          keyboard, or here in its place
+  moved <old> <new|back>  Say where a moved folder is now, so its chats go along, or take that back
+  panel <id>              Give the side panel to one of the threads on the screen
   file <path>              Open a file
   page <url> [thread-id]   Open an in-app browser tab
   browser <command> <tab-id> [json]
@@ -26,8 +31,23 @@ Usage: slop [--state-dir <folder>] [--window <id>] <command>
                           Pass - as JSON to read the payload from standard input
   screen <png-path>        Capture the app window and print its scale
   desktop status|stop      See which thread controls the laptop's screen, or take it back
-  voice [off|matters|live]
+  voice [off|matters|live|calm|conversational|<name>]
                           See or choose what the app says aloud while agents work
+  outside <on|off>        List the chats of agents that this app did not start
+  look [<part> <value>]    See how the app looks and what there is to choose, or change one part
+  agents                   List the agents, and which of them are here and signed in
+  agents install <id>      Install one with the command of its maker
+  mcp                      List the MCPs that all agents get
+  mcp add <name> <command> [args...]
+  mcp add <name> <address> Add one that is a program, or one at an address
+  mcp <on|off|check|remove> <name>
+                          Turn one on or off, ask it for its tools, or remove it
+  repos [folder]           List the Git repositories in a folder, and how much changed in each
+  edits <thread-id>        Show what the agent of a chat edited, with or without Git
+  export <thread-id> [file]
+                          Write a chat as Markdown, or print it
+  backup <file>            Keep all chats and settings in one new file, without passwords
+  restore <file>           Bring a backup back at the next start of the app
   input <json>             Send click, move, button, scroll, key, or text to the app
   --version               Print the release number";
 
@@ -41,11 +61,20 @@ fn parse<T: serde::de::DeserializeOwned>(input: &str) -> Result<T, String> {
         .map_err(|error| error.to_string())
 }
 
+fn rpc(method: &str, payload: Value) -> Action {
+    Action::Rpc { method: method.into(), payload, first: false }
+}
+
 fn action(args: &[String]) -> Result<Action, String> {
     let action = match args {
         [command] if command == "app" => Action::OpenProject { path: absolute(Path::new("."))? },
         [command, path] if command == "app" => Action::OpenProject { path: absolute(Path::new(path))? },
         [command] if command == "state" => Action::State,
+        [command] if command == "repos" => rpc("review.getRepositories", json!({ "cwd": absolute(Path::new("."))? })),
+        [command, path] if command == "repos" => {
+            rpc("review.getRepositories", json!({ "cwd": absolute(Path::new(path))? }))
+        }
+        [command, id] if command == "edits" => rpc("review.getThreadEdits", json!({ "threadId": id })),
         [command, rest @ ..] if command == "update" && (rest.is_empty() || rest == ["status"]) => {
             Action::Rpc { method: "slop.update".into(), payload: json!({ "start": rest.is_empty() }), first: false }
         }
@@ -53,6 +82,17 @@ fn action(args: &[String]) -> Result<Action, String> {
         [window, command] if window == "window" => Action::Window { command: command.clone() },
         [command] if command == "commands" => Action::Commands,
         [run, command] if run == "run" => Action::Run { command: command.clone() },
+        [command, id, side] if command == "split" => Action::SplitThread { id: id.clone(), side: side.clone() },
+        [command, from, to] if command == "moved" => {
+            let folder = |path: &String| absolute(Path::new(path));
+            let to = if to == "back" { String::new() } else { folder(to)? };
+            Action::Rpc {
+                method: "folders.move".into(),
+                payload: json!({ "from": folder(from)?, "to": to }),
+                first: false,
+            }
+        }
+        [command, id] if command == "panel" => Action::PanelThread { id: id.clone() },
         [command, id] if command == "thread" => Action::OpenThread { id: id.clone() },
         [command, path] if command == "file" => Action::OpenFile { path: absolute(Path::new(path))? },
         [command, url] if command == "page" => Action::OpenPage { url: url.clone() },
@@ -80,6 +120,47 @@ fn action(args: &[String]) -> Result<Action, String> {
             let patch = json!({ "patch": { "liveTalk": mode } });
             Action::Rpc { method: "server.updateSettings".into(), payload: patch, first: false }
         }
+        [command, tone] if command == "voice" && voices::TONES.contains(&&**tone) => {
+            let patch = json!({ "patch": { "liveTalkTone": tone } });
+            Action::Rpc { method: "server.updateSettings".into(), payload: patch, first: false }
+        }
+        [command, voice]
+            if command == "voice"
+                && (voice == "mac" || voice.starts_with(voices::SYSTEM) || voices::VOICES.contains(&&**voice)) =>
+        {
+            let patch = json!({ "patch": { "liveTalkVoice": if voice == "mac" { "" } else { voice } } });
+            Action::Rpc { method: "server.updateSettings".into(), payload: patch, first: false }
+        }
+        [command, on] if command == "outside" && (on == "on" || on == "off") => {
+            let patch = json!({ "patch": { "outsideChats": on == "on" } });
+            Action::Rpc { method: "server.updateSettings".into(), payload: patch, first: false }
+        }
+        [command] if command == "agents" => Action::Agents { install: None },
+        [command, install, agent] if command == "agents" && install == "install" => {
+            Action::Agents { install: Some(agent.clone()) }
+        }
+        [command] if command == "mcp" => rpc("mcp.list", json!({})),
+        [command, add, name, url] if command == "mcp" && add == "add" && url.contains("://") => {
+            rpc("mcp.save", json!({ "name": name, "url": url }))
+        }
+        [command, add, name, program, args @ ..] if command == "mcp" && add == "add" => {
+            rpc("mcp.save", json!({ "name": name, "command": program, "args": args }))
+        }
+        [command, on, name] if command == "mcp" && (on == "on" || on == "off") => {
+            rpc("mcp.turn", json!({ "name": name, "on": on == "on" }))
+        }
+        [command, what, name] if command == "mcp" && (what == "remove" || what == "check") => {
+            rpc(if what == "remove" { "mcp.remove" } else { "mcp.check" }, json!({ "name": name }))
+        }
+        [command, thread, ..] if command == "export" && args.len() <= 3 => {
+            rpc("thread.export", json!({ "threadId": thread }))
+        }
+        [command, file] if command == "backup" => rpc("backup.save", json!({ "to": absolute(Path::new(file))? })),
+        [command, file] if command == "restore" => rpc("backup.restore", json!({ "from": absolute(Path::new(file))? })),
+        [command] if command == "look" => Action::Look { part: None, value: None },
+        [command, part, value] if command == "look" => {
+            Action::Look { part: Some(part.clone()), value: Some(value.clone()) }
+        }
         [command, input] if command == "input" => Action::Input { input: parse::<Input>(input)? },
         [command] if command == "methods" => {
             Action::Rpc { method: "slop.methods".into(), payload: json!({}), first: false }
@@ -99,6 +180,17 @@ fn action(args: &[String]) -> Result<Action, String> {
         _ => return Err(HELP.into()),
     };
     Ok(action)
+}
+
+/// Writes the text of a chat where it is wanted, or on the screen.
+fn save_chat(answer: &Value, file: Option<&String>) -> Result<(), String> {
+    let text = answer["text"].as_str().ok_or("The app returned no chat.")?;
+    let Some(file) = file else {
+        print!("{text}");
+        return Ok(());
+    };
+    let mut fresh = std::fs::File::create_new(file).map_err(|error| format!("{file}: {error}"))?;
+    std::io::Write::write_all(&mut fresh, text.as_bytes()).map_err(|error| error.to_string())
 }
 
 fn save_screen(answer: &mut Value, path: &str) -> Result<(), String> {
@@ -137,6 +229,11 @@ fn run(mut args: &[String]) -> Result<(), String> {
         args => {
             let folder = folder.ok_or("No home directory. Pass --state-dir.")?;
             let mut answer = cli_wire::connect(&folder, window, action(args)?)?;
+            if let [command, _, rest @ ..] = args
+                && command == "export"
+            {
+                return save_chat(&answer, rest.first());
+            }
             if let [command, path] = args
                 && command == "screen"
             {

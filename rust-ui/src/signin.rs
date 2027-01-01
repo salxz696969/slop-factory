@@ -7,6 +7,7 @@ use crate::app::{App, Topic};
 use crate::composer::button;
 use crate::keyboard::field_id;
 use crate::pages::Sheet;
+use crate::reader::Hint;
 use crate::theme::{self, icons, sm, xs};
 use eframe::egui::{self, Key, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -28,11 +29,15 @@ struct SignIn {
     typed_for: String,
     /// A button was pressed and has no answer yet.
     pending: bool,
+    /// The page opens by itself as soon as it is known, because the person just asked to sign in.
+    opens: bool,
 }
 
 #[derive(Default)]
 pub struct SignIns {
     all: HashMap<String, SignIn>,
+    /// The account of `/login`, whose sign-in begins as soon as its state is known.
+    wanted: Option<String>,
 }
 
 impl SignIns {
@@ -84,6 +89,7 @@ fn description(state: &Value, signed_in: bool, machine: &str) -> String {
             None => own.unwrap_or("Checking your account…"),
             Some("credentials") => "Enter your credentials below.",
             Some(_) if state["phase"] == "verifying" => "Checking your account…",
+            Some("terminal") => "Finish signing in in the terminal.",
             Some(_) => "Finish signing in in your browser.",
         },
         _ if signed_in => "Signed in.",
@@ -108,7 +114,7 @@ pub fn wide_button(ui: &mut Ui, right: f32, top: f32, words: &str, name: &str, l
         let color = if look == Look::Quiet && !response.hovered() { theme::muted() } else { theme::text() };
         sm(color).weight(500.0).at(faded.painter(), place.min + vec2(11.0, 4.0), words);
         crate::keyboard::ring(faded.painter(), &response, 8.0);
-        response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(words).clicked()
+        response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(words).clicked()
     } else {
         button(&faded, place, words, name, look == Look::Main).clicked()
     };
@@ -168,14 +174,20 @@ pub fn choice_field(ui: &mut Ui, place: Rect, name: &str, shown: &str, all: &[(S
 impl App {
     /// The name of the computer that the server runs on.
     pub fn machine_name(&self) -> &str {
-        if self.config.machine.is_empty() { "this computer" } else { &self.config.machine }
+        match () {
+            () if self.is_own_machine() && cfg!(all(target_os = "macos", not(test))) => "this Mac",
+            () if self.config.machine.is_empty() || (self.is_own_machine() && !cfg!(test)) => "this computer",
+            () => &self.config.machine,
+        }
     }
 
     /// Follows the sign-in of the account that the settings show, and of no other one.
     pub fn follow_sign_in(&mut self) {
-        let wanted = if self.sheet == Some(Sheet::Settings) && self.connected {
+        let welcomed = self.welcome_account();
+        let shown = self.sheet == Some(Sheet::Settings) || welcomed.is_some();
+        let wanted = if shown && self.connected {
             let new = self.new_account.as_ref().and_then(|new| new.created.clone());
-            let id = new.or_else(|| self.pages.account.clone());
+            let id = welcomed.or(new).or_else(|| self.pages.account.clone());
             id.filter(|id| self.config.provider(id).is_some_and(|it| it["setup"]["canAuthenticate"] == true))
         } else {
             None
@@ -190,7 +202,7 @@ impl App {
             self.stop_topics(|topic| matches!(topic, Topic::SignIn(id) if Some(id) != wanted.as_ref()));
         }
         // What was typed for another account, or before the settings closed, goes.
-        if self.sheet != Some(Sheet::Settings) {
+        if !shown {
             self.sign_ins = SignIns::default();
         } else {
             self.sign_ins.all.retain(|id, sign_in| Some(id) == wanted.as_ref() || sign_in.pending);
@@ -221,7 +233,7 @@ impl App {
         match outcome {
             Ok(_) if took => sign_in.typed.clear(),
             Ok(_) => {}
-            Err(problem) => sign_in.problem = Some(problem),
+            Err(problem) => (sign_in.problem, sign_in.opens) = (Some(problem), false),
         }
     }
 
@@ -234,6 +246,54 @@ impl App {
         payload["instanceId"] = id.into();
         let took = matches!(what, "provider.auth.respond" | "provider.auth.complete");
         self.ask(what, payload, Topic::SignInAsked { id: id.to_owned(), took });
+    }
+
+    /// The account of the message box, when this app can sign in to it. Otherwise it says why not.
+    fn account_to_sign_in(&mut self) -> Option<String> {
+        let id = self.chosen_model().instance_id;
+        let can = self.config.provider(&id).map(|it| it["setup"]["canAuthenticate"] == true);
+        match can {
+            Some(true) => return Some(id),
+            Some(false) => {
+                let name = self.config.account_name(&id);
+                self.say(format!("{name} signs in with its own program, in a terminal."));
+            }
+            None => self.open_sheet(Sheet::Settings),
+        }
+        None
+    }
+
+    /// Begins to sign in to the account that the settings show, as soon as its state is known.
+    pub fn sign_in_soon(&mut self, id: &str) {
+        self.sign_ins.wanted = Some(id.to_owned());
+    }
+
+    /// Shows the account of the message box, and begins to sign in when nobody is. Somebody who is signed in chooses
+    /// there, because changing the account ends what its agents do now.
+    pub fn log_in(&mut self) {
+        let Some(id) = self.account_to_sign_in() else { return };
+        self.pages.account = Some(id.clone());
+        self.open_sheet(Sheet::Settings);
+        self.sign_in_soon(&id);
+    }
+
+    pub fn log_out(&mut self) {
+        let Some(id) = self.account_to_sign_in() else { return };
+        let title = format!("{} on {}", self.config.account_name(&id), self.machine_name());
+        self.question = Some(Question::SignOut { id, title });
+    }
+
+    /// Starts to sign in. The page opens by itself.
+    pub fn begin_sign_in(&mut self, id: &str, payload: Value) {
+        self.sign_ins.all.entry(id.to_owned()).or_default().opens = true;
+        self.ask_sign_in(id, "provider.auth.start", payload);
+    }
+
+    /// Whether an agent works now that a change of this account would stop. Those of one maker can share a sign-in.
+    fn has_work_of(&self, provider: &Value) -> bool {
+        let same = |id: &str| self.config.provider(id).is_some_and(|other| other["driver"] == provider["driver"]);
+        let threads = self.shell.threads.values().filter(|thread| thread.deleted_at.is_none() && thread.is_running());
+        threads.into_iter().any(|thread| same(&thread.model_selection.instance_id))
     }
 
     pub fn sign_out(&mut self, id: &str) {
@@ -329,13 +389,19 @@ impl App {
             };
             let (clicked, next) = wide_button(ui, end, top, words, "sign in", Look::Outline, can);
             end = next - 6.0;
-            if clicked {
+            let settled = known && (can || signed_in);
+            let wanted = settled && self.sign_ins.wanted.take_if(|wanted| wanted == id).is_some();
+            if clicked || (wanted && can && !signed_in) {
                 let here = if self.is_own_machine() { "server" } else { "client" };
                 let mut payload = json!({ "callbackMode": here });
                 if methods.iter().any(|one| one["id"] == method.as_str()) {
                     payload["methodId"] = method.as_str().into();
                 }
-                act = Some(("provider.auth.start", payload));
+                if signed_in && self.has_work_of(provider) {
+                    self.question = Some(Question::ChangeAccount { id: id.to_owned(), title: name.clone(), payload });
+                } else {
+                    self.begin_sign_in(id, payload);
+                }
             }
             if methods.len() > 1 {
                 let mut all = vec![(String::new(), "Provider default".to_owned())];
@@ -352,6 +418,16 @@ impl App {
                 }
                 end = place.left() - 6.0;
             }
+        }
+
+        if asked["type"] == "browser"
+            && asked["requiresConsent"] != true
+            && asked["opensItself"] != true
+            && let Some(page) = page_of(&state)
+            && let Some(sign_in) = self.sign_ins.all.get_mut(id)
+            && std::mem::take(&mut sign_in.opens)
+        {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(page));
         }
 
         // The words, in what the buttons leave.
@@ -375,24 +451,48 @@ impl App {
             let words = look.lay(&painter, code, 240.0);
             let place = Rect::from_min_size(pos2(left + wide, bottom + 8.0), words.size());
             let response = theme::label(ui, place.min, words, theme::text());
-            if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Copy").clicked() {
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).hint("Copy").clicked() {
                 ui.copy_text(code.to_owned());
             }
             sm(theme::muted()).label(ui, pos2(place.right(), bottom + 8.0), " in your browser.");
             bottom += 36.0;
         }
+        if asked["type"] == "terminal" {
+            // Its terminal is open already, unless this computer has none that the app knows.
+            if asked["opened"] != true {
+                sm(theme::text()).label(ui, pos2(left, bottom + 9.0), "Run this in a terminal");
+                let place = Rect::from_min_max(pos2(left, bottom + 35.0), pos2(right, bottom + 63.0));
+                theme::fill(&painter, place, 8.0, theme::popup_field());
+                let command = part(&asked, "command");
+                let look = sm(theme::text()).mono().size(12.0, 18.0);
+                look.fit(ui, place.min + vec2(10.0, 5.0), command, place.width() - 46.0);
+                let copy = Rect::from_min_size(pos2(place.right() - 28.0, place.top()), vec2(28.0, 28.0));
+                if crate::bar::icon_button(ui, copy, "Copy", icons::COPY, 14.0, theme::muted()).clicked() {
+                    ui.copy_text(command.to_owned());
+                }
+                bottom += 63.0;
+            }
+            let words = "I'm signed in";
+            let width = sm(theme::text()).weight(500.0).lay(&painter, words, 200.0).size().x + 22.0;
+            if wide_button(ui, left + width, bottom + 10.0, words, "signed in there", Look::Outline, ready).0 {
+                let answer = json!({ "type": "terminal" });
+                let answer = json!({ "flowId": flow, "interactionId": asked["id"], "response": answer });
+                act = Some(("provider.auth.respond", answer));
+            }
+            bottom += 38.0;
+        }
         let key = &asked["fields"][0];
         let asks_key = asked["type"] == "credentials" && key.is_object();
         if asks_key || takes_code(&state) {
-            let claude = provider["driver"] == "claudeAgent";
-            let title = match (asks_key, claude) {
+            let gives_code = provider["driver"] == "claudeAgent" || asked["callbackKind"] == "code";
+            let title = match (asks_key, gives_code) {
                 (true, _) => part(key, "label"),
                 (false, true) => "Paste the code",
                 (false, false) => "If the final localhost page does not load, paste its full URL here.",
             };
             sm(theme::text()).label(ui, pos2(left, bottom + 9.0), title);
             let place = Rect::from_min_max(pos2(left, bottom + 33.0), pos2(right, bottom + 61.0));
-            let secret = if asks_key { key["secret"] != false } else { claude };
+            let secret = if asks_key { key["secret"] != false } else { gives_code };
             let mut typed = std::mem::take(&mut self.sign_ins.all.entry(id.to_owned()).or_default().typed);
             let edit = line_field(ui, place, field, &mut typed, "", secret);
             let enter = edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
@@ -456,6 +556,95 @@ mod tests {
         (app, wire)
     }
 
+    fn drawn(app: &mut App) -> Vec<String> {
+        let ctx = app.ctx.clone();
+        let screen_rect = Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(1400.0, 900.0)));
+        let mut output = ctx.run_ui(RawInput { screen_rect, ..RawInput::default() }, |ui| app.window(ui));
+        output.textures_delta.clear();
+        let opened = output.platform_output.commands.into_iter().filter_map(|command| match command {
+            egui::OutputCommand::OpenUrl(link) => Some(link.url),
+            _ => None,
+        });
+        opened.collect()
+    }
+
+    #[test]
+    fn login_begins_at_once_and_opens_the_page_once() {
+        let (mut app, mut wire) = window();
+        app.sheet = None;
+        draw(&mut app);
+        let model = app.config.providers[0]["instanceId"].as_str().unwrap().to_owned();
+        app.pages.account = Some(model.clone());
+        app.open_sheet(Sheet::Settings);
+        app.sign_in_soon(&model);
+        draw(&mut app);
+        let stream = wire.asked("provider.auth.subscribe").0;
+        let idle = json!({ "phase": "idle", "flowId": null, "methods": [], "interaction": null });
+        app.take_event(crate::client::Event::Values(stream, vec![idle]));
+        draw(&mut app);
+        let (id, _) = wire.asked("provider.auth.start");
+        app.finish(id, Ok(Value::Null));
+        assert!(drawn(&mut app).is_empty());
+        let page = json!({ "phase": "waiting", "flowId": "one", "methods": [], "interaction": {
+            "type": "browser", "id": "browser", "url": "https://example.com/in", "acceptsCallback": false } });
+        app.take_event(crate::client::Event::Values(stream, vec![page]));
+        assert_eq!(drawn(&mut app), ["https://example.com/in"]);
+        assert!(drawn(&mut app).is_empty(), "only once");
+    }
+
+    /// Draws with these events and gives the middle of the words, when they stand somewhere.
+    fn place_of(app: &mut App, at: f64, words: &str, events: Vec<egui::Event>) -> Option<egui::Pos2> {
+        fn search(shape: &egui::Shape, words: &str) -> Option<egui::Pos2> {
+            match shape {
+                egui::Shape::Vec(all) => all.iter().find_map(|one| search(one, words)),
+                egui::Shape::Text(text) if text.galley.text() == words => Some(text.visual_bounding_rect().center()),
+                _ => None,
+            }
+        }
+        let ctx = app.ctx.clone();
+        let screen_rect = Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(1400.0, 900.0)));
+        let input = RawInput { screen_rect, events, time: Some(at), ..RawInput::default() };
+        let mut output = ctx.run_ui(input, |ui| app.window(ui));
+        output.textures_delta.clear();
+        output.shapes.iter().find_map(|shape| search(&shape.shape, words))
+    }
+
+    #[test]
+    fn sign_out_asks_each_time() {
+        let (mut app, mut wire) = window();
+        app.config.providers[0]["auth"] = json!({ "status": "authenticated", "email": "me@example.com" });
+        let stream = wire.asked("provider.auth.subscribe").0;
+        let idle = json!({ "phase": "idle", "flowId": null, "methods": [], "interaction": null });
+        app.take_event(crate::client::Event::Values(stream, vec![idle]));
+        let mut now = 10.0;
+        for turn in 0..3 {
+            let mut click = |app: &mut App, words: &str| {
+                let mut at = None;
+                for _ in 0..4 {
+                    now += 0.3;
+                    at = place_of(app, now, words, Vec::new());
+                }
+                let pos = at.unwrap_or_else(|| panic!("no {words} in turn {turn}"));
+                let button = egui::PointerButton::Primary;
+                let press =
+                    |pressed| egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
+                now += 0.05;
+                // As with a tap: both in one picture.
+                place_of(app, now, words, vec![egui::Event::PointerMoved(pos), press(true), press(false)]);
+            };
+            // This brings the settings to the front.
+            click(&mut app, "Setup");
+            click(&mut app, "Sign out");
+            assert!(app.question.is_some(), "turn {turn}");
+            click(&mut app, if turn == 0 { "Cancel" } else { "Confirm" });
+            assert!(app.question.is_none(), "turn {turn}");
+            if turn > 0 {
+                let (id, _) = wire.asked("provider.auth.logout");
+                app.finish(id, Ok(json!({})));
+            }
+        }
+    }
+
     fn waits_for_a_key(flow: &str) -> Value {
         let key = json!({ "name": "apiKey", "label": "OpenAI API key", "secret": true });
         json!({ "phase": "waiting", "flowId": flow, "methods": [],
@@ -517,5 +706,34 @@ mod tests {
         assert_eq!(of(browser, false), "Finish signing in in your browser.");
         assert_eq!(of(json!({ "phase": "verifying", "message": "Checking." }), false), "Checking.");
         assert_eq!(of(json!({ "phase": "succeeded" }), true), "Signed in.");
+    }
+
+    #[test]
+    fn changing_the_account_asks_only_while_its_agents_work() {
+        let (mut app, mut wire) = window();
+        let provider = app.config.providers[0].clone();
+        assert!(!app.has_work_of(&provider));
+        let mut thread = crate::model::Thread { id: "t".into(), ..Default::default() };
+        thread.model_selection.instance_id = "codex".into();
+        app.shell.threads.insert("t".into(), thread.clone());
+        assert!(!app.has_work_of(&provider));
+        thread.status = "running".into();
+        thread.activity_run_status = Some("running".into());
+        app.shell.threads.insert("t".into(), thread);
+        assert!(app.has_work_of(&provider));
+        app.question = Some(Question::ChangeAccount {
+            id: "codex".into(),
+            title: "Codex".into(),
+            payload: json!({ "callbackMode": "server" }),
+        });
+        app.answer_question_of_app(false);
+        assert!(!wire.has_asked("provider.auth.start", "server"));
+        app.question = Some(Question::ChangeAccount {
+            id: "codex".into(),
+            title: "Codex".into(),
+            payload: json!({ "callbackMode": "server" }),
+        });
+        app.answer_question_of_app(true);
+        assert_eq!(wire.asked("provider.auth.start").1["callbackMode"], "server");
     }
 }

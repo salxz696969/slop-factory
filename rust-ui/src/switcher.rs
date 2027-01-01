@@ -2,7 +2,6 @@
 //! thread. First comes the thread that was open before, then all of the list from the top.
 
 use crate::app::App;
-use crate::model::{Group, Thread};
 use eframe::egui::{Event, Key, Ui};
 
 pub struct Switcher {
@@ -60,20 +59,17 @@ impl App {
         self.recent.truncate(200);
     }
 
-    /// Where Ctrl+Tab goes, without the open thread. Groups that the person closed are left out, and so is Archive, but
-    /// not when the thread before is there: a look is enough to move it.
-    pub fn threads_to_switch(&self, project: &str) -> Vec<String> {
+    /// Where Ctrl+Tab goes, without the open thread. What the filter hides is left out, and so is Archive, but not when
+    /// the thread before is there: a look is enough to move it.
+    pub fn threads_to_switch(&self) -> Vec<String> {
+        let projects = self.list_projects();
         let is_open = |id: &String| Some(id) == self.open.as_ref();
         let is_here = |id: &&String| {
             let known = self.shell.threads.get(*id);
-            known.is_some_and(|thread| thread.project_id == project && thread.is_listed())
+            known.is_some_and(|thread| projects.contains(&thread.project_id) && thread.is_listed())
         };
         let last = self.recent.iter().filter(is_here).find(|id| !is_open(id)).cloned();
-        let shown = [Group::Done, Group::Input, Group::Working]
-            .into_iter()
-            .filter(|group| !self.is_group_closed(project, *group));
-        let ids = |threads: Vec<&Thread>| threads.into_iter().map(|it| it.id.clone()).collect::<Vec<_>>();
-        let list = shown.flat_map(|group| ids(self.shell.in_group(project, group)));
+        let list = self.agents_in_order().into_iter().map(|thread| thread.id.clone());
         let rest: Vec<String> = list.filter(|id| !is_open(id) && Some(id) != last.as_ref()).collect();
         last.into_iter().chain(rest).collect()
     }
@@ -85,8 +81,7 @@ impl App {
             list.step(back);
             return true;
         }
-        let Some(project) = self.project_id() else { return false };
-        let threads = self.threads_to_switch(&project);
+        let threads = self.threads_to_switch();
         if threads.is_empty() {
             return false;
         }
@@ -145,7 +140,7 @@ impl App {
     fn end_switch(&mut self) {
         let Some(list) = self.switcher.take() else { return };
         if let Some(thread) = list.marked().filter(|thread| self.shell.threads.contains_key(*thread)) {
-            self.show_thread(thread);
+            self.go_to_thread(thread);
         }
     }
 }
@@ -154,6 +149,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::app::fake;
+    use crate::model::Thread;
     use eframe::egui::{Modifiers, RawInput, Rect, pos2, vec2};
 
     fn draw(app: &mut App, mut events: Vec<Event>, modifiers: Modifiers) {
@@ -230,16 +226,15 @@ mod tests {
             tab(&mut app, Modifiers::CTRL);
             seen.push(marked(&app).unwrap().to_owned());
         }
-        assert_eq!(seen, ["b", "d", "e", "i", "w", "b"]);
+        assert_eq!(seen, ["b", "i", "w", "d", "e", "c"]);
         tab(&mut app, Modifiers::CTRL | Modifiers::SHIFT);
-        assert_eq!(marked(&app), Some("w"));
+        assert_eq!(marked(&app), Some("e"));
         press(&mut app, Key::Escape, Modifiers::CTRL);
-        // With Shift it begins at the end, and a closed group is left out.
-        app.stored.collapsed.insert("Working".into());
+        // With Shift it begins at the end.
         tab(&mut app, Modifiers::CTRL | Modifiers::SHIFT);
-        assert_eq!(marked(&app), Some("i"));
+        assert_eq!(marked(&app), Some("c"));
         draw(&mut app, Vec::new(), Modifiers::NONE);
-        assert_eq!(app.open.as_deref(), Some("i"));
+        assert_eq!(app.open.as_deref(), Some("c"));
     }
 
     #[test]
@@ -272,20 +267,21 @@ mod tests {
     fn the_only_thread_of_a_project_has_no_other_to_go_to() {
         let (mut app, _wire) = fake::window();
         crate::theme::install(&app.ctx);
-        app.show_thread("c");
         app.stored.active = Some("q".into());
+        app.stored.one_project = true;
+        app.show_thread("c");
         draw(&mut app, Vec::new(), Modifiers::NONE);
         tab(&mut app, Modifiers::CTRL);
         assert!(app.switcher.is_none());
     }
 
     #[test]
-    fn ctrl_tab_stays_within_the_active_project_group_even_when_collapsed() {
+    fn ctrl_tab_stays_within_the_project_in_front_when_the_list_does() {
         let (mut app, _wire) = window();
         let mut extra = app.shell.threads["c"].clone();
         extra.id = "q2".into();
         app.shell.threads.insert("q2".into(), extra);
-        app.stored.collapsed_projects.insert("p".into());
+        app.stored.one_project = true;
         draw(&mut app, Vec::new(), Modifiers::NONE);
         let mut seen = Vec::new();
         for _ in 0..4 {

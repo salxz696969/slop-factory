@@ -197,6 +197,55 @@ fn is_free(folder: &Path) -> Result<bool, Failure> {
 /// Copies a data folder. The original is opened read-only and may be in use: SQLite's own backup
 /// gives a copy of one moment. Threads that were working are cleaned up by the first start.
 pub fn import(from: &Path, to: &Path) -> Result<(), Failure> {
+    let to = copy_data(from, to, &[], move_my_laptop)?;
+    println!("Copied to {}", to.display());
+    Ok(())
+}
+
+/// The keys and passwords of this computer and what can be had again stay out of a backup.
+pub const NOT_KEPT: [&str; 3] = ["secrets", "caches", "upstream"];
+
+pub fn copy_for_backup(from: &Path, to: &Path) -> Result<(), Failure> {
+    copy_data(from, to, &NOT_KEPT, |_, _, _| Ok(())).map(|_| ())
+}
+
+/// Whether a data folder that came from elsewhere is one this server can use.
+pub fn check_copy(data_dir: &Path) -> Result<(), Failure> {
+    let database = data_dir.join("statev2.sqlite");
+    if !database.is_file() {
+        return Err("This is not a backup of Slop Factory.".into());
+    }
+    let database = Connection::open_with_flags(&database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let version = version_of(&database)?;
+    if version != KNOWN_MIGRATION {
+        let age = if version > KNOWN_MIGRATION {
+            "a newer"
+        } else {
+            "an older"
+        };
+        return Err(format!(
+            "This backup is from {age} version of Slop Factory, which this one cannot read."
+        )
+        .into());
+    }
+    let healthy: String = database.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
+    if healthy != "ok" {
+        return Err("The chats in this backup are damaged.".into());
+    }
+    Ok(())
+}
+
+fn version_of(database: &Connection) -> Result<i64, Failure> {
+    let newest = "SELECT max(migration_id) FROM effect_sql_migrations";
+    Ok(database.query_row(newest, [], |row| row.get(0))?)
+}
+
+fn copy_data(
+    from: &Path,
+    to: &Path,
+    left_out: &[&str],
+    last: impl Fn(&Connection, &Path, &Path) -> Result<(), Failure>,
+) -> Result<PathBuf, Failure> {
     let from = crate::paths::plain(from.canonicalize()?);
     let to = check_allowed(to)?;
     if to.starts_with(&from) || from.starts_with(&to) {
@@ -212,11 +261,7 @@ pub fn import(from: &Path, to: &Path) -> Result<(), Failure> {
     }
     let source = Connection::open_with_flags(&database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     source.busy_timeout(Duration::from_secs(10))?;
-    let version: i64 = source.query_row(
-        "SELECT max(migration_id) FROM effect_sql_migrations",
-        [],
-        |row| row.get(0),
-    )?;
+    let version = version_of(&source)?;
     if version != KNOWN_MIGRATION {
         return Err(format!("That database is at version {version}, and this server knows version {KNOWN_MIGRATION}. Nothing was copied.").into());
     }
@@ -244,7 +289,11 @@ pub fn import(from: &Path, to: &Path) -> Result<(), Failure> {
     for entry in std::fs::read_dir(&from)? {
         let entry = entry?;
         let name = entry.file_name();
-        if !NOT_COPIED.iter().any(|skipped| name == *skipped) {
+        if !NOT_COPIED
+            .iter()
+            .chain(left_out)
+            .any(|skipped| name == *skipped)
+        {
             copy(&entry.path(), &to.join(&name))?;
         }
     }
@@ -253,11 +302,10 @@ pub fn import(from: &Path, to: &Path) -> Result<(), Failure> {
     if from.join(&terminals).is_dir() {
         copy(&from.join(&terminals), &to.join(&terminals))?;
     }
-    move_my_laptop(&target, &from, &to)?;
+    last(&target, &from, &to)?;
     target.close().map_err(|(_, error)| error)?;
     std::fs::rename(&half, to.join("statev2.sqlite"))?;
-    println!("Copied to {}", to.display());
-    Ok(())
+    Ok(to)
 }
 
 /// Where the threads of "My laptop" worked before an import. They keep those folders.
@@ -317,7 +365,7 @@ fn move_my_laptop(target: &Connection, from: &Path, to: &Path) -> Result<(), Fai
     Ok(())
 }
 
-fn copy(from: &Path, to: &Path) -> Result<(), Failure> {
+pub fn copy(from: &Path, to: &Path) -> Result<(), Failure> {
     let kind = std::fs::symlink_metadata(from)?.file_type();
     if kind.is_dir() {
         std::fs::create_dir_all(to)?;
@@ -438,7 +486,7 @@ mod tests {
                 )
                 .unwrap()
         };
-        let scratch = base.join("new/scratch");
+        let scratch = base.join("new").join("scratch");
         assert_eq!(root(&to, "p"), scratch.to_string_lossy());
         assert!(scratch.is_dir());
         assert_eq!(

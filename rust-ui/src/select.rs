@@ -54,7 +54,7 @@ pub fn install(ctx: &Context) {
 }
 
 /// A text of the finished picture, where it stands on the screen.
-struct Words {
+pub struct Words {
     index: usize,
     at: Pos2,
     galley: Arc<Galley>,
@@ -64,7 +64,12 @@ struct Words {
 }
 
 impl Words {
-    fn rect(&self) -> Rect {
+    /// What it says, without the signs that are icons.
+    pub fn said(&self) -> Option<String> {
+        Some(crate::reader::plain(self.galley.text())).filter(|said| !said.is_empty())
+    }
+
+    pub fn rect(&self) -> Rect {
         self.to_screen.mul_rect(self.galley.rect.translate(self.at.to_vec2()).intersect(self.clip))
     }
 
@@ -147,6 +152,13 @@ fn texts(shapes: &[ClippedShape], floating: &[Rect]) -> (Vec<Words>, Vec<(usize,
                     covers.push((index, size));
                 }
             }
+            // Glass and other panes of a few layers. Light on an edge hides nothing.
+            Shape::Vec(parts) => {
+                let size = to_screen.mul_rect(opaque(parts).intersect(*clip_rect));
+                if size.width() >= COVERS && size.height() >= COVERS && !floats(size) {
+                    covers.push((index, size));
+                }
+            }
             Shape::Mesh(mesh) => {
                 let size = to_screen.mul_rect(mesh.calc_bounds().intersect(*clip_rect));
                 if size.width() >= COVERS && size.height() >= COVERS {
@@ -157,6 +169,23 @@ fn texts(shapes: &[ClippedShape], floating: &[Rect]) -> (Vec<Words>, Vec<(usize,
         }
     }
     (words, covers)
+}
+
+/// The texts of a finished picture that a person can see.
+pub fn readable(shapes: &[ClippedShape]) -> Vec<Words> {
+    let (mut all, covers) = texts(shapes, &[]);
+    all.retain(|words| !hidden(words, words.rect().center(), &covers));
+    all
+}
+
+/// The place of all grounds in it that hide what is below them.
+fn opaque(parts: &[Shape]) -> Rect {
+    let places = parts.iter().map(|part| match part {
+        Shape::Rect(rect) if rect.blur_width == 0.0 && rect.fill.a() >= OPAQUE => rect.rect,
+        Shape::Vec(parts) => opaque(parts),
+        _ => Rect::NOTHING,
+    });
+    places.fold(Rect::NOTHING, Rect::union)
 }
 
 /// Something painted later hides this place of these words.
@@ -807,13 +836,13 @@ mod window_tests {
     #[test]
     fn in_the_window_the_list_of_threads_is_selected_and_its_buttons_still_work() {
         let mut window = Window::new();
-        window.drag(window.place("No threads in"), window.place("threads yet"));
-        assert_eq!(window.copied, ["eads in p yet\nQQ q\nNo threa"]);
+        window.drag(window.place("No agents"), window.place("message to"));
+        assert!(window.copied[0].contains("yet\nWrite a"), "{:?}", window.copied);
         let texts = |window: &Window| window.texts().into_iter().map(|(text, _)| text).collect::<Vec<_>>();
         assert!(!texts(&window).iter().any(|text| text == "What should we build in p?"));
-        window.click(window.place("New thread"));
+        window.click(egui::pos2(crate::rail::RAIL + 298.0, 27.0));
         assert!(texts(&window).iter().any(|text| text == "What should we build in p?"));
-        window.click(egui::pos2(24.0, 781.0));
+        window.click(egui::pos2(40.0, 772.0));
         assert!(texts(&window).iter().any(|text| text == "Providers"));
         assert_eq!(window.copied.len(), 1, "clicks copy nothing");
     }

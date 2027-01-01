@@ -46,6 +46,7 @@ pub const METHODS: &[(&str, &[&str])] = &[
         &[
             "filesystem.browse",
             "filesystem.getMetadata",
+            "projects.listCommands",
             "projects.listEntries",
             "projects.listIgnoredFiles",
             "projects.readFile",
@@ -54,6 +55,7 @@ pub const METHODS: &[(&str, &[&str])] = &[
             "review.getBranchCommits",
             "review.getDiffFileContents",
             "review.getDiffPreview",
+            "review.getRepositories",
             "workflows.getDefinition",
             "workspace.layoutCommands",
             "workspace.listFolders",
@@ -61,7 +63,7 @@ pub const METHODS: &[(&str, &[&str])] = &[
             "workspace.taskFolder",
         ],
     ),
-    ("filesystem:write", &["projects.writeFile"]),
+    ("filesystem:write", &["projects.writeFile", "folders.move"]),
     (
         "orchestration:operate",
         &[
@@ -220,6 +222,7 @@ pub const METHODS: &[(&str, &[&str])] = &[
             "workflows.counts",
             "workflows.get",
             "workflows.subscribe",
+            "review.getThreadEdits",
         ],
     ),
     (
@@ -550,6 +553,6 @@ mod tests {
         let count = all.len();
         all.sort();
         all.dedup();
-        assert_eq!((all.len(), count), (283, 283));
+        assert_eq!((all.len(), count), (287, 287));
     }
 }

@@ -196,6 +196,23 @@ pub mod tests {
     }
 
     /// Accounts of three agents with limits, for pictures of the list of models.
+    /// The open thread has so much running in the background, and a context that is partly used.
+    fn work_runs(app: &mut crate::app::App, count: usize) {
+        with_accounts(app);
+        app.conversation.usage = Some((48_000, 200_000));
+        let since = |minutes: i64| (chrono::Utc::now() - chrono::Duration::minutes(minutes)).to_rfc3339();
+        let tasks = [
+            serde_json::json!({ "taskId": "a", "kind": "monitor", "description": "Watch the test run",
+                "command": "tail -f target/tests.log | grep --line-buffered FAILED", "startedAt": since(4) }),
+            serde_json::json!({ "taskId": "b", "kind": "command", "command": "npm run dev", "startedAt": since(83) }),
+            serde_json::json!({ "taskId": "c", "kind": "subagent", "description": "Look for unused styles",
+                "startedAt": since(1) }),
+        ];
+        if let Some(thread) = app.open.as_ref().and_then(|open| app.shell.threads.get_mut(open)) {
+            thread.pending_background_tasks = tasks.into_iter().take(count).collect();
+        }
+    }
+
     pub fn with_accounts(app: &mut crate::app::App) {
         use serde_json::json;
         let effort = json!({ "optionDescriptors": [{ "id": "effort", "type": "select", "label": "Effort", "options": [
@@ -270,7 +287,7 @@ pub mod tests {
         let ago = |minutes: i64| (now - chrono::Duration::minutes(minutes)).to_rfc3339();
         let project = |id: &str, title: &str, icon: &str, color: &str| {
             json!({ "id": id, "title": title, "workspaceRoot": format!("/code/{id}"),
-                "projectIcon": { "type": "icon", "name": icon, "color": color } })
+                "projectIcon": { "kind": "lucide", "name": icon, "color": color } })
         };
         let model = json!({ "instanceId": "claude-work", "model": "claude-opus-4-5" });
         let thread = |id: &str, project: &str, title: &str, minutes: i64, more: serde_json::Value| {
@@ -308,7 +325,7 @@ pub mod tests {
         let items = [
             json!({ "type": "user_message", "text": "The cart forgets everything when I reload the page. Can you make it keep its items?" }),
             json!({ "type": "reasoning", "text": "The cart lives only in memory." }),
-            json!({ "type": "command_execution", "input": "npm test -- cart", "output": "12 passed" }),
+            json!({ "type": "command_execution", "input": "cd web && NODE_ENV=test npm test -- --grep \"cart $NAME\" src/cart.ts 2>&1 | tail -5  # only the cart", "output": "12 passed" }),
             json!({ "type": "assistant_message", "text": "The cart now **keeps its items** after a reload.\n\n### What changed\n\n- `cart.ts` saves each change to the storage of the browser\n- old carts are thrown away after 30 days\n- the badge counts pieces, not lines\n\n```ts\n// Keep the cart for a month.\nexport function save(cart: Cart) {\n  const until = Date.now() + 30 * DAY;\n  localStorage.setItem(\"cart\", JSON.stringify({ cart, until }));\n}\n```\n\nAll 12 tests pass. See [cart.ts](/code/bakery/src/cart.ts) for the details." }),
             json!({ "type": "user_message", "text": "Great. Now show a small message when something is added." }),
             json!({ "type": "assistant_message", "text": "Done. A message slides in at the lower edge and goes away after three seconds.\n\n| Where | What |\n| --- | --- |\n| Desktop | lower right |\n| Phone | above the tab bar |" }),
@@ -352,14 +369,14 @@ pub mod tests {
     }
 
     /// Each place of the window in one look: `SHOTS=folder THEME=dawn MODE=light cargo test tour_shots -- --ignored`.
-    /// `ONLY=thread,settings` makes a few of them.
+    /// `ONLY=thread,settings` makes a few of them, `LAYOUT=studio` shows the other layout.
     #[test]
     #[ignore = "makes pictures to look at"]
     fn tour_shots() {
         use crate::look::{Choice, Mode};
         let var = |name: &str| std::env::var(name).ok();
         let mode = if var("MODE").as_deref() == Some("light") { Mode::Light } else { Mode::Dark };
-        let theme = var("THEME").unwrap_or_else(|| "slime".into());
+        let theme = var("THEME").unwrap_or_else(|| "frosted".into());
         let only = var("ONLY");
         let size = if var("TALL").is_some() {
             Vec2::new(1000.0, 1500.0)
@@ -371,21 +388,168 @@ pub mod tests {
         let small = if var("SMALL").is_some() { "-small" } else { "" };
         let scale = if var("SHARP").is_some() { 2.0 } else { 1.0 };
         type Stop = (&'static str, fn(&mut crate::app::App));
-        let stops: [Stop; 18] = [
-            ("thread", |_| {}),
+        fn welcome(app: &mut crate::app::App, step: usize) {
+            let known = |one: &slop_factory_server::agents::Agent| {
+                let here = ["claudeAgent", "codex", "copilot", "cursor"].contains(&one.driver);
+                serde_json::json!({ "driver": one.driver, "installed": here })
+            };
+            app.hear_agents(Ok(slop_factory_server::agents::ALL.iter().map(known).collect()));
+            app.open_welcome();
+            app.welcome_step(step);
+        }
+        let stops: &[Stop] = &[
+            ("welcome", |app| welcome(app, 0)),
+            ("welcome-light", |app| welcome(app, 1)),
+            ("welcome-agents", |app| welcome(app, 2)),
+            ("welcome-folder", |app| welcome(app, 3)),
+            ("add", |app| {
+                welcome(app, 0);
+                app.welcome = None;
+                app.open_sheet(Sheet::Settings);
+                app.open_new_account();
+            }),
+            ("tools", |app| {
+                app.new_account = None;
+                app.show_tool_servers(false);
+            }),
+            ("tools-add", |app| app.show_tool_servers(true)),
+            ("advanced", |app| {
+                app.show_tool_servers(false);
+                app.address = "http://127.0.0.1:1".into();
+                app.open_part(crate::pages::Part::Advanced);
+            }),
+            ("thread", |app| {
+                app.show_tool_servers(false);
+                app.sheet = None;
+            }),
+            // Work with pictures that the agent looked at, and two messages that wait.
+            ("looked", |app| {
+                let mut sequence = 1;
+                let mut read = |event: serde_json::Value| {
+                    sequence += 1;
+                    let change = serde_json::json!({ "kind": "event", "sequence": sequence, "event": event });
+                    let _ = app.conversation.apply(change);
+                };
+                let run = |id: &str, ordinal: u8, status: &str| {
+                    serde_json::json!({ "type": "run.updated", "payload": {
+                    "id": id, "ordinal": ordinal, "status": status, "userMessageId": format!("m-{id}"),
+                    "startedAt": chrono::Utc::now().to_rfc3339() } })
+                };
+                read(run("live", 7, "running"));
+                for (place, name) in ["home.png", "cart.png", "phone.jpg"].into_iter().enumerate() {
+                    read(serde_json::json!({ "type": "turn-item.updated", "payload": {
+                        "id": format!("look{place}"), "runId": "live", "ordinal": 50 + place, "type": "dynamic_tool",
+                        "status": "completed", "toolName": "Read", "title": format!("Read {name}"), "outputPictures": 1,
+                        "input": { "file_path": format!("/code/bakery/{name}") } } }));
+                }
+                for (ordinal, text) in [(8, "Also make the button larger"), (9, "And then run the tests again")] {
+                    let id = format!("wait{ordinal}");
+                    read(run(&id, ordinal, "queued"));
+                    read(serde_json::json!({ "type": "message.updated", "payload": {
+                        "id": format!("m-{id}"), "role": "user", "text": text } }));
+                }
+                let colors = [(70, 110, 200), (200, 130, 70), (80, 160, 120)];
+                for ((place, name), (r, g, b)) in ["home.png", "cart.png", "phone.jpg"].iter().enumerate().zip(colors) {
+                    let picture = egui::ColorImage::filled([480, 300], egui::Color32::from_rgb(r, g, b));
+                    let key = format!("{}look{place}/0/{name}", crate::pictures::SMALL);
+                    app.pictures.replace(&app.ctx.clone(), &key, picture);
+                }
+            }),
+            // A folder of projects without a repository of its own, and its list.
+            ("repos", |app| {
+                app.open_view(View::Changes);
+                crate::repos::tests::fill(app);
+            }),
+            ("dictating", |app| app.show_dictation(true)),
+            ("shell", |app| {
+                app.show_dictation(false);
+                for key in ["group:i1", "i2", "r0"] {
+                    app.timeline.opened.insert(key.into());
+                }
+                app.timeline.outputs.insert("i2".into(), Some(serde_json::json!({ "output": "12 passed" })));
+                let reply = app.conversation.items.iter_mut().rfind(|item| item.kind == "assistant_message");
+                if let Some(reply) = reply {
+                    reply.text = "```bash\n# Put it on the server\nfor host in one two; do\n  VERSION=1.2 ssh -p 22 \"$host\" \"cd /srv && git pull --ff-only\" > out.log || exit 1\ndone\ngit commit -am 'Fix the cart' && docker compose up -d --scale web=3\npython3 - <<'EOF'\nimport os\nprint(os.environ[\"HOME\"])  # where\nEOF\n```".into();
+                    reply.version += 1;
+                }
+            }),
             ("new", |app| app.show_draft()),
             ("choose", |app| app.new_tab()),
+            ("projects", |app| {
+                app.add_project_beside("synth", None, crate::split::Side::Right);
+                app.focus_project("bakery");
+            }),
+            ("grouped", |app| app.show_all_projects(true)),
+            ("picture", |app| {
+                let picture = egui::ColorImage::filled([844, 1300], egui::Color32::from_rgb(60, 90, 150));
+                app.pictures.replace(&app.ctx.clone(), "x", picture);
+                app.enlarged = Some(("x".into(), false));
+            }),
             ("files", |app| app.open_view(View::Files)),
             ("changes", |app| app.open_view(View::Changes)),
             ("repo", |app| app.open_view(View::Repo)),
             ("settings", |app| app.open_sheet(Sheet::Settings)),
             ("look", |app| app.open_look_page()),
+            ("pet", |app| app.open_look_page()),
             ("usage", |app| app.open_sheet(Sheet::Usage)),
             ("activity", |app| app.open_sheet(Sheet::Activity)),
             ("upstream", |app| app.open_sheet(Sheet::Upstream)),
             ("palette", |app| app.open_palette()),
             ("models", |app| app.composer.show_models = true),
             ("effort", |app| app.composer.opens = Some("effort")),
+            ("terminal", |app| app.toggle_terminals()),
+            ("gone", |app| {
+                app.open_page_tab("https://example.com/", crate::browser::DEFAULT);
+                for tab in app.browser.tabs.values_mut() {
+                    tab.gone = Some("The program behind it ended.".into());
+                }
+            }),
+            ("failed", |app| {
+                app.open_page_tab("http://localhost:3000/", crate::browser::DEFAULT);
+                for tab in app.browser.tabs.values_mut() {
+                    (tab.failed, tab.details) = (Some("ERR_CONNECTION_REFUSED".into()), true);
+                }
+            }),
+            ("foot", |app| {
+                let stats: Vec<_> = crate::meters::STATS.map(|(id, _)| id.to_owned()).into();
+                if std::env::var("STATS").is_err() {
+                    app.wear(Choice { stats, ..app.stored.look.clone() });
+                }
+                let host = serde_json::json!({ "availableMemoryBytes": 7_u64 << 30, "totalMemoryBytes": 24_u64 << 30,
+                    "cpuUtilization": 0.42, "gpuUtilization": 0.17,
+                    "network": { "kind": "wifi", "receivedBytesPerSecond": 340_000, "sentBytesPerSecond": 4_000 },
+                    "systemDisk": { "drive": null, "utilization": 0.05 } });
+                app.host = crate::meters::Host::after(&app.host, &host);
+                with_accounts(app);
+                app.conversation.usage = Some((48_000, 200_000));
+                let day = serde_json::json!({ "costUsd": 12.4, "totals": { "outputTokens": 3_400_000 } });
+                app.today.hear(&serde_json::json!({ "buckets": [day] }));
+            }),
+            ("context", |app| {
+                app.conversation.usage = Some((48_000, 200_000));
+                for provider in &mut app.config.providers {
+                    provider["slashCommands"] = serde_json::json!([{ "name": "compact" }]);
+                    for model in provider["models"].as_array_mut().into_iter().flatten() {
+                        model["contextSizes"] = serde_json::json!({ "recommended": 200_000, "offered": [1_000_000],
+                            "least": 100_000, "most": 1_000_000 });
+                    }
+                }
+                app.composer.opens = Some("context");
+            }),
+            ("work", |app| {
+                work_runs(app, std::env::var("TASKS").map_or(3, |count| count.parse().unwrap()));
+                app.composer.lists_work = app.open.clone().filter(|_| std::env::var("CLOSED").is_err());
+            }),
+            // With the files that `FILES` names, one after the other with a comma between.
+            ("cards", |app| {
+                let files = std::env::var("FILES").unwrap_or_default();
+                let named: Vec<String> = files.split(',').map(|file| format!("`{file}`")).collect();
+                let reply = app.conversation.items.iter_mut().rfind(|item| item.kind == "assistant_message");
+                if let Some(reply) = reply {
+                    reply.text = format!("All of it is ready: {}.", named.join(", "));
+                    reply.version += 1;
+                }
+            }),
             ("nothing", |app| {
                 app.shell.threads.clear();
                 app.show_draft();
@@ -396,18 +560,57 @@ pub mod tests {
             }),
             ("signin", |app| app.page = crate::app::Page::SignIn { link: String::new(), problem: None, answer: None }),
         ];
-        for (name, go) in stops {
+        for (name, go) in stops.iter().copied() {
             if only.as_ref().is_some_and(|only| !only.split(',').any(|it| it == name)) {
                 continue;
             }
             let (mut app, _wire) = busy();
             app.stored.look = Choice { theme: theme.clone(), mode, ..Choice::default() };
+            if let Some(scene) = var("SCENE") {
+                app.stored.look.scene = Some(scene).filter(|it| it != "none");
+            }
+            if var("PET").as_deref() == Some("sidebar") {
+                app.stored.look.pet_place = crate::look::PetPlace::Sidebar;
+            }
+            if var("LAYOUT").as_deref() == Some("studio") {
+                app.stored.look.layout = crate::look::Layout::Studio;
+            }
             crate::look::choose(app.stored.look.clone());
             crate::theme::install(&app.ctx);
             let ctx = app.ctx.clone();
             let mut camera = Camera::default();
             camera.take(&ctx, size, scale, 3, |ui| app.window(ui));
             go(&mut app);
+            // `CLICK=x,y` shows what opens there.
+            if let Some((x, y)) = var("CLICK").as_deref().and_then(|at| at.split_once(',')) {
+                camera.take(&ctx, size, scale, 3, |ui| app.window(ui));
+                let pos = egui::pos2(x.parse().unwrap_or(0.0), y.parse().unwrap_or(0.0));
+                camera.events.push(egui::Event::PointerMoved(pos));
+                camera.take(&ctx, size, scale, 1, |ui| app.window(ui));
+                for pressed in [true, false] {
+                    let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);
+                    camera.events.push(egui::Event::PointerButton { pos, button, pressed, modifiers });
+                }
+            }
+            if name == "pet" {
+                // Far down on the page of the look, by `DOWN` points.
+                let down = var("DOWN").and_then(|it| it.parse().ok()).unwrap_or(2300.0);
+                camera.take(&ctx, size, scale, 8, |ui| app.window(ui));
+                camera.events.push(egui::Event::PointerMoved((size / 2.0 + Vec2::new(120.0, 0.0)).to_pos2()));
+                camera.take(&ctx, size, scale, 2, |ui| app.window(ui));
+                camera.events.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: Vec2::new(0.0, -down),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: egui::Modifiers::NONE,
+                    source: egui::MouseWheelSource::Unknown,
+                });
+            }
+            if name == "cards" {
+                // The reply is written out first.
+                camera.take(&ctx, size, scale, 90, |ui| app.window(ui));
+                std::thread::sleep(std::time::Duration::from_secs(3));
+            }
             let picture = camera.take(&ctx, size, scale, 14, |ui| app.window(ui));
             save(&picture, &format!("{theme}-{}-{name}{small}", if mode == Mode::Light { "light" } else { "dark" }));
         }

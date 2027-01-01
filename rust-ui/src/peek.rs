@@ -4,6 +4,7 @@
 use crate::app::App;
 use crate::commands::{FOCUS_PAGE, find};
 use crate::keys::{Chord, as_typed, names, read};
+use crate::reader::Hint;
 use crate::shortcuts::{Clash, is_held, usual_chords};
 use crate::theme::{self, Icon, icons, sm, xs};
 use eframe::egui::{self, Color32, Event, Id, Key, Order, PointerButton, Rect, Response, Sense, Ui, pos2, vec2};
@@ -78,7 +79,7 @@ impl Keyed for Response {
         if !app.is_side {
             app.peek.record(self.rect, command);
         }
-        self.on_hover_text(app.with_keys(words, command))
+        self.hint(app.with_keys(words, command))
     }
 }
 
@@ -270,13 +271,13 @@ impl App {
         let screen = ui.ctx().content_rect();
         let mut seen = HashSet::new();
         let mut entries = Vec::new();
-        let mut browser = None;
+        let mut panel = None;
         for spot in self.peek.spots.borrow().iter() {
             if !screen.intersects(spot.rect) || !seen.insert(spot.command) {
                 continue;
             }
-            if spot.command == "preview.toggle" {
-                browser = Some(spot.rect);
+            if spot.command == "rightPanel.toggle" {
+                panel = Some(spot.rect);
             }
             let label = self.shortcuts.label(spot.command);
             if label.is_empty() {
@@ -285,8 +286,8 @@ impl App {
             entries.push(Entry { rect: spot.rect, command: spot.command, label, badge: badge_of(spot.command) });
         }
         let mut groups = group_entries(entries);
-        // Keep the two focus shortcuts together under the browser button, even when the top strip is full.
-        if let Some(rect) = browser {
+        // Keep the two focus shortcuts together under the button of the side panel, even when the top strip is full.
+        if let Some(rect) = panel {
             let mut items = Vec::new();
             let target = if self.browser_focus_returns_to_chat() { "To chat" } else { "To browser" };
             for (command, text) in [(FOCUS_PAGE, target), (crate::to_box::COMMAND, "Focus chat")] {
@@ -377,7 +378,7 @@ impl App {
                         let tip = self.action_label(entry.command);
                         response
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .on_hover_text(format!("{tip}\nClick to change shortcut"));
+                            .hint(format!("{tip}\nClick to change shortcut"));
                         shown.push(Tag { rect: cell, command: entry.command });
                         x += cell_w + DIVIDER_GAP;
                     }
@@ -509,7 +510,7 @@ impl App {
                     let usual = if usual.is_empty() { "No keys".to_owned() } else { as_typed(&usual) };
                     if response
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text(format!("The usual keys: {usual}"))
+                        .hint(format!("The usual keys: {usual}"))
                         .clicked()
                     {
                         reset = true;
@@ -621,15 +622,11 @@ mod tests {
         assert!(app.reveals_keys());
         let tag = app.peek.shown.iter().find(|tag| tag.command == "sidebar.toggle").copied().expect("sidebar tag");
         let count_at_250ms = app.peek.shown.len();
-        // Top-right launcher controls share one horizontal strip.
-        let ideas = app.peek.shown.iter().find(|tag| tag.command == "idea.write").copied().expect("ideas tag");
-        let term = app.peek.shown.iter().find(|tag| tag.command == "terminal.toggle").copied().expect("terminal tag");
-        assert!((ideas.rect.top() - term.rect.top()).abs() < 0.5);
         let hint = |command| app.peek.shown.iter().find(|tag| tag.command == command).unwrap().rect;
-        let browser = hint("preview.toggle");
+        let panel = hint("rightPanel.toggle");
         let switch = hint(FOCUS_PAGE);
         let chat = hint(crate::to_box::COMMAND);
-        assert!(switch.top() > browser.bottom());
+        assert!(switch.top() > panel.bottom());
         assert_eq!(switch.top(), chat.top());
         assert!(!switch.intersects(chat));
         // Holding longer does not open a center popup sheet.

@@ -47,12 +47,11 @@ pub const HARMLESS: i64 = 2_000;
 
 /// This one goes sooner and has a check.
 pub const SAVED: &str = "Idea saved";
-pub const BAR: f32 = 46.0;
-pub const SIDEBAR: f32 = 256.0;
+pub const SIDEBAR: f32 = 326.0;
 pub const HEADER: f32 = 52.0;
 pub const FOOTER: f32 = 38.0;
-/// What shows of the frame beside the sheet with the work.
-pub const GUTTER: f32 = 8.0;
+/// The side panel closes when so little is left of it.
+const PANEL_CLOSES: f32 = 170.0;
 
 pub fn notice_rect(area: Rect, bottom: f32, size: egui::Vec2) -> Rect {
     Rect::from_min_size(pos2(area.left() + 10.0, (bottom - size.y).max(area.top() + 8.0)), size)
@@ -60,14 +59,25 @@ pub fn notice_rect(area: Rect, bottom: f32, size: egui::Vec2) -> Rect {
 
 /// What an answer of the server is about.
 pub enum Topic {
+    /// Git begins in this folder.
+    GitInit(String),
     Shell,
     Config,
     Laptop,
     Host,
+    /// What all agents used today.
+    Today,
     /// The programs that use the memory of the computer.
     Memory,
     /// A line for live talk.
     Line(u64),
+    /// The MCP servers. After they were saved with the names of the new ones.
+    ToolServers(Option<Vec<String>>),
+    ToolServerChecked(String),
+    BackedUp,
+    Restored,
+    /// A chat as text, to be saved.
+    ChatWritten,
     Thread(String),
     /// One entry of the open thread with all that it holds.
     Item(String),
@@ -92,6 +102,13 @@ pub enum Topic {
     ProjectIcon(String),
     Pdf(String),
     Whole(String),
+    /// Where the page of files finds one.
+    Linked(String),
+    /// A video of a message, for its first picture.
+    Poster {
+        key: String,
+        name: String,
+    },
     /// Changes, with the number of the question.
     Changes(u64),
     Commits,
@@ -143,6 +160,10 @@ pub enum Topic {
         id: String,
         sign_in: bool,
     },
+    /// Which agents the computer has.
+    Agents,
+    /// An agent that is being installed.
+    AgentInstalled(&'static str),
     /// What happens to the tabs of the browser elsewhere.
     PageEvents,
     /// What agents want from the pages of this window.
@@ -162,6 +183,12 @@ pub enum Topic {
     Quiet,
     /// A new thread, with the text of its first message.
     /// A copy of the open thread, with its id.
+    /// A chat from outside goes on in a thread of this app.
+    Continued {
+        thread: String,
+        from: String,
+        unsent: Unsent,
+    },
     Forked(String),
     /// A message under way: the draft it came from, and all of it to put back.
     Sent {
@@ -223,6 +250,8 @@ pub enum Topic {
     Restore(String, Value),
     /// Files whose name fits what follows the `@`.
     Mention(String),
+    /// The commands that Claude finds in this folder.
+    FolderCommands(String),
     /// Where a file of the message box goes.
     Upload(String),
     /// The order of the accounts, with the number of the change.
@@ -233,6 +262,8 @@ pub enum Topic {
     ProviderSwitch(String),
     Action(&'static str),
     RepoInspect(String),
+    /// The repositories in this folder.
+    Repositories(String),
     RepoOverview,
     RepoBoard,
     RepoPrDetail,
@@ -290,10 +321,12 @@ impl Topic {
             | Topic::File(_)
             | Topic::Pdf(_)
             | Topic::Whole(_)
+            | Topic::Linked(_)
             | Topic::Changes(_)
             | Topic::Commits
             | Topic::Contents(_)
             | Topic::Mention(_)
+            | Topic::FolderCommands(_)
             | Topic::RepoOverview
             | Topic::RepoBoard
             | Topic::RepoPrDetail
@@ -421,6 +454,9 @@ pub struct App {
     host_asked: i64,
     /// The account whose limits the bottom bar shows, while the window has the keyboard.
     pub limits_seen: Option<String>,
+    pub limits_asked: i64,
+    /// What was used today, for the line below the list.
+    pub today: crate::spend::Today,
     pub memory: crate::memory::Memory,
     /// The project of the tab "Home".
     pub laptop: Option<String>,
@@ -433,7 +469,14 @@ pub struct App {
     pub keyboard: Keyboard,
     pub to_box: crate::to_box::ToBox,
     pub float: crate::floating::Float,
-    pub all_done: HashSet<String>,
+    /// The list shows what is in Archive. It is closed again at each start.
+    pub archive_open: bool,
+    /// How many chats from outside a folder shows, when that is not the usual number.
+    pub outside_shown: HashMap<String, usize>,
+    /// A thread that is opened as soon as the list has it.
+    pub goes_to: Option<String>,
+    /// Requests that were answered from the list and wait for the server.
+    pub answered: HashSet<String>,
     /// What the message box took of the height in the last picture.
     pub room: f32,
     pub terminals: Terminals,
@@ -444,8 +487,14 @@ pub struct App {
     /// The number the next thread of each project will have.
     pub next_threads: HashMap<String, String>,
     pub viewers: Viewers,
+    /// The browser was in the side panel last, and not the views.
+    pub panel_browser: bool,
     pub small: crate::room::Room,
     pub browser: Browser,
+    pub files_page: crate::files_page::FilesPage,
+    /// The pages on the screen in this picture, which the window does not draw itself.
+    pub placed: Vec<(crate::webview::PageId, crate::webview::Place)>,
+    pub taking: Option<crate::control::Taking>,
     /// The views of threads that are not on screen, without what they showed.
     pub other_viewers: HashMap<String, Viewers>,
     /// Where the person left threads that they had scrolled.
@@ -479,6 +528,9 @@ pub struct App {
     pub wanted_windows: Vec<Option<String>>,
     /// This window does not know yet which project it is for.
     pub choosing: bool,
+    pub chooser: crate::chooser::Chooser,
+    /// The old folder that the person looks for the new place of.
+    pub moving_folder: Option<String>,
     /// The last title sent to the windowing system.
     told_title: String,
     /// Shared state for dragging project tabs between windows.
@@ -487,6 +539,9 @@ pub struct App {
     pub closed_tabs: Vec<(usize, ProjectTab)>,
     /// Set by Ctrl+Shift+T when nothing is closed in this window and a closed window should reopen.
     pub wants_reopen_window: bool,
+    /// Commands from the menus of a Mac, for the next picture.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub chosen_in_menus: Vec<String>,
     /// True when `Windows` has closed windows available to reopen.
     pub has_closed_windows: bool,
     /// The person closed this window.
@@ -499,6 +554,10 @@ pub struct App {
     pub is_pane: bool,
     /// Extra threads shown alongside `self.open` in the main chat grid.
     pub extra_threads: Vec<String>,
+    /// The main pane is the box of a new agent, beside other panes.
+    pub draft_pane: bool,
+    /// Where the chat was drawn last, so that a project can be let go there.
+    pub chat_place: Rect,
     /// The thread currently focused in the main chat grid (`None` = primary `self.open`).
     pub focused_pane: Option<String>,
     /// Nested `App` states for extra panes in the main chat grid, keyed by thread id.
@@ -540,6 +599,8 @@ pub struct App {
     pub speech: crate::speech::Speech,
     /// The line that live talk asked for last, by its number. Nothing when there is none worth saying.
     pub talk_answer: Option<(u64, Option<String>)>,
+    /// A voice and the place of a tone that were just chosen, to be heard once.
+    pub voice_sample: Option<(String, usize)>,
     /// What live talk said last while this window was in front, for `slop state`.
     pub last_spoken: Option<String>,
     pub find: Option<Find>,
@@ -549,6 +610,12 @@ pub struct App {
     pub machine: crate::machine::Machine,
     pub sign_ins: crate::signin::SignIns,
     pub new_account: Option<crate::new_account::NewAccount>,
+    pub tool_servers: crate::tool_servers::ToolServers,
+    pub advanced: crate::advanced::Advanced,
+    pub dictation: Option<crate::dictation::Dictation>,
+    pub agents: crate::agent_list::AgentList,
+    /// What somebody new sees first.
+    pub welcome: Option<crate::welcome::Welcome>,
     /// The copies of repositories that are being made, as the server tells them.
     pub clones: Vec<Value>,
     /// The ones whose card the person closed: the project and when it began.
@@ -556,16 +623,19 @@ pub struct App {
     pub log: Log,
     pub area: Area,
     pub renaming: Option<Renaming>,
+    /// How wide the chat is beside something else, for a person who did not choose it.
+    pub usual_chat: f32,
     pub preview_copy: Option<bool>,
     pub tab_drag: Option<String>,
-    pub project_drag: Option<crate::sidebar::ProjectDrag>,
-    /// Scrolls the sidebar to this project group once.
-    pub scroll_to_project: Option<String>,
+    /// The project that the strip at the left scrolled to.
+    pub seen_project: Option<String>,
     pub undo: Undo,
     /// How the rows of the thread list move.
     pub rows: crate::rows::Rows,
     /// Notes about agents that the person closed.
     pub seen_notes: HashSet<String>,
+    /// How much of the chat the note about its agent covers from above.
+    pub note_height: f32,
     /// Errors of threads whose bar the person closed.
     pub seen_errors: HashSet<String>,
     pub question: Option<Question>,
@@ -642,6 +712,8 @@ impl App {
             host: Host::default(),
             host_asked: 0,
             limits_seen: None,
+            limits_asked: 0,
+            today: Default::default(),
             memory: Default::default(),
             laptop: None,
             open: None,
@@ -652,15 +724,22 @@ impl App {
             keyboard: Keyboard::default(),
             to_box: Default::default(),
             float: Default::default(),
-            all_done: HashSet::new(),
+            archive_open: false,
+            outside_shown: HashMap::new(),
+            goes_to: None,
+            answered: HashSet::new(),
             room: 136.0,
             terminals: Terminals::default(),
             writes: HashMap::new(),
             known_terminals: Vec::new(),
             next_threads: HashMap::new(),
             viewers: Viewers::default(),
+            panel_browser: false,
             small: Default::default(),
             browser: Browser::default(),
+            files_page: Default::default(),
+            placed: Vec::new(),
+            taking: None,
             other_viewers: HashMap::new(),
             places: HashMap::new(),
             edits: HashMap::new(),
@@ -682,16 +761,21 @@ impl App {
             tips: crate::tips::Tips::default(),
             wanted_windows: Vec::new(),
             choosing: false,
+            chooser: Default::default(),
+            moving_folder: None,
             told_title: String::new(),
             cross_drag: Arc::new(Mutex::new(CrossDrag::default())),
             closed_tabs: Vec::new(),
             wants_reopen_window: false,
+            chosen_in_menus: Vec::new(),
             has_closed_windows: false,
             closed: false,
             is_guest: false,
             is_side: false,
             is_pane: false,
             extra_threads: Vec::new(),
+            draft_pane: false,
+            chat_place: Rect::NOTHING,
             focused_pane: None,
             pane_apps: HashMap::new(),
             thread_drag: None,
@@ -718,6 +802,7 @@ impl App {
             idea: IdeaBox::default(),
             speech: Default::default(),
             talk_answer: None,
+            voice_sample: None,
             last_spoken: None,
             find: None,
             new_project: None,
@@ -725,16 +810,22 @@ impl App {
             machine: Default::default(),
             sign_ins: Default::default(),
             new_account: None,
+            tool_servers: Default::default(),
+            advanced: Default::default(),
+            dictation: None,
+            agents: Default::default(),
+            welcome: None,
             seen_notes: HashSet::new(),
+            note_height: 0.0,
             clones: Vec::new(),
             clones_seen: HashSet::new(),
             log: Log::default(),
             area: Area::default(),
             renaming: None,
+            usual_chat: 420.0,
             preview_copy: None,
             tab_drag: None,
-            project_drag: None,
-            scroll_to_project: None,
+            seen_project: None,
             undo: Undo::default(),
             rows: Default::default(),
             seen_errors: HashSet::new(),
@@ -859,6 +950,9 @@ impl App {
 
     /// Changes something about a thread. The server answers with an event that all windows get.
     pub fn command(&mut self, what: &'static str, mut command: Value) {
+        if command["threadId"].as_str().is_some_and(|id| id.starts_with("outside:")) {
+            return self.say("This chat was not started here, so it can only be read.");
+        }
         command["commandId"] = new_id().into();
         self.ask("orchestration.dispatchCommand", command, Topic::Action(what));
     }
@@ -931,7 +1025,7 @@ impl App {
         self.timeline.older_failed = None;
         self.favicons.clear();
         self.stream = None;
-        self.ask("orchestration.subscribeShell", json!({}), Topic::Shell);
+        self.ask("orchestration.subscribeShell", json!({ "outsideChats": true }), Topic::Shell);
         self.ask("subscribeServerConfig", json!({ "hostPressure": true }), Topic::Config);
         self.ask("projects.ensureScratch", json!({}), Topic::Laptop);
         self.ask("subscribeTerminalMetadata", json!({}), Topic::TerminalList);
@@ -1009,6 +1103,7 @@ impl App {
             Some(Topic::Shell) => {
                 values.into_iter().for_each(|value| self.shell.apply(value));
                 self.settle_tabs();
+                self.go_to_made();
             }
             Some(Topic::TerminalList) => values.iter().for_each(|value| self.list_terminals(value)),
             Some(Topic::Terminal(owner, terminal)) => {
@@ -1104,13 +1199,16 @@ impl App {
             (Some(Topic::Host), Ok(answer)) => {
                 self.host = Host::after(&self.host, &answer);
             }
+            (Some(Topic::Today), Ok(answer)) => self.today.hear(&answer),
             (Some(Topic::Memory), outcome) => self.hear_memory(outcome),
             (Some(Topic::Line(number)), outcome) => {
                 let line = outcome.ok().and_then(|made| made["line"].as_str().map(str::to_owned));
                 self.talk_answer = Some((number, line));
             }
             (Some(Topic::Item(item)), outcome) => {
-                self.timeline.outputs.insert(item, Some(outcome.unwrap_or_else(Value::String)));
+                let mut full = outcome.unwrap_or_else(Value::String);
+                crate::timeline::without_pictures(&mut full);
+                self.timeline.outputs.insert(item, Some(full));
             }
             (Some(Topic::OpenTerminal(owner, id)), outcome) => self.attach_terminal(owner, id, outcome),
             (Some(Topic::Written(owner, id)), outcome) => self.hear_written(owner, id, outcome),
@@ -1123,11 +1221,14 @@ impl App {
             (Some(Topic::Picture(key)), outcome) => self.hear_picture(key, outcome),
             (Some(Topic::Pdf(path)), outcome) => self.hear_pdf(path, outcome),
             (Some(Topic::Whole(path)), outcome) => self.hear_whole(path, outcome),
+            (Some(Topic::Linked(key)), outcome) => self.hear_link_of_file(key, outcome),
+            (Some(Topic::Poster { key, name }), outcome) => self.hear_poster(key, name, outcome),
             (Some(Topic::Changes(asked)), outcome) => self.hear_changes(asked, outcome),
             (Some(Topic::Spend { asked, days, periods, again }), outcome) => {
                 self.hear_spend(asked, days, periods, again, outcome);
             }
             (Some(Topic::Commits), outcome) => self.hear_commits(outcome),
+            (Some(Topic::GitInit(folder)), outcome) => self.hear_git_init(&folder, outcome),
             (Some(Topic::Branches(folder)), outcome) => self.hear_branches(&folder, outcome),
             (Some(Topic::SwitchedBranch(folder)), outcome) => self.hear_switched_branch(&folder, outcome),
             (Some(Topic::Folders(path)), outcome) => self.hear_folders(&path, outcome),
@@ -1162,6 +1263,13 @@ impl App {
             (Some(Topic::Clients), _) => self.access_ended(),
             (Some(Topic::SignIn(id)), outcome) => self.sign_in_ended(id, outcome),
             (Some(Topic::SignInAsked { id, took }), outcome) => self.hear_sign_in_asked(&id, took, outcome),
+            (Some(Topic::Agents), outcome) => self.hear_agents(outcome),
+            (Some(Topic::ToolServers(saved)), outcome) => self.hear_tool_servers(saved, outcome),
+            (Some(Topic::BackedUp), outcome) => self.hear_backed_up(outcome),
+            (Some(Topic::Restored), outcome) => self.hear_restored(outcome),
+            (Some(Topic::ChatWritten), outcome) => self.hear_chat_written(outcome),
+            (Some(Topic::ToolServerChecked(name)), outcome) => self.hear_tool_check(name, outcome),
+            (Some(Topic::AgentInstalled(driver)), outcome) => self.hear_agent_installed(driver, outcome),
             (Some(Topic::AccountAdded { id, sign_in }), outcome) => self.hear_new_account(id, sign_in, outcome),
             (Some(Topic::Ordered(number)), outcome) => self.hear_order(number, outcome),
             (Some(Topic::Reset(id)), outcome) => self.hear_reset(&id, outcome),
@@ -1182,6 +1290,10 @@ impl App {
             (Some(Topic::PageReported(tab)), Err(_)) => self.tab_forgotten(&tab),
             (Some(Topic::Restore(draft, file)), outcome) => self.hear_restore(&draft, file, outcome),
             (Some(Topic::Mention(query)), outcome) => self.hear_mention(&query, outcome),
+            (Some(Topic::FolderCommands(folder)), outcome) => self.hear_folder_commands(folder, outcome),
+            (Some(Topic::Continued { thread, from, unsent }), outcome) => {
+                self.hear_continued(thread, &from, unsent, outcome);
+            }
             (Some(Topic::Forked(id)), outcome) => match outcome {
                 Ok(_) => self.show_thread(&id),
                 Err(problem) => self.say(format!("The thread was not forked. {problem}")),
@@ -1191,6 +1303,7 @@ impl App {
                 self.say(format!("The provider setting was not saved. {problem}"))
             }
             (Some(Topic::Action(what)), Err(problem)) => self.say(format!("{what}. {problem}")),
+            (Some(Topic::Repositories(folder)), outcome) => self.hear_repos(&folder, outcome),
             (Some(Topic::RepoInspect(folder)), outcome) => self.hear_repo_inspect(&folder, outcome),
             (Some(Topic::RepoOverview), outcome) => self.hear_repo_overview(outcome),
             (Some(Topic::RepoBoard), outcome) => self.hear_repo_board(outcome),
@@ -1210,19 +1323,20 @@ impl App {
     }
 
     /// Tabs of projects that are gone close, and the first list opens what was open last time.
-    fn settle_tabs(&mut self) {
+    pub fn settle_tabs(&mut self) {
         if !self.shell.loaded {
             return;
         }
+        let laptop = self.laptop.clone();
         if !std::mem::replace(&mut self.stored.started, true) && self.stored.tabs.is_empty() {
             self.stored.tabs = self.shell.recent_projects().into_iter().map(ProjectTab::of).collect();
+            let used = self.shell.projects.iter().any(|project| Some(&project.id) != laptop.as_ref());
+            if !used && self.stored.tabs.is_empty() && self.is_own_machine() {
+                self.open_welcome();
+            }
         }
-        let laptop = self.laptop.clone();
         let known = |id: &String| self.shell.project(id).is_some() && Some(id) != laptop.as_ref();
         self.stored.tabs.retain(|tab| known(&tab.project));
-        let exists = |id: &String| self.shell.project(id).is_some() || Some(id) == laptop.as_ref();
-        self.stored.sidebar_order.retain(exists);
-        self.stored.collapsed_projects.retain(exists);
         if self.stored.active.as_ref().is_some_and(|active| self.stored.tab(active).is_none()) {
             self.stored.active = None;
         }
@@ -1262,7 +1376,7 @@ impl App {
         }
         self.stored.active = tab_id;
         self.choosing = false;
-        self.scroll_to_project = self.project_id();
+        self.draft_pane = false;
         let tab_thread = self.stored.active_tab().and_then(|tab| tab.thread.clone());
         let fallback = self
             .stored
@@ -1320,7 +1434,12 @@ impl App {
 
     /// Opens a thread wherever it is, with a tab of its project.
     pub fn go_to_thread(&mut self, id: &str) {
-        let project = self.shell.threads.get(id).map(|thread| thread.project_id.clone());
+        if self.go_to_thread_together(id) {
+            return;
+        }
+        // A chat from outside belongs to no tab, so it opens in the one in front.
+        let thread = self.shell.threads.get(id).filter(|thread| thread.outside.is_none());
+        let project = thread.map(|thread| thread.project_id.clone());
         if let Some(project) = project.filter(|project| Some(project) != self.project_id().as_ref()) {
             if self.is_laptop(&project) {
                 self.stored.open.insert(project, id.to_owned());
@@ -1347,6 +1466,7 @@ impl App {
         if self.open.as_deref() == Some(id) {
             return;
         }
+        self.draft_pane = false;
         self.visited.add(id);
         self.note_thread(id);
         self.put_views_away(Some(id));
@@ -1362,7 +1482,8 @@ impl App {
         self.composer.focus = true;
         self.area = Area::Chat;
         // The list does not know a thread yet that was started just now, in the project on the screen.
-        let project = self.shell.threads.get(id).map(|thread| thread.project_id.clone());
+        let thread = self.shell.threads.get(id).filter(|thread| thread.outside.is_none());
+        let project = thread.map(|thread| thread.project_id.clone());
         let target_project = project.or_else(|| self.project_id());
         let mut distinct = false;
         if let Some(active_id) = self.stored.active.clone()
@@ -1480,9 +1601,9 @@ impl App {
             }
         }
         if self.shell.loaded {
-            self.stored.views.retain(|thread, _| self.shell.threads.contains_key(thread));
-            self.stored.beside.retain(|thread, _| self.shell.threads.contains_key(thread));
-            self.other_viewers.retain(|thread, _| self.shell.threads.contains_key(thread));
+            self.stored.views.retain(|thread, _| self.shell.may_have(thread));
+            self.stored.beside.retain(|thread, _| self.shell.may_have(thread));
+            self.other_viewers.retain(|thread, _| self.shell.may_have(thread));
         }
         if self.conversation.loaded
             && let Some(open) = &self.open
@@ -1596,11 +1717,7 @@ impl App {
     /// The taskbar shows the active project and how many threads of this window need the person.
     fn keep_title(&mut self, ctx: &egui::Context) {
         let waiting = self.waiting_threads();
-        let active_label = if self.choosing {
-            Some("New tab".to_owned())
-        } else {
-            self.stored.active.as_deref().map(|id| self.tab_label(id)).filter(|label| !label.is_empty())
-        };
+        let active_label = self.stored.active.as_deref().map(|id| self.tab_label(id)).filter(|label| !label.is_empty());
         let base = match active_label {
             Some(label) => format!("{label} — Slop Factory"),
             None => "Slop Factory".to_owned(),
@@ -1625,6 +1742,7 @@ impl App {
         self.now = clock::now();
         let focused = self.ctx.input(|input| input.focused) || self.browser.active;
         self.keep_limits(focused);
+        self.keep_today(focused);
         // Memory and processor in the bottom bar, less often while nobody looks at them.
         let look = if focused { 2_000 } else { 5_000 };
         if self.connected && self.now - self.host_asked >= look {
@@ -1645,22 +1763,31 @@ impl App {
     }
 
     /// The edge between a view and the chat can be moved.
-    fn chat_edge(&mut self, ui: &mut Ui, chat: Rect) {
-        let edge = Rect::from_min_max(chat.min - egui::vec2(3.0, 0.0), pos2(chat.left() + 3.0, chat.bottom()));
-        let edge = ui.interact(edge, ui.scope_id().with("chat edge"), egui::Sense::drag());
-        if edge.dragged() {
-            self.stored.chat_width = Some((chat.width() - edge.drag_delta().x).clamp(280.0, 1200.0));
+    /// The panel that ends at `ends` closes when it is pushed together.
+    fn chat_edge(&mut self, ui: &mut Ui, chat: Rect, ends: f32) {
+        let at = chat.right();
+        let edge =
+            ui.interact(viewers::edge_at(at, chat), ui.scope_id().with("chat edge"), egui::Sense::click_and_drag());
+        crate::reader::name(&edge, "Width of the chat");
+        viewers::edge_light(ui, &edge, at, chat);
+        if let Some(mouse) = edge.interact_pointer_pos().filter(|_| edge.dragged()) {
+            if ends - mouse.x < PANEL_CLOSES {
+                return self.close_panel();
+            }
+            self.stored.chat_width = Some((mouse.x - chat.left()).clamp(crate::room::CHAT, 2400.0).round());
+        } else if edge.double_clicked() {
+            self.stored.chat_width = None;
         }
-        edge.on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
     }
 
-    /// The edge between the browser and the panel right of it can be moved.
-    fn browser_edge(&mut self, ui: &mut Ui, right: Rect, current: f32, least: f32, most: f32) {
-        let edge = Rect::from_min_max(right.min - egui::vec2(3.0, 0.0), pos2(right.left() + 3.0, right.bottom()));
+    /// The edge between the browser and the panel left of it can be moved.
+    fn browser_edge(&mut self, ui: &mut Ui, browser: Rect, least: f32, most: f32) {
+        let edge = Rect::from_min_max(browser.min - egui::vec2(3.0, 0.0), pos2(browser.left() + 3.0, browser.bottom()));
         let edge = ui.interact(edge, ui.scope_id().with("browser edge"), egui::Sense::drag());
         if edge.dragged() {
-            self.stored.browser_width = Some((current + edge.drag_delta().x).clamp(least, most));
+            self.stored.browser_width = Some((browser.width() - edge.drag_delta().x).clamp(least, most));
         }
+        crate::reader::name(&edge, "Width of the browser");
         edge.on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
     }
 
@@ -1845,6 +1972,7 @@ impl App {
         if self.dressed != Some(now) {
             self.dressed = Some(now);
             self.new_letters = true;
+            theme::letter(ctx);
             theme::dress(ctx);
             ctx.request_repaint();
         }
@@ -1853,6 +1981,11 @@ impl App {
     /// Draws the window. If that fails the program goes on, with the server and the agents in it.
     pub fn window(&mut self, ui: &mut Ui) {
         self.keep_look(ui.ctx());
+        self.follow_advanced();
+        self.follow_dictation();
+        if ui.ctx().text_edit_focused() {
+            ui.input(crate::sounds::hear_keys);
+        }
         if let Err(file) = self.speech.poll(ui.ctx())
             && !file.is_some_and(|path| self.open_document(&path))
         {
@@ -1877,6 +2010,7 @@ impl App {
             2 => {
                 (self.sheet, self.find, self.enlarged, self.icon_picker) = (None, None, None, None);
                 (self.new_project, self.question, self.rewind, self.renaming) = (None, None, None, None);
+                self.welcome = None;
                 self.palette = Palette::default();
                 self.switcher = None;
                 self.update.open = false;
@@ -1898,6 +2032,7 @@ impl App {
         self.hear_inside();
         self.listen();
         self.hear_pages(ui.ctx());
+        self.hear_files_page(ui.ctx());
         self.offer_tabs();
         self.keep_time();
         self.keep_text_size();
@@ -1912,7 +2047,8 @@ impl App {
         self.keep_tips(ui);
         self.keep_title(ui.ctx());
         let area = ui.max_rect();
-        theme::fill(ui.painter(), area, 0.0, theme::canvas());
+        crate::scene::keep(ui.ctx());
+        crate::scene::page(ui.painter(), area);
         if let Page::Starting(problem) = &self.page {
             use crate::mascot::Scene;
             match problem.clone() {
@@ -1941,20 +2077,17 @@ impl App {
         self.keys(ui);
         self.drawn_side = None;
         self.settle_sides();
+        self.settle_panel();
         self.settle_panes();
-        self.measure_room(area.width());
-        let side = if self.has_list() { SIDEBAR } else { 0.0 };
-        let (top, rest) = area.split_top_bottom_at_y(area.top() + BAR);
-        let (left, main) = rest.split_left_right_at_x(area.left() + side);
-        let (main, bottom) = main.split_top_bottom_at_y(main.bottom() - FOOTER);
-        let beside = if side > 0.0 { 0.0 } else { GUTTER };
-        let sheet =
-            Rect::from_min_max(pos2(main.left() + beside, main.top()), pos2(main.right() - GUTTER, main.bottom()));
-        let middle = sheet;
-        // A new tab covers the thread with all that belongs to it.
+        let window = area;
+        let (tabs, area) = area.split_top_bottom_at_y(area.top() + self.top_height());
+        self.measure_room(area.width() - self.rail_width());
+        let side = if self.has_list() { self.list_width() } else { 0.0 };
+        let (rail, rest) = area.split_left_right_at_x(area.left() + self.rail_width());
+        let (left, middle) = rest.split_left_right_at_x(rest.left() + side);
         let browser_shown = self.browser_shown();
-        let views_shown = self.viewers.shown() && !self.choosing;
-        let terminals = self.terminals.shown && !self.choosing;
+        let views_shown = self.viewers.shown();
+        let terminals = self.terminals.shown;
         // A question of the agent needs room above the box.
         let asks = self.conversation.open_request().is_some_and(|request| request.kind == "user_input");
         let above = middle.height() - if asks { 330.0 } else { 200.0 };
@@ -1965,27 +2098,29 @@ impl App {
             browser_shown && (self.browser.full || (narrow && (!views_shown || self.area == Area::Browser)));
         let views_full = views_shown && !browser_full && (self.viewers.full || narrow);
         let has_column = !views_shown && self.column().is_some();
+        let usual_chat = (middle.width() * 0.48).min(640.0);
+        self.usual_chat = usual_chat;
         let mut browser_bounds = None;
         let (browser_rect, views_rect, chat, column) = if browser_full {
-            (Some(middle), None, middle.with_min_x(middle.right()), None)
+            (Some(middle), None, middle.with_max_x(middle.left()), None)
         } else if views_full {
-            (None, Some(middle), middle.with_min_x(middle.right()), None)
+            (None, Some(middle), middle.with_max_x(middle.left()), None)
         } else if browser_shown && (views_shown || has_column) {
-            // Left to right: Browser | Views (or Side chat) | Main chat.
+            // Left to right: Main chat | Views (or Side chat) | Browser.
             let least = if middle.width() >= crate::room::VIEWS * 2.0 + crate::room::CHAT {
                 crate::room::VIEWS
             } else {
                 ((middle.width() - crate::room::CHAT) / 2.0).max(120.0)
             };
             let most_chat = (middle.width() - least * 2.0).max(crate::room::CHAT);
-            let chat_w = self.stored.chat_width.unwrap_or(420.0).min(most_chat).max(crate::room::CHAT);
-            let (left_of_chat, chat) = middle.split_left_right_at_x((middle.right() - chat_w).round());
-            let avail = left_of_chat.width();
+            let chat_w = self.stored.chat_width.unwrap_or(usual_chat).min(most_chat).max(crate::room::CHAT);
+            let (chat, beside) = middle.split_left_right_at_x((middle.left() + chat_w).round());
+            let avail = beside.width();
             let most_browser = (avail - least).max(least);
             let default_browser =
                 if has_column { self.stored.side_width.map_or(avail * 0.5, |side| avail - side) } else { avail * 0.5 };
             let browser_w = self.stored.browser_width.unwrap_or(default_browser).clamp(least, most_browser);
-            let (browser, right) = left_of_chat.split_left_right_at_x((left_of_chat.left() + browser_w).round());
+            let (right, browser) = beside.split_left_right_at_x((beside.right() - browser_w).round());
             browser_bounds = Some((least, most_browser));
             if views_shown {
                 (Some(browser), Some(right), chat, None)
@@ -1994,13 +2129,13 @@ impl App {
             }
         } else if browser_shown {
             let most = (middle.width() - crate::room::VIEWS).max(crate::room::CHAT);
-            let chat_w = self.stored.chat_width.unwrap_or(420.0).min(most).max(crate::room::CHAT);
-            let (browser, chat) = middle.split_left_right_at_x((middle.right() - chat_w).round());
+            let chat_w = self.stored.chat_width.unwrap_or(usual_chat).min(most).max(crate::room::CHAT);
+            let (chat, browser) = middle.split_left_right_at_x((middle.left() + chat_w).round());
             (Some(browser), None, chat, None)
         } else if views_shown {
             let most = (middle.width() - crate::room::VIEWS).max(crate::room::CHAT);
-            let chat_w = self.stored.chat_width.unwrap_or(420.0).min(most).max(crate::room::CHAT);
-            let (views, chat) = middle.split_left_right_at_x((middle.right() - chat_w).round());
+            let chat_w = self.stored.chat_width.unwrap_or(usual_chat).min(most).max(crate::room::CHAT);
+            let (chat, views) = middle.split_left_right_at_x((middle.left() + chat_w).round());
             (None, Some(views), chat, None)
         } else {
             let (chat, column) = self.split_for_column(middle);
@@ -2019,7 +2154,7 @@ impl App {
                 _ => None,
             })
         });
-        let over = Rect::from_min_max(rest.min, pos2(rest.left() + SIDEBAR, rest.bottom()));
+        let over = rest.with_max_x(rest.left() + self.list_width());
         if let Some(at) = pressed {
             let overlay = self.is_over_float(at) || self.is_over_list(at, over);
             self.area = if overlay || column.is_some_and(|it| it.contains(at)) {
@@ -2040,15 +2175,16 @@ impl App {
                 self.take_keyboard_back();
             }
         }
-        self.project_bar(ui, top);
-        // It reaches over the whole window, also over the thread list.
         let shades = self.shades();
-        theme::fill(ui.painter(), rest, 0.0, shades.strip);
-        theme::fill(ui.painter(), sheet, 0.0, theme::canvas());
-        shades.paint_band(ui.painter(), sheet);
+        if tabs.height() > 0.0 {
+            self.top_tabs(ui, tabs);
+        } else {
+            self.rail(ui, rail);
+        }
         if side > 0.0 {
             self.sidebar(ui, left);
         }
+        self.list_edge(ui, rest.left(), area);
         self.end_lost_rename();
         if let Some(browser) = browser_rect {
             self.browser_panel(ui, browser);
@@ -2061,22 +2197,16 @@ impl App {
             self.view_panel(ui, views);
             ui.set_opacity(opacity);
             if let (Some(browser), Some((least, most))) = (browser_rect, browser_bounds) {
-                viewers::border(ui, views, shades.band_line);
-                self.browser_edge(ui, views, browser.width(), least, most);
+                viewers::border(ui, browser, shades.band_line);
+                self.browser_edge(ui, browser, least, most);
             }
         }
-        self.finish_thread_drag(ui, chat);
-        let live_split = self.has_live_split(ui, chat);
-        let grid = self.is_multi_chat() || live_split || self.panes_settling(ui);
-        if self.choosing {
-            self.choose_project(ui, chat);
-        } else if chat.width() > 0.0 {
+        self.finish_thread_drag(ui, content);
+        let grid = self.is_multi_chat() || self.panes_settling(ui);
+        if chat.width() > 0.0 {
             if grid {
-                self.draw_multi_chat(ui, chat);
-                if browser_rect.is_some() || views_rect.is_some() {
-                    viewers::border(ui, chat, shades.band_line);
-                    self.chat_edge(ui, chat);
-                }
+                self.header(ui, header);
+                self.draw_multi_chat(ui, content);
             } else {
                 self.note_single_view(ui);
                 self.header(ui, header);
@@ -2098,26 +2228,28 @@ impl App {
                 self.speech.bar(ui, content.with_min_y(content.top() + find));
                 let within = content.with_max_x(middle.right());
                 crate::motion::slide(ui.ctx(), ui.layer_id(), since, egui::vec2(away, 0.0), within);
-                if browser_rect.is_some() || views_rect.is_some() {
-                    viewers::border(ui, chat, shades.band_line);
-                    self.chat_edge(ui, chat);
-                }
+            }
+            let beside = views_rect.or(browser_rect.filter(|_| column.is_none()));
+            if let Some(beside) = beside {
+                viewers::border(ui, beside, shades.band_line);
+                self.chat_edge(ui, chat, beside.right());
             }
         }
         let between = browser_rect.is_some() && column.is_some();
         self.side_column(ui, column, middle, between);
         if let (Some(browser), Some(col), Some((least, most))) = (browser_rect, column, browser_bounds) {
-            self.browser_edge(ui, col, browser.width(), least, most);
+            viewers::border(ui, browser, shades.band_line);
+            self.browser_edge(ui, browser, least, most);
+            self.chat_edge(ui, chat.with_max_x(col.left()), browser.right());
         }
-        self.footer(ui, bottom);
         if terminals {
             self.terminal_strip(ui, strip);
         }
-        theme::sheet(ui.painter(), sheet, shades.strip);
-        if chat.width() > 0.0 && !self.choosing && !grid {
+        if chat.width() > 0.0 && !grid {
             self.agent_note(ui, content);
             self.floating_chat(ui, content, content);
         }
+        self.show_drop(ui, content);
         self.draw_thread_drag(ui);
         self.list_over_chat(ui, over);
         self.clone_cards(ui, content);
@@ -2125,7 +2257,10 @@ impl App {
         self.zoom_notice(ui, area, above_notice);
         self.screen_card(ui, area);
         self.find_bar(ui, content);
+        self.follow_sign_in();
         self.sheet_window(ui);
+        self.welcome_window(ui);
+        self.choose_project(ui);
         self.palette_window(ui);
         self.file_picker_window(ui);
         self.add_project_window(ui);
@@ -2135,7 +2270,7 @@ impl App {
         self.ask_question(ui);
         self.update_window(ui);
         self.rewind_window(ui);
-        self.peek_overlay(ui, area);
+        self.peek_overlay(ui, window);
         crate::copied::show(ui);
         if self.speech.read_here(ui).is_err() {
             self.say("Could not read this aloud.");
@@ -2146,7 +2281,10 @@ impl App {
         self.put_panes_away();
         crate::lens::take_rest(ui.ctx());
         // A side chat is drawn in the picture of its window.
+        self.placed.clear();
         let page = self.place_pages(ui);
+        let page = self.place_files_page(ui).or(page);
+        self.finish_taking(ui.ctx());
         crate::motion::layers(ui.ctx(), page);
         self.note_keyboard(ui);
         self.remember(ui);

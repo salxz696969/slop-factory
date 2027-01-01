@@ -10,11 +10,13 @@ use crate::minimap::Turn;
 use crate::model::{Conversation, Item, Run};
 use crate::motion;
 use crate::peek::Keyed;
-use crate::pictures::Picture;
+use crate::pictures::{Picture, SMALL};
+use crate::reader::Hint;
 use crate::replies::{small_button, split_reference};
 use crate::safe;
 use crate::spark::End;
 use crate::theme::{self, Icon, body, icons, sm, tint, xs};
+use crate::usage_report::is_report;
 use crate::writing::{Writing, settled};
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Ui, Vec2, epaint::ClippedShape, pos2, vec2};
 use serde_json::{Value, json};
@@ -53,6 +55,63 @@ fn pictures_of(text: &str, home: &str) -> Vec<(String, String)> {
     });
     files.collect()
 }
+
+/// What a call of an agent looked at.
+#[derive(Debug, PartialEq)]
+enum Seen {
+    /// The server kept this many pictures with the call.
+    Kept(u64),
+    /// Only the file is known.
+    File(String),
+}
+
+fn seen(item: &Item) -> Option<Seen> {
+    if item.kind != "dynamic_tool" {
+        return None;
+    }
+    if let Some(count) = item.more.get("outputPictures").and_then(Value::as_u64).filter(|count| *count > 0) {
+        return Some(Seen::Kept(count));
+    }
+    let name = item.field("toolName").to_ascii_lowercase();
+    let reads = name.starts_with("read") || name.starts_with("view") || name == "imageview";
+    if !reads || item.status != "completed" {
+        return None;
+    }
+    let path = read_path(item)?;
+    (crate::viewers::is_picture(path) && !path.starts_with("//") && !path.starts_with("\\\\"))
+        .then(|| Seen::File(path.to_owned()))
+}
+
+fn read_path(item: &Item) -> Option<&str> {
+    let input = item.more.get("input")?;
+    ["file_path", "filePath", "path", "Path", "AbsolutePath"].iter().find_map(|name| input[*name].as_str())
+}
+
+/// What a tool gave back, with words in the place of its pictures. Those are shown by themselves.
+pub fn without_pictures(full: &mut Value) {
+    let output = &full["output"];
+    let blocks = match (output, &output["content"]) {
+        (Value::Array(blocks), _) | (_, Value::Array(blocks)) => blocks.as_slice(),
+        _ => std::slice::from_ref(output),
+    };
+    if !blocks.iter().any(|block| block["type"] == "image") {
+        return;
+    }
+    let words = blocks.iter().filter_map(|block| {
+        let size = &block["file"]["dimensions"];
+        match (block["type"] == "image", size["originalWidth"].as_u64(), size["originalHeight"].as_u64()) {
+            (true, Some(wide), Some(high)) => Some(format!("{wide} × {high}")),
+            (true, ..) => None,
+            _ => block["text"].as_str().map(str::to_owned),
+        }
+    });
+    let words = words.collect::<Vec<_>>().join("\n\n");
+    full["output"] = if words.is_empty() { "Picture".into() } else { words.into() };
+}
+
+/// The size of a picture under a line of work, and the space between two.
+const SEEN: Vec2 = vec2(96.0, 64.0);
+const SEEN_GAP: f32 = 6.0;
 
 /// A message of the person that is longer than this starts shortened.
 const LONG: f32 = 206.0;
@@ -96,7 +155,11 @@ pub enum Row {
         item: usize,
         inset: bool,
     },
-    /// What a tool call did, below its line.
+    /// The pictures that these calls looked at, below their line.
+    Seen {
+        items: Vec<usize>,
+        inset: bool,
+    },
     /// What an opened entry holds, and whether that entry stands further in.
     Detail(usize, bool),
     Text(usize),
@@ -117,6 +180,8 @@ pub enum Row {
 pub struct Timeline {
     /// Only the addresses are kept. Stepping to an offscreen photo loads it on demand.
     pub gallery: Vec<(String, Value)>,
+    /// The pictures under lines of work that were drawn last, which stay loaded.
+    strip: HashSet<String>,
     pub opened: HashSet<String>,
     /// The texts near the screen, each with its version and its width.
     documents: HashMap<String, (u64, f32, Document)>,
@@ -124,6 +189,8 @@ pub struct Timeline {
     look: u64,
     /// The pictures in replies as `pictures_of` found them, by the reply, each with the version of its text.
     shown: HashMap<String, (u64, Vec<(String, String)>)>,
+    /// The files that replies name, in the same way.
+    pub named: HashMap<String, (u64, Vec<String>)>,
     /// How high the messages and outputs were, or are thought to be until they come near the screen.
     heights: HashMap<String, f32>,
     /// Output of tools, by entry, once the server sent it.
@@ -198,6 +265,11 @@ pub struct Place {
 }
 
 impl Timeline {
+    /// Whether this reply is still being written out.
+    pub fn writes_out(&self, id: &str) -> bool {
+        self.writing.contains_key(id)
+    }
+
     /// What is at the pointer, or in the middle without one, stays there when points become `growth` times as many.
     pub fn keep_at(&mut self, pointer: Option<Pos2>, growth: f32) {
         self.pivot = Some((pointer.map(|at| at.y), growth));
@@ -271,6 +343,7 @@ impl Row {
             Row::Fold { run, .. } => (4, run),
             Row::Group { key, .. } => (5, key),
             Row::Live { .. } => (6, ""),
+            Row::Seen { items: calls, .. } => (8, &items[calls[0]].id),
             Row::Approval => (7, ""),
             Row::Queue => (9, ""),
         }
@@ -474,12 +547,18 @@ fn turn(
     } else {
         work(open, rest, opened, false, rows);
     }
-    if let Some(place) = answer {
+    if let Some(place) = answer.filter(|place| !is_report(item(&rest[*place]))) {
         rows.push(Row::Foot { item: rest[place], stopped });
     }
 }
 
 fn work(open: &Conversation, entries: &[usize], opened: &HashSet<String>, inset: bool, rows: &mut Vec<Row>) {
+    let strip = |calls: &[usize], inset: bool, rows: &mut Vec<Row>| {
+        let items: Vec<usize> = calls.iter().filter(|place| seen(&open.items[**place]).is_some()).copied().collect();
+        if !items.is_empty() {
+            rows.push(Row::Seen { items, inset });
+        }
+    };
     let mut at = 0;
     while at < entries.len() {
         let place = entries[at];
@@ -497,17 +576,25 @@ fn work(open: &Conversation, entries: &[usize], opened: &HashSet<String>, inset:
                 let is_open = opened.contains(&key);
                 rows.push(Row::Group { key, items: calls.to_vec(), open: is_open });
                 if is_open {
-                    calls.iter().for_each(|place| entry(open, *place, opened, true, rows));
+                    for place in calls {
+                        entry(open, *place, opened, true, rows);
+                        strip(&[*place], true, rows);
+                    }
+                } else {
+                    strip(calls, inset, rows);
                 }
             } else {
                 let shown = running.map_or(calls[0], |running| calls[running]);
                 entry(open, shown, opened, inset, rows);
+                strip(calls, inset, rows);
             }
             continue;
         }
         at += 1;
         match item.kind.as_str() {
-            "assistant_message" => rows.push(Row::Text(place)),
+            // The app saw the answer to `/usage` arrive by itself. The answer says enough.
+            "notification" if entries.get(at).is_some_and(|next| is_report(&open.items[*next])) => {}
+            "assistant_message" if !is_report(item) => rows.push(Row::Text(place)),
             "user_message" => rows.push(Row::Person(place)),
             "error" => rows.push(Row::Failure(place)),
             _ => entry(open, place, opened, inset, rows),
@@ -609,6 +696,7 @@ fn describe(item: &Item, root: &str) -> (Icon, String) {
         "run_interrupt_result" => (icons::CIRCLE_STOP, "Run interrupted".into()),
         "compaction" => (icons::ZAP, if item.is_running() { "Compacting context" } else { "Context compacted" }.into()),
         "system_notice" => (icons::CIRCLE_ALERT, first_line(item.field("message"))),
+        "assistant_message" => (icons::GAUGE, crate::usage_report::summary(&item.text)),
         "notification" => (icons::FACTORY, item.field("summary").to_owned()),
         "proposed_plan" => (icons::CHECK, "Proposed plan".into()),
         "fork" => (icons::GIT_FORK, "Forked from conversation".into()),
@@ -708,7 +796,7 @@ const DELIVERY: f32 = 16.0;
 
 /// The space above a row, by what is before it.
 fn space(before: Option<&Row>, row: &Row) -> f32 {
-    let is_work = |row: &Row| matches!(row, Row::Group { .. } | Row::Entry { .. } | Row::Detail(..));
+    let is_work = |row: &Row| matches!(row, Row::Group { .. } | Row::Entry { .. } | Row::Detail(..) | Row::Seen { .. });
     let Some(before) = before else { return 24.0 };
     match (before, row) {
         (Row::Person(_), Row::Fold { .. } | Row::Live { .. }) => 16.25,
@@ -731,13 +819,21 @@ fn space(before: Option<&Row>, row: &Row) -> f32 {
 fn fade_below_heading(painter: &egui::Painter, area: Rect, ground: Color32) {
     const HIGH: f32 = 24.0;
     let steps = [(0.0, 1.0), (0.1, 0.9), (0.24, 0.7), (0.42, 0.42), (0.62, 0.18), (0.82, 0.04), (1.0, 0.0)];
-    let mut mesh = egui::Mesh::default();
     // The scroll bar stays as it is.
-    let right = area.right() - 6.0;
+    let strip = Rect::from_min_max(area.min, pos2(area.right() - 6.0, area.top() + HIGH));
+    fade(painter, strip, ground, &steps);
+}
+
+/// The ground that comes in over the words, by steps of how far down and how much.
+fn fade(painter: &egui::Painter, strip: Rect, ground: Color32, steps: &[(f32, f32)]) {
+    if ground == theme::canvas() {
+        return crate::scene::page_fade(painter, strip, steps);
+    }
+    let mut mesh = egui::Mesh::default();
     for (number, (down, dark)) in (0u32..).zip(steps) {
-        let color = tint(ground, dark);
-        mesh.colored_vertex(pos2(area.left(), area.top() + HIGH * down), color);
-        mesh.colored_vertex(pos2(right, area.top() + HIGH * down), color);
+        let y = strip.top() + strip.height() * down;
+        mesh.colored_vertex(pos2(strip.left(), y), tint(ground, *dark));
+        mesh.colored_vertex(pos2(strip.right(), y), tint(ground, *dark));
         if number > 0 {
             let last = number * 2;
             mesh.add_triangle(last - 2, last - 1, last);
@@ -749,23 +845,13 @@ fn fade_below_heading(painter: &egui::Painter, area: Rect, ground: Color32) {
 
 /// Text fades out at the bottom while "Scroll to end" shows, so the button never lies over words that can be read.
 fn fade_above_end(painter: &egui::Painter, area: Rect, ground: Color32) {
-    const HIGH: f32 = 56.0;
-    let bottom = area.bottom() + 4.0;
-    let steps = [(0.0, 0.0), (0.3, 0.35), (0.55, 0.75), (0.75, 0.95), (1.0, 1.0)];
-    let mut mesh = egui::Mesh::default();
+    // It goes on behind the round corners of the message box.
+    const HIGH: f32 = 72.0;
+    let bottom = area.bottom() + 20.0;
+    let steps = [(0.0, 0.0), (0.24, 0.35), (0.43, 0.75), (0.58, 0.95), (0.78, 1.0), (1.0, 1.0)];
     // The scroll bar stays as it is.
-    let right = area.right() - 6.0;
-    for (number, (down, dark)) in (0u32..).zip(steps) {
-        let color = tint(ground, dark);
-        mesh.colored_vertex(pos2(area.left(), bottom - HIGH + HIGH * down), color);
-        mesh.colored_vertex(pos2(right, bottom - HIGH + HIGH * down), color);
-        if number > 0 {
-            let last = number * 2;
-            mesh.add_triangle(last - 2, last - 1, last);
-            mesh.add_triangle(last - 1, last, last + 1);
-        }
-    }
-    painter.add(mesh);
+    let strip = Rect::from_min_max(pos2(area.left(), bottom - HIGH), pos2(area.right() - 6.0, bottom));
+    fade(painter, strip, ground, &steps);
 }
 
 impl App {
@@ -863,7 +949,10 @@ impl App {
             Some((since, least)) => (least + (1.0 - least) * motion::since(ui.ctx(), since, motion::PAGE), 0.0),
             None => (1.0, 0.0),
         };
-        let left_over = self.timeline.paint_old(&inside, whole, self.conversation.loaded);
+        // The words go on behind the message box and end there, so that none come out below it.
+        let ends = self.composer.place.map(|it| it.bottom() - 16.0);
+        let ends = ends.filter(|ends| (area.bottom()..whole.bottom()).contains(ends)).unwrap_or(whole.bottom());
+        let left_over = self.timeline.paint_old(&inside, whole.with_max_y(ends), self.conversation.loaded);
         self.timeline.old_area = Some(whole);
         let total: f32 = sizes.iter().map(|(gap, height)| gap + height).sum();
         let mut scroll = egui::ScrollArea::vertical()
@@ -882,6 +971,7 @@ impl App {
         self.timeline.turns.clear();
         let shown = scroll.show_viewport(&mut inside, |ui, _| {
             ui.multiply_opacity(faint);
+            ui.shrink_clip_rect(whole.with_max_y(ends));
             let top = ui.max_rect().top();
             self.timeline.flow.paint_leaving(ui, area.top(), motion::soon(ui.ctx()));
             let mut y = top;
@@ -1167,15 +1257,19 @@ impl App {
 
     /// Pictures that are far from the screen are loaded again when they come near.
     fn forget_far_pictures(&mut self, rows: &[Row], near: &[bool]) {
+        let drawn = std::mem::take(&mut self.timeline.strip);
         if self.pictures.count() <= MOST_PICTURES {
             return;
         }
-        let mut kept: HashSet<String> = HashSet::new();
+        let mut kept = drawn;
         for item in rows.iter().zip(near).filter(|(_, near)| **near).filter_map(|(row, _)| row.varies()) {
             kept.extend(self.files_of(item).iter().flatten().map(picture_key));
             let id = &self.conversation.items[item].id;
             if let Some((_, files)) = self.timeline.shown.get(id) {
                 kept.extend(files.iter().map(|(_, path)| shown_key(id, path)));
+            }
+            if let Some((_, files)) = self.timeline.named.get(id) {
+                kept.extend(files.iter().map(|path| crate::chat_files::poster_key(id, path)));
             }
         }
         kept.extend(self.enlarged.iter().map(|(key, _)| key.clone()));
@@ -1230,7 +1324,9 @@ impl App {
     fn scroll_to_end(&mut self, ui: &mut Ui, area: Rect) {
         let words = xs(theme::text()).weight(500.0).lay(ui.painter(), "Scroll to end", 120.0);
         let size = vec2(words.size().x + 32.0, 24.0);
-        let place = Rect::from_min_size(pos2(area.center().x - size.x / 2.0, area.bottom() - 42.0), size);
+        // The pet stands further to the left.
+        let (left, width) = column(area);
+        let place = Rect::from_min_size(pos2(left + width - size.x, area.bottom() - 34.0), size);
         let response = ui.interact(place, ui.scope_id().with("to the end"), Sense::click());
         let fill = motion::near(ui, &response, theme::popup(), theme::popup_control());
         theme::float_in(ui.painter(), place, 12.0, fill, theme::popup_line());
@@ -1306,6 +1402,67 @@ impl App {
             }
         }
         known
+    }
+
+    /// The pictures that these calls looked at, by their key, each with how to ask for it. What is gone is left out.
+    fn pictures_seen(&self, items: &[usize]) -> Vec<(String, Value)> {
+        let mut all = Vec::new();
+        for item in items {
+            let item = &self.conversation.items[*item];
+            match seen(item) {
+                Some(Seen::Kept(count)) => {
+                    let name = read_path(item).and_then(|path| path.rsplit(['/', '\\']).next()).unwrap_or("Picture");
+                    all.extend((0..count).map(|index| {
+                        let resource = json!({
+                            "_tag": "tool-output-image", "threadId": self.open, "itemId": item.id, "index": index
+                        });
+                        (format!("{}/{index}/{name}", item.id), resource)
+                    }));
+                }
+                Some(Seen::File(path)) => {
+                    let at_home = path.strip_prefix("~/").map(|rest| format!("{}/{rest}", self.config.home));
+                    let path = at_home.unwrap_or(path);
+                    let resource = json!({ "_tag": "media-file", "threadId": self.open, "path": path });
+                    all.push((format!("{}/{path}", item.id), resource));
+                }
+                None => {}
+            }
+        }
+        all.retain(|(key, _)| !matches!(self.pictures.get(&format!("{SMALL}{key}")), Some(Picture::Broken(_))));
+        all
+    }
+
+    /// Draws small what an agent looked at, in one row. A click makes one large, and the arrows then go to the others.
+    fn show_seen(&mut self, ui: &Ui, items: &[usize], rect: Rect) {
+        let all = self.pictures_seen(items);
+        let fit = (((rect.width() + SEEN_GAP) / (SEEN.x + SEEN_GAP)) as usize).max(1);
+        for (number, (key, resource)) in all.iter().take(fit).enumerate() {
+            let left = rect.left() + number as f32 * (SEEN.x + SEEN_GAP);
+            let place = Rect::from_min_size(pos2(left, rect.top() + 4.0), SEEN);
+            let small = format!("{SMALL}{key}");
+            self.load_picture(small.clone(), resource.clone());
+            crate::attach::thumbnail(ui, place, 8.0, self.pictures.get(&small));
+            self.timeline.strip.insert(small);
+            let more = all.len() - number - 1;
+            if number + 1 == fit && more > 0 {
+                theme::fill(ui.painter(), place, 8.0, Color32::from_black_alpha(150));
+                let words = body(Color32::WHITE).weight(600.0).lay(ui.painter(), &format!("+{more}"), SEEN.x);
+                ui.painter().galley(place.center() - words.size() / 2.0, words, Color32::WHITE);
+            }
+            theme::outline(ui.painter(), place, 8.0, tint(theme::text(), 0.12));
+            let name = key.rsplit(['/', '\\']).next().unwrap_or_default();
+            let response = ui
+                .interact(place, ui.scope_id().with(("seen", key)), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .hint(name);
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+            if response.clicked() {
+                let large = |key: &str| format!("{ATTACHED}{key}");
+                self.load_picture(large(key), resource.clone());
+                self.timeline.gallery = all.iter().map(|(key, how)| (large(key), how.clone())).collect();
+                self.enlarged = Some((large(key), false));
+            }
+        }
     }
 
     /// Draws the pictures of a reply where its text left room for them. A click makes one large.
@@ -1516,6 +1673,7 @@ impl App {
                 let quote = if split_reference(&self.conversation.items[*item].text).0.is_some() { QUOTE } else { 0.0 };
                 let opened = self.timeline.opened.contains(&self.conversation.items[*item].id);
                 let shown = if text >= FOLDS && !opened { LONG } else { text };
+                self.ask_for_posters(*item);
                 let media = self.media(*item, width).1;
                 if media > 0.0 && self.conversation.items[*item].text.trim().is_empty() {
                     return media + 28.0;
@@ -1524,12 +1682,14 @@ impl App {
             }
             Row::Fold { .. } => 35.75,
             Row::Live { .. } | Row::Group { .. } | Row::Entry { .. } => 28.0,
+            Row::Seen { items, .. } if self.pictures_seen(items).is_empty() => 0.0,
+            Row::Seen { .. } => SEEN.y + 10.0,
             Row::Detail(item, inset) if self.conversation.items[*item].kind == "reasoning" => {
                 let done = if self.conversation.items[*item].is_running() { 0.0 } else { 24.0 };
                 self.thought_text(ui, *item, *inset, width).size().y + 12.0 + done
             }
             Row::Detail(item, _) => self.detail_text(ui, *item, width).size().y + 24.0,
-            Row::Text(item) => self.document(ui, *item, width - 8.0),
+            Row::Text(item) => self.document(ui, *item, width - 8.0) + self.cards_height(*item, width - 8.0),
             Row::Foot { .. } => 24.0,
             Row::Approval => self.approval_card(ui, pos2(0.0, 0.0), width, false),
             Row::Queue => self.queue(ui, pos2(0.0, 0.0), width, false),
@@ -1543,6 +1703,14 @@ impl App {
         let files = self.conversation.items[item].more.get("attachments").and_then(Value::as_array);
         let (pictures, others) = files.into_iter().flatten().cloned().partition(|file| file["type"] == "image");
         [pictures, others]
+    }
+
+    /// The files over the words of a message, once their videos are asked for.
+    fn ask_for_posters(&mut self, item: usize) {
+        let [_, others] = self.files_of(item);
+        for file in &others {
+            self.attached_poster(file);
+        }
     }
 
     /// The size of a picture that a message has alone: its own shape, at most 192 high.
@@ -1580,6 +1748,14 @@ impl App {
         }
         for file in others {
             let wide = most.min(320.0);
+            let key = picture_key(&file);
+            if matches!(self.pictures.get(&key), Some(Picture::Loading | Picture::Ready(_))) {
+                let video = crate::chat_files::is_video(&file);
+                let size = if video { self.lone_picture(&file, most) } else { App::card_size(most) };
+                places.push((file, Rect::from_min_size(pos2(-size.x, y), size)));
+                y += size.y + 4.0;
+                continue;
+            }
             places.push((file, Rect::from_min_size(pos2(-wide, y), vec2(wide, 40.0))));
             y += 44.0;
         }
@@ -1590,7 +1766,22 @@ impl App {
         for (file, place) in places {
             let place = place.translate(corner.to_vec2());
             let name = file["name"].as_str().unwrap_or("Attachment");
+            if file["type"] != "image" && place.height() != 40.0 {
+                let key = picture_key(&file);
+                if crate::chat_files::is_video(&file) {
+                    self.show_video(ui, place, &file, &key);
+                } else {
+                    self.show_attached(ui, place, &file, &key);
+                }
+                continue;
+            }
             if file["type"] != "image" {
+                let response = ui
+                    .interact(place, ui.scope_id().with(("file", picture_key(&file))), Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                if response.clicked() {
+                    self.open_attached(&file);
+                }
                 let painter = ui.painter();
                 self.message_ground(painter, place, 12.0);
                 self.message_line(painter, place, 12.0);
@@ -1612,7 +1803,7 @@ impl App {
             let response = ui
                 .interact(place, ui.scope_id().with(&key), Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(name);
+                .hint(name);
             self.photo_menu(&response, &key, false);
             if response.clicked() {
                 self.open_chat_photo(key);
@@ -1649,8 +1840,9 @@ impl App {
     /// What is known about a tool call: its command or input, and what came out.
     fn detail_text(&mut self, ui: &Ui, item: usize, width: f32) -> std::sync::Arc<egui::Galley> {
         let entry = &self.conversation.items[item];
+        let command = entry.kind == "command_execution";
         let mut text = match entry.kind.as_str() {
-            "command_execution" => format!("$ {}", entry.field("input")),
+            "command_execution" => entry.field("input").to_owned(),
             "todo_list" => {
                 let steps = entry.more.get("steps").and_then(Value::as_array).cloned().unwrap_or_default();
                 let lines = steps.iter().map(|step| {
@@ -1663,8 +1855,11 @@ impl App {
                 });
                 lines.collect::<Vec<_>>().join("\n")
             }
+            "assistant_message" => entry.text.trim().to_owned(),
             _ => String::new(),
         };
+        // The command has colors, what came out has not.
+        let colored = if command { text.len() } else { 0 };
         let id = entry.id.clone();
         let has_more = is_tool(entry);
         if has_more && !self.timeline.outputs.contains_key(&id) {
@@ -1690,7 +1885,15 @@ impl App {
             Some(None) if has_more => text.push_str("\n\nLoading…"),
             _ => {}
         }
-        sm(theme::text()).size(12.0, 18.0).mono().wrap(ui.painter(), text.trim_end(), width - 60.0)
+        let look = sm(theme::text()).size(12.0, 18.0).mono();
+        let mut job = egui::text::LayoutJob::default();
+        job.wrap.max_width = width - 60.0;
+        if command {
+            job.append("$ ", 0.0, theme::Type { color: theme::muted(), ..look }.format());
+            crate::highlight::command_into(&mut job, &text[..colored], look);
+        }
+        job.append(text[colored..].trim_end(), 0.0, look.format());
+        ui.painter().layout_job(job)
     }
 
     /// The color of the agent of this conversation.
@@ -1756,7 +1959,7 @@ impl App {
             Row::Group { key, items, .. } => {
                 let (icon, text) = summary(&self.conversation, items);
                 let at = self.conversation.items[items[0]].started_at;
-                if self.work_line(ui, rect, key, icon, &text, None, at, false, false, Some(End::Done)) {
+                if self.work_line(ui, rect, key, icon, (&text, ""), None, at, false, false, Some(End::Done)) {
                     self.toggle(key);
                 }
             }
@@ -1772,12 +1975,19 @@ impl App {
                     _ => None,
                 };
                 let (id, at, live) = (entry.id.clone(), entry.started_at, entry.is_running());
+                // Without words about it the line shows the command itself.
+                let bare = entry.kind == "command_execution" && entry.field("description").is_empty();
+                let code = if bare { first_line(entry.field("input")) } else { String::new() };
                 let is_call = is_tool(entry) || entry.kind == "subagent";
                 let end = is_call.then(|| End::of(&entry.status, live));
                 let rect = if *inset { rect.with_min_x(rect.left() + 16.0) } else { rect };
-                if self.work_line(ui, rect, &id, icon, &text, answer.as_deref(), at, true, live, end) {
+                if self.work_line(ui, rect, &id, icon, (&text, &code), answer.as_deref(), at, true, live, end) {
                     self.toggle(&id);
                 }
+            }
+            Row::Seen { items, inset } => {
+                let left = rect.left() + if *inset { 48.0 } else { 32.0 };
+                self.show_seen(ui, items, rect.with_min_x(left));
             }
             Row::Detail(item, inset) if self.conversation.items[*item].kind == "reasoning" => {
                 // It hangs from the icon of its line on a thin line.
@@ -1816,6 +2026,7 @@ impl App {
                 let places = document.pictures(at).into_iter().filter(|(place, _)| place.bottom() <= end);
                 let places = places.map(|(place, address)| (place, address.to_owned())).collect();
                 self.show_reply_pictures(ui, &id, places);
+                self.show_cards(ui, *item, pos2(at.x, end - 1.0), rect.width() - 8.0);
             }
             Row::Approval => {
                 self.approval_card(ui, rect.min, rect.width(), true);
@@ -1865,7 +2076,8 @@ impl App {
         rect: Rect,
         key: &str,
         icon: Icon,
-        text: &str,
+        // The words, and the command that they end with, if any.
+        (text, code): (&str, &str),
         answer: Option<&str>,
         at: Option<i64>,
         arrow: bool,
@@ -1898,11 +2110,16 @@ impl App {
         let words = match end {
             Some(_) => {
                 // A line for several calls has no arrow and tells how many there were.
-                let pieces = crate::spark::pieces(text.lines().next().unwrap_or_default(), !arrow);
+                let text = text.lines().next().unwrap_or_default();
+                let words = text.strip_suffix(code).unwrap_or(text);
+                let pieces = crate::spark::pieces(words, !arrow);
                 let mut job = egui::text::LayoutJob::default();
                 for (piece, strong) in pieces {
                     let look = if strong { body(color).weight(600.0) } else { body(color) };
                     job.append(piece, 0.0, look.format());
+                }
+                if words.len() < text.len() {
+                    crate::highlight::command_into(&mut job, code, body(color).size(13.0, 24.0).mono());
                 }
                 job.wrap = egui::text::TextWrapping {
                     max_width: rect.width() - 130.0,
@@ -1943,6 +2160,7 @@ impl App {
     fn message_ground(&self, painter: &egui::Painter, place: Rect, radius: f32) {
         if !self.is_side {
             theme::fill(painter, place, radius, theme::message());
+            crate::glass::edge(painter, place, radius);
         }
     }
 
@@ -2101,9 +2319,9 @@ impl App {
         x += 32.0;
         let run = self.conversation.items[item].run_id.clone();
         let ended = |run: &String| self.conversation.runs.get(run).is_none_or(|run| run.completed_at.is_some());
-        if let Some(run) = run.filter(|run| !stopped && ended(run)) {
+        if let Some(run) = run.filter(|run| !stopped && ended(run) && !self.is_outside_open()) {
             let fork = icon_control(ui, square(x, rect.top(), 24.0), "Fork", icons::GIT_FORK, 12.0, theme::muted());
-            if fork.on_hover_text("Fork from this response").clicked() {
+            if fork.hint("Fork from this response").clicked() {
                 self.fork_from(&run);
             }
             x += 32.0;
@@ -2197,6 +2415,24 @@ mod tests {
                 ("checkpoint", json!({})),
             ],
         )
+    }
+
+    #[test]
+    fn the_answer_to_usage_is_one_line_until_it_is_opened() {
+        let text = "You are currently using your subscription\n\nCurrent session: 100% used · resets 2am";
+        for status in ["running", "completed"] {
+            let open = conversation(
+                status,
+                &[("notification", json!({ "summary": "Updated" })), ("assistant_message", json!({ "text": text }))],
+            );
+            let mut opened = HashSet::new();
+            let line = Row::Entry { item: 1, inset: false };
+            let closed = rows(&open, &opened);
+            let drawn = |row: &&Row| !matches!(row, Row::Live { .. });
+            assert_eq!(closed.iter().filter(drawn).collect::<Vec<_>>(), [&line]);
+            opened.insert(open.items[1].id.clone());
+            assert!(rows(&open, &opened).contains(&Row::Detail(1, false)));
+        }
     }
 
     #[test]
@@ -2518,6 +2754,40 @@ mod tests {
         assert!(app.timeline.writing.is_empty());
     }
 
+    #[test]
+    fn no_words_come_out_below_the_message_box() {
+        let (mut app, _) = window(200);
+        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 800.0));
+        let mut below = 0;
+        for step in 0..12u8 {
+            app.timeline.goto = None;
+            let time = Some(1.0 + f64::from(step));
+            let events = vec![
+                egui::Event::PointerMoved(pos2(500.0, 200.0)),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, 37.0),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: egui::Modifiers::NONE,
+                    source: egui::MouseWheelSource::Unknown,
+                },
+            ];
+            let input = egui::RawInput { screen_rect: Some(area), time, events, ..Default::default() };
+            let mut output = app.ctx.clone().run_ui(input, |ui| {
+                app.timeline(ui, area.with_max_y(800.0 - app.room), app.room);
+                app.room = app.composer(ui, area);
+            });
+            output.textures_delta.clear();
+            let ends = app.composer.place.unwrap().bottom();
+            if step > 2 {
+                let words = output.shapes.iter().filter(|it| matches!(it.shape, egui::Shape::Text(_)));
+                below +=
+                    words.filter(|it| it.shape.visual_bounding_rect().intersect(it.clip_rect).bottom() > ends).count();
+            }
+        }
+        assert_eq!(below, 0);
+    }
+
     /// Not a test: says how long pictures take. `cargo test --release -- --ignored --nocapture pictures_take`
     #[test]
     #[ignore = "only measures"]
@@ -2647,6 +2917,56 @@ mod tests {
             output.platform_output.cursor_icon == egui::CursorIcon::PointingHand
         });
         assert!(hands.count() >= 9);
+    }
+
+    #[test]
+    fn pictures_that_an_agent_looked_at_stand_below_their_line() {
+        let read = |path: &str| json!({ "toolName": "Read", "title": "Read", "input": { "file_path": path } });
+        let mut kept = read("/w/one.png");
+        kept["outputPictures"] = json!(2);
+        let calls = [
+            ("command_execution", json!({ "input": "ls" })),
+            ("dynamic_tool", kept),
+            ("dynamic_tool", read("/w/app.rs")),
+            ("dynamic_tool", read("/w/two.jpg")),
+            ("dynamic_tool", read("//server/three.jpg")),
+        ];
+        let (mut app, mut wire) = crate::app::fake::window();
+        theme::install(&app.ctx);
+        app.conversation = conversation("running", &calls);
+        app.conversation.loaded = true;
+        let mut opened = HashSet::new();
+        let strip = |items: &[usize], inset| Row::Seen { items: items.to_vec(), inset };
+        assert_eq!(rows(&app.conversation, &opened)[1], strip(&[1, 3], false));
+        opened.insert("group:i0".into());
+        let all = rows(&app.conversation, &opened);
+        assert!(all.contains(&strip(&[1], true)) && all.contains(&strip(&[3], true)), "{all:?}");
+
+        draw_at(&mut app, 0.0, vec![]);
+        let asked: Vec<Value> = (0..3).map(|_| wire.asked("assets.createUrl").1["resource"].clone()).collect();
+        assert_eq!((&asked[0]["_tag"], &asked[0]["itemId"]), (&json!("tool-output-image"), &json!("i1")));
+        assert_eq!(asked[1]["index"], 1);
+        assert_eq!((&asked[2]["_tag"], &asked[2]["path"]), (&json!("media-file"), &json!("/w/two.jpg")));
+        // A picture that is gone takes no room.
+        assert_eq!(app.pictures_seen(&[1, 3]).len(), 3);
+        app.pictures.fail(&format!("{SMALL}i3//w/two.jpg"), "Gone.".into());
+        assert_eq!(app.pictures_seen(&[3]), []);
+    }
+
+    #[test]
+    fn the_text_of_a_picture_is_not_shown() {
+        let size = json!({ "originalWidth": 1400, "originalHeight": 900 });
+        let file = json!({ "base64": "AAAA", "type": "image/png", "dimensions": size });
+        let mut read = json!({ "output": { "type": "image", "file": file } });
+        without_pictures(&mut read);
+        assert_eq!(read["output"], "1400 × 900");
+        let blocks = json!([{ "type": "text", "text": "Done" }, { "type": "image", "data": "AAAA" }]);
+        let mut shot = json!({ "output": { "content": blocks } });
+        without_pictures(&mut shot);
+        assert_eq!(shot["output"], "Done");
+        let mut words = json!({ "output": "plain" });
+        without_pictures(&mut words);
+        assert_eq!(words["output"], "plain");
     }
 
     #[test]

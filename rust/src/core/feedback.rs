@@ -29,7 +29,7 @@ async fn send(call: &Call, thread: &str) -> Result<String, Failure> {
     // The upload can take long, and must not keep the thread from being stopped.
     let agent = match core.slot(thread).lock().await.as_ref() {
         Some(Agent::Codex(conversation)) => Some(conversation.clone()),
-        Some(Agent::Google(_)) => return Err("Google does not support feedback uploads.".into()),
+        Some(Agent::Acp(_)) => return Err("This agent does not support feedback uploads.".into()),
         Some(Agent::Claude(_)) => {
             return Err("Provider 'claudeAgent' does not support feedback uploads.".into());
         }

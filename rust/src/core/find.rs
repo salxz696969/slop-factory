@@ -83,7 +83,7 @@ fn search(tx: &Connection, asked: &Value) -> Result<Option<Value>, Failure> {
 }
 
 /// The thread and those it was forked from, the oldest first, each with its last run that shows.
-fn chain(tx: &Connection, thread: &str) -> Result<Option<Vec<(String, i64)>>, Failure> {
+pub fn chain(tx: &Connection, thread: &str) -> Result<Option<Vec<(String, i64)>>, Failure> {
     let (mut next, mut until, mut out) = (Some(thread.to_owned()), i64::MAX, Vec::new());
     while let Some(id) = next.take() {
         let known: Option<(Option<String>, Option<String>)> = tx
@@ -121,7 +121,7 @@ fn chain(tx: &Connection, thread: &str) -> Result<Option<Vec<(String, i64)>>, Fa
     Ok((!out.is_empty()).then_some(out))
 }
 
-fn items(tx: &Connection, thread: &str, until: i64) -> Result<Vec<Value>, Failure> {
+pub fn items(tx: &Connection, thread: &str, until: i64) -> Result<Vec<Value>, Failure> {
     let mut statement = tx.prepare_cached(
         "SELECT i.payload_json FROM orchestration_v2_projection_turn_items i
          JOIN orchestration_v2_turn_item_positions p ON p.thread_id = i.thread_id AND p.turn_item_id = i.turn_item_id
@@ -187,7 +187,7 @@ fn segments(item: &Value, none: &str) -> Vec<String> {
 }
 
 /// What a person wrote is shown as it is, but a thing that was added to it only by its name.
-fn plain(text: &str) -> String {
+pub fn plain(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(link) = rest.find("](t3-context:") {

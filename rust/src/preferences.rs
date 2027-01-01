@@ -20,12 +20,13 @@ static DEFAULTS: LazyLock<Map<String, Value>> = LazyLock::new(|| {
 
 /// Settings of features that this server does not have. Several can hold passwords or keys, so
 /// they are neither shown nor changed; the file keeps them.
-const NOT_HERE: [&str; 20] = [
+const NOT_HERE: [&str; 21] = [
     "agentFeedback",
     "automaticGitFetchInterval",
     "backgroundActivity",
     "backgroundActivityProfile",
     "cloudSpeechCredentials",
+    "defaultAutoPull",
     "deviceHosts",
     "easDeviceHosts",
     "mcpServers",
@@ -146,9 +147,8 @@ fn shown(file: &Value) -> Map<String, Value> {
 }
 
 fn is_ours(instance: &Value) -> bool {
-    instance["driver"] == "codex"
-        || instance["driver"] == "claudeAgent"
-        || instance["driver"] == "antigravity"
+    let driver = instance["driver"].as_str();
+    driver.is_some_and(|driver| crate::agents::of(driver).is_some())
 }
 
 fn entries(record: Option<&mut Value>) -> impl Iterator<Item = &mut Value> {

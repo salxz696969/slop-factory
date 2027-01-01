@@ -123,6 +123,7 @@ fn command_name(name: &str) -> String {
     let known = match name {
         "layout.chat" => "Show or hide the chat",
         "composer.context" => "Choose the size of the context window",
+        "composer.compact" => "Compact the chat",
         "tip.open" => "Follow a tip",
         "tips.toggle" => "Turn tips on or off",
         "layout.browser" => "Browser",

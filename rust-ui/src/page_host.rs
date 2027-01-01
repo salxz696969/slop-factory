@@ -193,7 +193,8 @@ impl App {
         // It comes to the front without taking the keyboard from the person, when its thread is open.
         if shows && self.open.as_deref() == Some(thread.as_str()) {
             self.browser.active_tab = self.browser.order.len() - 1;
-            self.browser.open = true;
+            // What the person reads in the side panel stays there.
+            self.browser.open |= !self.viewers.shown();
             self.viewers.full = false;
         }
         self.offer_tabs();

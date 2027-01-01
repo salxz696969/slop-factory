@@ -5,10 +5,12 @@
 use crate::app::{App, Topic};
 use crate::model::{Conversation, Item, Shell};
 use crate::speech::Speech;
-use crate::theme::{self, icons, sm, xs};
+use crate::theme::{self, icons, sm};
 use eframe::egui::{self, Context, Rect, Ui, pos2, vec2};
 use serde_json::{Value, json};
+use slop_factory::voices::{SYSTEM, TONES, VOICES};
 use std::collections::{HashSet, VecDeque};
+use std::sync::{Once, OnceLock};
 use std::time::Duration;
 
 pub const COMMAND: &str = "talk.toggle";
@@ -22,9 +24,9 @@ const SILENT_WORK: i64 = 10_000;
 const LONGEST_WAIT: i64 = 30_000;
 const LOOK_AGAIN: Duration = Duration::from_millis(500);
 
-const ABOUT: &str = "Live says in a sentence what the agent of the open chat is doing, and sums up its reply. When it \
-                     matters only says which chat is finished, failed or needs you, as Live does for the other chats. \
-                     Each line of Live is a short question to the model for small texts.";
+/// How high a line of the card is, and a voice in it.
+const LINE: f32 = 56.0;
+const TILE: f32 = 38.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
@@ -59,6 +61,44 @@ impl Mode {
     }
 }
 
+/// The voice that the settings name. One that is not known, such as a newer one, is the first.
+fn voice_of(settings: &Value) -> &str {
+    let named = settings["liveTalkVoice"].as_str().unwrap_or(VOICES[0]);
+    if named.starts_with(SYSTEM) || VOICES.contains(&named) { named } else { VOICES[0] }
+}
+
+/// What there is to choose from: those of the engine, or without it those of the system, once it has named them.
+fn choices(ctx: &Context) -> Vec<String> {
+    static KNOWN: OnceLock<Vec<String>> = OnceLock::new();
+    static ASKED: Once = Once::new();
+    if engine::is_here() {
+        return VOICES.map(str::to_owned).to_vec();
+    }
+    if cfg!(any(windows, target_os = "macos")) {
+        let ctx = ctx.clone();
+        ASKED.call_once(|| {
+            std::thread::spawn(move || {
+                let _ = KNOWN.set(crate::speech::system_voices());
+                ctx.request_repaint();
+            });
+        });
+    }
+    let system = KNOWN.get().into_iter().flatten().map(|name| format!("{SYSTEM}{name}"));
+    let all: Vec<String> = std::iter::once(String::new()).chain(system).collect();
+    if all.len() > 1 { all } else { Vec::new() }
+}
+
+/// Its place in `TONES`.
+fn tone_of(settings: &Value) -> usize {
+    if settings["liveTalkTone"] == TONES[0] { 0 } else { 1 }
+}
+
+/// What a voice says when it is chosen, in each tone.
+const SAMPLES: [&str; 2] =
+    ["The tests pass. The last part is next.", "Okay, so the tests pass now. Let me get that last part done for you."];
+/// So long the engine stays after a sample, because another voice may be tried next.
+const SAMPLED: i64 = 60_000;
+
 /// A line that the server is asked for.
 struct Asked {
     number: u64,
@@ -83,6 +123,8 @@ pub struct Talk {
     told: HashSet<String>,
     said: Vec<String>,
     quiet_since: i64,
+    /// When a voice was tried last.
+    sampled: Option<i64>,
 }
 
 /// What is new in a run, up to its last action: text with nothing after it can be the reply, which is summed up at the end.
@@ -177,6 +219,14 @@ impl Talk {
     /// `app` is the window that the person works in.
     pub fn follow(&mut self, app: &mut App, ctx: &Context) {
         let mode = Mode::of(&app.config.settings);
+        let voice = voice_of(&app.config.settings);
+        if self.speech.voice != voice || app.speech.voice != voice {
+            self.speech.voice = voice.into();
+            app.speech.voice = voice.into();
+        }
+        if self.samples(app, ctx) {
+            return;
+        }
         if mode == Mode::Off {
             if self.engine.is_kept() || self.speech.is_playing() || self.thread.is_some() {
                 *self = Talk { count: self.count, ..Talk::default() };
@@ -201,6 +251,26 @@ impl Talk {
             let _ = self.speech.say(&line);
             app.last_spoken = Some(line);
         }
+    }
+
+    /// Lets the voice be heard that was just chosen. Gives whether nothing else is to be said now.
+    fn samples(&mut self, app: &mut App, ctx: &Context) -> bool {
+        if let Some((voice, tone)) = app.voice_sample.take() {
+            self.engine.keep();
+            self.speech.voice = voice;
+            app.speech.stop();
+            let _ = self.speech.sample(SAMPLES[tone]);
+            self.sampled = Some(app.now);
+        }
+        let Some(at) = self.sampled else { return false };
+        let _ = self.speech.poll(ctx);
+        let left = SAMPLED - (app.now - at);
+        if !self.speech.is_playing() && (left <= 0 || Mode::of(&app.config.settings) != Mode::Off) {
+            self.sampled = None;
+            return false;
+        }
+        ctx.request_repaint_after(Duration::from_millis(left.clamp(500, SAMPLED) as u64));
+        true
     }
 
     fn follow_chat(&mut self, app: &mut App, ctx: &Context) {
@@ -307,17 +377,15 @@ impl App {
         self.say(if on { "Live talk is off" } else { "Live talk is on" });
     }
 
-    /// The speaker in the heading of the chat.
-    pub fn talk_button(&mut self, ui: &mut Ui, place: Rect) {
-        use crate::peek::Keyed;
+    /// The same as a line of a menu.
+    pub fn talk_line(&mut self, ui: &mut Ui) {
         let on = Mode::of(&self.config.settings) == Mode::Live;
-        let (words, icon, color) = match on {
-            true => ("Turn live talk off", icons::VOLUME_2, theme::text()),
-            false => ("Turn live talk on", icons::VOLUME_X, theme::muted()),
-        };
-        if crate::bar::icon_control(ui, place, words, icon, 16.0, color).keys(self, words, COMMAND).clicked() {
+        let (words, icon) =
+            if on { ("Turn live talk off", icons::VOLUME_2) } else { ("Turn live talk on", icons::VOLUME_X) };
+        if crate::title_menu::line(ui, icon, words, &self.shortcuts.label(COMMAND), false) {
             self.log_command(COMMAND, None);
             self.toggle_talk();
+            ui.close();
         }
     }
 
@@ -326,23 +394,66 @@ impl App {
         let painter = ui.painter().clone();
         icons::VOLUME_2.at(&painter, pos2(left + 16.0, top + 4.0), 16.0, theme::text());
         sm(theme::text()).size(16.0, 24.0).weight(600.0).label(ui, pos2(left + 40.0, top), "Live talk");
-        let card = Rect::from_min_size(pos2(left, top + 36.0), vec2(width, 0.0));
-        // The frame lies below the rest, and its height is known at the end.
-        let frame = painter.add(egui::Shape::Noop);
-        sm(theme::text()).weight(500.0).label(ui, pos2(card.left() + 17.0, card.top() + 12.0), "Say what agents do");
-        let words = xs(theme::muted()).size(12.0, 18.0).wrap(&painter, ABOUT, card.width() - 290.0);
-        let bottom = card.top() + 48.0 + words.size().y;
-        theme::label(ui, pos2(card.left() + 17.0, card.top() + 35.0), words, theme::muted());
-        let now = Mode::of(&self.config.settings);
+        let settings = &self.config.settings;
+        let (now, voice, tone) = (Mode::of(settings), voice_of(settings).to_owned(), tone_of(settings));
+        let columns = if width < 560.0 { 3 } else { 6 };
+        let all = choices(ui.ctx());
+        let rows = all.len().div_ceil(columns);
+        let voices = if rows == 0 { 0.0 } else { 44.0 + rows as f32 * (TILE + 8.0) + 8.0 };
+        let card = Rect::from_min_size(pos2(left, top + 36.0), vec2(width, 2.0 * LINE + voices));
+        theme::fill(&painter, card, 12.0, theme::popup_card());
+        let head = |words: &str, y: f32| {
+            sm(theme::text()).weight(580.0).label(ui, pos2(card.left() + 16.0, y + 18.0), words);
+        };
+        let rule = |y: f32| theme::rule(&painter, card.left() + 16.0, card.right() - 16.0, y, theme::border());
+
+        head("Say what agents do", card.top());
         let place = Mode::ALL.iter().position(|mode| *mode == now).unwrap_or_default();
         let names = Mode::ALL.map(Mode::name);
-        let chosen = crate::pages::segments(ui, card.right() - 16.0, card.top() + 12.0, &names, place, &[], &[]);
+        let chosen = crate::pages::segments(ui, card.right() - 16.0, card.top() + 12.0, &names, place, &[]);
         if let Some(chosen) = chosen {
             self.set_talk(Mode::ALL[chosen]);
         }
-        painter.set(frame, egui::epaint::RectShape::filled(card.with_max_y(bottom), 12.0, theme::popup_card()));
-        bottom
+
+        let y = card.top() + LINE;
+        rule(y);
+        head("Tone", y);
+        let names = ["Calm", "Conversational"];
+        if let Some(tone) = crate::pages::segments(ui, card.right() - 16.0, y + 12.0, &names, tone, &[]) {
+            self.change_settings(json!({ "liveTalkTone": TONES[tone] }));
+            self.voice_sample = Some((voice.clone(), tone));
+        }
+
+        if rows > 0 {
+            let y = y + LINE;
+            rule(y);
+            head("Voice", y - 4.0);
+            let wide = (width - 32.0 - 8.0 * (columns as f32 - 1.0)) / columns as f32;
+            // Without the engine every name of it is the usual voice of the system.
+            let is_known = all.contains(&voice);
+            for (number, name) in all.into_iter().enumerate() {
+                let at = vec2((number % columns) as f32 * (wide + 8.0), (number / columns) as f32 * (TILE + 8.0));
+                let rect = Rect::from_min_size(pos2(card.left() + 16.0, y + 44.0) + at, vec2(wide, TILE));
+                let on = if is_known { name == voice } else { number == 0 };
+                if voice_tile(ui, rect, &name, on).clicked() {
+                    self.change_settings(json!({ "liveTalkVoice": name }));
+                    self.voice_sample = Some((name, tone));
+                }
+            }
+        }
+        card.bottom()
     }
+}
+
+/// A voice to choose. A click also lets it be heard.
+fn voice_tile(ui: &Ui, rect: Rect, name: &str, on: bool) -> egui::Response {
+    let usual = if cfg!(target_os = "macos") { "This Mac" } else { "Automatic" };
+    let name = name.strip_prefix(SYSTEM).unwrap_or(name);
+    let mut words = if name.is_empty() { usual } else { name.trim_start_matches("Microsoft ") }.to_owned();
+    if let Some(first) = words.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    crate::pages::pill(ui, rect, &words, on)
 }
 
 /// The program that turns words into sound. It takes seconds to start, so it stays while live talk is on. Without it
@@ -355,6 +466,16 @@ mod engine {
     use std::time::Duration;
 
     const WAIT: Duration = Duration::from_millis(300);
+
+    fn program() -> Option<std::path::PathBuf> {
+        std::env::home_dir().map(|home| home.join(".local/bin/pocket-tts"))
+    }
+
+    /// Whether there are voices to choose from.
+    pub fn is_here() -> bool {
+        static HERE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *HERE.get_or_init(|| cfg!(test) || program().is_some_and(|program| program.exists()))
+    }
 
     #[derive(Default)]
     pub struct Engine {
@@ -375,8 +496,8 @@ mod engine {
             if is_there() {
                 return;
             }
-            let Some(home) = std::env::home_dir() else { return };
-            let mut command = Command::new(home.join(".local/bin/pocket-tts"));
+            let Some(program) = program() else { return };
+            let mut command = Command::new(program);
             command.args(["serve", "--host", "localhost", "--port", "8000"]);
             self.child = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok();
         }
@@ -408,6 +529,10 @@ mod engine {
 
 #[cfg(not(target_os = "macos"))]
 mod engine {
+    pub fn is_here() -> bool {
+        false
+    }
+
     #[derive(Default)]
     pub struct Engine(bool);
 
@@ -467,5 +592,14 @@ mod tests {
     fn the_settings_choose_and_nothing_means_off() {
         let modes = [json!({}), json!({ "liveTalk": "matters" }), json!({ "liveTalk": "live" })];
         assert_eq!(modes.map(|settings| Mode::of(&settings)), Mode::ALL);
+    }
+
+    #[test]
+    fn a_voice_and_a_tone_are_always_chosen() {
+        let named = json!({ "liveTalkVoice": "paul", "liveTalkTone": "calm" });
+        assert_eq!((voice_of(&named), tone_of(&named)), ("paul", 0));
+        let own = json!({ "liveTalkVoice": "" });
+        assert_eq!((voice_of(&own), tone_of(&own)), ("", 1));
+        assert_eq!(voice_of(&json!({ "liveTalkVoice": "x; rm" })), "azelma");
     }
 }

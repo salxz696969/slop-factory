@@ -12,6 +12,7 @@ use crate::keyboard::field_id;
 use crate::keys::caps;
 use crate::log::Answer;
 use crate::model::{Status, Thread};
+use crate::reader::Hint;
 use crate::room;
 use crate::search::Hit;
 use crate::theme::{self, Icon, icons, sm, tint, xs};
@@ -254,7 +255,7 @@ impl App {
 
     fn views_to_show(&self) -> Vec<Command> {
         let mut all =
-            self.actions(&["layout.files", "preview.toggle", "diff.toggle", "repo.toggle", "terminal.toggle", FLOAT]);
+            self.actions(&["layout.files", "diff.toggle", "repo.toggle", "preview.toggle", "terminal.toggle", FLOAT]);
         all[4].text = "Terminal".into();
         all[5].text = "Floating chat".into();
         all.push(self.action("side.toggle"));
@@ -270,7 +271,7 @@ impl App {
             (entry.text, entry.strong) = ("New thread".into(), String::new());
         }
         let fixed = |(name, keys, about): &(&str, &str, &str)| Command {
-            keys: vec![(*keys).to_owned()],
+            keys: vec![crate::keys::here(keys)],
             why: Some((*about).to_owned()),
             ..Command::new(Sign::Icon(icons::KEYBOARD), name, Run::Nothing)
         };
@@ -337,6 +338,11 @@ impl App {
 
     /// All projects, the one that was used last first.
     fn projects_to_open(&self) -> Vec<Command> {
+        let all = self.projects_by_use().into_iter();
+        all.filter_map(|id| self.project_command(&id, Run::Project(id.clone()))).collect()
+    }
+
+    pub fn projects_by_use(&self) -> Vec<String> {
         let mut used: std::collections::HashMap<&str, i64> =
             self.stored.used.iter().map(|(id, at)| (&**id, *at)).collect();
         for thread in self.shell.threads.values() {
@@ -344,9 +350,9 @@ impl App {
             *at = thread.active_at().max(thread.last_visited_at.unwrap_or(0)).max(*at);
         }
         let all = self.shell.projects.iter().filter(|it| it.archived_at.is_none() && !self.is_laptop(&it.id));
-        let mut all: Vec<&str> = all.map(|it| it.id.as_str()).collect();
-        all.sort_by_key(|id| -used.get(id).copied().unwrap_or(0));
-        all.into_iter().filter_map(|id| self.project_command(id, Run::Project(id.to_owned()))).collect()
+        let mut all: Vec<String> = all.map(|it| it.id.clone()).collect();
+        all.sort_by_key(|id| -used.get(id.as_str()).copied().unwrap_or(0));
+        all
     }
 
     /// The list of the projects for one thread, from its menu.
@@ -456,14 +462,14 @@ impl App {
             let sorted = |commands| ranked(commands).into_iter().map(|(_, it)| it).collect();
             return groups.into_iter().map(|(name, commands)| (name, sorted(commands))).collect();
         }
-        let threads = self.shell.threads.values().filter(|it| it.is_listed());
+        let threads = self.shell.threads.values().filter(|it| it.is_listed() || it.outside.is_some());
         if words.is_empty() {
             let mut groups = self.first_screen();
             if !only_actions {
                 let mut recent: Vec<_> = threads.filter(|it| self.open.as_ref() != Some(&it.id)).collect();
                 recent.sort_by_key(|it| (-it.active_at().max(it.last_visited_at.unwrap_or(0)), it.id.clone()));
                 let line = |thread: &Thread| {
-                    let detail = self.project_name(&thread.project_id);
+                    let detail = self.place_name(thread);
                     Command { detail, below: Below::Nothing, ..self.thread_command(thread) }
                 };
                 groups.push(("Recent threads", recent.into_iter().take(RECENT).map(line).collect()));
@@ -487,7 +493,7 @@ impl App {
                     if let Some(rank) = rank(&it.title, &words) {
                         return Some((rank, -it.active_at(), command));
                     }
-                    let project = self.project_name(&it.project_id);
+                    let project = self.place_name(it);
                     let rank = rank(&format!("{} {project}", it.title), &words)?;
                     Some((rank + 1000, -it.active_at(), Command { below: Below::ProjectName(project), ..command }))
                 })
@@ -904,6 +910,7 @@ impl App {
         self.load_ideas();
     }
 
+    #[cfg(test)]
     pub fn open_ideas(&mut self) {
         self.open_idea_box();
         self.idea.stays = true;
@@ -946,8 +953,7 @@ impl App {
         }
         ui.painter().galley(pos2(rect.left() + 24.0, rect.center().y - words.size().y / 2.0), words, color);
         icons::CHEVRON_DOWN.draw(ui.painter(), pos2(rect.right() - 11.0, rect.center().y), 12.0, theme::muted());
-        let response =
-            response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Choose project for new ideas");
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).hint("Choose project for new ideas");
         egui::Popup::menu(&response)
             .align(egui::RectAlign::BOTTOM_START)
             .frame(crate::title_menu::frame())
@@ -1012,7 +1018,7 @@ impl App {
                 crate::bar::icon_button(ui, place(68.0), "Open the full page", icons::MAXIMIZE_2, 14.0, theme::muted());
             whole = bigger.clicked();
             let cross = crate::bar::icon_control(ui, place(37.0), "Close", icons::X, 16.0, theme::muted());
-            close |= cross.on_hover_text("Close (Esc)").clicked();
+            close |= cross.hint("Close (Esc)").clicked();
             let field = Rect::from_min_size(rect.min + vec2(16.0, 44.0), vec2(wide - 32.0, 64.0));
             idea_field(ui, field, &mut self.idea.text, std::mem::take(&mut self.idea.fresh));
             let bar_y = field.bottom() + 12.0;
@@ -1127,11 +1133,11 @@ pub fn idea_field(ui: &mut Ui, field: Rect, text: &mut String, focus: bool) {
     }
 }
 
-/// A key as a small cap. Gives where it ends.
+/// The name of a key on a small ground. Gives where it ends.
 pub fn key_cap(ui: &Ui, at: egui::Pos2, key: &str, color: Color32) -> f32 {
     let words = xs(color).weight(500.0).lay(ui.painter(), key, 80.0);
     let cap = Rect::from_min_size(at, vec2((words.size().x + 8.0).max(20.0), 18.0));
-    crate::key::still(ui.painter(), cap, 5.0, theme::controls(ui.painter()).0);
+    theme::fill(ui.painter(), cap, 5.0, tint(theme::text(), 0.1));
     let color = if color == theme::popup_row_small() { color } else { theme::muted() };
     ui.painter().galley_with_override_text_color(cap.center() - words.size() / 2.0, words, color);
     cap.right()
@@ -1181,7 +1187,7 @@ fn state_of(thread: &Thread) -> Option<(&'static str, Color32)> {
 
 /// The dark behind a sheet.
 pub fn scrim() -> Color32 {
-    tint(theme::ink(), if crate::look::is_dark() { 0.66 } else { 0.42 })
+    tint(theme::ink(), if crate::look::is_dark() { 0.45 } else { 0.26 })
 }
 
 #[cfg(test)]

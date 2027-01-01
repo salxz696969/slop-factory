@@ -91,6 +91,13 @@ fn is_alive(pid: u64) -> bool {
 
 #[cfg(unix)]
 fn is_alive(pid: u64) -> bool {
+    if cfg!(target_os = "macos") {
+        let state = std::process::Command::new("/bin/ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output();
+        let state = state.unwrap().stdout;
+        return !state.is_empty() && !state.starts_with(b"Z");
+    }
     // A process that ended but was not collected yet still has a folder.
     std::fs::read_to_string(format!("/proc/{pid}/stat"))
         .is_ok_and(|stat| !stat.rsplit(") ").next().unwrap_or("Z").starts_with('Z'))

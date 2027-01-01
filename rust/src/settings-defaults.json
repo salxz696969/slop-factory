@@ -30,6 +30,9 @@
   "agentBrowserPlace": "app",
   "agentScreenControl": "ask",
   "liveTalk": "off",
+  "liveTalkVoice": "azelma",
+  "liveTalkTone": "conversational",
+  "outsideChats": false,
   "threadAgentBrowserPlace": {},
   "enablePreviewTunnel": true,
   "cloudSpeechCredentials": {
@@ -48,6 +51,7 @@
   "defaultProjectScripts": [],
   "projectScriptOverrides": {},
   "projectAutoPullOverrides": {},
+  "keepProjectsFresh": "off",
   "defaultModelSelection": null,
   "fallbackModelSelection": null,
   "defaultRuntimeMode": "full-access",

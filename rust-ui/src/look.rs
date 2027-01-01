@@ -1,5 +1,5 @@
-//! The looks of the window. A theme is five colors for the dark and five for the light side; all other colors are
-//! worked out from them here, so that words can be read in every one. `theme.rs` has what draws with them.
+//! The looks of the window. A theme is five colors for the dark and five for the light side, its letters and its
+//! corners; all other colors are worked out from them here, so that words can be read in every one. `theme.rs` has what draws with them.
 
 use crate::theme::{FOR_ICONS, contrast, luminance, mix, readable, rgb, tint};
 use eframe::egui::Color32;
@@ -39,6 +39,8 @@ tokens! {
     border
     /// Of all grounds that quiet words stand on, the one where they are the hardest to read.
     hardest
+    /// The same among what code stands on, which is never a button.
+    hardest_code
     /// Lies over what is below it, for the same reason.
     hover
     focus_line
@@ -47,10 +49,8 @@ tokens! {
     primary_hover
     /// Words and icons on `primary`.
     on_primary
-    /// The other color of the theme: the hat of the mascot, small highlights.
+    /// The other color of the theme, for small highlights.
     second
-    /// The body of the mascot: as bright on a light window as on a dark one.
-    slime
     /// The ground of a box for words that stands alone.
     typing
     /// Meters that are nearly full. Nothing is read on them, so they are bright on every window.
@@ -123,18 +123,39 @@ pub struct Side {
     pub ink: Color32,
     pub accent: Color32,
     pub second: Color32,
-    pub slime: Color32,
 }
 
 const fn side(ground: u32, paper: u32, ink: u32, accent: u32, second: u32) -> Side {
-    Side {
-        ground: rgb(ground),
-        paper: rgb(paper),
-        ink: rgb(ink),
-        accent: rgb(accent),
-        second: rgb(second),
-        slime: rgb(accent),
-    }
+    Side { ground: rgb(ground), paper: rgb(paper), ink: rgb(ink), accent: rgb(accent), second: rgb(second) }
+}
+
+/// The letters of a theme. `theme.rs` has their files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Face {
+    /// What the computer uses for its own windows.
+    System,
+    Inter,
+    Cormorant,
+    SpaceGrotesk,
+    Geist,
+    Sofia,
+    Figtree,
+    Anton,
+    JetBrains,
+    Plex,
+    Archivo,
+}
+
+/// The letters of titles and of all other words, and whether titles are in capitals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Letters {
+    pub title: Face,
+    pub words: Face,
+    pub capitals: bool,
+}
+
+const fn letters(title: Face, words: Face, capitals: bool) -> Letters {
+    Letters { title, words, capitals }
 }
 
 pub struct Theme {
@@ -142,156 +163,292 @@ pub struct Theme {
     pub name: &'static str,
     pub dark: Side,
     pub light: Side,
+    pub letters: Letters,
+    /// How its corners are, for a person who leaves them to the theme.
+    pub corners: Corners,
 }
 
+/// The blue of the logo (`assets/prod/logo.svg`), which the mascot has too.
+pub const LOGO: u32 = 0x4c8dff;
+
 /// The first one is what everyone starts with.
-pub const THEMES: [Theme; 9] = [
+pub const THEMES: [Theme; 16] = [
     Theme {
-        id: "slime",
-        name: "Slime",
-        dark: side(0x0a1020, 0x111a2e, 0xf4f8ff, 0xb6f03c, 0xffc14a),
-        light: side(0xe4edda, 0xfcfef8, 0x10203c, 0x3c8200, 0xffb224),
+        id: "frosted",
+        name: "Frosted Glass",
+        // The blue of the logo, deep enough for white words, on glass that leans to violet.
+        dark: side(0x0f0f1b, 0x1a1a2b, 0xffffff, 0x2f69ec, LOGO),
+        light: side(0xeeeffb, 0xffffff, 0x0b0c1f, 0x2b62e4, 0x2b62e4),
+        letters: letters(Face::System, Face::System, false),
+        corners: Corners::Round,
+    },
+    Theme {
+        id: "angkor",
+        name: "Angkor",
+        dark: side(0x17111c, 0x221a29, 0xfdf1e0, 0xf0b24a, 0xf0b24a),
+        light: side(0xf1e1cc, 0xfff8ee, 0x2b1a10, 0x8f5200, 0x8f5200),
+        letters: letters(Face::Cormorant, Face::Inter, false),
+        corners: Corners::Round,
+    },
+    Theme {
+        id: "reading-room",
+        name: "Reading Room",
+        dark: side(0x181715, 0x1f1e1b, 0xfaf9f5, 0xcc785c, 0xcc785c),
+        light: side(0xefe9de, 0xfaf9f5, 0x141413, 0xa9583e, 0xcc785c),
+        letters: letters(Face::Cormorant, Face::Inter, false),
+        corners: Corners::Round,
+    },
+    Theme {
+        id: "gallery",
+        name: "Quiet Gallery",
+        dark: side(0x000000, 0x1d1d1f, 0xffffff, 0x0071e3, 0x2997ff),
+        light: side(0xf5f5f7, 0xffffff, 0x1d1d1f, 0x0066cc, 0x0066cc),
+        letters: letters(Face::System, Face::System, false),
+        corners: Corners::Soft,
+    },
+    Theme {
+        id: "open-house",
+        name: "Open House",
+        dark: side(0x181818, 0x222222, 0xf7f7f7, 0xe00b41, 0xff385c),
+        light: side(0xf7f7f7, 0xffffff, 0x222222, 0xe00b41, 0xff385c),
+        letters: letters(Face::Inter, Face::Inter, false),
+        corners: Corners::Round,
+    },
+    Theme {
+        id: "machined",
+        name: "Machined",
+        dark: side(0x1a2129, 0x212933, 0xffffff, 0x1c69d4, 0x5a96ea),
+        light: side(0xf0f0f0, 0xffffff, 0x262626, 0x1c69d4, 0x1c69d4),
+        letters: letters(Face::Inter, Face::Inter, false),
+        corners: Corners::Square,
+    },
+    Theme {
+        id: "deep-lab",
+        name: "Deep Lab",
+        dark: side(0x00211c, 0x002c25, 0xffffff, 0xffffff, 0xff7759),
+        light: side(0xeeece7, 0xffffff, 0x000000, 0x17171c, 0xff7759),
+        letters: letters(Face::SpaceGrotesk, Face::Inter, false),
+        corners: Corners::Soft,
+    },
+    Theme {
+        id: "neon-poster",
+        name: "Neon Poster",
+        dark: side(0x090909, 0x141414, 0xffffff, 0xffffff, 0x0099ff),
+        light: side(0xefefef, 0xffffff, 0x090909, 0x090909, 0x0088e6),
+        letters: letters(Face::Geist, Face::Inter, false),
+        corners: Corners::Soft,
     },
     Theme {
         id: "orbit",
         name: "Orbit",
-        dark: side(0x060a13, 0x0e1524, 0xf5f9ff, 0x3d9bff, 0xffc14a),
-        light: side(0xe6edf8, 0xffffff, 0x10203c, 0x0068d6, 0xffb224),
+        dark: side(0x141413, 0x1f1f1d, 0xf3f0ee, 0xf3f0ee, 0xf37338),
+        light: side(0xebe6e1, 0xfcfbfa, 0x141413, 0x141413, 0xcf4500),
+        letters: letters(Face::Sofia, Face::Sofia, false),
+        corners: Corners::Soft,
     },
     Theme {
-        id: "dawn",
-        name: "Dawn",
-        dark: side(0x140e0a, 0x1f1712, 0xfff5ea, 0xff7a3d, 0xffc247),
-        light: side(0xfae6cf, 0xfffaf4, 0x241a14, 0xc93c06, 0xf6a51c),
-    },
-    Theme {
-        id: "grape",
-        name: "Grape",
-        dark: side(0x100a1d, 0x1a122e, 0xf8f4ff, 0xb394ff, 0xff8ad8),
-        light: side(0xeae1fb, 0xfdfbff, 0x251a3d, 0x6d35dd, 0xe2529d),
-    },
-    Theme {
-        id: "gum",
-        name: "Bubblegum",
-        dark: side(0x190b14, 0x261320, 0xfff3f9, 0xff72b2, 0xffd166),
-        light: side(0xfcdfec, 0xfffafc, 0x3a1529, 0xc41d62, 0xf4a51c),
-    },
-    Theme {
-        id: "lagoon",
-        name: "Lagoon",
-        dark: side(0x041416, 0x0a2023, 0xeefcfb, 0x2fdcc8, 0xff9a76),
-        light: side(0xd5efec, 0xf9fffe, 0x0c2c30, 0x007a6f, 0xe9693f),
-    },
-    Theme {
-        id: "paper",
-        name: "Paper",
-        dark: side(0x151310, 0x1f1c18, 0xf6f1e6, 0xeb9a6c, 0x8fc7b2),
-        light: side(0xebe4d4, 0xfbf8f0, 0x26221b, 0xa8481f, 0x4f8f79),
+        id: "night-session",
+        name: "Night Session",
+        dark: side(0x121212, 0x1b1b1b, 0xffffff, 0x1ed760, 0x1ed760),
+        light: side(0xeeeeee, 0xffffff, 0x121212, 0x1ed760, 0x1db954),
+        letters: letters(Face::Figtree, Face::Figtree, false),
+        corners: Corners::Soft,
     },
     Theme {
         id: "mono",
         name: "Monochrome",
-        dark: side(0x000000, 0x0f0f0f, 0xffffff, 0xf2f2f2, 0x9b9b9b),
-        light: side(0xe6e6e6, 0xffffff, 0x0a0a0a, 0x141414, 0x6d6d6d),
+        dark: side(0x000000, 0x0e0e0e, 0xf2f2f2, 0xf2f2f2, 0xf2f2f2),
+        light: side(0xf1f1f1, 0xffffff, 0x000000, 0x000000, 0x000000),
+        letters: letters(Face::Anton, Face::Inter, true),
+        corners: Corners::Square,
     },
     Theme {
-        id: "blackout",
-        name: "Blackout",
-        dark: side(0x050507, 0x0a0a0d, 0xffffff, 0x2f97ff, 0xe0af68),
-        light: side(0xeaeaef, 0xffffff, 0x101014, 0x0066cc, 0xb9771a),
+        id: "clay",
+        name: "Clay Play",
+        dark: side(0x1f1b2a, 0x2a2438, 0xf6f2ff, 0xfdbcb4, 0xffb4a9),
+        light: side(0xf1edfb, 0xfffcfa, 0x2e2a3a, 0xfdbcb4, 0xd9796c),
+        letters: letters(Face::System, Face::System, false),
+        corners: Corners::Soft,
     },
-];
-
-/// Colors a person can choose instead of the one of the theme: for the dark and the light side.
-pub const ACCENTS: [(&str, Color32, Color32); 8] = [
-    ("Lime", rgb(0xb6f03c), rgb(0x3c8200)),
-    ("Blue", rgb(0x3d9bff), rgb(0x0068d6)),
-    ("Violet", rgb(0xb394ff), rgb(0x6d35dd)),
-    ("Pink", rgb(0xff72b2), rgb(0xc41d62)),
-    ("Red", rgb(0xff7b72), rgb(0xc62828)),
-    ("Orange", rgb(0xff7a3d), rgb(0xc93c06)),
-    ("Yellow", rgb(0xffce3a), rgb(0x8a6200)),
-    ("Teal", rgb(0x2fdcc8), rgb(0x007a6f)),
+    Theme {
+        id: "pop-block",
+        name: "Pop Block",
+        dark: side(0x121214, 0x1c1c20, 0xf7f7f7, 0xffeb3b, 0xff6b6b),
+        light: side(0xfff3c4, 0xfffdf4, 0x111111, 0xffeb3b, 0xff5252),
+        letters: letters(Face::System, Face::System, false),
+        corners: Corners::Round,
+    },
+    Theme {
+        id: "neon-terminal",
+        name: "Neon Terminal",
+        dark: side(0x0d0d0d, 0x111511, 0xe6ffe6, 0x33ff66, 0xff3bd4),
+        light: side(0xe8ece3, 0xfbfcf9, 0x0d1a0d, 0x0d0d0d, 0xc2189b),
+        letters: letters(Face::JetBrains, Face::JetBrains, true),
+        corners: Corners::Round,
+    },
+    Theme {
+        id: "heads-up",
+        name: "Heads-Up",
+        dark: side(0x05090d, 0x081219, 0xe0fbff, 0x22d3ee, 0x00e5ff),
+        light: side(0xe3eef3, 0xf8fcfd, 0x06202b, 0x0068c9, 0x007c99),
+        letters: letters(Face::Plex, Face::Plex, true),
+        corners: Corners::Sharp,
+    },
+    Theme {
+        id: "launch",
+        name: "Launch",
+        dark: side(0x14100c, 0x1e1813, 0xfff6e8, 0xfff6e8, 0xff7a45),
+        light: side(0xfbe9d0, 0xfffdf9, 0x0b0c0d, 0x0b0c0d, 0xff5a1f),
+        letters: letters(Face::Archivo, Face::Inter, false),
+        corners: Corners::Soft,
+    },
 ];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
-    #[default]
     Dark,
     Light,
     /// As the computer has it.
-    System,
-}
-
-/// How buttons are built.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Keys {
-    /// A cap in its case, that goes down when it is pressed.
     #[default]
-    Caps,
-    Low,
-    Flat,
+    System,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Corners {
-    Sharp,
+    /// As the theme has them.
     #[default]
+    Theme,
+    Square,
+    Sharp,
     Round,
     Soft,
 }
 
-/// What the person chose under "Look".
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Choice {
-    pub theme: String,
-    #[serde(deserialize_with = "or_usual")]
-    pub mode: Mode,
-    /// The name of one of `ACCENTS`, or nothing for the color of the theme.
-    pub accent: Option<String>,
-    #[serde(deserialize_with = "or_usual")]
-    pub keys: Keys,
-    #[serde(deserialize_with = "or_usual")]
-    pub corners: Corners,
-    /// The bars wear the color of the project in front.
-    pub project_bars: bool,
-    pub mascot: bool,
+/// How the window is laid out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Layout {
+    /// A strip with the projects, and the agents as in a program for messages.
+    #[default]
+    Messages,
+    /// The projects as tabs at the top, and a short list of threads with their state.
+    Studio,
 }
 
-/// A word that a later version wrote and this one does not know must not cost the person their tabs and drafts.
-fn or_usual<'de, D: serde::Deserializer<'de>, T: Default + serde::de::DeserializeOwned>(
-    from: D,
-) -> Result<T, D::Error> {
-    let value = serde_json::Value::deserialize(from)?;
-    Ok(serde_json::from_value(value).unwrap_or_default())
+/// Where the pet walks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PetPlace {
+    /// On the message box.
+    #[default]
+    Chat,
+    /// Below the list of agents.
+    Sidebar,
+}
+
+/// The version of what is kept of a look. The looks of version 5.134 and before had other themes and buttons.
+const MADE: u32 = 2;
+
+/// What the person chose under "Look".
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Choice {
+    /// `MADE`, for a later version that reads this.
+    pub made: u32,
+    pub layout: Layout,
+    /// What stands below the list of agents, of `meters::STATS`.
+    pub stats: Vec<String>,
+    pub theme: String,
+    pub mode: Mode,
+    pub corners: Corners,
+    /// The picture behind the chat, one of `scene::SCENES`, or nothing.
+    pub scene: Option<String>,
+    /// Whether the strips beside the chat, menus and dialogs are see-through.
+    pub glass: bool,
+    pub mascot: bool,
+    pub pets: bool,
+    pub pet_place: PetPlace,
+    /// One of `pets::KINDS`.
+    pub pet: String,
+    /// It is worn after good work.
+    pub hat: String,
+    /// One of `sounds::SWITCHES`, or nothing for silent keys.
+    pub typing: Option<String>,
+    /// Whether one hears that an agent is done, and that one needs the person.
+    pub sound_done: bool,
+    pub sound_asks: bool,
+}
+
+impl<'de> Deserialize<'de> for Choice {
+    /// Each part by itself: a word that a later version wrote must not cost the person the rest, or their tabs.
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        fn part<T: serde::de::DeserializeOwned>(kept: &serde_json::Value, name: &str, usual: T) -> T {
+            kept.get(name).cloned().and_then(|it| serde_json::from_value(it).ok()).unwrap_or(usual)
+        }
+        let kept = serde_json::Value::deserialize(from)?;
+        let usual = Choice::default();
+        if part(&kept, "made", 0) < MADE {
+            return Ok(Choice { mascot: part(&kept, "mascot", true), ..usual });
+        }
+        Ok(Choice {
+            made: MADE,
+            layout: part(&kept, "layout", usual.layout),
+            // Before there was a choice, all of it could be off.
+            stats: part(&kept, "stats", if part(&kept, "meters", true) { usual.stats } else { Vec::new() }),
+            theme: Some(part(&kept, "theme", usual.theme.clone()))
+                // A theme that is no longer there.
+                .filter(|kept| THEMES.iter().any(|theme| theme.id == kept))
+                .unwrap_or(usual.theme),
+            mode: part(&kept, "mode", usual.mode),
+            corners: part(&kept, "corners", usual.corners),
+            scene: part(&kept, "scene", usual.scene),
+            glass: part(&kept, "glass", usual.glass),
+            mascot: part(&kept, "mascot", usual.mascot),
+            pets: part(&kept, "pets", usual.pets),
+            pet_place: part(&kept, "pet_place", usual.pet_place),
+            pet: Some(part(&kept, "pet", usual.pet))
+                .filter(|pet| crate::pets::KINDS.iter().any(|kind| kind.id == pet))
+                .unwrap_or_else(|| crate::pets::USUAL.into()),
+            hat: part(&kept, "hat", usual.hat),
+            typing: part(&kept, "typing", usual.typing),
+            sound_done: part(&kept, "sound_done", usual.sound_done),
+            sound_asks: part(&kept, "sound_asks", usual.sound_asks),
+        })
+    }
 }
 
 impl Default for Choice {
     fn default() -> Self {
         Choice {
+            made: MADE,
+            layout: Layout::Messages,
+            stats: ["five", "week", "ram", "cpu"].map(str::to_owned).into(),
             theme: THEMES[0].id.into(),
-            mode: Mode::Dark,
-            accent: None,
-            keys: Keys::Caps,
-            corners: Corners::Round,
-            project_bars: false,
+            mode: Mode::System,
+            corners: Corners::Theme,
+            scene: Some("sky".into()),
+            glass: true,
             mascot: true,
+            pets: true,
+            pet_place: PetPlace::Chat,
+            pet: crate::pets::USUAL.into(),
+            hat: "cap".into(),
+            typing: Some("cream".into()),
+            sound_done: true,
+            sound_asks: true,
         }
     }
 }
 
 impl Choice {
-    /// Another theme and maybe another color. The rest stays, because it is about how the person works.
+    /// Another theme and another picture. The rest stays, because it is about how the person works.
     pub fn shuffled(&self, seed: u64) -> Self {
         let others: Vec<&Theme> = THEMES.iter().filter(|theme| theme.id != self.theme).collect();
-        let color = (seed / 7) as usize % (ACCENTS.len() * 2);
+        let scenes = crate::scene::SCENES;
         Choice {
             theme: others[seed as usize % others.len()].id.into(),
-            accent: ACCENTS.get(color).map(|(name, ..)| (*name).to_owned()),
+            scene: self.scene.as_ref().map(|_| scenes[(seed / 19) as usize % scenes.len()].0.to_owned()),
             ..self.clone()
         }
     }
@@ -310,16 +467,12 @@ impl Choice {
 
     pub fn palette(&self, dark: bool) -> Palette {
         let theme = self.theme();
-        let mut side = if dark { theme.dark } else { theme.light };
-        if let Some((_, for_dark, for_light)) =
-            self.accent.as_ref().and_then(|name| ACCENTS.iter().find(|(known, ..)| known == name))
-        {
-            side.accent = if dark { *for_dark } else { *for_light };
-            side.slime = *for_dark;
-        } else {
-            side.slime = theme.dark.accent;
-        }
-        Palette::of(side, dark)
+        Palette::of(if dark { theme.dark } else { theme.light }, dark)
+    }
+
+    /// How the corners are, with those of the theme put in.
+    pub fn bend(&self) -> Corners {
+        if self.corners == Corners::Theme { self.theme().corners } else { self.corners }
     }
 }
 
@@ -336,7 +489,6 @@ pub fn for_phone(choice: &Choice) -> serde_json::Value {
             ("on", colors.on_primary),
             ("focus", colors.focus_line),
             ("second", colors.second),
-            ("slime", colors.slime),
             ("bubble", colors.message),
             ("sheet", colors.popup),
             ("composer", colors.composer),
@@ -359,15 +511,17 @@ pub fn for_phone(choice: &Choice) -> serde_json::Value {
             })
             .collect::<serde_json::Map<String, serde_json::Value>>()
     };
+    // The page knows no square corners.
+    let corners = if choice.bend() == Corners::Square { Corners::Sharp } else { choice.bend() };
     serde_json::json!({
-        "mode": choice.mode, "keys": choice.keys, "corners": choice.corners, "mascot": choice.mascot,
+        "mode": choice.mode, "corners": corners, "mascot": choice.mascot,
         "dark": side(true), "light": side(false),
     })
 }
 
 impl Palette {
     pub fn of(side: Side, dark: bool) -> Self {
-        let Side { ground, paper, ink, accent, second, slime } = side;
+        let Side { ground, paper, ink, accent, second } = side;
         // A step from the page towards the words.
         let step = |part: f32| mix(ink, part, paper);
         let pick = |on_dark: f32, on_light: f32| if dark { on_dark } else { on_light };
@@ -386,19 +540,32 @@ impl Palette {
             };
             (0..=22).rev().map(|step| most * step as f32 / 22.0).find(fits).unwrap_or(0.0)
         };
+        // A pale color would not show on a light window.
+        let row_color = if !dark && luminance(accent) > 0.5 { second } else { accent };
         let lit = covers(popup_control, pick(0.3, 0.2)).max(0.07);
-        let row = |part: f32| popup_control.blend(tint(accent, part));
-        let mut hard = vec![popup_control_hover, step(pick(0.18, 0.12)), row(lit), popup.blend(tint(accent, lit))];
+        let row = |part: f32| popup_control.blend(tint(row_color, part));
+        let mut hard = vec![popup_control_hover, step(pick(0.18, 0.12)), row(lit), popup.blend(tint(row_color, lit))];
+        if !dark {
+            // The words of the list and of the chat stand on a picture.
+            hard.extend([ground, paper].map(|it| mix(it, 0.84, crate::scene::WORST_ON_LIGHT)));
+        }
         hard.push(mix(rgb(0xfdc700), 0.18, paper));
         hard.sort_by(|one, other| luminance(*one).total_cmp(&luminance(*other)));
         let hardest = if dark { hard[hard.len() - 1] } else { hard[0] };
+        // Code stands on blocks, in cards and in chosen rows. On light it can stand on a picture too.
+        let mut for_code = vec![control, step(0.13), popup.blend(tint(row_color, lit))];
+        if !dark {
+            for_code.push(mix(paper, 0.84, crate::scene::WORST_ON_LIGHT));
+        }
+        for_code.sort_by(|one, other| luminance(*one).total_cmp(&luminance(*other)));
+        let hardest_code = if dark { for_code[for_code.len() - 1] } else { for_code[0] };
         let clear = |color: Color32| readable(color, hardest, 4.6);
         // Dark words on a bright color, light ones on a deep color.
         let night = mix(rgb(0x050d22), 0.8, if dark { ground } else { ink });
         let on = |color: Color32| {
             if contrast(night, color) >= contrast(Color32::WHITE, color) { night } else { Color32::WHITE }
         };
-        let message = mix(accent, covers(paper, pick(0.34, 0.24)).max(0.08), paper);
+        let message = mix(accent, covers(paper, pick(0.92, 0.3)).max(0.08), paper);
         let blue = clear(either(0x6bb0ff, 0x0a5fd0));
         // Links stand on the page, in messages and on names of files, which have a gray of their own.
         let code_ground = message.blend(tint(ink, 0.1));
@@ -410,18 +577,22 @@ impl Palette {
             surface: ground,
             text: ink,
             hardest,
+            hardest_code,
             muted: clear(step(pick(0.7, 0.68))),
             icon: readable(step(0.6), hard[0], FOR_ICONS),
             keys: tint(ink, pick(0.5, 0.62)),
             keys_lit: tint(ink, pick(0.75, 0.8)),
             border: tint(ink, pick(0.1, 0.13)),
             hover: tint(ink, pick(0.08, 0.06)),
-            focus_line: readable(accent, paper, FOR_ICONS),
+            focus_line: readable(accent, popup, FOR_ICONS),
             primary: accent,
-            primary_hover: mix(accent, 0.86, if dark { Color32::WHITE } else { Color32::BLACK }),
+            primary_hover: mix(
+                accent,
+                0.86,
+                if on(accent) == Color32::WHITE { Color32::BLACK } else { Color32::WHITE },
+            ),
             on_primary: on(accent),
             second,
-            slime,
             ink: if dark { mix(ground, 0.45, Color32::BLACK) } else { mix(ink, 0.92, paper) },
             message,
             composer: if dark { step(0.075) } else { paper },
@@ -438,7 +609,7 @@ impl Palette {
             control_hover: step(pick(0.2, 0.12)),
             active: step(pick(0.27, 0.19)),
             cross: either(0x4d5262, 0xffffff),
-            cross_hover: either(0x656b7e, 0xe6eaf2),
+            cross_hover: either(0x5a5f70, 0xe6eaf2),
             success: readable(either(0x2fd68c, 0x0c8a55), paper, 4.55),
             warning: clear(either(0xe9b45c, 0x8a5a00)),
             warning_text: clear(either(0xffc233, 0x8a5a00)),
@@ -461,9 +632,9 @@ impl Palette {
             popup_control,
             popup_control_hover,
             popup_active: step(pick(0.28, 0.2)),
-            popup_row: tint(accent, lit),
-            popup_row_icon: clear(accent),
-            popup_row_small: clear(mix(accent, 0.35, ink)),
+            popup_row: tint(row_color, lit),
+            popup_row_icon: clear(row_color),
+            popup_row_small: clear(mix(row_color, 0.35, ink)),
             floating: step(pick(0.02, 0.012)),
             floating_line: tint(ink, pick(0.16, 0.18)),
         }
@@ -474,20 +645,20 @@ impl Palette {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
     pub palette: Palette,
-    pub keys: Keys,
     pub corners: Corners,
-    pub project_bars: bool,
     pub mascot: bool,
+    pub letters: Letters,
+    pub glass: bool,
 }
 
 impl Look {
     pub fn of(choice: &Choice, system_dark: bool) -> Self {
         Look {
             palette: choice.palette(choice.is_dark(system_dark)),
-            keys: choice.keys,
-            corners: choice.corners,
-            project_bars: choice.project_bars,
+            corners: choice.bend(),
             mascot: choice.mascot,
+            letters: choice.theme().letters,
+            glass: choice.glass,
         }
     }
 }
@@ -598,6 +769,23 @@ pub fn letters_changed() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_old_look_becomes_the_new_one_and_a_new_one_is_kept() {
+        let old = r#"{"theme":"grape","mode":"dark","accent":"Blue","mascot":false}"#;
+        let old: Choice = serde_json::from_str(old).unwrap();
+        assert_eq!(old, Choice { mascot: false, ..Choice::default() });
+        let mine = Choice { theme: "mono".into(), mode: Mode::Light, scene: None, ..Choice::default() };
+        let kept = serde_json::to_string(&mine).unwrap();
+        assert_eq!(serde_json::from_str::<Choice>(&kept).unwrap(), mine);
+        let bare = r#"{"made":2,"meters":false}"#;
+        assert!(serde_json::from_str::<Choice>(bare).unwrap().stats.is_empty());
+        // A word of a later version costs only that part.
+        let later = kept.replace("\"light\"", "\"dusk\"");
+        assert_eq!(serde_json::from_str::<Choice>(&later).unwrap(), Choice { mode: Mode::System, ..mine.clone() });
+        let gone = kept.replace("\"mono\"", "\"brass-works\"");
+        assert_eq!(serde_json::from_str::<Choice>(&gone).unwrap(), Choice { theme: "frosted".into(), ..mine });
+    }
 
     /// Before the phone has heard from the window it looks as the window does at first.
     #[test]

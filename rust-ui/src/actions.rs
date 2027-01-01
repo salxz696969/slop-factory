@@ -6,6 +6,7 @@ use crate::drafts::Unsent;
 use crate::keyboard::field_id;
 use crate::log::Area;
 use crate::model::{Group, Status, Thread};
+use crate::reader::Hint;
 use crate::theme::{self, icons, sm, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::json;
@@ -35,11 +36,21 @@ pub enum Question {
     },
     DeleteLog,
     PutShortcutsBack,
+    /// The name of an MCP server.
+    RemoveToolServer(String),
+    /// The file of a backup.
+    Restore(std::path::PathBuf),
     /// A thread that goes on in another project, and the name of that.
     MoveThread {
         id: String,
         project: String,
         title: String,
+    },
+    /// Another account for this one, with what the sign-in begins with.
+    ChangeAccount {
+        id: String,
+        title: String,
+        payload: serde_json::Value,
     },
     /// The account and its name on its computer.
     SignOut {
@@ -70,13 +81,13 @@ fn choice_with_keys(ui: &mut Ui, text: &str, keys: &str) -> Response {
     let response = crate::keyboard::line(ui, line);
     let at = response.rect.right_top() + vec2(-8.0 - keys.size().x, 6.0);
     ui.painter().galley_with_override_text_color(at, keys, small);
-    response.on_hover_text(hint)
+    response.hint(hint)
 }
 
 /// A line of a context menu, with words only.
-fn choice(ui: &mut Ui, text: &str, color: Color32) -> Response {
+pub fn choice(ui: &mut Ui, text: &str, color: Color32) -> Response {
     let line = choice_of(ui, text, color, 0.0);
-    crate::keyboard::line(ui, line).on_hover_text(text)
+    crate::keyboard::line(ui, line).hint(text)
 }
 
 /// `end` is the room that something at its end needs.
@@ -175,12 +186,6 @@ impl App {
         if choice_with_keys(ui, words, &settle).clicked() {
             self.log_command("thread.settle", None);
             self.set_settled(id, !settled);
-        }
-        if thread.can_be_unread() && choice(ui, "Mark unread", theme::text()).clicked() {
-            self.mark_unread(id);
-        }
-        if !self.is_thread_in_main(id) && choice(ui, "Add to main chat", theme::text()).clicked() {
-            self.add_thread_pane(id);
         }
         divider(ui);
         if choice_with_keys(ui, "Rename…", &rename).clicked() {
@@ -309,6 +314,14 @@ impl App {
                 "This removes every month, not only what is shown here. Your ideas stay.",
                 "Confirm",
             ),
+            Question::RemoveToolServer(name) => {
+                (format!("Remove {name}?"), "Agents lose its tools, and its keys are deleted.", "Remove")
+            }
+            Question::Restore(_) => (
+                "Restore this backup?".to_owned(),
+                "Slop Factory starts again with what is in it. What you have now is kept in a folder beside.",
+                "Restore",
+            ),
             Question::PutShortcutsBack => (
                 "Put all shortcuts back?".to_owned(),
                 "Every action gets its usual keys again. The keys that you chose are forgotten.",
@@ -323,6 +336,11 @@ impl App {
                 format!("Sign out of {title}?"),
                 "This stops running threads that share this sign-in. Thread history is kept.",
                 "Confirm",
+            ),
+            Question::ChangeAccount { title, .. } => (
+                format!("Change the account of {title}?"),
+                "Its agents are working now, and this stops them. The chats are kept.",
+                "Change",
             ),
             Question::RemoveAccount { title, removes, .. } => (
                 if *removes {
@@ -340,14 +358,20 @@ impl App {
             }
         };
         // Nothing is deleted by these.
-        let harmless =
-            matches!(question, Question::SignOut { .. } | Question::MoveThread { .. } | Question::UseReset { .. });
+        let harmless = matches!(
+            question,
+            Question::SignOut { .. }
+                | Question::ChangeAccount { .. }
+                | Question::MoveThread { .. }
+                | Question::UseReset { .. }
+        );
         let (color, on) =
             if harmless { (theme::primary(), theme::on_primary()) } else { (theme::error(), Color32::WHITE) };
         let mut answer = None;
         if ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape)) {
             answer = Some(false);
         }
+        crate::pages::to_front(ui.ctx(), "question");
         let modal = egui::Modal::new(egui::Id::unique("question")).frame(theme::frame(16));
         let wide = crate::room::width(ui.ctx(), 512.0);
         modal.backdrop_color(crate::palette::scrim()).show(ui.ctx(), |ui| {
@@ -384,14 +408,19 @@ impl App {
 
     /// Does what was asked, or leaves it.
     pub fn answer_question_of_app(&mut self, yes: bool) {
+        // One more picture without the question, or egui gives the next click to what is gone.
+        self.ctx.request_repaint();
         match self.question.take().filter(|_| yes) {
             Some(Question::UseReset { id, credit, .. }) => self.use_reset(&id, credit),
             Some(Question::DeleteThread { id, .. }) => self.delete_thread(&id),
             Some(Question::RemoveProject { id, .. }) => self.remove_project(&id),
             Some(Question::DeleteLog) => self.delete_log(),
             Some(Question::PutShortcutsBack) => self.put_all_back(),
+            Some(Question::Restore(file)) => self.restore(&file),
+            Some(Question::RemoveToolServer(name)) => self.remove_tool_server(&name),
             Some(Question::MoveThread { id, project, title }) => self.move_thread(id, &project, title),
             Some(Question::SignOut { id, .. }) => self.sign_out(&id),
+            Some(Question::ChangeAccount { id, payload, .. }) => self.begin_sign_in(&id, payload),
             Some(Question::RemoveAccount { id, removes, .. }) => self.remove_account(&id, removes),
             None => {}
         }
@@ -558,14 +587,15 @@ impl App {
         tabs.extend(self.stored.tabs.iter().map(|tab| Some(tab.id.clone())));
         let place = tabs.iter().position(|tab| *tab == self.stored.active).unwrap_or(0) as isize;
         let next = (place + step).rem_euclid(tabs.len() as isize) as usize;
+        self.stored.one_project = true;
         self.show_tab(tabs.swap_remove(next));
     }
 
     /// The keys that work everywhere in the window.
     pub fn keys(&mut self, ui: &Ui) {
-        if (self.tab_drag.is_some() || self.project_drag.is_some())
+        if (self.tab_drag.is_some() || self.thread_drag.is_some())
             && ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape))
-            && (self.cancel_tab_drag() || self.cancel_project_drag() || self.cancel_thread_drag())
+            && (self.cancel_tab_drag() || self.cancel_thread_drag())
         {
             return;
         }
@@ -583,6 +613,7 @@ impl App {
             || self.file_picker.open
             || self.idea.open
             || self.new_project.is_some()
+            || self.welcome.is_some()
             || self.icon_picker.is_some()
             || self.update.open
             || self.enlarged.is_some()
@@ -617,6 +648,8 @@ impl App {
                 return;
             }
         }
+        #[cfg(target_os = "macos")]
+        self.follow_menus(ui);
         self.run_shortcuts(ui);
         if self.sheet.is_some() {
             return;
@@ -630,7 +663,7 @@ impl App {
         if self.column().is_some() && !self.browser_shown() {
             self.widen_column(self.column_width, step);
         } else {
-            let width = self.stored.chat_width.unwrap_or(420.0) + step;
+            let width = self.stored.chat_width.unwrap_or(self.usual_chat) + step;
             self.stored.chat_width = Some(width.clamp(280.0, 1200.0));
         }
     }

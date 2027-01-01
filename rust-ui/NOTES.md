@@ -65,6 +65,13 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `priority.rs`      | The settings: "Account priority", an order of the accounts that is only for the eye       |
 | `warnings.rs`      | The triangle below the threads, and the note above a chat about its agent                 |
 | `machine.rs`       | The settings: version, clients, pairing links; the choice of a color                      |
+| `tool_servers.rs`  | The settings: MCP for all agents; `rust/src/mcp_servers.rs` keeps them                    |
+| `advanced.rs`      | The settings: work in the background, backups, screen readers; saving one chat            |
+| `reader.rs`        | What a screen reader hears: `.hint(...)` names a button, else its painted words do        |
+| `dictation.rs`     | Writing by voice; `webview/src/ears.rs` hears on a Mac, `dictation.ps1` on Windows        |
+| `welcome.rs`       | The welcome of the first start                                                            |
+| `install.rs`       | Where the program lives on Windows and Linux; `setup.rs` is the window that asks          |
+| `voices.rs`        | The voices of the computer                                                                |
 | `activity.rs`      | The activity page                                                                         |
 | `light.rs`         | The light over the words of what runs now                                                 |
 | `spark.rs`         | The star, the words and the colors of work                                                |
@@ -73,13 +80,20 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `memory.rs`        | What uses the memory, behind "RAM"; the server's part is `extra/memory.rs`                |
 | `meters.rs`        | RAM, CPU, GPU, network and disk in the bottom bar; `rust/src/meters.rs` asks the computer |
 | `log.rs`           | What goes into the activity log                                                           |
-| `notices.rs`       | Notifications of Windows; `webview/src/notices.rs` shows them                             |
+| `notices.rs`       | Notifications; `webview/src/notices.rs` shows them                                        |
 | `inside.rs`        | The server in the same program                                                            |
 | `theme.rs`         | Fonts, icons, text styles, and the names of the colors                                    |
-| `look.rs`          | The themes, light and dark, accents, keys and corners, and the colors that come of them   |
+| `look.rs`          | The themes, light and dark, corners, and the colors that come of them |
 | `look_page.rs`     | The settings: "Look"                                                                      |
-| `key.rs`           | Buttons as the caps of a keyboard                                                         |
-| `mascot.rs`        | Sloppy, who stands on empty, loading and failed pages                                     |
+| `key.rs`           | Buttons. The main one is the cap of a keyboard                                            |
+| `rail.rs`          | The strip at the left edge: all agents, the projects, and what is for the whole window    |
+| `sidebar.rs`       | The list of agents beside it                                                              |
+| `heading.rs`       | The heading over the chat, with the buttons for what opens beside it                      |
+| `scene.rs`         | The pictures behind the chat, and how much of them the theme covers                       |
+| `pets.rs`          | A pet for each agent: which one, its name, its mood, and how it stands on the message box |
+| `sounds.rs`        | The sound of typing, and those for an agent that is done or needs the person              |
+| `menu_bar.rs`      | The menus of a Mac at the top of the screen; `webview/src/mac.rs` shows them              |
+| `mascot.rs`        | Stack, who stands on empty, loading and failed pages                                     |
 | `talk.rs`          | Live talk: what is worth saying while an agent works, and when; `speech.rs` says it       |
 | `mac.rs`           | What only a Mac needs: the PATH of the person when Finder starts the app                  |
 | `safe.rs`          | What keeps a text that cannot be drawn from ending the program                            |
@@ -123,6 +137,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `update.rs`        | A newer release: finding, downloading and changing to it, and going back if it fails      |
 | `upstream.rs`      | The page "T3 Code updates"; the server's part is `extra/upstream`                         |
 | `webview/`         | The pages themselves, with WebView2: a crate of its own, because of `unsafe`              |
+| `webview/src/webkit_agent.rs` | What agents do with a page on a Mac, as WebKit has no protocol for developers |
 
 Fonts: Inter (from the package the web app uses) and the font of Lucide icons, both made into `.ttf`.
 
@@ -204,15 +219,24 @@ A new pair of text and ground belongs in the test `text_can_be_read_on_every_gra
   one that cannot be read fails there.
 - `look::changes()` counts up when the look changes. What keeps laid out text or painted pictures compares it.
 - The choice stands with the other settings of the window. `slop_factory_server::provide_look` hands it to the phone page, whose `look.js` wears it.
-- `key.rs` paints a button that stands above its place and goes down while it is held. `Keys::Flat` paints them as plain ones.
-- Sloppy is drawn in `mascot.rs`, out of parts that are colored by the theme. `rust/phone/sloppy.js` is written from there: run the test
+- `glass.rs` paints glass. `edge` is the line around a pane: bright at the upper left, dim at the sides, and lit once more at the lower
+  right. `theme::outline` draws it for the quiet colors `border`, `edge` and `popup_line`. `key.rs` paints every button that way.
+- Menus, dialogs and tooltips become glass in `motion::layers`, at the end of a picture: each ground in the color `theme::popup()` gets the
+  blurred window behind it (`patched/egui_glow/src/blur.rs`) and only so much of its color as the words need. Over a web page it stays solid,
+  since no picture of the window shows that page.
+- A theme has its own letters. `theme::letter` loads them; `Type::title` is the text style for titles, which some themes write in capitals.
+- `scene.rs` paints the picture behind the chat (`page`) and a blurred one behind the strips at the left (`panel`). Both are covered with the
+  ground of the theme until every word on it reaches 4.5 to 1. What stands on the page paints no ground of its own, or the picture ends there.
+- `assets/pets.txt` has the drawings of the pets, and `assets/scenes` the pictures. Both were drawn for this app.
+- A look from before the inbox layout is read as the usual one (`MADE`).
+- Stack is drawn in `mascot.rs`, out of parts that are colored by the theme. `rust/phone/mascot.js` is written from there: run the test
   `the_phone_has_the_same_drawings` once with `WRITE=1` after a change. All limbs belong to the body.
 
 ## The bars in the color of the project
 
 `Shades` in `bar.rs` has every ground of the bars, and `App::shades` gives those of the project in front. Do not write such a number elsewhere.
 
-- The strip with the project tabs is `strip`. The second bar (Search, the tabs of the views, the title of the thread, the head of a side chat in its
+- The strip with the projects is `strip`. The second bar (the tabs of the views, the head of a side chat in its
   column) is `band` with the line `band_line`. The window paints it once over its whole width before anything else, so
   **what stands in it paints no ground of its own**. The bottom bar has the ground of the theme in every project, because the owner wanted it as in version 2 again. Only the thread list paints its part again, because it can lie over the chat.
 - `front` is the open tab, `on` a button that is on. Home and a new tab have the grays of the theme, and so has everything unless "Project color" is on under Look.
@@ -401,12 +425,16 @@ Nothing is downloaded before the person asks for it.
   in the folder of the window away when it is connected. If that takes more than 90 seconds, or it ends with an error, the old
   one opens again. The threads are not put back by itself, because work may have gone on in them.
 - **Trying it without a release:** set `SLOP_FACTORY_RELEASES` to the address of a list like that of GitHub. Without it only
-  files of this repo are taken. Programs that are not for Windows or a Mac with Apple silicon, or not built for release, never look.
-- **On a Mac** the program is the folder `Slop Factory.app`. A release has it as `slop-factory-mac-arm64.zip` with
-  `VERSION-mac.txt`, made by `mac/package.sh --pack` in the job "Program for a Mac". It is unpacked, its signature is checked, and
+  files of this repo are taken. Programs that nobody published, such as one built here, never look and show no arrow.
+- **On a Mac** the program is the folder `Slop Factory.app`. A release has it as `slop-factory-mac.zip` for both processors with
+  `VERSION-mac.txt` (the same file is there as `slop-factory-mac-arm64.zip`, for which older apps look), made by `mac/package.sh --pack` in the job "Program for a Mac". It is unpacked, its signature is checked, and
   the apps change places in the hidden folder `.slop-factory-update` beside the app. An app outside of a folder that can be
   written, such as one opened right where it was downloaded, says to move it to Applications. When that job fails, the
   release comes without these files, and the app for a Mac waits for the next one.
+- **On Linux** a release has `slop-factory-linux-x86_64`, which the app takes, and `slop-factory-linux-x86_64.tar.gz` with the same program
+  as `slop-factory-setup`, both with `VERSION-linux.txt`. `linux/package.sh` makes them and `linux/try.sh` installs, starts and removes them.
+- **A program whose name has "setup" in it** asks to install itself (`setup.rs`). On Windows it goes to `%LOCALAPPDATA%\Programs\Slop Factory`, on
+  Linux to `~/.local/share/slop-factory`. `install --quiet` and `uninstall --quiet` ask nothing.
 - To try on real Windows: a minimized window, two windows, and a page of the browser that is open.
 
 ## Speed and memory

@@ -216,13 +216,33 @@ impl App {
         Some(place_of(&self.view_folder(), path))
     }
 
+    /// The page of files says what the person typed there.
+    pub fn typed_in_page(&mut self, place: &str, text: &str) {
+        let Some(edit) = self.edits.get_mut(place) else { return };
+        if edit.text != text {
+            edit.text = text.to_owned();
+            edit.rich = None;
+        }
+        // Said after its tab was closed, which saves the file.
+        if !self.is_shown(place) {
+            self.save_file(place);
+        }
+    }
+
     pub fn focused_editor(&self) -> bool {
+        if self.files_page.edits_code() {
+            return true;
+        }
         self.editor_place()
             .and_then(|p| self.edits.get(&p)?.field)
             .is_some_and(|id| self.ctx.memory(|m| m.has_focus(id)))
     }
 
     pub fn select_matches(&mut self, all: bool) -> bool {
+        let same = if all { "editor.action.selectHighlights" } else { "editor.action.addSelectionToNextFindMatch" };
+        if self.have_editor_do(same) {
+            return true;
+        }
         let Some(place) = self.editor_place() else { return false };
         let Some(edit) = self.edits.get_mut(&place) else { return false };
         let Some(id) = edit.field else { return false };
@@ -441,6 +461,15 @@ impl App {
         let Some(mut edit) = self.edits.remove(&file) else { return false };
         let wanted = self.save_header(ui, area, right, path, &edit);
         let body = area.with_min_y(area.top() + 32.0);
+        if self.show_code(ui, body, path, &edit.text, false) {
+            edit.field = None;
+            edit.drawn = None;
+            self.edits.insert(file.clone(), edit);
+            if wanted {
+                self.save_file(&file);
+            }
+            return true;
+        }
         let look = sm(theme::text()).size(13.0, LINE).mono();
         let lines = edit.text.matches('\n').count() + 1;
         let side = lines.to_string().len().max(2) as f32 * 7.8 + 28.0;

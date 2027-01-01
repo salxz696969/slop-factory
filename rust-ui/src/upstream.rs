@@ -9,6 +9,7 @@ use crate::log::Answer;
 use crate::mascot::Scene;
 use crate::motion;
 use crate::pages::Sheet;
+use crate::reader::Hint;
 use crate::theme::{self, icons, sm, xs};
 use eframe::egui::{self, Id, Rect, Sense, Ui, pos2, vec2};
 use serde::Deserialize;
@@ -221,7 +222,7 @@ impl Flow {
         let color = motion::blend(theme::link(), theme::text(), motion::lit(ui, &response, response.hovered()));
         let at = pos2(rect.left() + 4.0, rect.center().y - galley.size().y / 2.0);
         ui.painter().galley_with_override_text_color(at, galley, color);
-        if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&address).clicked() {
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(&address).clicked() {
             open(ui, address);
         }
     }
@@ -408,7 +409,7 @@ impl App {
         if self.has_upstream_news() {
             painter.circle_filled(pos2(left + 17.0 + title + 10.0, top + 22.0), 3.0, theme::primary());
         }
-        let words = "What its new releases brought, and what of it to rewrite in Rust for this app.";
+        let words = "What its new releases brought.";
         let words = xs(theme::muted()).size(12.0, 18.0).wrap(painter, words, width - 120.0);
         let bottom = top + 48.0 + words.size().y;
         theme::label(ui, pos2(left + 17.0, top + 35.0), words, theme::muted());
@@ -505,7 +506,7 @@ impl App {
             let rect = Rect::from_min_size(pos2(end, y), vec2(24.0, 24.0));
             let words = format!("Open {} on GitHub", release.version);
             let link = crate::bar::icon_control(ui, rect, &words, icons::EXTERNAL_LINK, 14.0, theme::muted());
-            if link.on_hover_text(&address).clicked() {
+            if link.hint(&address).clicked() {
                 open(ui, address);
             }
         }

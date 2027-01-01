@@ -124,7 +124,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   Code points at already holds the OS account, so a value weakening their own
   setup is their choice. It is a finding when a narrower principal can set it
   for them (a narrow client, an MCP client, an agent below full access,
-  repository content), when [managed policy](docs/user/managed-policy.md) locks
+  repository content), when managed policy locks
   the setting and the value still applies, or when the value leaks (see 6).
   Choosing a host does not make it trusted: what a configured endpoint can do
   to the server or its clients stays in scope.

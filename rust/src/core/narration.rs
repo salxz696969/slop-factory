@@ -17,6 +17,17 @@ const LINES_BEFORE: usize = 5;
 /// Twice what is asked for. A model that writes more did not make a line.
 const MOST_WORDS: usize = 60;
 
+const CALM: &str = "\
+- One sentence, under 20 words. Talk like a calm coworker at the next desk: contractions and everyday words.
+";
+const CONVERSATIONAL: &str = "\
+- One or two short sentences, under 35 words together. Talk like a friendly coworker who thinks out loud next to the \
+user: contractions, everyday words, and a small reaction where it fits, such as \"okay\", \"hm\" or \"huh\".
+- Pick up from what was already said, so that it sounds like one talk and not like separate reports. Begin \
+differently each time.
+- Say why you do something when the notes tell it.
+";
+
 const ENDING: &str = "\
 - The agent is done with its turn and the notes are its whole reply. Sum up the result in one or two \
 sentences, under 40 words. Say what is still open, and what it asks the user if it asks something.
@@ -27,7 +38,12 @@ pub fn register(registry: &mut Registry) {
         say(call).await
     });
     registry.method("slop.liveTalk", "orchestration:read", |call| async move {
-        Ok(Ok(json!({ "mode": mode(&call.app) }).to_string()))
+        let settings = call.app.settings.get();
+        let voice = settings["liveTalkVoice"].as_str().unwrap_or("azelma");
+        let tone = tone(&settings);
+        Ok(Ok(
+            json!({ "mode": mode(&call.app), "voice": voice, "tone": tone }).to_string(),
+        ))
     });
 }
 
@@ -37,6 +53,14 @@ pub fn mode(app: &App) -> &'static str {
         Some("matters") => "matters",
         Some("live") => "live",
         _ => "off",
+    }
+}
+
+/// `calm` or `conversational`.
+fn tone(settings: &Value) -> &'static str {
+    match settings["liveTalkTone"].as_str() {
+        Some("calm") => "calm",
+        _ => "conversational",
     }
 }
 
@@ -54,7 +78,7 @@ async fn line(app: &App, payload: &Value) -> Option<String> {
         "type": "object", "additionalProperties": false, "required": ["line"],
         "properties": { "line": { "type": "string" } },
     });
-    let prompt = prompt(payload);
+    let prompt = prompt(payload, tone(&app.settings.get()));
     let asking = small_text(app, &Value::Null, &prompt, &schema, "live_talk");
     match tokio::time::timeout(LIMIT, asking).await {
         Ok(Ok(made)) => tidy(made["line"].as_str()?),
@@ -66,7 +90,7 @@ async fn line(app: &App, payload: &Value) -> Option<String> {
     }
 }
 
-fn prompt(payload: &Value) -> String {
+fn prompt(payload: &Value, tone: &str) -> String {
     let said: Vec<_> = payload["said"]
         .as_array()
         .into_iter()
@@ -77,6 +101,7 @@ fn prompt(payload: &Value) -> String {
     let text = |name: &str| payload[name].as_str().unwrap_or_default().trim();
     format!(
         include_str!("narration.txt"),
+        tone = if tone == "calm" { CALM } else { CONVERSATIONAL },
         ending = if payload["finished"] == true {
             ENDING
         } else {
@@ -114,10 +139,23 @@ mod tests {
     #[test]
     fn only_the_end_is_summed_up() {
         let mut payload = json!({ "request": "Fix it", "said": ["One."], "notes": "Started: {a}" });
-        let while_working = prompt(&payload);
+        let while_working = prompt(&payload, "calm");
         assert!(while_working.contains("One.") && while_working.contains("Started: {a}"));
         assert!(!while_working.contains("Sum up"));
         payload["finished"] = json!(true);
-        assert!(prompt(&payload).contains("Sum up"));
+        assert!(prompt(&payload, "calm").contains("Sum up"));
+    }
+
+    #[test]
+    fn the_tone_changes_how_it_talks() {
+        let payload = json!({ "request": "Fix it", "notes": "Started: a test" });
+        let settings = [
+            json!({ "liveTalkTone": "calm" }),
+            json!({ "liveTalkTone": "conversational" }),
+            json!({}),
+        ];
+        let [calm, talks, usual] = settings.map(|settings| prompt(&payload, tone(&settings)));
+        assert!(calm.contains("calm coworker") && !calm.contains("thinks out loud"));
+        assert!(talks.contains("thinks out loud") && talks == usual);
     }
 }

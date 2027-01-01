@@ -4,6 +4,7 @@ use crate::app::App;
 use crate::bar::square;
 use crate::composer::{button, take_shortcut};
 use crate::diff::{File, Kind, Line};
+use crate::reader::Hint;
 use crate::theme::{self, icons, sm, tint, xs};
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -178,7 +179,7 @@ pub fn plus(ui: &Ui, row: Rect, id: egui::Id) -> bool {
     let response = ui.interact(place, id, Sense::click());
     theme::fill(ui.painter(), place, 6.0, if response.hovered() { theme::primary_hover() } else { theme::primary() });
     icons::PLUS.draw(ui.painter(), place.center(), 14.0, theme::on_primary());
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Comment on this line").clicked()
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).hint("Comment on this line").clicked()
 }
 
 /// Shows that a line has no counterpart on this side.
@@ -303,7 +304,7 @@ pub fn layout_buttons(ui: &Ui, right: f32, top: f32, split: bool) -> bool {
             theme::fill(ui.painter(), place, 6.0, if on { theme::active() } else { theme::hover() });
         }
         icon.draw(ui.painter(), place.center(), 14.0, if on { theme::text() } else { theme::muted() });
-        if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name).clicked() {
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(name).clicked() {
             chosen = to;
         }
     }
@@ -317,7 +318,7 @@ pub fn toggle(ui: &Ui, place: Rect, name: &str, icon: theme::Icon, on: bool) -> 
         theme::fill(ui.painter(), place, 8.0, if on { theme::control_rest() } else { theme::hover() });
     }
     icon.draw(ui.painter(), place.center(), 14.0, if on { theme::text() } else { theme::muted() });
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name).clicked()
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).hint(name).clicked()
 }
 
 #[cfg(test)]
