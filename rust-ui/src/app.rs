@@ -1983,6 +1983,7 @@ impl App {
         self.keep_look(ui.ctx());
         self.follow_advanced();
         self.follow_dictation();
+        self.share_screen_asks();
         if ui.ctx().text_edit_focused() {
             ui.input(crate::sounds::hear_keys);
         }
