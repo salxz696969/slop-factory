@@ -347,6 +347,39 @@ pub mod tests {
     }
 
     #[test]
+    fn repo_lists_the_files_of_the_chosen_repository() {
+        let (mut app, mut wire) = window();
+        app.hear_repos(&app.view_folder(), Ok(answer()));
+        app.open_view(View::Repo);
+        app.repo.tab = crate::repo::RepoTab::Code;
+        let ctx = app.ctx.clone();
+        let area = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
+        let draw = |app: &mut App| {
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(area), ..Default::default() }, |ui| {
+                app.repo_view(ui, area);
+            });
+            out.textures_delta.clear();
+        };
+        let mut lists = |app: &mut App, folder: &str| {
+            draw(app);
+            while wire.asked("projects.listEntries").1["directoryPath"] != folder {}
+        };
+        lists(&mut app, "group/shop");
+        app.choose_scope(Scope::One, Some("quiet".into()));
+        lists(&mut app, "quiet");
+        app.repo.code_path = "src".into();
+        lists(&mut app, "quiet/src");
+        // The README is read from the same place, and hiding the panel does not forget the choice.
+        let entries = json!({ "entries": [{ "path": "quiet/README.md", "kind": "file" }] });
+        app.hear_folder("quiet".into(), Ok(entries));
+        app.repo.code_path.clear();
+        draw(&mut app);
+        assert_eq!(app.repo.readme_path.as_deref(), Some("quiet/README.md"));
+        app.close_views();
+        assert_eq!(app.chosen_repo(), "quiet");
+    }
+
+    #[test]
     fn what_a_chat_edited_shows_without_git() {
         let (mut app, mut wire) = window();
         app.hear_repos(&app.view_folder(), Ok(json!({ "repositories": [] })));

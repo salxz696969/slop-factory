@@ -137,6 +137,8 @@ pub struct Viewers {
     /// Whose changes are shown, and the repository that was chosen, as seen from the folder.
     pub scope: crate::repos::Scope,
     pub repo: Option<String>,
+    /// The folder they were chosen in.
+    pub repo_of: String,
     /// The repositories in the folder, once they are known.
     pub repos: Option<Vec<crate::repos::Repository>>,
     /// What was asked for last, with how many edits the chat had then.
@@ -242,6 +244,9 @@ impl Viewers {
             comment: self.comment.take(),
             compare: std::mem::take(&mut self.compare),
             base: self.base.take(),
+            scope: self.scope,
+            repo: self.repo.take(),
+            repo_of: std::mem::take(&mut self.repo_of),
             whitespace: self.whitespace,
             ..Viewers::default()
         };
@@ -492,8 +497,13 @@ impl App {
         }
         self.viewers.forget_contents();
         self.forget_file_pictures();
+        // After a lost connection it is the same folder again, with the same repository.
+        if self.viewers.repo_of != folder {
+            (self.viewers.scope, self.viewers.repo) = Default::default();
+            self.viewers.repo_of = folder.clone();
+        }
         self.viewers.folder = folder;
-        (self.viewers.scope, self.viewers.repo, self.viewers.repos) = Default::default();
+        self.viewers.repos = None;
         self.refresh_views();
         self.branches();
         self.inspect_repo();

@@ -1,6 +1,6 @@
 # Side panel and terminal
 
-The button at the top right opens the panel. It has a tab each for changes, files, the browser and the repo. With several chats on
+The button at the top right opens the panel. It has a tab each for files, changes, the repo and the browser. With several chats on
 the screen it says whose it shows, and a click there chooses another. Drag its edge to resize it; push it together to close it.
 
 ## Changes

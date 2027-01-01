@@ -24,10 +24,10 @@ enum Opens {
 }
 
 const ALL: [(Opens, Icon, &str, &str); 5] = [
-    (Opens::Browser, icons::GLOBE, "Browser", "B"),
     (Opens::Files, icons::FOLDER, "Files", "F"),
     (Opens::Diff, icons::FILE_DIFF, "Changes", "D"),
     (Opens::Repo, icons::GIT_BRANCH, "Repo", "G"),
+    (Opens::Browser, icons::GLOBE, "Browser", "B"),
     (Opens::Side, icons::MESSAGES_SQUARE, "Side chat", "S"),
 ];
 const WIDTH: f32 = 320.0;
@@ -36,10 +36,10 @@ const OWNER: f32 = 36.0;
 
 /// What the menu in the heading opens, with the commands whose keys do the same.
 const LINES: [(Opens, Icon, &str, &str); 6] = [
-    (Opens::Diff, icons::FILE_DIFF, "Changes", "diff.toggle"),
     (Opens::Files, icons::FOLDER, "Files", "layout.files"),
-    (Opens::Browser, icons::GLOBE, "Browser", "preview.toggle"),
+    (Opens::Diff, icons::FILE_DIFF, "Changes", "diff.toggle"),
     (Opens::Repo, icons::GIT_BRANCH, "Repo", "repo.toggle"),
+    (Opens::Browser, icons::GLOBE, "Browser", "preview.toggle"),
     (Opens::Terminal, icons::SQUARE_TERMINAL, "Terminal", "terminal.toggle"),
     (Opens::Side, icons::MESSAGES_SQUARE, "Side chat", "side.toggle"),
 ];
