@@ -107,6 +107,16 @@ impl Agent {
         }
     }
 
+    /// `Ok(true)` when the agent no longer has this steer. `Ok(false)` when it already read it.
+    async fn withdraw(&self, app: &App, message: &str) -> Result<bool, Failure> {
+        match self {
+            Agent::Claude(session) => session.withdraw(app, message).await,
+            // An accepted steer cannot be dropped. Hiding it would leave the agent to read it.
+            Agent::Codex(_) => Err("Codex cannot take a steer back once it is sent.".into()),
+            Agent::Acp(_) => Err("This agent cannot take a steer back once it is sent.".into()),
+        }
+    }
+
     /// `false` when the agent did not confirm that it stopped.
     async fn stop(&self, app: &App) -> bool {
         match self {

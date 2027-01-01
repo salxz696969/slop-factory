@@ -573,6 +573,7 @@ empty again. `recall.rs` has it. Choices:
 
 - Changed words are never replaced: then the keys only move the cursor. In a message of several lines they move it to the first or last line before they go on.
 - A message that still waits for its turn is changed where it stands, as with Alt+Up.
+- A steer the agent has not read comes back first. Clearing the box removes it. The cross on the strip leaves it.
 - A command that was sent with `!` comes back as it was typed. Attached files do not come back.
 - Only messages that are loaded count, and a new thread has none yet.
 

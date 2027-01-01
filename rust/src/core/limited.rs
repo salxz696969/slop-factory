@@ -236,7 +236,7 @@ async fn dispatch(
         .write(move |tx| run_command(tx, &command, &accounts))
         .await?;
     if let Ok((_, then)) = stored {
-        carry_out(app, thread, then).await;
+        let _ = carry_out(app, thread, then).await;
     }
     Ok(())
 }

@@ -379,6 +379,8 @@ fn is_tool(item: &Item) -> bool {
 fn is_shown(item: &Item) -> bool {
     match item.kind.as_str() {
         "checkpoint" | "run_interrupt_request" | "handoff" => false,
+        // The person took it back before the agent read it.
+        "user_message" if item.status == "withdrawn" => false,
         // The card of the request says it, with the buttons.
         "approval_request" => !item.is_running(),
         "assistant_message" | "reasoning" => !item.text.trim().is_empty(),
@@ -2491,6 +2493,14 @@ mod tests {
         let open = conversation("running", &kinds);
         assert_eq!(rows(&open, &HashSet::new()).last(), Some(&Row::Person(1)));
         assert_eq!(crate::folds::delivery(&open.items, 1), Some(("Read at the next step", None)));
+        let taken = conversation(
+            "running",
+            &[
+                ("user_message", json!({ "text": "go" })),
+                ("user_message", json!({ "text": "stop", "status": "withdrawn", "inputIntent": "steer" })),
+            ],
+        );
+        assert!(rows(&taken, &HashSet::new()).iter().all(|row| !matches!(row, Row::Person(1))));
     }
 
     #[test]

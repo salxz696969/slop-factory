@@ -67,6 +67,10 @@ pub struct Composer {
     /// Which draft that was. What can be undone belongs to it.
     shown: String,
     pub recalled: Option<crate::recall::Recalled>,
+    /// A steer brought back into the box. It is not kept across a restart.
+    pub taking: Option<crate::recall::Taking>,
+    /// The next picture selects the whole box. Moving the cursor to the end would undo that.
+    pub select_text: bool,
     pub height: f32,
     /// The thread whose message box and conversation were in the last picture. What changes there from now on moves.
     pub ready: Option<String>,
@@ -412,9 +416,13 @@ impl App {
             self.stored.end_answers(&key, Some(&holds));
         }
         self.recall_keys(ui, &holds);
+        if self.composer.taking.as_ref().is_some_and(|taking| taking.draft != key) {
+            self.end_take();
+        }
         let mut text = self.stored.draft(&holds).to_owned();
         if text != self.composer.last || holds != self.composer.shown {
-            self.set_cursor(ui, text.chars().count());
+            let select = std::mem::take(&mut self.composer.select_text);
+            self.place_cursor(ui, text.chars().count(), select);
             // Ctrl+Z must not bring the words of another thread.
             self.forget_undo(ui);
             self.composer.shown.clone_from(&holds);
@@ -450,6 +458,8 @@ impl App {
         }
         let mut taken = area.bottom() - frame.top();
         let edits = question.is_none() && self.stored.editing.contains_key(&key);
+        let taking =
+            question.is_none() && !edits && self.composer.taking.as_ref().is_some_and(|taking| taking.draft == key);
         let answers = question.is_none() && !edits;
         let replies = answers && self.stored.replies.contains_key(&key);
         let limited = answers && self.conversation.limit().is_some();
@@ -488,14 +498,19 @@ impl App {
                 taken += high * shown.0;
             };
         stands(self, "edit", edits, strip, &mut |app, ui, place| app.edit_strip(ui, place, &key));
+        stands(self, "take", taking, strip, &mut |app, ui, place| app.take_strip(ui, place));
         stands(self, "reply", replies, strip, &mut |app, ui, place| app.reply_strip(ui, place));
         let limit_height = crate::limited::bar_height(frame);
         stands(self, "limit", limited, limit_height, &mut |app, ui, place| app.limit_bar(ui, place));
         ui.set_clip_rect(clip);
         let strips = taken - box_room;
         let taken = taken + tip * (1.0 - strips / strip).max(0.0);
-        if edits {
-            // Without an edit the box holds something else now.
+        if edits || taking {
+            // Without an edit the box holds something else now. The cross puts the old text back.
+            text = self.stored.draft(&key).to_owned();
+        }
+        if taking && ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape)) {
+            self.end_take();
             text = self.stored.draft(&key).to_owned();
         }
         let page = ui.scope_id().with("page for a new thread");
@@ -540,6 +555,9 @@ impl App {
             self.set_cursor(ui, cursor);
             self.stored.set_draft(&holds, text.clone());
             self.composer.focus = true;
+        }
+        if holds == key && self.taking_matches(&key) && text.trim().is_empty() && !self.has_files() {
+            self.drop_taken_steer(None);
         }
         let bottom = frame.bottom();
         let clip = square(left + 9.0, bottom - if question.is_some() { 37.0 } else { 41.0 }, 28.0);
@@ -691,10 +709,20 @@ impl App {
 
     /// Puts the cursor of the message box after this many letters.
     fn set_cursor(&self, ui: &Ui, letters: usize) {
+        self.place_cursor(ui, letters, false);
+    }
+
+    /// Puts the cursor after this many letters, or selects all of them.
+    fn place_cursor(&self, ui: &Ui, letters: usize, select_all: bool) {
         let id = self.message_box();
         let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
-        let cursor = egui::text::CCursor::new(letters);
-        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(cursor)));
+        let end = egui::text::CCursor::new(letters);
+        let range = if select_all {
+            egui::text::CCursorRange::two(egui::text::CCursor::new(0), end)
+        } else {
+            egui::text::CCursorRange::one(end)
+        };
+        state.cursor.set_char_range(Some(range));
         state.store(ui.ctx(), id);
     }
 
@@ -800,7 +828,8 @@ impl App {
     /// reply runs, Ctrl changes between waiting and joining it.
     fn send_and_go(&mut self, held: Modifiers, busy: bool, text: &str) {
         let edits = self.stored.editing.contains_key(&self.draft_key());
-        let answers = self.conversation.open_request().is_some() || edits;
+        let taking = self.taking_matches(&self.draft_key());
+        let answers = self.conversation.open_request().is_some() || edits || taking;
         let is_command = text.trim_start().starts_with(['!', '/']);
         if !held.command || answers || is_command || self.is_side {
             return self.send(held.command);
@@ -902,6 +931,10 @@ impl App {
     pub fn edit_waiting(&mut self, run: &str) {
         self.composer.focus = true;
         let key = self.draft_key();
+        if self.taking_matches(&key) {
+            self.say("Leave the steer you brought back first, or clear the box.");
+            return;
+        }
         let Some((text, records)) = self.waiting(run) else { return };
         if let Some(editing) = self.stored.editing.get(&key) {
             let changed = self.waiting(&editing.run).is_none_or(|(before, _)| before != self.stored.draft(&key));
@@ -965,11 +998,106 @@ impl App {
         }
     }
 
+    fn taking_matches(&self, key: &str) -> bool {
+        self.composer.taking.as_ref().is_some_and(|taking| taking.draft == key)
+    }
+
+    /// Puts back what was in the box, and leaves the steer with the agent.
+    fn end_take(&mut self) {
+        let Some(taking) = self.composer.taking.take() else { return };
+        self.stored.set_draft(&taking.draft, taking.before);
+    }
+
+    /// Says that the box holds a steer the agent has not read, with a cross to leave it.
+    fn take_strip(&mut self, ui: &mut Ui, frame: Rect) {
+        let (strip, cross) = crate::replies::strip(ui, frame, icons::UNDO_2, "Leave this steer");
+        xs(theme::text()).weight(500.0).label(ui, strip.min + vec2(32.0, 8.0), "Taking a steer back");
+        if cross {
+            self.end_take();
+            self.composer.focus = true;
+        }
+    }
+
+    /// Asks the agent to drop the steer. `next` is sent only after that succeeds.
+    fn drop_taken_steer(&mut self, next: Option<String>) {
+        let Some(taking) = self.composer.taking.clone() else { return };
+        let pending = self
+            .topics
+            .values()
+            .any(|asked| matches!(&asked.topic, Topic::SteerBack { message, .. } if message == &taking.message));
+        if pending {
+            self.composer.taking = None;
+            return;
+        }
+        self.composer.taking = None;
+        self.stored.set_draft(&taking.draft, String::new());
+        let command = json!({
+            "type": "steer.withdraw",
+            "commandId": new_id(),
+            "threadId": taking.draft,
+            "messageId": taking.message,
+        });
+        self.ask(
+            "orchestration.dispatchCommand",
+            command,
+            Topic::SteerBack {
+                thread: taking.draft,
+                message: taking.message,
+                text: taking.text,
+                before: taking.before,
+                next,
+            },
+        );
+    }
+
+    pub fn hear_steer_back(
+        &mut self,
+        thread: String,
+        message: String,
+        text: String,
+        before: String,
+        next: Option<String>,
+        outcome: Result<Value, String>,
+    ) {
+        match outcome {
+            Ok(_) => {
+                let Some(next) = next else { return };
+                self.stored.set_draft(&thread, next);
+                if self.draft_key() == thread {
+                    self.send(false);
+                }
+            }
+            Err(problem) => {
+                let looking = self.draft_key() == thread;
+                let empty = self.stored.draft(&thread).trim().is_empty();
+                if empty && self.composer.taking.is_none() {
+                    let shown = next.unwrap_or_else(|| text.clone());
+                    self.stored.set_draft(&thread, shown);
+                    if looking {
+                        self.composer.taking = Some(crate::recall::Taking { draft: thread, message, text, before });
+                        self.composer.select_text = true;
+                        self.composer.focus = true;
+                    }
+                }
+                self.say(format!("The steer was not removed. {problem}"));
+            }
+        }
+    }
+
     /// Sends the text. While a reply runs it waits in the queue or joins the reply, as the setting
     /// says; `other` does the opposite, as Ctrl+Enter does.
     pub fn send(&mut self, other: bool) {
         let key = self.draft_key();
         let text = self.stored.draft(&self.box_key()).to_owned();
+        // The same words again leave the steer where it is. That needs no answer from the server.
+        let same =
+            self.composer.taking.as_ref().is_some_and(|taking| {
+                taking.draft == key && self.box_key() == key && text.trim() == taking.text.trim()
+            });
+        if same {
+            self.end_take();
+            return;
+        }
         if !self.connected {
             self.say("Not connected to the server, so nothing was sent. Your text is still here.");
             return;
@@ -977,6 +1105,13 @@ impl App {
         let request = self.conversation.open_request().cloned();
         if let Some(request) = request.as_ref().filter(|request| request.kind == "user_input") {
             self.answer(&key, request, text.trim());
+            return;
+        }
+        // With the strip of a steer on the box, Enter takes that one back before a new message goes.
+        if self.taking_matches(&key) {
+            if !text.trim().is_empty() {
+                self.drop_taken_steer(Some(text));
+            }
             return;
         }
         // With the strip of a waiting message on the box, Enter is for that one, also when an agent asks.

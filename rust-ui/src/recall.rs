@@ -1,6 +1,7 @@
 //! Up in an empty message box brings back what the person sent last in this chat, as in the terminal of Claude. Up again
 //! goes to older messages and Down to newer ones, until the box is empty again. Once a message is changed the keys only
-//! move the cursor, and in one of several lines they do so until its first or last line.
+//! move the cursor, and in one of several lines they do so until its first or last line. A steer the agent has not read
+//! comes back before any of that. Clearing the box takes it away; the cross on the strip leaves it.
 
 use crate::app::App;
 use eframe::egui::{self, Event, Key, Ui, text::CCursorRange};
@@ -11,6 +12,17 @@ pub struct Recalled {
     draft: String,
     item: String,
     text: String,
+}
+
+/// A steer brought back into the box. It stays with the agent until the box is cleared.
+#[derive(Clone)]
+pub struct Taking {
+    pub draft: String,
+    pub message: String,
+    /// The steer as it was sent. Enter on this text leaves it.
+    pub text: String,
+    /// What the box held before the steer was brought back.
+    pub before: String,
 }
 
 /// The key alone: with Alt or Shift it means something else.
@@ -33,7 +45,7 @@ impl App {
     fn sent_messages(&self) -> Vec<(String, String)> {
         let mut all: Vec<(String, String)> = Vec::new();
         for item in &self.conversation.items {
-            if item.kind != "user_message" || self.conversation.is_taken_back(item) {
+            if item.kind != "user_message" || item.status == "withdrawn" || self.conversation.is_taken_back(item) {
                 continue;
             }
             // The reply it answered is not a part of what was typed.
@@ -56,6 +68,14 @@ impl App {
             return;
         }
         let text = self.stored.draft(key);
+        // The whole steer is selected. Up and Down leave that selection where it is.
+        if self.composer.taking.as_ref().is_some_and(|taking| taking.draft == key && taking.text == text) {
+            let arrow = |event: &Event| is_press(event, Key::ArrowUp) || is_press(event, Key::ArrowDown);
+            if ui.input(|input| input.events.iter().any(arrow)) {
+                ui.input_mut(|input| input.events.retain(|event| !arrow(event)));
+            }
+            return;
+        }
         let shown = self.composer.recalled.as_ref().filter(|it| it.draft == key && it.text == text);
         let shown = shown.map(|it| it.item.clone());
         if shown.is_none() && !text.is_empty() {
@@ -69,6 +89,10 @@ impl App {
         }
         let arrow = if older { Key::ArrowUp } else { Key::ArrowDown };
         let take = || ui.input_mut(|input| input.events.retain(|event| !is_press(event, arrow)));
+        // One the agent has not read yet comes back before history and before a message that waits.
+        if shown.is_none() && older && self.take_last_steer() {
+            return take();
+        }
         // One that still waits is the last one, and is changed where it stands instead of being sent twice.
         if shown.is_none() && self.edit_last_waiting() {
             return take();
@@ -94,6 +118,37 @@ impl App {
         self.leave_list_closed(&text);
         self.stored.set_draft(key, text.clone());
         self.composer.recalled = Some(Recalled { draft: key.to_owned(), item, text });
+    }
+
+    /// Brings the newest unread steer into the box and selects it, so one Backspace clears it.
+    fn take_last_steer(&mut self) -> bool {
+        let key = self.draft_key();
+        if self.composer.taking.as_ref().is_some_and(|taking| taking.draft == key) {
+            return false;
+        }
+        let found = self
+            .conversation
+            .items
+            .iter()
+            .rev()
+            .find(|item| crate::folds::is_unread(item) && !self.conversation.is_taken_back(item));
+        let Some(item) = found else { return false };
+        let Some(message) = item.message_id.clone() else { return false };
+        let text = crate::replies::split_reference(&item.text).1;
+        let text = crate::menu::typed_command(text).unwrap_or_else(|| text.to_owned());
+        if text.trim().is_empty() {
+            return false;
+        }
+        let records = self.conversation.records.get(&message).cloned().unwrap_or_default();
+        self.know_records(records);
+        self.leave_list_closed(&text);
+        let before = self.stored.draft(&key).to_owned();
+        self.stored.set_draft(&key, text.clone());
+        self.composer.taking = Some(Taking { draft: key, message, text, before });
+        self.composer.select_text = true;
+        self.composer.focus = true;
+        self.composer.recalled = None;
+        true
     }
 }
 
@@ -173,5 +228,64 @@ mod tests {
         assert_eq!(press(&mut app, Key::ArrowUp, Modifiers::NONE), "waits");
         assert_eq!(app.stored.editing["a"].run, "q");
         assert_eq!(press(&mut app, Key::ArrowUp, Modifiers::NONE), "waits");
+    }
+
+    fn unread(app: &mut App, text: &str) {
+        let steer = json!({
+            "id": "s", "type": "user_message", "text": text, "messageId": "ms",
+            "status": "pending", "inputIntent": "steer",
+        });
+        app.conversation.items.push(serde_json::from_value(steer).unwrap());
+    }
+
+    #[test]
+    fn up_on_an_unread_steer_brings_it_back_and_backspace_removes_it() {
+        let (mut app, mut wire) = chat(&["first"]);
+        unread(&mut app, "stop that");
+        assert_eq!(press(&mut app, Key::ArrowUp, Modifiers::NONE), "stop that");
+        assert!(app.composer.taking.as_ref().is_some_and(|taking| taking.message == "ms"));
+        assert!(app.composer.recalled.is_none());
+        assert_eq!(press(&mut app, Key::ArrowUp, Modifiers::NONE), "stop that");
+        let mut draft = String::new();
+        for _ in 0..9 {
+            draft = press(&mut app, Key::Backspace, Modifiers::NONE);
+        }
+        assert_eq!(draft, "");
+        let (_, command) = wire.command();
+        assert_eq!((command["type"].as_str(), command["messageId"].as_str()), (Some("steer.withdraw"), Some("ms")),);
+        assert_eq!(command["threadId"].as_str(), Some("a"));
+    }
+
+    #[test]
+    fn enter_on_the_same_steer_leaves_it() {
+        let (mut app, mut wire) = chat(&["first"]);
+        unread(&mut app, "stop that");
+        assert_eq!(press(&mut app, Key::ArrowUp, Modifiers::NONE), "stop that");
+        assert_eq!(press(&mut app, Key::Enter, Modifiers::NONE), "");
+        assert!(app.composer.taking.is_none());
+        assert!(!wire.has_asked("orchestration.dispatchCommand", "steer.withdraw"));
+    }
+
+    #[test]
+    fn enter_on_a_changed_steer_takes_it_back_before_sending() {
+        let (mut app, mut wire) = chat(&["first"]);
+        unread(&mut app, "stop that");
+        assert_eq!(press(&mut app, Key::ArrowUp, Modifiers::NONE), "stop that");
+        app.stored.set_draft("a", "else".into());
+        assert_eq!(press(&mut app, Key::Enter, Modifiers::NONE), "");
+        let (_, command) = wire.command();
+        assert_eq!(command["type"].as_str(), Some("steer.withdraw"));
+        assert!(!wire.has_asked("orchestration.dispatchCommand", "message.dispatch"));
+    }
+
+    #[test]
+    fn an_unread_steer_comes_before_a_message_that_waits() {
+        let (mut app, _wire) = chat(&["first"]);
+        unread(&mut app, "stop that");
+        let run = json!({ "id": "q", "status": "queued", "userMessageId": "w", "ordinal": 2 });
+        app.conversation.runs.insert("q".into(), serde_json::from_value(run).unwrap());
+        app.conversation.messages.insert("w".into(), "waits".into());
+        assert_eq!(press(&mut app, Key::ArrowUp, Modifiers::NONE), "stop that");
+        assert!(!app.stored.editing.contains_key("a"));
     }
 }
