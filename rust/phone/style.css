@@ -4903,3 +4903,187 @@ img.brand {
     }
   }
 }
+
+/* Your window: the phone from before the separate tiles, glass keys, and the mascot. */
+
+:root.old:not(.light) #list {
+  background: var(--bg);
+  --tile-base: var(--bg);
+}
+:root.old #group .swipe-row {
+  margin: 0;
+  border-radius: 0;
+}
+:root.old #group .swipe-row + .swipe-row {
+  margin-top: 0;
+}
+:root.old #group .swipe-face {
+  background: color-mix(in srgb, var(--rg, var(--g)) 9%, var(--bg));
+  border-radius: 0;
+}
+:root.old .proj-head {
+  margin: 0 var(--list-margin);
+  border-radius: var(--list-radius) var(--list-radius) 0 0;
+  background: color-mix(in srgb, var(--g) 9%, var(--bg));
+  box-shadow:
+    inset 1px 0 0 color-mix(in srgb, var(--g) 25%, transparent),
+    inset -1px 0 0 color-mix(in srgb, var(--g) 25%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--g) 25%, transparent);
+  font-weight: 600;
+}
+:root.old .proj-head:not(:first-child) {
+  margin-top: 10px;
+}
+:root.old .proj-head .num {
+  font-weight: 500;
+}
+:root.old #group .swipe-row.in-proj {
+  margin: 0 var(--list-margin);
+  border-radius: 0;
+  background: color-mix(in srgb, var(--g) 9%, var(--bg));
+  box-shadow:
+    inset 1px 0 0 color-mix(in srgb, var(--g) 25%, transparent),
+    inset -1px 0 0 color-mix(in srgb, var(--g) 25%, transparent);
+}
+:root.old #group .swipe-row.in-proj.end {
+  padding-bottom: 4px;
+  border-radius: 0 0 var(--list-radius) var(--list-radius);
+  box-shadow:
+    inset 1px 0 0 color-mix(in srgb, var(--g) 25%, transparent),
+    inset -1px 0 0 color-mix(in srgb, var(--g) 25%, transparent),
+    inset 0 -1px 0 color-mix(in srgb, var(--g) 25%, transparent);
+}
+:root.old #group .swipe-row.in-proj .swipe-face {
+  margin: 0 1px;
+}
+:root.old #group:has(.swipe-row):not(:has(.proj-head)) {
+  margin: 0 var(--list-margin);
+  border-radius: var(--list-radius);
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--g) 25%, transparent);
+  background: color-mix(in srgb, var(--g) 9%, var(--bg));
+  padding: 4px 0;
+}
+:root.old .row {
+  width: calc(100% - 8px);
+  margin: 0 4px;
+  padding: 7px 6px 7px 10px;
+  border-radius: calc(var(--list-radius) - 4px);
+}
+:root.old .row.last {
+  background: color-mix(in srgb, var(--rg) 35%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--rg) 80%, transparent);
+}
+:root.old .row.new .row-title {
+  font-weight: 500;
+}
+:root.old .empty-state {
+  padding: 84px 32px 40px;
+}
+:root.old .empty-state .mascot {
+  display: none;
+}
+:root.old .empty-state .empty-ic {
+  width: 56px;
+  height: 56px;
+  border-radius: 18px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--g) 12%, transparent);
+  color: color-mix(in srgb, var(--g) 80%, #fff);
+  margin-bottom: 4px;
+}
+:root.old .empty-state b {
+  font: 600 18px/24px var(--font);
+}
+:root.old #startup strong {
+  font-weight: 600;
+  color: #fff;
+}
+:root.old .box {
+  box-shadow: inset 0 0 0 1px #14141b;
+}
+:root.old .send {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--blue);
+  color: #fff;
+  box-shadow: none;
+}
+:root.old #new-thread {
+  border-radius: 50%;
+  background: var(--blue);
+  color: #fff;
+  box-shadow:
+    0 10px 30px rgb(0 0 0 / 0.48),
+    inset 0 0 0 var(--hair) var(--line-2),
+    var(--highlight);
+}
+:root.old #chat-options {
+  border-radius: var(--r-sm);
+  background: var(--blue);
+  color: #fff;
+  box-shadow:
+    0 10px 30px rgb(0 0 0 / 0.48),
+    inset 0 0 0 var(--hair) var(--line-2),
+    var(--highlight);
+}
+:root.old .dock-btn {
+  border-radius: var(--r-sm);
+  background: var(--control);
+  color: var(--t1);
+  box-shadow: none;
+}
+:root.old .dock-btn.primary,
+:root.old .full-primary,
+:root.old .btn-primary,
+:root.old .idea-add {
+  border-radius: var(--r-sm);
+  background: var(--blue);
+  color: #fff;
+  box-shadow: none;
+}
+:root.old .idea-add:disabled {
+  background: var(--s4);
+  color: var(--t4);
+}
+:root.old .btn-2,
+:root.old .btn-ghost {
+  border-radius: var(--r-sm);
+  background: var(--control);
+  color: var(--t1);
+  box-shadow: none;
+}
+:root.old .btn-danger {
+  border-radius: var(--r-sm);
+  background: #db4b4b;
+  color: #fff;
+  box-shadow: none;
+}
+:root.old #project-pick:not(.colored) {
+  border-radius: 8px;
+  background: #222226;
+  box-shadow:
+    inset 0 0 0 1px #38383d,
+    0 8px 24px rgb(0 0 0 / 0.45);
+  font-weight: 500;
+}
+:root.old #project-pick.colored {
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--project) 24%, var(--bg));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--project) 45%, var(--bg)),
+    0 8px 24px rgb(0 0 0 / 0.45);
+  font-weight: 500;
+}
+:root.old #door h1 {
+  font: 600 22px/28px var(--font);
+}
+:root.old #door .door-go {
+  border-radius: 8px;
+  background: var(--blue);
+  color: #fff;
+  font-weight: 500;
+  box-shadow: none;
+}

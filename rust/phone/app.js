@@ -24,6 +24,15 @@ const uuid = () =>
 const icon = (name, size = 18) =>
   `<svg class="i" style="--s:${size}px" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] ?? ICONS.zap}</svg>`;
 
+/** Your window is on: the phone from before the separate tiles and the mascot. */
+const oldPhone = () => document.documentElement.classList.contains("old");
+
+/** The picture of an empty list. The old phone uses a small icon; the current one uses the mascot. */
+function emptyMark(scene, iconName) {
+  if (oldPhone()) return `<span class="empty-ic">${icon(iconName, 26)}</span>`;
+  return mascot(scene);
+}
+
 // The star of work, as rust-ui/src/spark.rs draws it: arms, their length and their thickness for each picture.
 const STARS = [
   [0, 0, 0],
@@ -104,6 +113,7 @@ const S = {
   project: "all",
   tab: "input",
   open: undefined,
+  last: undefined,
   drafts: {},
   chips: {},
   models: {},
@@ -1174,7 +1184,7 @@ function updateSearchControls() {
   if (cancelBtn) cancelBtn.hidden = !searchFocused && !searchQuery;
 }
 
-function threadRowHtml(thread, groupName, allProjects, query) {
+function threadRowHtml(thread, groupName, allProjects, query, place = "") {
   const isNew = model.isUnread(thread) && groupName !== "archive" && groupName !== "working";
   const archived = model.isArchived(thread);
   const pinned = !!thread.pinnedAt;
@@ -1189,13 +1199,13 @@ function threadRowHtml(thread, groupName, allProjects, query) {
   const titleHtml = query ? highlightMatch(thread.title || "New thread", query) : esc(thread.title || "New thread");
   const canUnread = model.canBeUnread(thread);
   const unreadLabel = isNew ? "Read" : "Unread";
-  return `<div class="swipe-row" data-row-id="${esc(thread.id)}" style="--rg:var(--${groupName === "working" ? "work" : groupName === "archive" ? "arch" : groupName})">
+  return `<div class="swipe-row${place}" data-row-id="${esc(thread.id)}" style="--rg:var(--${groupName === "working" ? "work" : groupName === "archive" ? "arch" : groupName})">
     <div class="swipe-bg" aria-hidden="true">
       ${canUnread ? `<button type="button" class="swipe-act unread" data-row-unread="${esc(thread.id)}">${icon("circle-dot", 18)}<span>${unreadLabel}</span></button>` : "<span></span>"}
       <span class="swipe-reveal">${icon(archived ? "archive-restore" : "archive", 20)}<span>${archived ? "Restore" : "Archive"}</span></span>
     </div>
     <div class="swipe-face">
-      <button type="button" class="row${isNew ? " new" : ""}" data-open="${esc(thread.id)}">
+      <button type="button" class="row${isNew ? " new" : ""}${thread.id === S.last ? " last" : ""}" data-open="${esc(thread.id)}">
         <span class="unread-col">${isNew ? '<i class="unread-dot"></i>' : ""}</span>
         <span class="provider-tile">${logo(thread.modelSelection?.instanceId, 18)}</span>
         <span class="row-body">
@@ -1263,7 +1273,7 @@ function home() {
   syncAppGroup();
   const all = S.project === "all";
   const only = all ? undefined : S.project;
-  const [, , , emptyTitle, emptySub, emptyScene] = GROUPS[S.tab];
+  const [, groupIcon, , emptyTitle, emptySub, emptyScene] = GROUPS[S.tab];
   const scopeKey = `${S.project}|${S.tab}|${searchQuery.trim()}`;
   const animateList = lastHomeScope === scopeKey && !S.open;
   lastHomeScope = scopeKey;
@@ -1297,7 +1307,7 @@ function home() {
     if (!rows.length) {
       rows.push([
         "empty-search",
-        `<div class="empty-state">${mascot("search")}<b>No matches</b><p>Try a different title or project name.</p></div>`,
+        `<div class="empty-state">${emptyMark("search", "search")}<b>No matches</b><p>Try a different title or project name.</p></div>`,
       ]);
     }
     patch($("group"), rows);
@@ -1320,7 +1330,12 @@ function home() {
           `proj:${id}`,
           `<button type="button" class="proj-head tap" data-project="${esc(id)}"><span class="proj-badge">${badge(id, 18)}</span><b class="cut">${esc(nameOf(id))}</b><span class="num">${count}</span></button>`,
         ]);
-        for (const thread of threads) rows.push([thread.id, threadRowHtml(thread, S.tab, false, "")]);
+        threads.forEach((thread, at) =>
+          rows.push([
+            thread.id,
+            threadRowHtml(thread, S.tab, false, "", at === threads.length - 1 ? " in-proj end" : " in-proj"),
+          ]),
+        );
       }
     } else {
       rows = shown.map((t) => [t.id, threadRowHtml(t, S.tab, false, "")]);
@@ -1328,7 +1343,7 @@ function home() {
     if (!currentList.length) {
       rows.push([
         `empty-${S.tab}`,
-        `<div class="empty-state">${mascot(shell.loaded ? emptyScene : net.connected ? "work" : "offline")}<b>${shell.loaded ? esc(emptyTitle) : "Loading…"}</b><p>${shell.loaded ? esc(emptySub) : "Connecting to your laptop."}</p></div>`,
+        `<div class="empty-state">${emptyMark(shell.loaded ? emptyScene : net.connected ? "work" : "offline", groupIcon)}<b>${shell.loaded ? esc(emptyTitle) : "Loading…"}</b><p>${shell.loaded ? esc(emptySub) : "Connecting to your laptop."}</p></div>`,
       ]);
     }
     if (currentList.length > most) {
@@ -3103,6 +3118,7 @@ function show(id) {
   watched = undefined;
   approveAlways = false;
   if (id) {
+    S.last = id;
     void clearThreadNotice(id);
     main = new Talk(id, $("talk"), dock, false);
     fill($("dock"), "");
@@ -4161,7 +4177,12 @@ function drawIdeas() {
     for (const item of mine) rows.push([item.source, ideaRowHtml(item)]);
   }
   if (!openList.length) {
-    rows.push(["none", `<div class="empty-state">${mascot("idea")}<b>${doneList.length ? "No open ideas" : "No ideas yet"}</b><p>Write one below.</p></div>`]);
+    rows.push([
+      "none",
+      oldPhone()
+        ? `<p class="sheet-note">${doneList.length ? "No open ideas." : "No ideas yet. Write one below."}</p>`
+        : `<div class="empty-state">${mascot("idea")}<b>${doneList.length ? "No open ideas" : "No ideas yet"}</b><p>Write one below.</p></div>`,
+    ]);
   }
   if (doneList.length) {
     rows.push([
@@ -5393,8 +5414,12 @@ if (homeScreen) for (const id of ["list", "talk"]) setupPullReload($(id));
 async function readBarColors() {
   try {
     barColors = (await net.ask("slop.barColors", {})) ?? {};
+    try {
+      window.slopLook(await net.ask("slop.look", {}));
+    } catch {
+      // An older window has colors for the projects and no look.
+    }
     changed();
-    window.slopLook(await net.ask("slop.look", {}));
   } catch {
     // Older servers only supply project icons.
   }
@@ -5523,7 +5548,8 @@ addEventListener("online", wake);
 function door(problem) {
   const element = $("door");
   element.hidden = false;
-  element.innerHTML = `${mascot("lock", 148)}
+  const mark = oldPhone() ? `<img class="door-icon" src="/phone/icon-180.png" alt="">` : mascot("lock", 148);
+  element.innerHTML = `${mark}
     <h1>Slop Factory</h1>
     <p class="door-sub">Connect this phone</p>
     <div class="door-steps">

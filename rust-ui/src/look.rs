@@ -595,8 +595,9 @@ pub fn for_phone(choice: &Choice) -> serde_json::Value {
     };
     // The page knows no square corners.
     let corners = if choice.bend() == Corners::Square { Corners::Sharp } else { choice.bend() };
+    // `old` is the phone from before the separate tiles and glass keys, on with Your window.
     serde_json::json!({
-        "mode": choice.mode, "corners": corners, "mascot": choice.mascot,
+        "mode": choice.mode, "corners": corners, "mascot": choice.mascot, "old": choice.old_chrome,
         "dark": side(true), "light": side(false),
     })
 }
@@ -891,5 +892,7 @@ mod tests {
             let line = format!("--{name}: {};", color.as_str().unwrap());
             assert!(page.contains(&line), "{look:#}");
         }
+        assert_eq!(look["old"].as_bool(), Some(false));
+        assert_eq!(for_phone(&Choice::yours())["old"].as_bool(), Some(true));
     }
 }
