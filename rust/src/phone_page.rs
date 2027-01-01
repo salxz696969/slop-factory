@@ -27,7 +27,8 @@ macro_rules! mark {
     };
 }
 
-/// White agent marks at `/phone/agents/<driver>.svg`. The sparkle is `/phone/gemini.svg`.
+/// White agent marks at `/phone/agents/<driver>.svg`, including Gemini CLI.
+/// Google's four-color sparkle stays at `/phone/gemini.svg`.
 fn agent_svg(path: &str) -> Option<&'static [u8]> {
     let name = path.strip_prefix("/phone/agents/")?.strip_suffix(".svg")?;
     let svg = match name {
@@ -35,6 +36,7 @@ fn agent_svg(path: &str) -> Option<&'static [u8]> {
         "cline" => mark!("-2 0 96 96", "cline"),
         "copilot" => mark!("0 0 16 16", "copilot"),
         "droid" => mark!("0 0 900 900", "droid"),
+        "gemini" => mark!("0 0 24 24", "gemini"),
         "goose" => mark!("0 0 24 24", "goose"),
         "grok" => mark!("0 0 16 16", "grok"),
         "junie" => mark!("0 0 40 40", "junie"),
@@ -86,7 +88,7 @@ pub fn register(registry: &mut Registry) {
         };
         Ok(Ok(update(call.payload["start"] == true).to_string()))
     });
-    for path in ["/", "/pair", "/sw.js", "/phone/{file}"] {
+    for path in ["/", "/pair", "/sw.js", "/phone/{file}", "/phone/agents/{file}"] {
         registry.route(MethodFilter::GET, path, None, serve);
     }
 }

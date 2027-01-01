@@ -635,6 +635,7 @@ const isClaude = (id) => provider(id)?.driver === "claudeAgent";
 const LOGO_COLOR = {
   codex: "#10a37f",
   cursor: "#00b8db",
+  gemini: "#4285f4",
   copilot: "#3fb950",
   opencode: "#5b9bbd",
   qwen: "#4c6fff",
@@ -652,7 +653,8 @@ const LOGO_COLOR = {
 
 const logo = (id, size = 16) => {
   const driver = provider(id)?.driver;
-  if (driver === "antigravity" || driver === "gemini") {
+  // Google keeps the four-color sparkle. Gemini CLI uses its own mark, tinted below.
+  if (driver === "antigravity") {
     return `<img class="brand" style="--s:${size}px" src="/phone/gemini.svg" width="${size}" height="${size}" alt="">`;
   }
   const sign = { claudeAgent: "\ue001", codex: "\ue000", cursor: "\ue002" }[driver];

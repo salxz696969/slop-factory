@@ -259,13 +259,13 @@ fn split_trailing_effort(name: &str) -> (&str, Option<&str>) {
     if head.is_empty() { (trimmed, None) } else { (head, Some(label)) }
 }
 
-/// The mark of an agent, in its own color. Gemini is Google's four-color sparkle.
+/// The mark of an agent, in its own color. Google keeps the four-color sparkle. Gemini CLI has its own mark.
 pub fn brand(driver: &str) -> Option<(Icon, Color32)> {
     let icon = match driver {
         "claudeAgent" => Icon('\u{e001}'),
         "codex" => Icon('\u{e000}'),
         "cursor" => Icon('\u{e002}'),
-        "antigravity" | "gemini" => Icon('\u{e003}'),
+        "antigravity" => Icon('\u{e003}'),
         other => return theme::agent_mark(other).map(|icon| (icon, logo_color(other))),
     };
     Some((icon, logo_color(driver)))
@@ -290,7 +290,7 @@ fn logo_color(driver: &str) -> Color32 {
         "vibe" => 0xfa520f,
         "junie" => 0xfe315d,
         "goose" => 0xf5a524,
-        // Passed through only so a missing program can fade the four-color sparkle.
+        // Google only uses this blue to fade the four-color sparkle. Gemini CLI wears it on its own mark.
         "antigravity" | "gemini" => 0x4285f4,
         _ => return theme::text(),
     };
