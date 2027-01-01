@@ -2,7 +2,7 @@
 
 **Settings → Appearance** changes everything at once, and **Surprise me** picks for you. **Reset** goes back to your window.
 
-- **Your window**: on, this is the window from before the list of themes. The Home tab has its name, the tools sit at the right of the top bar, the heading is one line, the list has a New thread row, the send button is a circle, and RAM, CPU, GPU, Wi-Fi and disk stand under the chat with Usage at the right. Turning it on sets the rest of that window too. The phone wears it too: chats in one panel, flat buttons, and a round send button with a white arrow. Off, those parts are the current ones.
+- **Your window**: on, this is the window from before the list of themes. The Home tab has its name, the tools sit at the right of the top bar, the heading is one line, the list has a New thread row and the old colored thread tabs, the send button is a circle, and RAM, CPU, GPU, Wi-Fi and disk stand under the chat with Usage at the right. Turning it on sets the rest of that window too. The phone wears it too: chats in one panel, flat buttons, and a round send button with a white arrow. Off, those parts are the current ones.
 - **Layout**: **Messages** has the projects at the left and the agents like mails. **Studio** has the projects as tabs at the top.
 - **Theme**: 17 themes, each in light and dark. **Your colors** is the window from before that list. **Light or dark** can follow your computer.
 - **Background**: 18 moving pictures behind the chat, or none.

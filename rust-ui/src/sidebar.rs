@@ -1,5 +1,6 @@
 //! The list of agents, as a mail program shows its mail: those that need the person first, then those at work, then the
 //! rest by time. Each agent has a face, the title of its thread, and a line about where it stands.
+//! With Your window on, that list is the older one: a card for each project, and a colored tab for each thread.
 
 use crate::actions::{Done, Renaming};
 use crate::app::{App, FOOTER, HEADER};
@@ -11,9 +12,10 @@ use crate::peek::Keyed;
 use crate::pets::Mood;
 use crate::reader::Hint;
 use crate::rows::Place;
-use crate::theme::{self, icons, sm, tint, xs};
+use crate::theme::{self, Icon, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Sense, Ui, pos2, vec2};
 use serde_json::json;
+use std::collections::HashSet;
 
 const ROW: f32 = 56.0;
 /// The buttons that answer an agent from its row.
@@ -35,6 +37,105 @@ const SLEEPS_AFTER: i64 = 3 * 60 * 60 * 1000;
 
 /// The groups from the top of the list down.
 const ORDER: [Group; 3] = [Group::Input, Group::Working, Group::Done];
+
+/// The groups of the old list, from the top down: done, then what waits, then what works, then Archive.
+const OLD_ORDER: [Group; 4] = [Group::Done, Group::Input, Group::Working, Group::Archive];
+const OLD_HEAD: f32 = 36.0;
+const OLD_ROW: f32 = 56.0;
+const OLD_PROJECT_HEAD: f32 = 34.0;
+const OLD_GAP: f32 = 10.0;
+const OLD_GROUP_GAP: f32 = 6.0;
+const OLD_PAD: f32 = 6.0;
+const OLD_EMPTY: f32 = 34.0;
+
+/// The letters of the old list stay at 400, 500 and 600. `Type::weight` makes 500 and 600 heavier for the new one.
+fn weighed(mut look: crate::theme::Type, weight: f32) -> crate::theme::Type {
+    look.weight = weight;
+    look
+}
+
+fn old_look(group: Group) -> (Icon, Color32) {
+    match group {
+        Group::Done => (icons::CHECK, theme::success()),
+        Group::Input => (icons::MESSAGE_CIRCLE_QUESTION_MARK, theme::warning()),
+        Group::Working => (icons::LOADER, theme::info()),
+        Group::Archive => (icons::ARCHIVE, theme::gray()),
+    }
+}
+
+fn old_key(project: &str, group: Group) -> String {
+    format!("{project}\0{group:?}")
+}
+
+fn old_shut() -> egui::Id {
+    egui::Id::unique("old groups shut")
+}
+
+fn old_archives() -> egui::Id {
+    egui::Id::unique("old archives open")
+}
+
+/// Archive starts closed. The other groups start open. Neither is written down.
+fn old_group_closed(ctx: &egui::Context, project: &str, group: Group) -> bool {
+    let key = old_key(project, group);
+    let (id, open) = if group == Group::Archive { (old_archives(), true) } else { (old_shut(), false) };
+    let held = ctx.data(|data| data.get_temp::<HashSet<String>>(id).unwrap_or_default());
+    if open { !held.contains(&key) } else { held.contains(&key) }
+}
+
+fn turn_old_group(ctx: &egui::Context, project: &str, group: Group) {
+    let key = old_key(project, group);
+    let id = if group == Group::Archive { old_archives() } else { old_shut() };
+    ctx.data_mut(|data| {
+        let mut held = data.get_temp::<HashSet<String>>(id).unwrap_or_default();
+        if !held.remove(&key) {
+            held.insert(key);
+        }
+        data.insert_temp(id, held);
+    });
+}
+
+fn band_height(rows: usize) -> f32 {
+    if rows == 0 { OLD_HEAD } else { OLD_HEAD + rows as f32 * OLD_ROW + 4.0 }
+}
+
+fn old_waiting(painter: &egui::Painter, right: f32, y: f32, waiting: usize) -> f32 {
+    let count = weighed(sm(theme::warning_text()).size(10.0, 10.0), 500.0).lay(painter, &waiting.to_string(), 40.0);
+    let wide = (count.size().x + 8.0).max(16.0);
+    let badge = Rect::from_min_size(pos2(right - wide, y - 8.0), vec2(wide, 16.0));
+    theme::fill(painter, badge, 4.0, tint(theme::warning(), 0.16));
+    painter.galley(badge.center() - count.size() / 2.0, count, theme::warning_text());
+    badge.left() - 6.0
+}
+
+fn old_card_ink(accent: Option<Color32>, active: bool) -> (Color32, Color32) {
+    match (accent, active) {
+        (Some(color), true) => (tint(color, 0.10), tint(color, 0.45)),
+        (Some(color), false) => (tint(color, 0.045), tint(color, 0.18)),
+        (None, true) => (tint(theme::text(), 0.045), tint(theme::text(), 0.22)),
+        (None, false) => (tint(theme::text(), 0.025), tint(theme::text(), 0.10)),
+    }
+}
+
+/// One status group inside an old project card.
+struct OldBand {
+    group: Group,
+    threads: Vec<Thread>,
+    shown: Vec<Thread>,
+    closed: bool,
+}
+
+/// One project card in the old list.
+struct OldCard {
+    project: String,
+    active: bool,
+    closed: bool,
+    empty: bool,
+    height: f32,
+    bands: Vec<OldBand>,
+    /// Threads that stay on the card while the project itself is closed.
+    kept: Vec<Thread>,
+}
 
 /// What stands in the list, from the top down.
 enum Line {
@@ -196,8 +297,12 @@ impl App {
         egui::ScrollArea::vertical().id_salt("threads").auto_shrink(false).show(&mut inside, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             if !self.search_list(ui, &projects) {
-                self.agents(ui, list);
-                self.outside_list(ui, list.width());
+                if crate::look::current().old_chrome {
+                    self.old_cards(ui, list);
+                } else {
+                    self.agents(ui, list);
+                    self.outside_list(ui, list.width());
+                }
             }
             ui.add_space(8.0);
         });
@@ -665,6 +770,528 @@ impl App {
         }
     }
 
+    /// Project cards, each with its colored groups and thread tabs.
+    fn old_cards(&mut self, ui: &mut Ui, list: Rect) {
+        let projects = self.list_projects();
+        if projects.is_empty() {
+            self.old_home_card(ui, list);
+            return;
+        }
+        let cards: Vec<OldCard> = projects.iter().map(|project| self.old_card(ui.ctx(), project)).collect();
+        let total: f32 = cards.iter().map(|card| card.height + OLD_GAP).sum();
+        let (canvas, _) = ui.allocate_exact_size(vec2(list.width(), total.max(1.0)), Sense::hover());
+        let wide = (canvas.width() - 10.0).max(40.0);
+        let mut top = canvas.top();
+        for card in cards {
+            let place = Rect::from_min_size(pos2(canvas.left() + 5.0, top), vec2(wide, card.height));
+            top += card.height + OLD_GAP;
+            if ui.is_rect_visible(place.expand(40.0)) || self.switcher.is_some() {
+                self.draw_old_card(ui, place, card);
+            }
+        }
+    }
+
+    fn old_card(&self, ctx: &egui::Context, project: &str) -> OldCard {
+        let active = self.project_id().as_deref() == Some(project);
+        let (outside, _) = self.outside_of(project);
+        let open = self.open.clone();
+        let bands = OLD_ORDER
+            .into_iter()
+            .filter_map(|group| self.band_of(ctx, project, group, active, &outside, open.as_deref()))
+            .collect::<Vec<_>>();
+        let empty = bands.iter().all(|band| band.threads.is_empty());
+        let closed = self.stored.projects_closed.contains(project);
+        let kept = if closed {
+            bands
+                .iter()
+                .flat_map(|band| &band.threads)
+                .filter(|thread| self.stays(thread, open.as_deref()))
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let height = self.old_card_height(closed, empty, &bands, kept.len());
+        OldCard { project: project.to_owned(), active, closed, empty, height, bands, kept }
+    }
+
+    fn stays(&self, thread: &Thread, open: Option<&str>) -> bool {
+        open == Some(thread.id.as_str()) || self.is_marked(&thread.id)
+    }
+
+    fn old_card_height(&self, closed: bool, empty: bool, bands: &[OldBand], kept: usize) -> f32 {
+        if closed {
+            return OLD_PROJECT_HEAD + kept as f32 * OLD_ROW;
+        }
+        if empty {
+            return OLD_PROJECT_HEAD + if self.shell.loaded { OLD_EMPTY } else { 0.0 };
+        }
+        let bodies: f32 = bands.iter().map(|band| band_height(band.shown.len())).sum();
+        let gaps = bands.len().saturating_sub(1) as f32 * OLD_GROUP_GAP;
+        OLD_PROJECT_HEAD + bodies + gaps + OLD_PAD
+    }
+
+    fn band_of(
+        &self,
+        ctx: &egui::Context,
+        project: &str,
+        group: Group,
+        active: bool,
+        outside: &[Thread],
+        open: Option<&str>,
+    ) -> Option<OldBand> {
+        let mut threads: Vec<Thread> = self.shell.listed(&[project], group).into_iter().cloned().collect();
+        for thread in outside.iter().filter(|thread| thread.group() == group) {
+            if threads.iter().all(|known| known.id != thread.id) {
+                threads.push(thread.clone());
+            }
+        }
+        if group == Group::Done {
+            threads.sort_by_key(|thread| (thread.pinned_at.is_none(), -thread.finished_at(), thread.id.clone()));
+        }
+        if !active && threads.is_empty() {
+            return None;
+        }
+        let closed = old_group_closed(ctx, project, group);
+        let shown = if closed {
+            threads.iter().filter(|thread| self.stays(thread, open)).cloned().collect()
+        } else {
+            threads.clone()
+        };
+        Some(OldBand { group, threads, shown, closed })
+    }
+
+    fn old_accent(&self, project: &str) -> Option<Color32> {
+        if self.is_laptop(project) {
+            None
+        } else {
+            self.shell.project(project).map(|project| self.project_color(project))
+        }
+    }
+
+    fn draw_old_card(&mut self, ui: &mut Ui, card: Rect, block: OldCard) {
+        let painter = ui.painter().clone();
+        let accent = self.old_accent(&block.project);
+        let (fill, line) = old_card_ink(accent, block.active);
+        theme::fill(&painter, card, 12.0, fill);
+        theme::outline(&painter, card, 12.0, line);
+        let head = card.with_max_y(card.top() + OLD_PROJECT_HEAD);
+        let toggled = self.old_head(ui, head, &block, accent);
+        if toggled {
+            let id = block.project.clone();
+            if !self.stored.projects_closed.remove(&id) {
+                self.stored.projects_closed.insert(id);
+            }
+        }
+        if block.closed {
+            self.draw_kept(ui, card, head, &block.kept);
+            return;
+        }
+        if block.empty {
+            self.old_empty(ui, card, head, &block);
+            return;
+        }
+        let mut y = head.bottom();
+        let width = card.width() - 10.0;
+        let project = block.project.clone();
+        for band in block.bands {
+            let height = band_height(band.shown.len());
+            self.draw_old_band(ui, pos2(card.left() + 5.0, y), width, &project, band);
+            y += height + OLD_GROUP_GAP;
+        }
+    }
+
+    fn draw_kept(&mut self, ui: &mut Ui, card: Rect, head: Rect, kept: &[Thread]) {
+        for (place, thread) in kept.iter().enumerate() {
+            let row = Rect::from_min_size(
+                pos2(card.left() + 9.0, head.bottom() + place as f32 * OLD_ROW + 1.0),
+                vec2((card.width() - 18.0).max(40.0), 54.0),
+            );
+            self.reveal(ui, row, thread);
+            if ui.is_rect_visible(row) {
+                self.status.drawn.thread_rows = true;
+                self.old_tab(ui, row, thread, old_look(thread.group()).1);
+            }
+        }
+    }
+
+    /// The name of the project. A click closes the card. Gives whether it was clicked, and not the plus.
+    fn old_head(&mut self, ui: &mut Ui, head: Rect, block: &OldCard, accent: Option<Color32>) -> bool {
+        let project = &block.project;
+        let response = ui.interact(head, ui.scope_id().with(("old project", project)), Sense::click());
+        let painter = ui.painter().clone();
+        let hovered = self.switcher.is_none() && (response.hovered() || ui.rect_contains_pointer(head));
+        if hovered {
+            let pill = Rect::from_min_size(head.min + vec2(4.0, 4.0), vec2(head.width() - 8.0, OLD_PROJECT_HEAD - 8.0));
+            let light = accent.map_or(theme::hover(), |color| tint(color, 0.16));
+            theme::fill(&painter, pill, 8.0, light);
+        }
+        crate::keyboard::ring(&painter, &response, 12.0);
+        let goal = f32::from(u8::from(!block.closed));
+        let share = motion::toward(ui.ctx(), response.id.with("opens"), goal, motion::FOLD);
+        let arrow = Icon::settled(&painter, pos2(head.right() - 16.0, head.center().y), 14.0);
+        motion::chevron(&painter, arrow, 14.0, theme::muted(), share);
+
+        let name = self.project_name(project);
+        let plus_rect = square(head.right() - 50.0, head.center().y - 11.0, 22.0);
+        let mut right = head.right() - 28.0;
+        let mut on_plus = false;
+        if hovered {
+            let tip = format!("New thread in {name}");
+            let button = icon_control(ui, plus_rect, &tip, icons::PLUS, 14.0, theme::muted());
+            let button = if block.active { button.keys(self, &tip, "chat.new") } else { button.hint(tip) };
+            on_plus = button.hovered();
+            if button.clicked() {
+                self.log_command("chat.new", None);
+                self.new_agent_in(project);
+            }
+            right = plus_rect.left() - 4.0;
+        }
+        let waiting = self.shell.waiting(project);
+        if waiting > 0 {
+            right = old_waiting(&painter, right, head.center().y, waiting);
+        }
+        self.project_icon(ui, square(head.left() + 10.0, head.center().y - 8.0, 16.0), project);
+        let color = if block.active || hovered { theme::text() } else { tint(theme::text(), 0.85) };
+        let weight = if block.active { 600.0 } else { 500.0 };
+        let room = (right - head.left() - 36.0).max(20.0);
+        weighed(sm(color), weight).within(&painter, pos2(head.left() + 32.0, head.top() + 8.0), &name, room);
+        let (enabled, open_now) = (ui.is_enabled(), !block.closed);
+        let label = name.clone();
+        response.widget_info(move || {
+            let state = if open_now { "open" } else { "closed" };
+            egui::WidgetInfo::selected(egui::Role::Button, enabled, open_now, format!("{label}, {state}"))
+        });
+        if !self.is_laptop(project)
+            && let Some(tab) = self.stored.tabs.iter().find(|tab| &tab.project == project).map(|tab| tab.id.clone())
+        {
+            let menu = egui::Popup::context_menu(&response).frame(crate::title_menu::frame());
+            menu.show(|ui| self.tab_menu(ui, &tab));
+        }
+        let origin = ui.input(|input| input.pointer.press_origin());
+        let press_on_plus = origin.is_some_and(|pos| plus_rect.contains(pos));
+        response.on_hover_cursor(CursorIcon::PointingHand).clicked() && !on_plus && !press_on_plus
+    }
+
+    fn old_empty(&mut self, ui: &mut Ui, card: Rect, head: Rect, block: &OldCard) {
+        if !self.shell.loaded {
+            return;
+        }
+        let place = Rect::from_min_size(pos2(card.left() + 5.0, head.bottom()), vec2(card.width() - 10.0, OLD_EMPTY));
+        let response = ui.interact(place, ui.scope_id().with(("old empty", &block.project)), Sense::click());
+        let name = self.project_name(&block.project);
+        let text = if block.active { format!("No threads in {name} yet") } else { "No threads yet".into() };
+        let color = if response.hovered() { theme::muted() } else { tint(theme::muted(), 0.6) };
+        let galley = xs(color).lay(ui.painter(), &text, (place.width() - 16.0).max(20.0));
+        ui.painter().galley(place.center() - galley.size() / 2.0, galley, color);
+        if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+            self.log_command("chat.new", None);
+            self.new_agent_in(&block.project);
+        }
+    }
+
+    fn draw_old_band(&mut self, ui: &mut Ui, at: Pos2, width: f32, project: &str, band: OldBand) {
+        let height = band_height(band.shown.len());
+        let panel = Rect::from_min_size(at, vec2(width, height));
+        let (icon, color) = old_look(band.group);
+        let painter = ui.painter().clone();
+        let selected = band.shown.iter().any(|thread| self.is_thread_in_main(&thread.id));
+        let (fill, line) = if selected { (0.18, 0.65) } else { (0.09, 0.25) };
+        theme::fill(&painter, panel, 10.0, tint(color, fill));
+        let bare = band.shown.is_empty();
+        let head = if bare { panel } else { panel.with_max_y(panel.top() + OLD_HEAD) };
+        let response = ui.interact(head, ui.scope_id().with(("old group", project, band.group)), Sense::click());
+        if response.hovered() {
+            let light = Rect::from_min_size(panel.min + vec2(4.0, 5.0), vec2(width - 8.0, OLD_HEAD - 6.0));
+            theme::fill(&painter, light, 7.0, tint(color, 0.18));
+        }
+        theme::outline(&painter, panel, 10.0, tint(color, line));
+        crate::keyboard::ring(&painter, &response, 10.0);
+        icon.draw(&painter, Icon::settled(&painter, panel.min + vec2(20.0, 20.0), 14.0), 14.0, color);
+        let weight = if selected { 600.0 } else { 500.0 };
+        let name = weighed(sm(theme::text()), weight).at(&painter, panel.min + vec2(35.0, 10.0), band.group.name());
+        let count = band.threads.len().to_string();
+        let count_width =
+            weighed(xs(tint(theme::text(), 0.7)), weight).at(&painter, panel.min + vec2(43.0 + name, 12.0), &count);
+        self.old_group_keys(ui, &painter, panel, name + count_width, project, &band);
+        let share = f32::from(u8::from(!band.closed));
+        let arrow = Icon::settled(&painter, pos2(panel.right() - 21.0, panel.top() + 20.0), 14.0);
+        motion::chevron(&painter, arrow, 14.0, theme::muted(), share);
+        let (enabled, open_now) = (ui.is_enabled(), !band.closed);
+        let label = band.group.name();
+        response.widget_info(|| {
+            let state = if open_now { "open" } else { "closed" };
+            egui::WidgetInfo::selected(egui::Role::Button, enabled, open_now, format!("{label}, {state}"))
+        });
+        let verb = if band.closed { "Expand" } else { "Collapse" };
+        let hint = format!("{verb} {label}");
+        if response.on_hover_cursor(CursorIcon::PointingHand).hint(hint).clicked() {
+            turn_old_group(ui.ctx(), project, band.group);
+        }
+        let row_width = width - 8.0;
+        let mut top = panel.top() + OLD_HEAD + 1.0;
+        for thread in &band.shown {
+            let row = Rect::from_min_size(pos2(panel.left() + 4.0, top), vec2(row_width, 54.0));
+            top += OLD_ROW;
+            self.reveal(ui, row, thread);
+            if ui.is_rect_visible(row) {
+                self.status.drawn.thread_rows = true;
+                self.old_tab(ui, row, thread, color);
+            }
+        }
+    }
+
+    fn old_group_keys(&self, ui: &Ui, painter: &egui::Painter, panel: Rect, taken: f32, project: &str, band: &OldBand) {
+        let active = self.project_id().as_deref() == Some(project);
+        if !active || band.threads.is_empty() {
+            return;
+        }
+        let response_hovered = ui.rect_contains_pointer(panel.with_max_y(panel.top() + OLD_HEAD));
+        if !response_hovered && !self.reveals_keys() {
+            return;
+        }
+        let Some((command, _)) = crate::commands::FIRST.iter().find(|(_, known)| *known == band.group) else { return };
+        let keys = self.shortcuts.label(command);
+        if keys.is_empty() {
+            return;
+        }
+        let room = panel.width() - taken - 84.0;
+        crate::bar::keys(painter, panel.right() - 36.0, panel.top() + 20.0, room, &keys, true);
+    }
+
+    fn reveal(&mut self, ui: &Ui, row: Rect, thread: &Thread) {
+        if self.switcher.as_mut().is_some_and(|list| list.goes_to(&thread.id)) {
+            ui.scroll_to_rect(row.expand(8.0), None);
+        }
+    }
+
+    /// A thread tab: radius 6, filled with the color of its group.
+    fn old_tab(&mut self, ui: &mut Ui, rect: Rect, thread: &Thread, color: Color32) {
+        let response = ui.interact(rect, ui.scope_id().with(("thread", &thread.id)), Sense::click_and_drag());
+        let hovered = self.switcher.is_none()
+            && self.thread_drag.is_none()
+            && (response.hovered() || ui.rect_contains_pointer(rect));
+        let open = self.is_thread_in_main(&thread.id);
+        let focused = open && self.focused_thread() == Some(thread.id.as_str());
+        let draft = !open && self.has_draft(&thread.id);
+        let painter = ui.painter().clone();
+        if focused {
+            theme::fill(&painter, rect, 6.0, tint(color, 0.35));
+            theme::outline(&painter, rect, 6.0, tint(color, 0.8));
+        } else if open {
+            theme::fill(&painter, rect, 6.0, tint(color, 0.24));
+            theme::outline(&painter, rect, 6.0, tint(color, 0.5));
+        } else if hovered || self.is_marked(&thread.id) {
+            theme::fill(&painter, rect, 6.0, tint(color, 0.18));
+        } else if draft {
+            theme::fill(&painter, rect, 6.0, tint(theme::warning(), 0.04));
+        }
+        crate::keyboard::ring(&painter, &response, 6.0);
+        let title = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + 32.0));
+        let renames = self.rename_field(ui, title, &thread.id);
+        let on_button = if renames { false } else { self.old_title(ui, &painter, rect, thread, color, hovered) };
+        self.old_account(&painter, rect, thread);
+        if renames {
+            return;
+        }
+        let is_own = thread.outside.is_none();
+        let response = response.on_hover_cursor(CursorIcon::PointingHand);
+        egui::Popup::context_menu(&response).show(|ui| match is_own {
+            true => self.thread_menu(ui, &thread.id),
+            false => self.outside_menu(ui, thread),
+        });
+        if hovered && !on_button {
+            self.thread_card(ui, rect, thread);
+        }
+        if response.drag_started_by(egui::PointerButton::Primary) && self.thread_drag.is_none() && !on_button {
+            self.thread_drag = Some(crate::multi::ThreadDrag {
+                thread_id: thread.id.clone(),
+                title: thread.title.clone(),
+                project_id: thread.project_id.clone(),
+            });
+        }
+        if response.clicked() && !on_button {
+            self.switcher = None;
+            if self.is_multi_chat() {
+                self.select_thread_in_multi(&thread.id);
+            } else {
+                self.go_to_thread(&thread.id);
+            }
+        }
+        if response.double_clicked() && is_own && !on_button {
+            let text = thread.title.clone();
+            self.renaming = Some(Renaming { thread: thread.id.clone(), text, started: false, tries: 0 });
+        }
+    }
+
+    /// The title and its signs. Gives whether the mouse is on a button in the tab.
+    fn old_title(
+        &mut self,
+        ui: &Ui,
+        painter: &egui::Painter,
+        rect: Rect,
+        thread: &Thread,
+        color: Color32,
+        hovered: bool,
+    ) -> bool {
+        let open = self.is_thread_in_main(&thread.id);
+        let draft = !open && self.has_draft(&thread.id);
+        let unread = thread.is_unread() && !open;
+        let is_own = thread.outside.is_none();
+        let archives = hovered && thread.group() != Group::Archive && is_own;
+        let width = if archives {
+            rect.width() - 44.0
+        } else if unread || hovered {
+            rect.width() - 34.0
+        } else {
+            rect.width() - 26.0
+        };
+        let mut left = 10.0;
+        if let Some(warning) = self.cache_warning(thread) {
+            icons::CLOCK.at(painter, rect.min + vec2(left, 12.0), 12.0, warning.color());
+            left += 18.0;
+        }
+        let pinned = thread.pinned_at.map(|_| (icons::PIN, tint(theme::muted(), 0.65)));
+        let unsent = draft.then_some((icons::SQUARE_PEN, theme::warning_text()));
+        let mut on_button = false;
+        for (icon, ink) in pinned.into_iter().chain(unsent) {
+            if icon == icons::PIN {
+                let spot = Rect::from_center_size(rect.min + vec2(left + 6.0, 18.0), vec2(16.0, 16.0));
+                let spot = ui.interact(spot, ui.scope_id().with(("unpin", &thread.id)), Sense::click());
+                let spot = spot.on_hover_cursor(CursorIcon::PointingHand);
+                let spot = if open { spot.keys(self, "Unpin", "thread.pin") } else { spot.hint("Unpin") };
+                on_button |= spot.hovered();
+                if spot.clicked() {
+                    let command = json!({ "type": "thread.unpin", "threadId": thread.id });
+                    self.command("The thread was not unpinned", command);
+                }
+            }
+            icon.at(painter, rect.min + vec2(left, 12.0), 12.0, ink);
+            left += 18.0;
+        }
+        let room = if hovered && draft { width - 26.0 } else { width };
+        let weight = match (open, unread) {
+            (true, _) => 600.0,
+            (_, true) => 500.0,
+            _ => 400.0,
+        };
+        weighed(sm(theme::text()), weight).within(
+            painter,
+            rect.min + vec2(left, 8.0),
+            &thread.title,
+            (room - left).max(20.0),
+        );
+        if archives {
+            let place = square(rect.right() - 30.0, rect.top() + 6.0, 24.0);
+            let name = "Move to Archive";
+            let button = icon_control(ui, place, name, icons::ARCHIVE, 14.0, theme::muted());
+            let button = if open { button.keys(self, name, "thread.settle") } else { button.hint(name) };
+            on_button |= button.hovered();
+            if button.clicked() {
+                self.log_command("thread.settle", None);
+                self.set_settled(&thread.id, true);
+            }
+        } else if open {
+            self.peek.record(rect, "thread.settle");
+        }
+        if hovered && draft {
+            let cross = square(rect.right() - if archives { 56.0 } else { 36.0 }, rect.top() + 6.0, 24.0);
+            let button = icon_button(ui, cross, "Discard draft", icons::X, 14.0, theme::muted());
+            on_button |= button.hovered();
+            if button.clicked() {
+                self.discard_draft(&thread.id);
+            }
+        } else if unread && !archives {
+            painter.circle_filled(pos2(rect.right() - 14.0, rect.top() + 18.0), 4.0, color);
+        }
+        on_button
+    }
+
+    fn old_account(&self, painter: &egui::Painter, rect: Rect, thread: &Thread) {
+        let mut x = rect.left() + 10.0;
+        let line = rect.top() + 30.0;
+        if thread.reason().is_none() {
+            let account = match &thread.outside {
+                Some(outside) => outside.agent.clone(),
+                None => {
+                    let known = Some(&thread.provider_instance_id).filter(|id| !id.is_empty());
+                    self.config.account_name(known.unwrap_or(&thread.model_selection.instance_id))
+                }
+            };
+            if !account.is_empty() {
+                x += xs(theme::muted()).within(painter, pos2(x, line), &account, 110.0) + 6.0;
+                x += xs(theme::muted()).at(painter, pos2(x, line), "·") + 6.0;
+            }
+        }
+        self.old_line(painter, pos2(x, line), (rect.right() - x - 8.0).max(20.0), thread);
+    }
+
+    /// The short state on the second line of an old tab: a badge or an icon, then a few words.
+    fn old_line(&self, painter: &egui::Painter, at: Pos2, width: f32, thread: &Thread) {
+        let status = thread.status();
+        let center = at + vec2(7.0, 8.0);
+        let round = |ink: Color32, sign: &str| {
+            painter.circle_filled(center, 6.4, ink);
+            let sign = xs(theme::surface()).size(10.0, 10.0).weight(800.0).lay(painter, sign, 20.0);
+            painter.galley(center - sign.size() / 2.0, sign, theme::surface());
+        };
+        let since = thread.activity_run_started_at.or(thread.latest_run_started_at);
+        let room = (width - 18.0).max(20.0);
+        let (text, ink) = match status {
+            Status::Ready => {
+                xs(theme::muted()).within(painter, at, &clock::ago(thread.active_at(), self.now), width);
+                return;
+            }
+            Status::Approval => {
+                icons::SHIELD.draw(painter, center, 14.0, theme::warning_text());
+                ("Approval".to_owned(), theme::warning_text())
+            }
+            Status::Input | Status::Action => {
+                round(theme::warning(), "?");
+                let word = if status == Status::Input { "Input" } else { "Action" };
+                (word.to_owned(), theme::warning())
+            }
+            Status::Request => {
+                round(theme::warning(), "?");
+                ("Request".to_owned(), theme::warning())
+            }
+            Status::Failed => {
+                round(theme::error_text(), "!");
+                ("Failed".to_owned(), theme::error_text())
+            }
+            Status::Limited => {
+                round(theme::warning_text(), "!");
+                ("Limited".to_owned(), theme::warning_text())
+            }
+            Status::Stopped => {
+                round(theme::warning(), "!");
+                ("Stopped".to_owned(), theme::warning())
+            }
+            Status::Asks | Status::Unfinished => {
+                round(theme::warning(), if status == Status::Asks { "?" } else { "!" });
+                let why = thread.reason().unwrap_or_default();
+                weighed(xs(theme::warning()), 500.0).within(painter, at + vec2(18.0, 0.0), &why, room);
+                return;
+            }
+            Status::Unchecked => {
+                round(theme::warning(), "?");
+                ("Not checked".to_owned(), theme::warning())
+            }
+            Status::Checking | Status::Waiting => {
+                icons::CLOCK.draw(painter, center, 14.0, theme::muted());
+                let word = if status == Status::Checking { "Checking" } else { "Waiting" };
+                (word.to_owned(), theme::muted())
+            }
+            Status::Preparing | Status::Working => {
+                icons::CIRCLE_DASHED.draw(painter, center, 14.0, theme::info_text());
+                let name = if status == Status::Working { "Working" } else { "Preparing" };
+                let since = since.map(|since| format!(" {}", clock::running(since, self.now)));
+                (format!("{name}{}", since.unwrap_or_default()), theme::info_text())
+            }
+        };
+        weighed(xs(ink), 500.0).within(painter, at + vec2(18.0, 0.0), &text, room);
+    }
+
     /// Whether Ctrl+Tab is at this thread now.
     fn is_marked(&self, thread: &str) -> bool {
         self.switcher.as_ref().is_some_and(|list| list.marked() == Some(thread))
@@ -1111,5 +1738,16 @@ mod tests {
         app.show_all_projects(false);
         mouse.draw(&mut app, 1.0, Vec::new());
         assert_eq!(app.rows.keys(), ["c"]);
+    }
+
+    #[test]
+    fn your_window_opens_a_thread_from_its_tab() {
+        let mut app = with_threads(2);
+        app.stored.look = crate::look::Choice::yours();
+        let mut mouse = shown(&mut app);
+        assert!(app.status.drawn.thread_rows);
+        let row = crate::tabs::TABS + SHORT_TOOLS + 34.0 + OLD_PROJECT_HEAD + OLD_HEAD + 1.0 + OLD_ROW;
+        mouse.click(&mut app, pos2(80.0, row + 20.0), 0.5);
+        assert_eq!(app.open.as_deref(), Some("t1"));
     }
 }
