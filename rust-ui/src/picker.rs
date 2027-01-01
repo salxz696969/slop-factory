@@ -267,9 +267,10 @@ impl App {
             sm(theme::muted()).at(&painter, text.min, "Search models and accounts…");
         }
 
-        // The two tabs.
+        // The two tabs. The line under the chosen one glides across.
         let tabs_top = field.bottom() + 14.0;
         let mut left = field.left() + 2.0;
+        let mut chosen = None;
         for (name, is_all) in [("Favorites", false), ("All models", true)] {
             let on = all == is_all;
             let look = sm(if on { theme::text() } else { theme::muted() }).weight(if on { 600.0 } else { 500.0 });
@@ -278,8 +279,7 @@ impl App {
             let response = ui.interact(spot.expand2(vec2(6.0, 2.0)), ui.scope_id().with(("tab", name)), Sense::click());
             painter.galley(spot.min, words, theme::text());
             if on {
-                let under = Rect::from_min_max(pos2(spot.left(), spot.bottom() - 2.0), spot.max);
-                theme::fill(&painter, under, 1.0, theme::primary());
+                chosen = Some(Rect::from_min_max(pos2(spot.left(), spot.bottom() - 2.0), spot.max));
             }
             if response.on_hover_cursor(CursorIcon::PointingHand).hint("Tab").clicked() {
                 self.composer.picker.all = is_all;
@@ -287,6 +287,10 @@ impl App {
                 (self.composer.picker.lit, self.composer.picker.show_lit) = (0, true);
             }
             left = spot.right() + 18.0;
+        }
+        if let Some(under) = chosen {
+            let under = motion::glide(ui, ui.scope_id().with("model tab"), area.min, under);
+            theme::fill(&painter, under, 1.0, theme::primary());
         }
         let aside = crate::keys::here(if all {
             "Ctrl+D adds to Favorites"
@@ -312,9 +316,17 @@ impl App {
         if has_old {
             items.push(Item::MoreOld(self.composer.picker.old));
         }
+        // The list fades and slides a little when Favorites and All models trade places.
+        let page = if all { "all" } else { "favorites" };
+        let (since, before) = (motion::mark(ui), ui.opacity());
+        let shown = motion::enters(ui, ui.scope_id().with("model list"), page);
+        ui.multiply_opacity(shown);
         if let Some(number) = self.draw_lines(ui, place, items, all, now) {
             take = Some(number);
         }
+        ui.set_opacity(before);
+        let from = if all { 8.0 } else { -8.0 };
+        motion::slide(ui.ctx(), ui.layer_id(), since, vec2(from * (1.0 - shown), 0.0), place);
         if let Some(number) = take {
             if let Some(line) = lines.get(number) {
                 let options = self.options_for(now, &line.instance, &line.slug);

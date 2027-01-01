@@ -631,17 +631,6 @@ const GEMINI_FRAME: &str = "-14 -14 324 326";
 const GEMINI_COLOR_SVG: &str = include_str!("../assets/gemini-body.svg");
 const GEMINI_MONO_SVG: &str = r##"<path fill="#fff" d="M141.201 4.886c2.282-6.17 11.042-6.071 13.184.148l5.985 17.37a184.004 184.004 0 0 0 111.257 113.049l19.304 6.997c6.143 2.227 6.156 10.91.02 13.155l-19.35 7.082a184.001 184.001 0 0 0-109.495 109.385l-7.573 20.629c-2.241 6.105-10.869 6.121-13.133.025l-7.908-21.296a184 184 0 0 0-109.02-108.658l-19.698-7.239c-6.102-2.243-6.118-10.867-.025-13.132l20.083-7.467A183.998 183.998 0 0 0 133.291 26.28l7.91-21.394Z"/>"##;
 
-/// The rounded 4-point Google Gemini sparkle, in Google's four colors (or muted monochrome).
-fn draw_gemini(painter: &Painter, center: Pos2, size: f32, color: Color32) {
-    let at = center - Vec2::splat(size / 2.0);
-    let (body, tint) = if color == muted() {
-        (GEMINI_MONO_SVG, color)
-    } else {
-        (GEMINI_COLOR_SVG, Color32::from_white_alpha(color.a()))
-    };
-    crate::file_icons::draw_svg_tinted(painter, at, size, (GEMINI_FRAME, body), tint);
-}
-
 /// The marks of the other agents, in white: the driver, the part of the drawing that is seen, and the drawing.
 const MARKS: [(&str, &str, &str); 14] = [
     ("auggie", "0 0 16 16", include_str!("../assets/agents/auggie.svg")),
@@ -668,6 +657,28 @@ pub fn agent_mark(driver: &str) -> Option<Icon> {
     char::from_u32(FIRST_MARK + u32::try_from(place).ok()?).map(Icon)
 }
 
+/// A company's own colored file. A black-and-white mark stays in `MARKS`.
+fn official_svg(driver: &str) -> Option<&'static str> {
+    Some(match driver {
+        "antigravity" => include_str!("../assets/official/antigravity.svg"),
+        "gemini" => include_str!("../assets/official/gemini.svg"),
+        "junie" => include_str!("../assets/official/junie.svg"),
+        "kiro" => include_str!("../assets/official/kiro.svg"),
+        "kimi" => include_str!("../assets/official/kimi.svg"),
+        "opencode" => include_str!("../assets/official/opencode.svg"),
+        "vibe" => include_str!("../assets/official/vibe.svg"),
+        _ => return None,
+    })
+}
+
+fn marked_driver(icon: Icon) -> Option<&'static str> {
+    if icon.0 == '\u{e003}' {
+        return Some("antigravity");
+    }
+    let place = (icon.0 as u32).checked_sub(FIRST_MARK)?;
+    MARKS.get(place as usize).map(|(name, ..)| *name)
+}
+
 impl Icon {
     /// Draws an icon that is a picture of its own. Gives whether it is one.
     fn draw_mark(self, painter: &Painter, center: Pos2, size: f32, color: Color32) -> bool {
@@ -678,11 +689,16 @@ impl Icon {
         place.is_some()
     }
 
+    /// The file carries its own colors. `color` only fades it.
+    fn draw_official(self, painter: &Painter, center: Pos2, size: f32, color: Color32) -> bool {
+        let Some(svg) = marked_driver(self).and_then(official_svg) else { return false };
+        let at = center - Vec2::splat(size / 2.0);
+        let tint = Color32::from_white_alpha(color.a());
+        crate::file_icons::draw_svg_document(painter, at, size, svg, tint)
+    }
+
     pub fn draw(self, painter: &Painter, center: Pos2, size: f32, color: Color32) {
-        if self.0 == '\u{e003}' {
-            return draw_gemini(painter, center, size, color);
-        }
-        if self.draw_mark(painter, center, size, color) {
+        if self.draw_official(painter, center, size, color) || self.draw_mark(painter, center, size, color) {
             return;
         }
         let font = FontId::new(size, FontFamily::Name("icons".into()));
@@ -693,8 +709,8 @@ impl Icon {
 
     /// The marks of companies are in a font of their own.
     pub fn brand_or_icon(self, painter: &Painter, center: Pos2, size: f32, color: Color32) {
-        if self.0 == '\u{e003}' {
-            return draw_gemini(painter, center, size, color);
+        if self.draw_official(painter, center, size, color) {
+            return;
         }
         if !matches!(self.0, '\u{e000}'..='\u{e004}') || color == muted() {
             return self.draw(painter, center, size, color);
