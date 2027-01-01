@@ -1774,6 +1774,28 @@ impl App {
         self.ctx.request_repaint_after(Duration::from_millis(wait as u64));
     }
 
+    /// The old chat sits on the right, so its left edge is the one that moves.
+    fn old_chat_edge(&mut self, ui: &mut Ui, chat: Rect) {
+        let edge = Rect::from_min_max(chat.min - egui::vec2(3.0, 0.0), pos2(chat.left() + 3.0, chat.bottom()));
+        let edge = ui.interact(edge, ui.scope_id().with("chat edge"), egui::Sense::drag());
+        if edge.dragged() {
+            self.stored.chat_width = Some((chat.width() - edge.drag_delta().x).clamp(280.0, 1200.0));
+        }
+        crate::reader::name(&edge, "Width of the chat");
+        edge.on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
+    }
+
+    /// The old browser sits on the left. `right` is the panel beside it.
+    fn old_browser_edge(&mut self, ui: &mut Ui, right: Rect, current: f32, least: f32, most: f32) {
+        let edge = Rect::from_min_max(right.min - egui::vec2(3.0, 0.0), pos2(right.left() + 3.0, right.bottom()));
+        let edge = ui.interact(edge, ui.scope_id().with("browser edge"), egui::Sense::drag());
+        if edge.dragged() {
+            self.stored.browser_width = Some((current + edge.drag_delta().x).clamp(least, most));
+        }
+        crate::reader::name(&edge, "Width of the browser");
+        edge.on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
+    }
+
     /// The edge between a view and the chat can be moved.
     /// The panel that ends at `ends` closes when it is pushed together.
     fn chat_edge(&mut self, ui: &mut Ui, chat: Rect, ends: f32) {
@@ -2119,7 +2141,43 @@ impl App {
         let usual_chat = (middle.width() * 0.48).min(640.0);
         self.usual_chat = usual_chat;
         let mut browser_bounds = None;
-        let (browser_rect, views_rect, chat, column) = if browser_full {
+        let (browser_rect, views_rect, chat, column) = if old_chrome && browser_full {
+            (Some(middle), None, middle.with_min_x(middle.right()), None)
+        } else if old_chrome && views_full {
+            (None, Some(middle), middle.with_min_x(middle.right()), None)
+        } else if old_chrome && browser_shown && (views_shown || has_column) {
+            // Left to right: Browser | Views (or Side chat) | Main chat.
+            let least = if middle.width() >= crate::room::VIEWS * 2.0 + crate::room::CHAT {
+                crate::room::VIEWS
+            } else {
+                ((middle.width() - crate::room::CHAT) / 2.0).max(120.0)
+            };
+            let most_chat = (middle.width() - least * 2.0).max(crate::room::CHAT);
+            let chat_w = self.stored.chat_width.unwrap_or(420.0).min(most_chat).max(crate::room::CHAT);
+            let (left_of_chat, chat) = middle.split_left_right_at_x((middle.right() - chat_w).round());
+            let avail = left_of_chat.width();
+            let most_browser = (avail - least).max(least);
+            let default_browser =
+                if has_column { self.stored.side_width.map_or(avail * 0.5, |side| avail - side) } else { avail * 0.5 };
+            let browser_w = self.stored.browser_width.unwrap_or(default_browser).clamp(least, most_browser);
+            let (browser, right) = left_of_chat.split_left_right_at_x((left_of_chat.left() + browser_w).round());
+            browser_bounds = Some((least, most_browser));
+            if views_shown {
+                (Some(browser), Some(right), chat, None)
+            } else {
+                (Some(browser), None, chat, Some(right))
+            }
+        } else if old_chrome && browser_shown {
+            let most = (middle.width() - crate::room::VIEWS).max(crate::room::CHAT);
+            let chat_w = self.stored.chat_width.unwrap_or(420.0).min(most).max(crate::room::CHAT);
+            let (browser, chat) = middle.split_left_right_at_x((middle.right() - chat_w).round());
+            (Some(browser), None, chat, None)
+        } else if old_chrome && views_shown {
+            let most = (middle.width() - crate::room::VIEWS).max(crate::room::CHAT);
+            let chat_w = self.stored.chat_width.unwrap_or(420.0).min(most).max(crate::room::CHAT);
+            let (views, chat) = middle.split_left_right_at_x((middle.right() - chat_w).round());
+            (None, Some(views), chat, None)
+        } else if browser_full {
             (Some(middle), None, middle.with_max_x(middle.left()), None)
         } else if views_full {
             (None, Some(middle), middle.with_max_x(middle.left()), None)
@@ -2204,6 +2262,9 @@ impl App {
         }
         self.list_edge(ui, rest.left(), area);
         self.end_lost_rename();
+        if old_chrome {
+            shades.paint_old_band(ui.painter(), middle);
+        }
         if let Some(browser) = browser_rect {
             self.browser_panel(ui, browser);
         }
@@ -2215,8 +2276,13 @@ impl App {
             self.view_panel(ui, views);
             ui.set_opacity(opacity);
             if let (Some(browser), Some((least, most))) = (browser_rect, browser_bounds) {
-                viewers::border(ui, browser, shades.band_line);
-                self.browser_edge(ui, browser, least, most);
+                if old_chrome {
+                    viewers::border(ui, views, shades.band_line);
+                    self.old_browser_edge(ui, views, browser.width(), least, most);
+                } else {
+                    viewers::border(ui, browser, shades.band_line);
+                    self.browser_edge(ui, browser, least, most);
+                }
             }
         }
         self.finish_thread_drag(ui, content);
@@ -2247,18 +2313,29 @@ impl App {
                 let within = content.with_max_x(middle.right());
                 crate::motion::slide(ui.ctx(), ui.layer_id(), since, egui::vec2(away, 0.0), within);
             }
-            let beside = views_rect.or(browser_rect.filter(|_| column.is_none()));
-            if let Some(beside) = beside {
-                viewers::border(ui, beside, shades.band_line);
-                self.chat_edge(ui, chat, beside.right());
+            if old_chrome {
+                if browser_rect.is_some() || views_rect.is_some() {
+                    viewers::border(ui, chat, shades.band_line);
+                    self.old_chat_edge(ui, chat);
+                }
+            } else {
+                let beside = views_rect.or(browser_rect.filter(|_| column.is_none()));
+                if let Some(beside) = beside {
+                    viewers::border(ui, beside, shades.band_line);
+                    self.chat_edge(ui, chat, beside.right());
+                }
             }
         }
         let between = browser_rect.is_some() && column.is_some();
         self.side_column(ui, column, middle, between);
         if let (Some(browser), Some(col), Some((least, most))) = (browser_rect, column, browser_bounds) {
-            viewers::border(ui, browser, shades.band_line);
-            self.browser_edge(ui, browser, least, most);
-            self.chat_edge(ui, chat.with_max_x(col.left()), browser.right());
+            if old_chrome {
+                self.old_browser_edge(ui, col, browser.width(), least, most);
+            } else {
+                viewers::border(ui, browser, shades.band_line);
+                self.browser_edge(ui, browser, least, most);
+                self.chat_edge(ui, chat.with_max_x(col.left()), browser.right());
+            }
         }
         if terminals {
             self.terminal_strip(ui, strip);

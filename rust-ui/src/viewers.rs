@@ -941,6 +941,10 @@ impl App {
 
     /// The views in `area`, with their tabs on top.
     pub fn view_panel(&mut self, ui: &mut Ui, area: Rect) {
+        if crate::look::current().old_chrome {
+            self.old_view_panel(ui, area);
+            return;
+        }
         self.settle_folder();
         let look = crate::look::changes();
         if std::mem::replace(&mut self.viewers.look, look) != look {
@@ -971,6 +975,132 @@ impl App {
         self.view_body(ui, below, body);
         ui.set_opacity(before);
         crate::motion::slide(ui.ctx(), ui.layer_id(), since, vec2(0.0, 12.0 * (1.0 - shown)), below);
+    }
+
+    /// Files, changes, and the repo sit in the heading bar, as they used to.
+    fn old_view_panel(&mut self, ui: &mut Ui, area: Rect) {
+        self.settle_folder();
+        let look = crate::look::changes();
+        if std::mem::replace(&mut self.viewers.look, look) != look {
+            self.viewers.documents.clear();
+        }
+        let painter = ui.painter().clone();
+        theme::fill(&painter, area.with_min_y(area.top() + HEADER), 0.0, theme::canvas());
+        let shades = self.shades();
+        let top = area.top() + 14.0;
+        let room = Rect::from_min_max(pos2(area.left() + 8.0, top), pos2(area.right() - 141.0, top + 24.0));
+        let strip = Strip::begin(ui, "views", room);
+        let mut left = strip.left();
+        let (mut front, mut closes, mut opens) = (None, None, None);
+        for (place, view) in self.viewers.tabs.clone().into_iter().enumerate() {
+            let (icon, name) = view.look();
+            let name = self.view_name(&view).unwrap_or(name);
+            let glance = matches!(&view, View::File(path) if self.viewers.glance.as_ref() == Some(path));
+            let most = 144.0 - 22.0 - 22.0;
+            let words =
+                if glance { slanted(&painter, &name, most) } else { xs(theme::text()).lay(&painter, &name, most) };
+            let on = place == self.viewers.active;
+            let tab = Rect::from_min_size(pos2(left, top), vec2(22.0 + words.size().x + 22.0, 24.0));
+            let response = ui.interact(tab, ui.scope_id().with(("view", place)), Sense::click());
+            let near = ui.rect_contains_pointer(tab);
+            if on || near {
+                theme::fill(&painter, tab, 8.0, if on { shades.front } else { theme::hover() });
+            }
+            if on {
+                front = Some((place, tab));
+            }
+            let color = if on || near { theme::text() } else { theme::muted() };
+            if let View::File(path) = &view {
+                file_icons::draw(&painter, tab.min + vec2(6.0, 6.0), 12.0, path);
+            } else {
+                icon.at(&painter, tab.min + vec2(6.0, 6.0), 12.0, color);
+            }
+            painter.galley_with_override_text_color(tab.min + vec2(22.0, 4.0), words, color);
+            let close = format!("Close {name}");
+            let cross = tab_cross(ui, tab, ("view", place), &close, color);
+            let cross = if on { cross.keys(self, &close, "rightPanel.close") } else { cross.hint(close) };
+            let response = response.hint(&name);
+            if response.double_clicked() && glance {
+                self.viewers.glance = None;
+            }
+            if response.middle_clicked() || cross.middle_clicked() || cross.clicked() {
+                closes = Some(place);
+            } else if response.clicked() {
+                opens = Some(view.clone());
+            }
+            left = tab.right() + 4.0;
+        }
+        let left = strip.end(ui, left, front);
+        if let Some(view) = opens {
+            self.open_view(view);
+        }
+        if let Some(place) = closes {
+            if place == self.viewers.active {
+                self.log_command("rightPanel.close", None);
+            }
+            self.close_tab_of_view(place);
+            return;
+        }
+        if !self.viewers.shown() {
+            return;
+        }
+        let painter = ui.painter().clone();
+        let plus = icon_control(ui, square(left, top, 24.0), "Open a view", icons::PLUS, 14.0, theme::muted()).keys(
+            self,
+            "Open a view",
+            "rightPanel.toggle",
+        );
+        egui::Popup::menu(&plus).show(|ui| {
+            ui.set_width(200.0);
+            for (view, icon, name, command) in [
+                (View::Files, icons::FOLDER, "Files", "layout.files"),
+                (View::Changes, icons::FILE_DIFF, "Diff", "diff.toggle"),
+                (View::Repo, icons::GIT_BRANCH, "Repo", "repo.toggle"),
+            ] {
+                if view == View::Changes && !self.has_git() {
+                    continue;
+                }
+                if view == View::Repo && !self.has_repo_remote() {
+                    continue;
+                }
+                if crate::title_menu::line(ui, icon, name, &self.shortcuts.label(command), false) {
+                    self.log_command(command, None);
+                    self.open_view(view);
+                }
+            }
+        });
+        let right = area.right();
+        let full = self.views_cover_chat();
+        let narrow = self.is_narrow();
+        for (from_right, name, icon, on, command) in [
+            (105.0, "Show or hide the chat", icons::MESSAGE_SQUARE, !full, "layout.chat"),
+            (73.0, "Full width", icons::MAXIMIZE_2, full, "rightPanel.toggleMaximized"),
+            (41.0, "Close the views", icons::PANEL_RIGHT, true, "rightPanel.toggle"),
+        ] {
+            if narrow && icon == icons::MAXIMIZE_2 {
+                continue;
+            }
+            let place = square(
+                right - from_right + if narrow && from_right > 100.0 { 32.0 } else { 0.0 },
+                area.top() + 12.0,
+                28.0,
+            );
+            if on {
+                theme::fill(&painter, place, 8.0, shades.on);
+            }
+            if icon_control(ui, place, name, icon, 16.0, tint(theme::text(), 0.8)).keys(self, name, command).clicked() {
+                if icon == icons::PANEL_RIGHT {
+                    self.log_command("rightPanel.toggle", None);
+                    self.close_views();
+                    return;
+                }
+                self.log_command("rightPanel.toggleMaximized", None);
+                self.toggle_full_views();
+            }
+        }
+        let below = area.with_min_y(area.top() + HEADER);
+        let body = below.with_min_y(below.top() + BELOW_BAR);
+        self.view_body(ui, below, body);
     }
 
     /// The open files and side chats, below the tabs of the panel. Gives whether they are all still there.

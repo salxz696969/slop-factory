@@ -392,7 +392,6 @@ fn relative_time(raw: &str, now: i64) -> Option<String> {
 
 impl App {
     /// Whether the active project has a Git remote URL.
-    #[cfg(test)]
     pub fn has_repo_remote(&self) -> bool {
         let folder = self.repo_folder();
         !folder.is_empty() && self.repo.folder == folder && self.repo.inspected && self.repo.has_remote
