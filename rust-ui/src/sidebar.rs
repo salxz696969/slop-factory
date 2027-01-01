@@ -99,6 +99,19 @@ fn band_height(rows: usize) -> f32 {
     if rows == 0 { OLD_HEAD } else { OLD_HEAD + rows as f32 * OLD_ROW + 4.0 }
 }
 
+/// How tall a group is while it folds. `share` is 0 when shut and 1 when open, on the same curve as the other folds.
+fn band_span(all: usize, kept: usize, share: f32) -> f32 {
+    let shut = band_height(kept);
+    let full = band_height(all);
+    shut + (full - shut) * share
+}
+
+/// The fold of one group. It starts where the group already is, so a group that begins open does not play on arrival.
+fn old_group_share(ctx: &egui::Context, project: &str, group: Group, closed: bool) -> f32 {
+    let goal = f32::from(u8::from(!closed));
+    motion::toward(ctx, egui::Id::unique(("old group opens", project, group)), goal, motion::FOLD)
+}
+
 fn old_waiting(painter: &egui::Painter, right: f32, y: f32, waiting: usize) -> f32 {
     let count = weighed(sm(theme::warning_text()).size(10.0, 10.0), 500.0).lay(painter, &waiting.to_string(), 40.0);
     let wide = (count.size().x + 8.0).max(16.0);
@@ -123,6 +136,10 @@ struct OldBand {
     threads: Vec<Thread>,
     shown: Vec<Thread>,
     closed: bool,
+    /// Threads that stay on the card while this group is shut.
+    kept: usize,
+    /// 0 while shut, 1 while open, and the fold between those.
+    share: f32,
 }
 
 /// One project card in the old list.
@@ -838,7 +855,7 @@ impl App {
         if empty {
             return OLD_PROJECT_HEAD + if self.shell.loaded { OLD_EMPTY } else { 0.0 };
         }
-        let bodies: f32 = bands.iter().map(|band| band_height(band.shown.len())).sum();
+        let bodies: f32 = bands.iter().map(|band| band_span(band.threads.len(), band.kept, band.share)).sum();
         let gaps = bands.len().saturating_sub(1) as f32 * OLD_GROUP_GAP;
         OLD_PROJECT_HEAD + bodies + gaps + OLD_PAD
     }
@@ -865,12 +882,14 @@ impl App {
             return None;
         }
         let closed = old_group_closed(ctx, project, group);
+        let kept = threads.iter().filter(|thread| self.stays(thread, open)).count();
+        let share = old_group_share(ctx, project, group, closed);
         let shown = if closed {
             threads.iter().filter(|thread| self.stays(thread, open)).cloned().collect()
         } else {
             threads.clone()
         };
-        Some(OldBand { group, threads, shown, closed })
+        Some(OldBand { group, threads, shown, closed, kept, share })
     }
 
     fn old_accent(&self, project: &str) -> Option<Color32> {
@@ -907,7 +926,7 @@ impl App {
         let width = card.width() - 10.0;
         let project = block.project.clone();
         for band in block.bands {
-            let height = band_height(band.shown.len());
+            let height = band_span(band.threads.len(), band.kept, band.share);
             self.draw_old_band(ui, pos2(card.left() + 5.0, y), width, &project, band);
             y += height + OLD_GROUP_GAP;
         }
@@ -1003,14 +1022,14 @@ impl App {
     }
 
     fn draw_old_band(&mut self, ui: &mut Ui, at: Pos2, width: f32, project: &str, band: OldBand) {
-        let height = band_height(band.shown.len());
+        let height = band_span(band.threads.len(), band.kept, band.share);
         let panel = Rect::from_min_size(at, vec2(width, height));
         let (icon, color) = old_look(band.group);
         let painter = ui.painter().clone();
         let selected = band.shown.iter().any(|thread| self.is_thread_in_main(&thread.id));
         let (fill, line) = if selected { (0.18, 0.65) } else { (0.09, 0.25) };
         theme::fill(&painter, panel, 10.0, tint(color, fill));
-        let bare = band.shown.is_empty();
+        let bare = band.threads.is_empty();
         let head = if bare { panel } else { panel.with_max_y(panel.top() + OLD_HEAD) };
         let response = ui.interact(head, ui.scope_id().with(("old group", project, band.group)), Sense::click());
         if response.hovered() {
@@ -1034,7 +1053,7 @@ impl App {
         } else {
             self.old_group_keys(ui, &painter, panel, name + count_width, project, &band);
         }
-        let share = f32::from(u8::from(!band.closed));
+        let share = band.share;
         let arrow = Icon::settled(&painter, pos2(panel.right() - 21.0, panel.top() + 20.0), 14.0);
         motion::chevron(&painter, arrow, 14.0, theme::muted(), share);
         let (enabled, open_now) = (ui.is_enabled(), !band.closed);
@@ -1049,17 +1068,41 @@ impl App {
         if response.on_hover_cursor(CursorIcon::PointingHand).hint(hint).clicked() && !pressed_archive {
             turn_old_group(ui.ctx(), project, band.group);
         }
-        let row_width = width - 8.0;
+        self.old_rows(ui, panel, &band, color);
+    }
+
+    /// The thread tabs of one group. Past the shut part they fade in on the same fold as the height.
+    fn old_rows(&mut self, ui: &mut Ui, panel: Rect, band: &OldBand, color: Color32) {
+        let threads = if band.share > 0.0 { &band.threads } else { &band.shown };
+        if threads.is_empty() {
+            return;
+        }
+        let clip = ui.clip_rect();
+        ui.set_clip_rect(clip.intersect(panel));
+        let opacity = ui.opacity();
+        let row_width = panel.width() - 8.0;
         let mut top = panel.top() + OLD_HEAD + 1.0;
-        for thread in &band.shown {
+        for (index, thread) in threads.iter().enumerate() {
             let row = Rect::from_min_size(pos2(panel.left() + 4.0, top), vec2(row_width, 54.0));
             top += OLD_ROW;
+            if row.top() >= panel.bottom() {
+                break;
+            }
+            let fades = band.share < 1.0 && index >= band.kept;
+            if fades {
+                ui.set_opacity(opacity * band.share);
+            }
             self.reveal(ui, row, thread);
             if ui.is_rect_visible(row) {
                 self.status.drawn.thread_rows = true;
                 self.old_tab(ui, row, thread, color);
             }
+            if fades {
+                ui.set_opacity(opacity);
+            }
         }
+        ui.set_opacity(opacity);
+        ui.set_clip_rect(clip);
     }
 
     /// The archive mark on Recently done. Gives whether the pointer is on it.
