@@ -291,6 +291,13 @@ svg.i {
   flex: none;
   display: inline-block;
 }
+.brand.mark {
+  width: var(--s, 16px);
+  height: var(--s, 16px);
+  background: currentColor;
+  -webkit-mask: var(--m) center / contain no-repeat;
+  mask: var(--m) center / contain no-repeat;
+}
 img.brand {
   width: var(--s, 16px);
   height: var(--s, 16px);
@@ -4637,6 +4644,7 @@ img.brand {
   height: min(82dvh, var(--vvh));
 }
 .model-tabs {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 18px;
@@ -4654,7 +4662,14 @@ img.brand {
 .model-tab[aria-pressed="true"] {
   color: var(--t1);
   font-weight: 700;
-  border-bottom-color: var(--blue);
+}
+.model-underline {
+  position: absolute;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--blue);
+  pointer-events: none;
 }
 .model-tab.edit {
   margin-left: auto;

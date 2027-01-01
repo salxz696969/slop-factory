@@ -122,6 +122,9 @@ let projectFilter = "";
 let modelTab = "fav";
 let modelQuery = "";
 let ranking = false;
+/** Which list is showing, so a change between Favorites and All models can move. */
+let modelPage = "";
+let modelFrom = "";
 
 function keep() {
   const { project, drafts, chips, models, idea, speechRate, alertsOff, mutedProjects } = S;
@@ -628,19 +631,65 @@ const tell = (what, payload) => void command(what, payload).catch(() => {});
 const provider = (id) => config.providers.find((one) => one.instanceId === id);
 const isClaude = (id) => provider(id)?.driver === "claudeAgent";
 
+/** Brand colors for the marks. Claude keeps `var(--claude)`, the orange it already has. */
+const LOGO_COLOR = {
+  codex: "#10a37f",
+  cursor: "#00b8db",
+  copilot: "#3fb950",
+  opencode: "#5b9bbd",
+  qwen: "#4c6fff",
+  kimi: "#1783ff",
+  cline: "#22c55e",
+  kilo: "#8eacc4",
+  droid: "#ff6a3d",
+  kiro: "#ff9900",
+  auggie: "#8b5cf6",
+  vibe: "#fa520f",
+  junie: "#fe315d",
+  goose: "#f5a524",
+  grok: "var(--t1)",
+};
+
 const logo = (id, size = 16) => {
   const driver = provider(id)?.driver;
-  if (driver === "antigravity") {
-    return `<img class="brand" style="--s:${size}px" src="/phone/gemini.svg" width="${size}" height="${size}" alt="Gemini">`;
+  if (driver === "antigravity" || driver === "gemini") {
+    return `<img class="brand" style="--s:${size}px" src="/phone/gemini.svg" width="${size}" height="${size}" alt="">`;
   }
   const sign = { claudeAgent: "\ue001", codex: "\ue000", cursor: "\ue002" }[driver];
-  if (!sign) return `<span class="muted">${icon("bot", size)}</span>`;
-  return `<span class="brand" style="--s:${size}px;color:${isClaude(id) ? "var(--claude)" : "var(--t1)"}">${sign}</span>`;
+  if (sign) {
+    const color = driver === "claudeAgent" ? "var(--claude)" : LOGO_COLOR[driver];
+    return `<span class="brand" style="--s:${size}px;color:${color}">${sign}</span>`;
+  }
+  const color = LOGO_COLOR[driver];
+  if (!color) return `<span class="muted">${icon("bot", size)}</span>`;
+  const mask = `url(/phone/agents/${driver}.svg)`;
+  return `<span class="brand mark" style="--s:${size}px;color:${color};--m:${mask}"></span>`;
 };
 
 function providerShortName(id) {
   const driver = provider(id)?.driver;
-  return { claudeAgent: "Claude", codex: "Codex", antigravity: "Gemini", cursor: "Cursor" }[driver] ?? "";
+  const names = {
+    claudeAgent: "Claude",
+    codex: "Codex",
+    antigravity: "Google",
+    copilot: "Copilot",
+    cursor: "Cursor",
+    gemini: "Gemini CLI",
+    opencode: "OpenCode",
+    grok: "Grok",
+    qwen: "Qwen",
+    kimi: "Kimi",
+    cline: "Cline",
+    kilo: "Kilo",
+    droid: "Droid",
+    kiro: "Kiro",
+    auggie: "Auggie",
+    vibe: "Vibe",
+    junie: "Junie",
+    goose: "Goose",
+    acp: "Other agent",
+  };
+  return names[driver] ?? "";
 }
 
 function titleOf(id) {
@@ -3807,6 +3856,9 @@ const SHEETS = {
     const ranked = slots();
     const query = modelQuery.trim().toLowerCase();
     const all = modelTab === "all" || !!query || !ranked.length;
+    const page = all ? "all" : "fav";
+    modelFrom = modelPage && modelPage !== page ? modelPage : "";
+    modelPage = page;
     const isNow = (id, slug) => id === choice?.instanceId && (slug === choice?.model || entryOf(choice)?.slug === slug);
     const slotOf = (id, slug) => ranked.findIndex((one) => one.instanceId === id && one.model === slug) + 1;
     const meters = (id, slug) =>
@@ -3863,7 +3915,7 @@ const SHEETS = {
 
     return `${sheetHead("Model")}<div class="body">
       <div class="search-wrap">${icon("search", 15)}<input id="model-search" type="search" value="${esc(modelQuery)}" placeholder="Search models and accounts" autocomplete="off"></div>
-      <div class="model-tabs">${tab("fav", "Favorites")}${tab("all", "All models")}${edit}</div>
+      <div class="model-tabs">${tab("fav", "Favorites")}${tab("all", "All models")}${edit}<i class="model-underline"></i></div>
       <p class="sheet-note model-note">${note}</p>
       <div class="model-list">${rows}</div>
       <button type="button" class="list-row no-icon" data-do="usage"><span class="grow muted">View usage</span><span class="subtle">${icon("chevron-right", 16)}</span></button>
@@ -3940,11 +3992,13 @@ function sheet(name, again) {
     // Replacing the search field on every keystroke dismisses the iOS keyboard.
     const next = document.createElement("template");
     next.innerHTML = html;
+    const from = modelFrom ? element.querySelector(".model-tab[aria-pressed='true']")?.getBoundingClientRect() : null;
     $("model-search").value = modelQuery;
     for (const selector of [".model-tabs", ".model-note", ".model-list"]) {
       element.querySelector(selector).replaceWith(next.content.querySelector(selector));
     }
     element.querySelector(".body").scrollTop = down;
+    settleModel(element, from);
     return;
   }
   element.innerHTML = html;
@@ -3975,6 +4029,7 @@ function sheet(name, again) {
     }
   }
   if (body) body.scrollTop = down;
+  if (name === "model") settleModel(element, null);
   attachSheetDrag({
     sheet: element,
     scrim: $("scrim"),
@@ -4682,7 +4737,7 @@ const TAPS = {
   send: (place) => void send(place),
   model(place) {
     forBox = place;
-    [modelTab, modelQuery, ranking] = ["fav", "", false];
+    [modelTab, modelQuery, ranking, modelPage] = ["fav", "", false, ""];
     sheet("model");
   },
   project(id) {
@@ -4721,19 +4776,47 @@ const TAPS = {
     saveSlots([...list, ...off]);
     sheet("model", true);
   },
-  modelTab(value, button) {
-    const changed = button.getAttribute("aria-pressed") !== "true";
+  modelTab(value) {
     modelTab = value;
     modelQuery = "";
     sheet("model", true);
-    if (!changed || reducedMotion.matches) return;
-    const offset = value === "all" ? 10 : -10;
-    $("model-sheet").querySelector(".model-list").animate(
-      [{ transform: `translateX(${offset}px)`, opacity: 0.6 }, { transform: "none", opacity: 1 }],
-      { duration: 170, easing: "ease-out" },
-    );
   },
 };
+
+/** The line under the chosen tab glides, and the list fades and slides a little. The first open stays still. */
+function settleModel(element, from) {
+  const bar = element.querySelector(".model-underline");
+  const tab = element.querySelector(".model-tab[aria-pressed='true']");
+  if (bar && tab) {
+    const home = bar.parentElement.getBoundingClientRect();
+    const box = tab.getBoundingClientRect();
+    const left = box.left - home.left;
+    const width = box.width;
+    if (from && !reducedMotion.matches && bar.animate) {
+      bar.animate(
+        [
+          { left: `${from.left - home.left}px`, width: `${from.width}px` },
+          { left: `${left}px`, width: `${width}px` },
+        ],
+        { duration: 240, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+      );
+    }
+    bar.style.left = `${left}px`;
+    bar.style.width = `${width}px`;
+  }
+  const list = element.querySelector(".model-list");
+  if (modelFrom && list?.animate && !reducedMotion.matches) {
+    const offset = modelPage === "all" ? 8 : -8;
+    list.animate(
+      [
+        { transform: `translateX(${offset}px)`, opacity: 0.45 },
+        { transform: "none", opacity: 1 },
+      ],
+      { duration: 240, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+    );
+  }
+  modelFrom = "";
+}
 
 /* ---------- Fullscreen Photo Lightbox (#lightbox) ---------- */
 

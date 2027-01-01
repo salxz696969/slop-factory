@@ -13,6 +13,42 @@ const GEMINI: &str = concat!(
     include_str!("../../rust-ui/assets/gemini-body.svg"),
     "</svg>",
 );
+
+/// The window's white mark, with its view box, so the phone can tint it.
+macro_rules! mark {
+    ($view:literal, $file:literal) => {
+        concat!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"",
+            $view,
+            "\">",
+            include_str!(concat!("../../rust-ui/assets/agents/", $file, ".svg")),
+            "</svg>",
+        )
+    };
+}
+
+/// White agent marks at `/phone/agents/<driver>.svg`. The sparkle is `/phone/gemini.svg`.
+fn agent_svg(path: &str) -> Option<&'static [u8]> {
+    let name = path.strip_prefix("/phone/agents/")?.strip_suffix(".svg")?;
+    let svg = match name {
+        "auggie" => mark!("0 0 16 16", "auggie"),
+        "cline" => mark!("-2 0 96 96", "cline"),
+        "copilot" => mark!("0 0 16 16", "copilot"),
+        "droid" => mark!("0 0 900 900", "droid"),
+        "goose" => mark!("0 0 24 24", "goose"),
+        "grok" => mark!("0 0 16 16", "grok"),
+        "junie" => mark!("0 0 40 40", "junie"),
+        "kilo" => mark!("0 0 40 40", "kilo"),
+        "kimi" => mark!("0 0 24 24", "kimi"),
+        "kiro" => mark!("0 0 32 32", "kiro"),
+        "opencode" => mark!("0 0 16 16", "opencode"),
+        "qwen" => mark!("0 -0.69 141.38 141.38", "qwen"),
+        "vibe" => mark!("0 0 28 28", "vibe"),
+        _ => return None,
+    };
+    Some(svg.as_bytes())
+}
+
 const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
     img-src 'self' blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; \
     base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
@@ -56,50 +92,49 @@ pub fn register(registry: &mut Registry) {
 }
 
 async fn serve(http: Http) -> Response {
-    let (kind, bytes): (&str, &[u8]) = match http.request.uri().path() {
-        "/" | "/pair" => ("text/html; charset=utf-8", PAGE),
-        "/sw.js" => ("text/javascript", include_bytes!("../phone/sw.js")),
-        "/phone/gemini.svg" => ("image/svg+xml", GEMINI.as_bytes()),
-        "/phone/app.js" => ("text/javascript", include_bytes!("../phone/app.js")),
-        "/phone/dialog.js" => ("text/javascript", include_bytes!("../phone/dialog.js")),
-        "/phone/gestures.js" => ("text/javascript", include_bytes!("../phone/gestures.js")),
-        "/phone/icons.js" => ("text/javascript", include_bytes!("../phone/icons.js")),
-        "/phone/model.js" => ("text/javascript", include_bytes!("../phone/model.js")),
-        "/phone/look.js" => ("text/javascript", include_bytes!("../phone/look.js")),
-        "/phone/mascot.js" => ("text/javascript", include_bytes!("../phone/mascot.js")),
-        "/phone/net.js" => ("text/javascript", include_bytes!("../phone/net.js")),
-        "/phone/writing.js" => ("text/javascript", include_bytes!("../phone/writing.js")),
-        "/phone/words.js" => ("text/javascript", include_bytes!("../phone/words.js")),
-        "/phone/style.css" => ("text/css", include_bytes!("../phone/style.css")),
-        "/phone/app.webmanifest" => (
-            "application/manifest+json",
-            include_bytes!("../phone/app.webmanifest"),
-        ),
-        "/phone/inter.ttf" => (
-            "font/ttf",
-            include_bytes!("../../rust-ui/assets/inter-latin.ttf"),
-        ),
-        "/phone/brands.ttf" => (
-            "font/ttf",
-            include_bytes!("../../rust-ui/assets/brands.ttf"),
-        ),
-        "/phone/lucide.ttf" => (
-            "font/ttf",
-            include_bytes!("../../rust-ui/assets/lucide.ttf"),
-        ),
-        "/phone/lucide-names.txt" => (
-            "text/plain; charset=utf-8",
-            include_bytes!("../../rust-ui/assets/lucide-names.txt"),
-        ),
-        "/phone/icon-180.png" => (
-            "image/png",
-            include_bytes!("../../assets/prod/slop-black-web-apple-touch-180.png"),
-        ),
-        "/phone/icon-192.png" => (
-            "image/png",
-            include_bytes!("../../assets/prod/slop-black-web-icon-192x192.png"),
-        ),
-        _ => return StatusCode::NOT_FOUND.into_response(),
+    let path = http.request.uri().path();
+    let (kind, bytes): (&str, &[u8]) = if let Some(svg) = agent_svg(path) {
+        ("image/svg+xml", svg)
+    } else {
+        match path {
+            "/" | "/pair" => ("text/html; charset=utf-8", PAGE),
+            "/sw.js" => ("text/javascript", include_bytes!("../phone/sw.js")),
+            "/phone/gemini.svg" => ("image/svg+xml", GEMINI.as_bytes()),
+            "/phone/app.js" => ("text/javascript", include_bytes!("../phone/app.js")),
+            "/phone/dialog.js" => ("text/javascript", include_bytes!("../phone/dialog.js")),
+            "/phone/gestures.js" => ("text/javascript", include_bytes!("../phone/gestures.js")),
+            "/phone/icons.js" => ("text/javascript", include_bytes!("../phone/icons.js")),
+            "/phone/model.js" => ("text/javascript", include_bytes!("../phone/model.js")),
+            "/phone/look.js" => ("text/javascript", include_bytes!("../phone/look.js")),
+            "/phone/mascot.js" => ("text/javascript", include_bytes!("../phone/mascot.js")),
+            "/phone/net.js" => ("text/javascript", include_bytes!("../phone/net.js")),
+            "/phone/writing.js" => ("text/javascript", include_bytes!("../phone/writing.js")),
+            "/phone/words.js" => ("text/javascript", include_bytes!("../phone/words.js")),
+            "/phone/style.css" => ("text/css", include_bytes!("../phone/style.css")),
+            "/phone/app.webmanifest" => (
+                "application/manifest+json",
+                include_bytes!("../phone/app.webmanifest"),
+            ),
+            "/phone/inter.ttf" => (
+                "font/ttf",
+                include_bytes!("../../rust-ui/assets/inter-latin.ttf"),
+            ),
+            "/phone/brands.ttf" => ("font/ttf", include_bytes!("../../rust-ui/assets/brands.ttf")),
+            "/phone/lucide.ttf" => ("font/ttf", include_bytes!("../../rust-ui/assets/lucide.ttf")),
+            "/phone/lucide-names.txt" => (
+                "text/plain; charset=utf-8",
+                include_bytes!("../../rust-ui/assets/lucide-names.txt"),
+            ),
+            "/phone/icon-180.png" => (
+                "image/png",
+                include_bytes!("../../assets/prod/slop-black-web-apple-touch-180.png"),
+            ),
+            "/phone/icon-192.png" => (
+                "image/png",
+                include_bytes!("../../assets/prod/slop-black-web-icon-192x192.png"),
+            ),
+            _ => return StatusCode::NOT_FOUND.into_response(),
+        }
     };
     (
         [
