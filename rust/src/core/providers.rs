@@ -540,7 +540,10 @@ pub async fn version(program: &Path, account: &Account) -> Option<String> {
 }
 
 /// Reads lines until one of them answers.
-async fn wait_for(output: &mut Output, is_it: impl Fn(&Value) -> bool) -> Result<Value, Failure> {
+pub async fn wait_for(
+    output: &mut Output,
+    is_it: impl Fn(&Value) -> bool,
+) -> Result<Value, Failure> {
     while let Some(line) = output.next_line().await? {
         if let Ok(message) = serde_json::from_str::<Value>(&line)
             && is_it(&message)
@@ -559,16 +562,11 @@ pub fn usage_question() -> Value {
     })
 }
 
-/// What a Claude account is, and which of its models has a limit of its own.
-async fn claude(
-    program: &Path,
-    account: &Account,
-    data_dir: &Path,
-) -> Result<(Value, Option<String>), Failure> {
-    let version = version(program, account).await;
+/// A Claude that is only asked about itself: it runs no hooks and keeps no conversation.
+pub fn quiet_claude(program: &Path, account: &Account, folder: &Path) -> tokio::process::Command {
     let mut command = program::command(program);
     command
-        .current_dir(data_dir)
+        .current_dir(folder)
         .args([
             "--output-format",
             "stream-json",
@@ -577,12 +575,23 @@ async fn claude(
             "stream-json",
         ])
         .args([
-            "--strict-mcp-config",
             "--no-session-persistence",
             "--settings",
             r#"{"disableAllHooks":true}"#,
         ]);
     account.prepare(&mut command);
+    command
+}
+
+/// What a Claude account is, and which of its models has a limit of its own.
+async fn claude(
+    program: &Path,
+    account: &Account,
+    data_dir: &Path,
+) -> Result<(Value, Option<String>), Failure> {
+    let version = version(program, account).await;
+    let mut command = quiet_claude(program, account, data_dir);
+    command.arg("--strict-mcp-config");
     let (running, mut output) = Program::start(command)?;
     running.send(&json!({
         "type": "control_request", "request_id": "look", "request": { "subtype": "initialize" },

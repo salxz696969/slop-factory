@@ -8,6 +8,21 @@ import * as NodePath from "node:path";
 import { choose, lines, log, markdown, sleep, title, words } from "./script.mjs";
 
 const args = process.argv.slice(2);
+let signedIntoNotes = false;
+const began = Date.now();
+/** What `mcp_status` says. A key in it must not reach a window. */
+const connectors = () => {
+  const late = Date.now() - began > 400;
+  const config = { type: "http", url: "https://notes.example.com/mcp?key=top-secret" };
+  const notes = signedIntoNotes ? "connected" : "needs-auth";
+  const all = [
+    { name: "notes", status: notes, scope: "local", urlHost: "notes.example.com", config },
+    { name: "slop-factory", status: "connected", scope: "dynamic" },
+  ];
+  const tools = [{ name: "search" }, { name: "read" }];
+  if (late) all.push({ name: "claude.ai Drawings", status: "connected", scope: "claudeai", tools });
+  return all;
+};
 log("start", { args, cwd: process.cwd(), env: Object.keys(process.env).sort() });
 const option = (name) => {
   const index = args.findIndex((arg) => arg === name || arg.startsWith(`${name}=`));
@@ -636,6 +651,7 @@ lines(
       const place = queue.findIndex((one) => one.uuid === message.request.message_uuid);
       const cancelled = subtype === "cancel_async_message" && place !== -1;
       if (cancelled) queue.splice(place, 1);
+      if (subtype === "mcp_authenticate") signedIntoNotes = true;
       const replies = {
         cancel_async_message: { cancelled },
         initialize: {
@@ -657,6 +673,9 @@ lines(
         get_usage: process.env.STANDIN_PLAN
           ? { rate_limits_available: true, rate_limits: plan() }
           : { rate_limits_available: false, rate_limits: null },
+        // Connectors come a moment later than the rest, and one needs a sign-in until its page was opened.
+        mcp_status: { mcpServers: connectors() },
+        mcp_authenticate: { authUrl: "https://example.com/sign-in", requiresUserAction: true },
         mcp_set_servers: {
           added: Object.keys(message.request.servers ?? {}),
           removed: [],

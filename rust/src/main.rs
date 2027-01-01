@@ -18,6 +18,7 @@ mod forge;
 mod git_actions;
 mod home;
 pub mod keychain;
+mod mcp_of_claude;
 mod mcp_servers;
 mod media;
 mod message_search;
@@ -124,6 +125,7 @@ fn modules(
     backup::register(registry);
     moved::register(registry, data_dir);
     mcp_servers::register(registry, data_dir);
+    mcp_of_claude::register(registry);
     folder_commands::register(registry);
     Ok(())
 }

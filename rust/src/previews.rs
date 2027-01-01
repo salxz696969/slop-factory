@@ -15,6 +15,11 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 
 const MAX_URL: usize = 2048;
 
+fn next_id() -> u64 {
+    static COUNT: AtomicU64 = AtomicU64::new(1);
+    COUNT.fetch_add(1, Ordering::Relaxed)
+}
+
 pub struct Tabs {
     epoch: String,
     state: Mutex<State>,
@@ -23,6 +28,8 @@ pub struct Tabs {
     hosts: Mutex<Vec<Host>>,
     /// Questions to a window that have no answer yet.
     waiting: Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>,
+    /// Those of them that every window shows, also one that opens later.
+    standing: Mutex<HashMap<u64, String>>,
 }
 
 /// A window that can show pages, by the name it gave itself.
@@ -82,8 +89,7 @@ impl Tabs {
         mut question: Value,
         limit: Duration,
     ) -> Result<Value, String> {
-        static COUNT: AtomicU64 = AtomicU64::new(1);
-        let id = COUNT.fetch_add(1, Ordering::Relaxed);
+        let id = next_id();
         question["id"] = id.into();
         let (send, answer) = oneshot::channel();
         self.waiting().insert(id, send);
@@ -96,6 +102,41 @@ impl Tabs {
             Err(_) => gone(),
         };
         self.waiting().remove(&id);
+        outcome
+    }
+
+    fn standing(&self) -> MutexGuard<'_, HashMap<u64, String>> {
+        self.standing
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// Tells every window something that needs no answer.
+    pub fn tell_windows(&self, news: &Value) {
+        let news = news.to_string();
+        self.hosts().iter().for_each(|host| {
+            let _ = host.questions.send(news.clone());
+        });
+    }
+
+    /// Asks in every window at once. The first answer counts, and then the question goes away in all of them.
+    pub async fn ask_windows(&self, mut question: Value, limit: Duration) -> Result<Value, String> {
+        if !self.has_host() {
+            return Err("No window of Slop Factory is open.".to_owned());
+        }
+        let id = next_id();
+        question["id"] = id.into();
+        let (send, answer) = oneshot::channel();
+        self.waiting().insert(id, send);
+        self.standing().insert(id, question.to_string());
+        self.tell_windows(&question);
+        let outcome = match tokio::time::timeout(limit, answer).await {
+            Ok(Ok(answer)) => answer,
+            _ => Err("Nobody answered in time.".to_owned()),
+        };
+        self.waiting().remove(&id);
+        self.standing().remove(&id);
+        self.tell_windows(&json!({ "do": "asked", "over": id }));
         outcome
     }
 
@@ -140,13 +181,6 @@ impl Tabs {
             }
         }
         Err("No window of Slop Factory can show pages now.".to_owned())
-    }
-
-    /// Asks the window that came last, for a question that is not about a page, such as the screen.
-    pub async fn ask_window(&self, question: Value, limit: Duration) -> Result<Value, String> {
-        let host = self.hosts().last().map(|host| host.questions.clone());
-        let host = host.ok_or("No window of Slop Factory is open.")?;
-        self.ask_host(&host, question, limit).await
     }
 
     pub fn used(&self, thread: &str) -> Option<String> {
@@ -392,6 +426,9 @@ async fn host(call: Call) -> Outcome {
     let (questions, mut asked) = mpsc::unbounded_channel();
     let id = call.text("hostId");
     let _leaving = Leaving(tabs.clone(), questions.clone());
+    for question in tabs.standing().values() {
+        let _ = questions.send(question.clone());
+    }
     tabs.hosts().push(Host { id, questions });
     while let Some(question) = asked.recv().await {
         if !call.reply.chunk(&question).await {
@@ -430,6 +467,7 @@ pub fn register(registry: &mut Registry) {
         events: broadcast::channel(256).0,
         hosts: Mutex::default(),
         waiting: Mutex::default(),
+        standing: Mutex::default(),
     }));
     registry.method("previewHost.follow", operate, host);
     registry.method("previewHost.answer", operate, |call| async move {
@@ -485,6 +523,7 @@ mod tests {
             events,
             hosts: Mutex::default(),
             waiting: Mutex::default(),
+            standing: Mutex::default(),
         };
         let opened = tabs
             .open(&json!({ "threadId": "t", "url": "http://localhost:5173/" }))
@@ -525,6 +564,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn every_window_shows_a_question_until_one_answers() {
+        let tabs = Arc::new(Tabs {
+            epoch: "e".into(),
+            state: Mutex::default(),
+            events: broadcast::channel(8).0,
+            hosts: Mutex::default(),
+            waiting: Mutex::default(),
+            standing: Mutex::default(),
+        });
+        let limit = Duration::from_secs(5);
+        assert!(tabs.ask_windows(json!({}), limit).await.is_err());
+        let mut windows = Vec::new();
+        for id in ["one", "two"] {
+            let (questions, asked) = mpsc::unbounded_channel();
+            tabs.hosts().push(Host {
+                id: id.into(),
+                questions,
+            });
+            windows.push(asked);
+        }
+        let all = tabs.clone();
+        let asking =
+            tokio::spawn(async move { all.ask_windows(json!({ "do": "x" }), limit).await });
+        let mut ids = Vec::new();
+        for window in &mut windows {
+            let question: Value = serde_json::from_str(&window.recv().await.unwrap()).unwrap();
+            ids.push(question["id"].as_u64().unwrap());
+        }
+        assert_eq!(ids[0], ids[1]);
+        assert_eq!(tabs.standing().len(), 1);
+        let waiting = tabs.waiting().remove(&ids[0]).unwrap();
+        waiting.send(Ok(json!("yes"))).unwrap();
+        assert_eq!(asking.await.unwrap(), Ok(json!("yes")));
+        assert!(tabs.standing().is_empty());
+        for window in &mut windows {
+            let news: Value = serde_json::from_str(&window.recv().await.unwrap()).unwrap();
+            assert_eq!(news, json!({ "do": "asked", "over": ids[0] }));
+        }
+    }
+
+    #[tokio::test]
     async fn a_question_goes_to_the_window_of_the_tab_and_back() {
         let tabs = Arc::new(Tabs {
             epoch: "e".into(),
@@ -532,6 +612,7 @@ mod tests {
             events: broadcast::channel(8).0,
             hosts: Mutex::default(),
             waiting: Mutex::default(),
+            standing: Mutex::default(),
         });
         let limit = Duration::from_secs(5);
         assert!(tabs.open_page("t", json!({})).await.is_err());

@@ -8,21 +8,31 @@ use super::access::calling_thread;
 use super::tools::{Answer, IMAGE, Refusal, ToolCall, refuse};
 use crate::previews::Tabs;
 use serde_json::{Value, json};
-use std::collections::HashSet;
-use std::sync::{Mutex, MutexGuard};
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+use tokio::sync::watch;
 
 /// So long after its last step a thread lets go of the screen by itself.
 const IDLE: Duration = Duration::from_secs(60);
-/// How long the person has to answer the card.
-const ASKING: Duration = Duration::from_secs(120);
+/// How long the question stays over the message box.
+const ASKING: Duration = Duration::from_secs(300);
+/// How long one call waits for the answer. Agents give up on a call after a minute.
+const PATIENCE: Duration = Duration::from_secs(45);
+
+/// The answer to a question, as soon as there is one.
+type Asked = watch::Receiver<Option<Result<bool, String>>>;
+
 #[derive(Default)]
 pub struct Screen {
     holder: Mutex<Option<Holder>>,
     /// The threads that the person allowed.
     allowed: Mutex<HashSet<String>>,
+    /// The threads whose question is still open, or was answered with no while the agent was not waiting.
+    asks: Mutex<HashMap<String, Asked>>,
     /// The scale of the last picture of each thread: its pixels per pixel of the screen, and where the screen starts.
-    scales: Mutex<std::collections::HashMap<String, Frame>>,
+    scales: Mutex<HashMap<String, Frame>>,
 }
 
 #[derive(Clone)]
@@ -68,6 +78,65 @@ impl Screen {
             locked(&self.allowed).remove(thread);
         }
         thread
+    }
+
+    /// Asks the person once, however often the agent comes back for the answer meanwhile.
+    async fn ask<F>(
+        self: &Arc<Self>,
+        thread: &str,
+        patience: Duration,
+        question: impl FnOnce() -> F,
+    ) -> Result<(), Refusal>
+    where
+        F: Future<Output = Result<bool, String>> + Send + 'static,
+    {
+        let mut answer = {
+            let mut asks = locked(&self.asks);
+            match asks.get(thread) {
+                Some(open) => open.clone(),
+                None => {
+                    let (send, answer) = watch::channel(None);
+                    asks.insert(thread.to_owned(), answer.clone());
+                    let (screen, thread, asking) = (self.clone(), thread.to_owned(), question());
+                    tokio::spawn(async move {
+                        let outcome = asking.await;
+                        // Only a no is kept for the agent. A yes is in `allowed`, until the person takes it back.
+                        if outcome != Ok(false) {
+                            locked(&screen.asks).remove(&thread);
+                        }
+                        if outcome == Ok(true) {
+                            locked(&screen.allowed).insert(thread);
+                        }
+                        let _ = send.send(Some(outcome));
+                    });
+                    answer
+                }
+            }
+        };
+        let outcome = match tokio::time::timeout(patience, answer.wait_for(Option::is_some)).await {
+            Ok(outcome) => outcome.ok().and_then(|it| (*it).clone()),
+            Err(_) => {
+                return Err(refuse(
+                    "screen_waiting",
+                    "The user has not answered yet. The question is over the message box of this thread. Call this tool again to keep waiting, or tell them that you need the screen.",
+                ));
+            }
+        };
+        match outcome {
+            Some(Ok(true)) => Ok(()),
+            Some(Ok(false)) => {
+                locked(&self.asks).remove(thread);
+                Err(refuse(
+                    "screen_denied",
+                    "The user did not allow screen control for this thread. Do the task another way, or ask them.",
+                ))
+            }
+            Some(Err(why)) => Err(refuse(
+                "screen_unavailable",
+                format!("Nobody could be asked for the screen: {why}"),
+            )),
+            None => Err(refuse("screen_unavailable", "Nobody could be asked.")),
+        }
     }
 
     fn hold(&self, thread: &str) -> Result<(), Refusal> {
@@ -124,21 +193,13 @@ async fn take(call: &ToolCall) -> Result<(), Refusal> {
     }
     if !locked(&screen.allowed).contains(&thread) {
         let tabs = call.app.shared::<Tabs>();
-        let account = account_name(call);
-        let question = json!({ "do": "screen-ask", "threadId": thread, "account": account });
-        let answer = tabs.ask_window(question, ASKING).await.map_err(|why| {
-            refuse(
-                "screen_unavailable",
-                format!("Nobody could be asked for the screen: {why}"),
-            )
-        })?;
-        if answer["allowed"] != true {
-            return Err(refuse(
-                "screen_denied",
-                "The user did not allow screen control for this thread. Do the task another way, or ask them.",
-            ));
-        }
-        locked(&screen.allowed).insert(thread.clone());
+        let question =
+            json!({ "do": "screen-ask", "threadId": thread, "account": account_name(call) });
+        let ask = || async move {
+            let answer = tabs.ask_windows(question, ASKING).await?;
+            Ok(answer["allowed"] == true)
+        };
+        screen.ask(&thread, PATIENCE, ask).await?;
     }
     screen.hold(&thread)?;
     slop_factory_screen::watch_for_escape();
@@ -147,13 +208,9 @@ async fn take(call: &ToolCall) -> Result<(), Refusal> {
 
 /// Tells the window what the agent does, for the bar that shows who has the screen. Nobody waits for it.
 fn tell_window(call: &ToolCall, step: &str) {
-    let tabs = call.app.shared::<Tabs>();
-    let question = json!({
+    call.app.shared::<Tabs>().tell_windows(&json!({
         "do": "screen-step", "threadId": call.caller.thread_id, "account": account_name(call), "step": step,
-    });
-    tokio::spawn(async move {
-        let _ = tabs.ask_window(question, Duration::from_secs(5)).await;
-    });
+    }));
 }
 
 fn account_name(call: &ToolCall) -> String {
@@ -359,6 +416,46 @@ mod tests {
             "after a stop the thread asks again"
         );
         assert!(screen.hold("b").is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_late_answer_still_counts() {
+        let screen = Arc::new(Screen::default());
+        let short = Duration::from_millis(20);
+        let ask = |answer: bool| {
+            let (send, receive) = tokio::sync::oneshot::channel::<()>();
+            let asking = async move {
+                let _ = receive.await;
+                Ok(answer)
+            };
+            (send, asking)
+        };
+        let again = || async { panic!("the person is asked once") };
+        let (say, asking) = ask(true);
+        let code = |outcome: Result<(), Refusal>| outcome.unwrap_err().code;
+        let first = screen.ask("a", short, || asking).await;
+        assert_eq!(code(first), "screen_waiting");
+        assert_eq!(code(screen.ask("a", short, again).await), "screen_waiting");
+        say.send(()).unwrap();
+        screen
+            .ask("a", Duration::from_secs(5), again)
+            .await
+            .unwrap();
+        assert!(locked(&screen.allowed).contains("a"));
+        assert!(
+            locked(&screen.asks).is_empty(),
+            "after a stop it asks again"
+        );
+        // A no that came while the agent was not waiting is told once, and the next time the person is asked anew.
+        let (say, asking) = ask(false);
+        let _ = screen.ask("b", short, || asking).await;
+        say.send(()).unwrap();
+        tokio::time::sleep(short).await;
+        assert_eq!(
+            code(screen.ask("b", Duration::from_secs(5), again).await),
+            "screen_denied"
+        );
+        assert!(locked(&screen.asks).is_empty() && !locked(&screen.allowed).contains("b"));
     }
 
     #[test]

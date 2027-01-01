@@ -143,14 +143,11 @@ impl App {
     }
 
     pub fn hear_page_question(&mut self, question: &Value) {
-        let Some(number) = question["id"].as_u64() else { return };
-        // `None` is answered later.
-        if let Some(outcome) = self.hear_screen_question(number, question) {
-            if let Some(outcome) = outcome {
-                self.answer_question(number, outcome);
-            }
+        if self.hear_screen(question) {
             return;
         }
+        let Some(number) = question["id"].as_u64() else { return };
+        // `None` is answered later.
         let outcome = match question["do"].as_str() {
             Some("open") => self.open_for_agent(number, question).transpose(),
             _ => self.serve_page(number, question).transpose(),

@@ -20,6 +20,7 @@ mod change_tree;
 mod chat_files;
 mod chips;
 mod chooser;
+mod claude_tools;
 mod cleartype;
 mod client;
 mod clock;

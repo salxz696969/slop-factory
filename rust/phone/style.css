@@ -4336,11 +4336,11 @@ img.brand {
 #toast {
   position: absolute;
   /* A notice of the desktop (dialogs.rs, motion.rs NOTE): POPUP with 12% line, 200 ms ease-out, no bounce.
-     Every notice, with or without Undo, stands in one place: the width of the tabs, right above them. */
+     Every notice, with or without Undo, stands in one place: just under the header. */
   left: 12px;
   right: 12px;
-  bottom: calc(var(--tab-h) + var(--dock-b) + 8px);
-  transform: translateY(8px);
+  top: calc(var(--safe-t) + var(--bar-h) + 8px);
+  transform: translateY(-8px);
   min-height: 48px;
   padding: 0 16px;
   border-radius: 12px;
@@ -4360,11 +4360,8 @@ img.brand {
     transform 200ms var(--ease-note);
   z-index: var(--z-banner);
 }
-#app.pushed #toast {
-  bottom: calc(var(--stack-h) + 8px);
-}
-:root.typing #toast {
-  bottom: calc(var(--stack-h) + 8px);
+#offline.on ~ #toast {
+  top: calc(var(--safe-t) + var(--bar-h) + 48px);
 }
 #toast.on {
   opacity: 1;

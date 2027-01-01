@@ -34,7 +34,7 @@ Links from a chat open here too, and the menu of the page opens it in your usual
 
 ## An agent on your screen
 
-**Agents may use your screen** in **Settings → General** lets an agent work in other programs. It asks first in each chat. **Esc**
+**Agents may use your screen** in **Settings → General** lets an agent work in other programs. It asks first over the message box of each chat. **Esc**
 takes the screen back at any time. A Mac also asks once for Screen Recording and Accessibility.
 
 ## Repo
