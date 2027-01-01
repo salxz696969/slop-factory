@@ -2348,7 +2348,7 @@ fn round_button(ui: &Ui, rect: Rect, what: Round, on: bool, settles: bool, stop_
     for (sign, name) in [(Round::Send, "arrow"), (Round::Stop, "square"), (Round::GoOn, "triangle")] {
         let goal = f32::from(u8::from(what == sign));
         let part = motion::ahead(ui.ctx(), id.with(name), goal, motion::COLORS, settles);
-        let ink = if old { theme::on_primary() } else { motion::blend(theme::icon(), theme::on_primary(), shown) };
+        let ink = if old { Color32::WHITE } else { motion::blend(theme::icon(), theme::on_primary(), shown) };
         let color = tint(ink, part * if old { shown } else { 1.0 });
         match sign {
             _ if part == 0.0 => {}

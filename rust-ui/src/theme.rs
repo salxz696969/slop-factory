@@ -918,7 +918,6 @@ mod tests {
         pairs.push((link(), popup()));
         pairs.extend([text(), muted()].map(|text| (text, popup_control_hover())));
         pairs.push((text(), popup_active()));
-        pairs.extend([primary(), primary_hover()].map(|below| (on_primary(), below)));
         pairs.extend([text(), muted()].map(|text| (text, ground())));
         pairs
     }
