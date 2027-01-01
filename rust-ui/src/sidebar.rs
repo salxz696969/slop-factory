@@ -214,10 +214,8 @@ impl App {
     fn short_head(&mut self, ui: &mut Ui, area: Rect, projects: &[String]) -> f32 {
         if crate::look::current().old_chrome {
             self.search_field(ui, area, projects);
-            let row = Rect::from_min_size(
-                pos2(area.left() + 8.0, area.top() + SHORT_TOOLS),
-                vec2(area.width() - 16.0, 28.0),
-            );
+            let row =
+                Rect::from_min_size(pos2(area.left() + 8.0, area.top() + SHORT_TOOLS), vec2(area.width() - 16.0, 28.0));
             self.old_new_thread(ui, row);
             return area.top() + SHORT_TOOLS + 34.0;
         }
@@ -621,29 +619,50 @@ impl App {
 
     fn no_agents(&mut self, ui: &Ui, room: Rect) {
         if crate::look::current().old_chrome {
-            let name = self
-                .project_id()
-                .map(|id| self.project_name(&id))
-                .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| crate::bar::HOME.into());
-            xs(theme::muted()).size(12.0, 16.0).weight(600.0).label(ui, room.min + vec2(16.0, 10.0), &name);
-            let place = Rect::from_min_size(
-                pos2(room.left() + 12.0, room.top() + 34.0),
-                vec2((room.width() - 24.0).max(40.0), 36.0),
-            );
-            let response = ui.interact(place, ui.scope_id().with("empty threads"), Sense::click());
-            theme::fill(ui.painter(), place, 10.0, tint(theme::text(), if response.hovered() { 0.08 } else { 0.04 }));
-            let color = if response.hovered() { theme::muted() } else { tint(theme::muted(), 0.65) };
-            let words = format!("No threads in {name} yet");
-            let galley = xs(color).lay(ui.painter(), &words, place.width() - 16.0);
-            ui.painter().galley(place.center() - galley.size() / 2.0, galley, color);
-            if response.on_hover_cursor(CursorIcon::PointingHand).clicked() && self.run_command(ui, "chat.new") {
-                self.log_command("chat.new", None);
-            }
+            self.old_home_card(ui, room);
             return;
         }
         let room = room.with_max_y(room.top() + room.height().min(320.0));
         crate::mascot::state(ui, room, crate::mascot::Scene::Sleep, "No agents yet", "Write a message to start one.");
+    }
+
+    /// The Home card from before the short list: a border, the laptop, the name, and the empty line inside it.
+    fn old_home_card(&mut self, ui: &Ui, room: Rect) {
+        let id = self.project_id().filter(|id| !id.is_empty()).or_else(|| self.laptop.clone());
+        let name = id
+            .as_ref()
+            .map(|id| self.project_name(id))
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| crate::bar::HOME.into());
+        let wide = (room.width() - 10.0).max(40.0);
+        let card = Rect::from_min_size(pos2(room.left() + 5.0, room.top() + 2.0), vec2(wide, 68.0));
+        let painter = ui.painter();
+        theme::fill(painter, card, 12.0, tint(theme::text(), 0.045));
+        theme::outline(painter, card, 12.0, tint(theme::text(), 0.22));
+        let head = card.with_max_y(card.top() + 34.0);
+        let head_hit = ui.interact(head, ui.scope_id().with("home card"), Sense::click());
+        if head_hit.hovered() {
+            let pill = Rect::from_min_size(head.min + vec2(4.0, 4.0), vec2(head.width() - 8.0, 26.0));
+            theme::fill(painter, pill, 8.0, theme::hover());
+        }
+        motion::chevron(painter, pos2(head.right() - 16.0, head.center().y), 14.0, theme::muted(), 1.0);
+        let icon = square(head.left() + 10.0, head.center().y - 8.0, 16.0);
+        if let Some(id) = &id {
+            self.project_icon(ui, icon, id);
+        } else {
+            icons::LAPTOP.draw(painter, icon.center(), 16.0, theme::muted());
+        }
+        let title = sm(theme::text()).weight(600.0);
+        title.within(painter, pos2(head.left() + 32.0, head.top() + 8.0), &name, head.width() - 70.0);
+        let place = Rect::from_min_size(pos2(card.left() + 5.0, head.bottom()), vec2(card.width() - 10.0, 34.0));
+        let response = ui.interact(place, ui.scope_id().with("empty threads"), Sense::click());
+        let color = if response.hovered() { theme::muted() } else { tint(theme::muted(), 0.6) };
+        let words = format!("No threads in {name} yet");
+        let galley = xs(color).lay(painter, &words, 220.0);
+        painter.galley(place.center() - galley.size() / 2.0, galley, color);
+        if response.on_hover_cursor(CursorIcon::PointingHand).clicked() && self.run_command(ui, "chat.new") {
+            self.log_command("chat.new", None);
+        }
     }
 
     /// Whether Ctrl+Tab is at this thread now.
