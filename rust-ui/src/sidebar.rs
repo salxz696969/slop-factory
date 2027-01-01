@@ -147,7 +147,7 @@ enum Line {
         holds: bool,
         waits: bool,
     },
-    Group(Group),
+    Group(Group, String),
     Agent(Group, Box<Thread>),
     /// So many chats from outside are left out here.
     More(String, usize),
@@ -529,7 +529,7 @@ impl App {
             let mut last = None;
             for (group, thread) in rows {
                 if studio && !grouped && last != Some(group) {
-                    lines.push(Line::Group(group));
+                    lines.push(Line::Group(group, project.clone()));
                     last = Some(group);
                 }
                 lines.push(Line::Agent(group, Box::new(thread)));
@@ -567,7 +567,7 @@ impl App {
         for line in &lines {
             let height = match line {
                 Line::Project { .. } => crate::outside::HEAD,
-                Line::Group(_) => NAME,
+                Line::Group(..) => NAME,
                 Line::More(..) => crate::outside::LINE,
                 Line::Archive => MORE,
                 Line::Agent(group, thread) => {
@@ -602,13 +602,20 @@ impl App {
                         self.project_line(ui, place, line);
                     }
                 }
-                Line::Group(group) => {
+                Line::Group(group, project) => {
                     let at = at + vec2(8.0, 10.0);
                     let look = xs(theme::muted()).size(12.0, 16.0);
                     let wide = look.weight(600.0).label(ui, at, group.name()).rect.width();
                     let same = |line: &&Line| matches!(line, Line::Agent(of, _) if of == group);
                     let count = lines.iter().filter(same).count();
                     look.at(ui.painter(), at + vec2(wide + 6.0, 0.0), &count.to_string());
+                    if *group == Group::Done {
+                        let line = Rect::from_min_size(pos2(left, canvas.top() + top), vec2(wide, height));
+                        if ui.rect_contains_pointer(line) {
+                            let place = square(line.right() - 28.0, line.center().y - 12.0, 24.0);
+                            self.archive_mark(ui, place, project);
+                        }
+                    }
                 }
                 Line::More(project, rest) => {
                     let place = Rect::from_min_size(at + vec2(0.0, 1.0), vec2(wide, height - 4.0));
@@ -1018,7 +1025,15 @@ impl App {
         let count = band.threads.len().to_string();
         let count_width =
             weighed(xs(tint(theme::text(), 0.7)), weight).at(&painter, panel.min + vec2(43.0 + name, 12.0), &count);
-        self.old_group_keys(ui, &painter, panel, name + count_width, project, &band);
+        let near = response.hovered() || ui.rect_contains_pointer(head);
+        let can_archive = band.group == Group::Done && band.threads.iter().any(|thread| thread.outside.is_none());
+        let place = square(panel.right() - 56.0, panel.top() + 6.0, 24.0);
+        let show_archive = near && can_archive;
+        if show_archive {
+            self.archive_mark(ui, place, project);
+        } else {
+            self.old_group_keys(ui, &painter, panel, name + count_width, project, &band);
+        }
         let share = f32::from(u8::from(!band.closed));
         let arrow = Icon::settled(&painter, pos2(panel.right() - 21.0, panel.top() + 20.0), 14.0);
         motion::chevron(&painter, arrow, 14.0, theme::muted(), share);
@@ -1030,7 +1045,8 @@ impl App {
         });
         let verb = if band.closed { "Expand" } else { "Collapse" };
         let hint = format!("{verb} {label}");
-        if response.on_hover_cursor(CursorIcon::PointingHand).hint(hint).clicked() {
+        let pressed_archive = ui.input(|input| input.pointer.press_origin().is_some_and(|pos| place.contains(pos)));
+        if response.on_hover_cursor(CursorIcon::PointingHand).hint(hint).clicked() && !pressed_archive {
             turn_old_group(ui.ctx(), project, band.group);
         }
         let row_width = width - 8.0;
@@ -1043,6 +1059,34 @@ impl App {
                 self.status.drawn.thread_rows = true;
                 self.old_tab(ui, row, thread, color);
             }
+        }
+    }
+
+    /// The archive mark on Recently done. Gives whether the pointer is on it.
+    fn archive_mark(&mut self, ui: &Ui, place: Rect, project: &str) -> bool {
+        let name = "Move to Archive";
+        let button = icon_control(ui, place, name, icons::ARCHIVE, 14.0, theme::muted()).hint(name);
+        if button.clicked() {
+            self.archive_done(project);
+        }
+        button.hovered() || button.clicked()
+    }
+
+    /// Moves the finished chats of one project into Archive.
+    fn archive_done(&mut self, project: &str) {
+        let ids: Vec<String> = self
+            .shell
+            .listed(std::slice::from_ref(&project), Group::Done)
+            .into_iter()
+            .filter(|thread| thread.outside.is_none())
+            .map(|thread| thread.id.clone())
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        self.log_command("thread.settle", None);
+        for id in ids {
+            self.set_settled(&id, true);
         }
     }
 
