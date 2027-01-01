@@ -2335,7 +2335,13 @@ fn round_button(ui: &Ui, rect: Rect, what: Round, on: bool, settles: bool, stop_
     let response = ui.interact(rect, ui.scope_id().with(name), Sense::click());
     let id = ui.scope_id().with("round button");
     let old = crate::look::current().old_chrome;
-    let goal = if on { 1.0 } else if old { 0.5 } else { 0.0 };
+    let goal = if on {
+        1.0
+    } else if old {
+        0.5
+    } else {
+        0.0
+    };
     let shown = motion::ahead(ui.ctx(), id.with("on"), goal, motion::COLORS, settles);
     let since = motion::mark(ui);
     if old {
