@@ -163,7 +163,7 @@ impl App {
         let ideas_hit = icon_control(ui, ideas, "Ideas", icons::LIGHTBULB, 16.0, color);
         if ideas_hit.keys(self, "Ideas", "idea.write").clicked() {
             self.log_command("idea.write", None);
-            self.open_ideas();
+            self.open_idea_box();
         }
         let mut pressed = None;
         for (number, (what, icon, name, command)) in ROW.into_iter().enumerate() {
