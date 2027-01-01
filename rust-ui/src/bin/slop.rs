@@ -42,6 +42,8 @@ Usage: slop [--state-dir <folder>] [--window <id>] <command>
   mcp add <name> <address> Add one that is a program, or one at an address
   mcp <on|off|check|remove> <name>
                           Turn one on or off, ask it for its tools, or remove it
+  repos [folder]           List the Git repositories in a folder, and how much changed in each
+  edits <thread-id>        Show what the agent of a chat edited, with or without Git
   export <thread-id> [file]
                           Write a chat as Markdown, or print it
   backup <file>            Keep all chats and settings in one new file, without passwords
@@ -68,6 +70,11 @@ fn action(args: &[String]) -> Result<Action, String> {
         [command] if command == "app" => Action::OpenProject { path: absolute(Path::new("."))? },
         [command, path] if command == "app" => Action::OpenProject { path: absolute(Path::new(path))? },
         [command] if command == "state" => Action::State,
+        [command] if command == "repos" => rpc("review.getRepositories", json!({ "cwd": absolute(Path::new("."))? })),
+        [command, path] if command == "repos" => {
+            rpc("review.getRepositories", json!({ "cwd": absolute(Path::new(path))? }))
+        }
+        [command, id] if command == "edits" => rpc("review.getThreadEdits", json!({ "threadId": id })),
         [command, rest @ ..] if command == "update" && (rest.is_empty() || rest == ["status"]) => {
             Action::Rpc { method: "slop.update".into(), payload: json!({ "start": rest.is_empty() }), first: false }
         }

@@ -123,7 +123,7 @@ pub fn turn_item(kind: &str, json: String) -> Result<String, serde_json::Error> 
     }
     let fields = Fields::parse(&json)?;
     let mut added: Vec<(&str, &str)> = Vec::new();
-    let summary;
+    let (summary, pictures);
     let without: &[&str] = match kind {
         "command_execution" => {
             if fields.raw("exitCode").is_some_and(|code| code != "0") {
@@ -150,6 +150,13 @@ pub fn turn_item(kind: &str, json: String) -> Result<String, serde_json::Error> 
                 || fields.raw("output").is_some_and(|output| !is_blank(output))
             {
                 added.push(("outputOmitted", "true"));
+            }
+            let count = fields
+                .raw("output")
+                .map_or(0, crate::assets::count_pictures);
+            if count > 0 {
+                pictures = count.to_string();
+                added.push(("outputPictures", &pictures));
             }
             &["output"]
         }
@@ -228,6 +235,14 @@ mod tests {
                 r#"{"input":{"a":1},"output":{"b":"secret"}}"#
             ),
             r#"{"input":{"a":1},"outputOmitted":true}"#
+        );
+        // How many pictures there are is said, so that they can be asked for one by one.
+        assert_eq!(
+            item(
+                "dynamic_tool",
+                r#"{"toolName":"Read","output":{"type":"image","file":{"base64":"AAAA","type":"image/png"}}}"#
+            ),
+            r#"{"toolName":"Read","outputOmitted":true,"outputPictures":1}"#
         );
         let kept = r#"{"text":"with \"quotes\" and {braces}"}"#;
         assert_eq!(item("assistant_message", kept), kept);

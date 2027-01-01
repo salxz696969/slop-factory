@@ -134,6 +134,15 @@ pub struct Viewers {
     /// The comment being written on a changed line.
     pub comment: Option<review::Draft>,
     pub compare: Compare,
+    /// Whose changes are shown, and the repository that was chosen, as seen from the folder.
+    pub scope: crate::repos::Scope,
+    pub repo: Option<String>,
+    /// The repositories in the folder, once they are known.
+    pub repos: Option<Vec<crate::repos::Repository>>,
+    /// What was asked for last, with how many edits the chat had then.
+    pub asked_scope: (crate::repos::Scope, usize),
+    /// The branches of a chosen repository below the folder.
+    pub nested: crate::branches::Branches,
     /// The branch to compare with, if it is not the usual one.
     pub base: Option<String>,
     /// The branch the server compared with.
@@ -484,6 +493,7 @@ impl App {
         self.viewers.forget_contents();
         self.forget_file_pictures();
         self.viewers.folder = folder;
+        (self.viewers.scope, self.viewers.repo, self.viewers.repos) = Default::default();
         self.refresh_views();
         self.branches();
         self.inspect_repo();
@@ -1330,15 +1340,22 @@ impl App {
     }
 
     fn change_list(&mut self, ui: &mut Ui, area: Rect) {
-        if !self.has_git() {
+        self.follow_scope();
+        let nothing = !matches!(&self.viewers.changes, Some(Ok(files)) if !files.is_empty());
+        if self.is_without_git() && nothing {
             return self.no_git_page(ui, area);
         }
         let painter = ui.painter().clone();
         // Three buttons stand behind those that are drawn from here to the left.
         let right = area.right() - 90.0;
         // Where the choice and the buttons do not fit in one row, there are two.
-        let row = area.top() + if area.width() < 560.0 { 34.0 } else { 0.0 };
-        self.compare_choice(ui, area.left() + 8.0, area.top() + 1.5);
+        let scoped = self.scope_choice(ui, area.left() + 8.0, area.top() + 1.5);
+        let is_one = self.scope() == crate::repos::Scope::One;
+        let room = if is_one { 560.0 + scoped - area.left() - 8.0 } else { 380.0 };
+        let row = area.top() + if area.width() < room { 34.0 } else { 0.0 };
+        if is_one {
+            self.compare_choice(ui, scoped, area.top() + 1.5);
+        }
         let wraps = !self.stored.long_lines;
         let name = if wraps { "Disable line wrapping" } else { "Enable line wrapping" };
         let wrap_rect = square(right - 4.0, row - 0.5, 28.0);
@@ -1383,6 +1400,10 @@ impl App {
             self.load_changes();
         }
         let body = area.with_min_y(row + 40.0);
+        if let Some(why) = self.repo_problem().filter(|_| is_one) {
+            crate::mascot::state(ui, body, Scene::Folder, "Git can’t read this repo", why);
+            return;
+        }
         let files = match &self.viewers.changes {
             Some(Ok(files)) if files.is_empty() && matches!(self.viewers.compare, Compare::Turn(_)) => {
                 crate::mascot::state(

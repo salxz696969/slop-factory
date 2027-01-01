@@ -8,6 +8,15 @@ the screen it says whose it shows, and a click there chooses another. Drag its e
 **Ctrl+D** shows what the last turn changed, everything that is not committed, or one commit. Click a line to write a comment for the
 agent. **Alt+S** puts old and new side by side.
 
+A folder can hold several projects with Git of their own. The button at the left then chooses what you see:
+
+- **This chat**: every edit the agent made with its own tools, also in folders without Git. What it changed with a command, such as
+  a script, shows only in the repos.
+- **All repos**: what is not committed in any of them.
+- One repo, with how much changed in it. The Repo tab shows the same one.
+
+In a folder that is one repo, **This chat** is in the menu of **Changes**.
+
 ## Files
 
 **Ctrl+Shift+E** shows the files, **Ctrl+P** finds one by name, and **Ctrl+Shift+F** finds words in all of them. The keys in a file

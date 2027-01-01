@@ -23,7 +23,7 @@ const MAX_COMMITS: usize = 100;
 const TIME: Duration = Duration::from_secs(30);
 const STATUS_EVERY: Duration = Duration::from_secs(3);
 pub const TRUNCATED: &str = "\n\n[truncated]";
-const DIFF: [&str; 10] = [
+const DIFF: [&str; 8] = [
     "-c",
     "diff.suppressBlankEmpty=false",
     "diff",
@@ -32,8 +32,6 @@ const DIFF: [&str; 10] = [
     "--no-ext-diff",
     "--no-textconv",
     "--submodule=short",
-    "--src-prefix=a/",
-    "--dst-prefix=b/",
 ];
 const BINARY: &[&str] = &[
     "pdf", "png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico", "mp4", "webm", "mov", "mp3",
@@ -376,6 +374,33 @@ pub fn without_binary(patch: &str) -> String {
     kept
 }
 
+/// Git puts the prefix before all names but those of a file that only got another name.
+fn with_prefix(patch: String, prefix: &str) -> String {
+    if prefix.is_empty() {
+        return patch;
+    }
+    let mut header = false;
+    let lines = patch.split_inclusive('\n').map(|line| {
+        if line.starts_with("diff --git ") {
+            header = true;
+        } else if line.starts_with("@@") {
+            header = false;
+        }
+        let renamed = ["rename from ", "rename to ", "copy from ", "copy to "];
+        let about = renamed
+            .iter()
+            .find(|about| header && line.starts_with(**about));
+        match about.map(|about| (about, &line[about.len()..])) {
+            Some((about, name)) => match name.strip_prefix('"') {
+                Some(name) => format!("{about}\"{prefix}{name}"),
+                None => format!("{about}{prefix}{name}"),
+            },
+            None => line.to_owned(),
+        }
+    });
+    lines.collect()
+}
+
 struct Base {
     name: Option<String>,
     commit: String,
@@ -443,6 +468,8 @@ async fn compare(
     input: &Value,
 ) -> Result<Value, Failure> {
     let file = &input["file"];
+    // Where the repository lies in the folder that is looked at, so that all paths are those from there.
+    let prefix = input["prefix"].as_str().unwrap_or_default();
     let paths: Vec<String> = [&file["path"], &file["previousPath"]]
         .into_iter()
         .filter_map(Value::as_str)
@@ -450,6 +477,8 @@ async fn compare(
         .collect();
     let arguments = |extra: &[&'static str]| {
         let mut all: Vec<String> = DIFF.iter().chain(extra).map(|&text| text.into()).collect();
+        all.push(format!("--src-prefix=a/{prefix}"));
+        all.push(format!("--dst-prefix=b/{prefix}"));
         if input["ignoreWhitespace"] == true {
             all.push("--ignore-all-space".into());
         }
@@ -480,7 +509,7 @@ async fn compare(
         if !output.ok {
             return Err("Git could not read the changes".into());
         }
-        patch = without_binary(&output.text);
+        patch = with_prefix(without_binary(&output.text), prefix);
         truncated = output.truncated;
         if truncated {
             patch += TRUNCATED;
@@ -542,7 +571,7 @@ fn merge(mut source: Value, more: Value) -> Value {
     source
 }
 
-async fn sources(root: &Path, input: &Value) -> Result<Vec<Value>, Failure> {
+pub async fn sources(root: &Path, input: &Value) -> Result<Vec<Value>, Failure> {
     let file = &input["file"];
     if let Some(commit) = input["commitSha"].as_str() {
         let commit = commit.to_lowercase();
@@ -737,7 +766,7 @@ pub async fn contents(app: &App, data_dir: &Path, input: &Value) -> Result<Strin
     Ok(json!({ "oldContents": old, "newContents": new }).to_string())
 }
 
-fn totals(files: &Value) -> (u64, u64) {
+pub fn totals(files: &Value) -> (u64, u64) {
     let sum = |name: &str| {
         files
             .as_array()

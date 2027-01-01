@@ -89,7 +89,7 @@ impl App {
 
     /// The buttons at the right end: the panel beside the chat, and a menu with the rest. Gives where they begin.
     fn header_tools(&mut self, ui: &mut Ui, area: Rect, left: f32) -> f32 {
-        let folder = self.view_folder();
+        let folder = self.repo_folder();
         if !folder.is_empty() && self.repo.folder != folder && self.connected {
             self.inspect_repo();
         }

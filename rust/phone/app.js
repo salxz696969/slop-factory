@@ -1551,6 +1551,7 @@ class Talk {
           if (block?.type !== "image") continue;
           delete block.data;
           if (block.source?.type === "base64") delete block.source.data;
+          if (block.file) delete block.file.base64;
         }
       }
       Object.assign(request, { state: "ready", data });
@@ -1631,7 +1632,7 @@ class Talk {
         for (const block of blocks) {
           if (block?.type === "image") {
             if (block.source && block.source.type !== "base64") continue;
-            const mediaType = String(block.source?.media_type ?? block.mimeType ?? "").toLowerCase();
+            const mediaType = String(block.source?.media_type ?? block.file?.type ?? block.mimeType ?? "").toLowerCase();
             if (["image/gif", "image/jpeg", "image/png", "image/webp"].includes(mediaType) && imgIndex < 8) {
               const key = `tool-img ${this.id} ${item.id} ${imgIndex}`;
               const entry = pictureEntry(key, { _tag: "tool-output-image", threadId: this.id ?? "", itemId: item.id, index: imgIndex });

@@ -411,6 +411,29 @@ pub async fn older(app: &App, id: &str, cursor: &str) -> Result<Option<String>, 
     Ok(Some(page.to_string()))
 }
 
+/// The edits in the newest pages of a conversation, the first one first.
+pub async fn edits(app: &App, id: &str) -> Result<Vec<Value>, Failure> {
+    const PAGES: usize = 12;
+    let Some(entry) = entry(app, id).await? else {
+        return Ok(Vec::new());
+    };
+    let read = move || {
+        let (mut pages, mut before) = (Vec::new(), None);
+        for _ in 0..PAGES {
+            let (reader, start) = Reader::last(&entry, before)?;
+            let mut items = reader.items;
+            items.retain(|item| item["type"] == "file_change" && item["status"] == "completed");
+            pages.push(items);
+            if start == 0 {
+                break;
+            }
+            before = Some(start);
+        }
+        Ok(pages.into_iter().rev().flatten().collect())
+    };
+    tokio::task::spawn_blocking(read).await?
+}
+
 /// Prepares the start of a thread that goes on from a copy of such a conversation: its project, which is made when
 /// there is none, its folder, and what its agent copies. Gives why it is not possible.
 pub async fn prepare(app: &App, input: &mut Value) -> Result<Result<(), String>, Failure> {

@@ -262,6 +262,8 @@ pub enum Topic {
     ProviderSwitch(String),
     Action(&'static str),
     RepoInspect(String),
+    /// The repositories in this folder.
+    Repositories(String),
     RepoOverview,
     RepoBoard,
     RepoPrDetail,
@@ -1204,7 +1206,9 @@ impl App {
                 self.talk_answer = Some((number, line));
             }
             (Some(Topic::Item(item)), outcome) => {
-                self.timeline.outputs.insert(item, Some(outcome.unwrap_or_else(Value::String)));
+                let mut full = outcome.unwrap_or_else(Value::String);
+                crate::timeline::without_pictures(&mut full);
+                self.timeline.outputs.insert(item, Some(full));
             }
             (Some(Topic::OpenTerminal(owner, id)), outcome) => self.attach_terminal(owner, id, outcome),
             (Some(Topic::Written(owner, id)), outcome) => self.hear_written(owner, id, outcome),
@@ -1299,6 +1303,7 @@ impl App {
                 self.say(format!("The provider setting was not saved. {problem}"))
             }
             (Some(Topic::Action(what)), Err(problem)) => self.say(format!("{what}. {problem}")),
+            (Some(Topic::Repositories(folder)), outcome) => self.hear_repos(&folder, outcome),
             (Some(Topic::RepoInspect(folder)), outcome) => self.hear_repo_inspect(&folder, outcome),
             (Some(Topic::RepoOverview), outcome) => self.hear_repo_overview(outcome),
             (Some(Topic::RepoBoard), outcome) => self.hear_repo_board(outcome),

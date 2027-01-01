@@ -100,7 +100,10 @@ impl Branches {
 impl App {
     /// The branches of the open folder. Asks for them if they are not here yet.
     pub fn branches(&mut self) -> &[Branch] {
-        let folder = self.view_folder();
+        self.branches_in(self.view_folder())
+    }
+
+    fn branches_in(&mut self, folder: String) -> &[Branch] {
         if self.branches.folder != folder && !folder.is_empty() && self.connected {
             self.branches = Branches { folder: folder.clone(), ..Branches::default() };
             self.look_for_branches();
@@ -115,7 +118,7 @@ impl App {
 
     /// What Changes and Repo show in a folder without Git, with a button that begins it.
     pub fn no_git_page(&mut self, ui: &mut Ui, area: Rect) {
-        let words = "Changes and Repo need Git in this folder.";
+        let words = "What the agent edits shows up here. Git adds the rest.";
         let end =
             crate::mascot::state(ui, area.with_max_y(area.bottom() - 48.0), Scene::Folder, "No Git here yet", words);
         let place = Rect::from_min_size(pos2(area.center().x - 70.0, end + 16.0), vec2(140.0, 32.0));
@@ -133,6 +136,7 @@ impl App {
             self.branches.folder = folder.to_owned();
             self.look_for_branches();
             self.load_changes();
+            self.load_repos();
             self.inspect_repo();
         }
     }
@@ -144,19 +148,22 @@ impl App {
     }
 
     pub fn hear_branches(&mut self, folder: &str, outcome: Result<Value, String>) {
-        if self.branches.folder != folder {
-            return;
-        }
+        let branches = match folder {
+            _ if self.branches.folder == folder => &mut self.branches,
+            _ if self.viewers.nested.folder == folder => &mut self.viewers.nested,
+            _ => return,
+        };
         // A folder without Git has no branches, which is no mistake.
         let answer = outcome.unwrap_or_default();
-        self.branches.no_git = answer["isRepo"] == false;
+        branches.no_git = answer["isRepo"] == false;
         let refs = answer["refs"].as_array().into_iter().flatten();
-        self.branches.all = refs
+        branches.all = refs
             .filter_map(|one| {
                 let name = one["name"].as_str()?.to_owned();
                 Some(Branch { name, current: one["current"] == true, usual: one["isDefault"] == true })
             })
             .collect();
+        self.settle_repo();
     }
 
     /// The branch that is taken when the person did not choose one.
@@ -339,6 +346,18 @@ impl App {
 
     /// Which changes are shown, and with which branch they are compared.
     pub fn compare_choice(&mut self, ui: &mut Ui, left: f32, top: f32) {
+        // A repository below the folder has branches of its own.
+        let nested = self.repo_folder() != self.view_folder();
+        if nested {
+            std::mem::swap(&mut self.branches, &mut self.viewers.nested);
+        }
+        self.compare_menus(ui, left, top);
+        if nested {
+            std::mem::swap(&mut self.branches, &mut self.viewers.nested);
+        }
+    }
+
+    fn compare_menus(&mut self, ui: &mut Ui, left: f32, top: f32) {
         let compare = self.viewers.compare.clone();
         let name = match &compare {
             Compare::Branch => "Changes".to_owned(),
@@ -398,13 +417,18 @@ impl App {
             if chosen.is_some() {
                 ui.close();
             }
+            let here = self.repo_folder() == self.view_folder();
+            if here && self.open.is_some() && title_menu::option(ui, "This chat", "", false).clicked() {
+                ui.close();
+                self.viewers.scope = crate::repos::Scope::Chat;
+            }
             if let Some(chosen) = chosen {
                 self.viewers.compare = chosen;
                 self.viewers.changes = None;
                 self.load_changes();
             }
         });
-        self.branches();
+        self.branches_in(self.repo_folder());
         let current = self.branches.all.iter().find(|branch| branch.current).map(|branch| branch.name.clone());
         if compare == Compare::Branch
             && let Some(current) = current
@@ -438,6 +462,10 @@ impl App {
 
     /// The replies of the open thread that have ended and whose changes are known, the last one first.
     fn turns_with_changes(&self) -> Vec<(i64, Option<i64>)> {
+        // The steps of a chat are those of its own folder.
+        if self.repo_folder() != self.view_folder() {
+            return Vec::new();
+        }
         let open = &self.conversation;
         let ended = open.runs.values().filter(|run| run.completed_at.is_some());
         let known = ended.filter(|run| open.snapshot_after(run.ordinal).is_some());
@@ -447,7 +475,7 @@ impl App {
     }
 
     fn load_commits(&mut self) {
-        let mut payload = json!({ "cwd": self.view_folder() });
+        let mut payload = json!({ "cwd": self.repo_folder() });
         if let Some(base) = &self.viewers.base {
             payload["baseRef"] = base.clone().into();
         }
@@ -465,7 +493,15 @@ impl App {
         if !self.viewers.tabs.contains(&View::Changes) {
             return;
         }
-        let mut payload = json!({ "cwd": self.view_folder(), "ignoreWhitespace": !self.viewers.whitespace });
+        if self.load_scope() {
+            return;
+        }
+        self.load_repos();
+        let mut payload = json!({ "cwd": self.repo_folder(), "ignoreWhitespace": !self.viewers.whitespace });
+        let repo = self.chosen_repo();
+        if !repo.is_empty() {
+            payload["prefix"] = format!("{repo}/").into();
+        }
         if let Compare::Turn(turn) = self.viewers.compare {
             let payload = json!({
                 "threadId": self.open, "fromTurnCount": turn - 1, "toTurnCount": turn,
@@ -503,12 +539,27 @@ impl App {
         };
         let mut with = None;
         let changes = outcome.map(|answer| {
+            if answer["edits"].is_array()
+                || answer["cwd"].is_null() && answer["repositories"].is_array() && kind != "turn"
+            {
+                return self.take_scope(&answer);
+            }
             let sources = answer["sources"].as_array().cloned().unwrap_or_default();
             let source = sources.iter().find(|source| source["kind"] == kind).or(sources.first());
             with = source.and_then(|source| source["baseRef"].as_str()).map(str::to_owned);
             // The changes of a reply are the whole answer.
             let diff = source.unwrap_or(&answer)["diff"].as_str();
-            crate::diff::read(diff.unwrap_or_default())
+            let mut files = crate::diff::read(diff.unwrap_or_default());
+            // A turn can have changed other repositories too.
+            for other in answer["repositories"].as_array().into_iter().flatten() {
+                let folder = other["relativePath"].as_str().unwrap_or_default();
+                let more = crate::diff::read(other["diff"].as_str().unwrap_or_default());
+                files.extend(more.into_iter().map(|mut file| {
+                    file.path = format!("{folder}/{}", file.path);
+                    file
+                }));
+            }
+            files
         });
         if kind == "branch-range" {
             self.viewers.compared_with = with;

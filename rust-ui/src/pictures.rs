@@ -7,6 +7,9 @@ use std::sync::{Arc, mpsc};
 
 /// Larger pictures are made smaller, because each one is held in the memory of the graphics card.
 const MOST: u32 = 2048;
+/// Pictures whose key begins with this are only shown small, and are kept so.
+pub const SMALL: &str = "attachment:small/";
+const MOST_SMALL: u32 = 480;
 const MOST_BYTES: u64 = 32 << 20;
 /// How many conversation pictures stay loaded across thread switches.
 pub const KEPT: usize = 40;
@@ -57,10 +60,6 @@ impl Default for Pictures {
     }
 }
 
-fn load(address: &str) -> Result<ColorImage, String> {
-    decode(&fetch(address)?)
-}
-
 pub fn fetch(address: &str) -> Result<Vec<u8>, String> {
     let mut answer = crate::client::PLAIN.get(address).call().map_err(|_| "The picture could not be loaded.")?;
     let bytes = answer.body_mut().with_config().limit(MOST_BYTES).read_to_vec();
@@ -68,6 +67,10 @@ pub fn fetch(address: &str) -> Result<Vec<u8>, String> {
 }
 
 pub fn decode(bytes: &[u8]) -> Result<ColorImage, String> {
+    decode_within(bytes, MOST)
+}
+
+fn decode_within(bytes: &[u8], most: u32) -> Result<ColorImage, String> {
     let unknown = |_| "This kind of picture cannot be shown.".to_owned();
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes));
     let mut limits = image::Limits::default();
@@ -77,8 +80,8 @@ pub fn decode(bytes: &[u8]) -> Result<ColorImage, String> {
     reader.limits(limits);
     let reader = reader.with_guessed_format().map_err(|_| "The picture could not be read.")?;
     let mut picture = reader.decode().map_err(unknown)?;
-    if picture.width() > MOST || picture.height() > MOST {
-        picture = picture.resize(MOST, MOST, image::imageops::FilterType::Triangle);
+    if picture.width() > most || picture.height() > most {
+        picture = picture.resize(most, most, image::imageops::FilterType::Triangle);
     }
     let picture = picture.into_rgba8();
     let size = [picture.width() as usize, picture.height() as usize];
@@ -134,7 +137,8 @@ impl Pictures {
     }
 
     pub fn load(&mut self, ctx: &egui::Context, key: String, address: String) {
-        self.load_with(ctx, key, move || load(&address));
+        let most = if key.starts_with(SMALL) { MOST_SMALL } else { MOST };
+        self.load_with(ctx, key, move || decode_within(&fetch(&address)?, most));
     }
 
     /// Reads a picture in another way, on a thread of its own.

@@ -37,6 +37,11 @@ slop mcp remove tests
 
 `check` starts it and prints its tools. A change counts for agents that start afterwards; `slop run thread.restart` restarts the one of the open chat. See [MCP](./tools.md).
 
+## Changes
+
+`slop repos [folder]` lists the Git repos in a folder with their branch and how much is not committed. `slop edits <thread-id>` shows
+what the agent of a chat edited, with or without Git.
+
 ## Backup and export
 
 `slop backup <file>` writes all chats and settings into one new file, without passwords, sign-ins and MCPs. `slop restore <file>` puts it back at the next start of the app, and keeps what was there before in a folder beside it.

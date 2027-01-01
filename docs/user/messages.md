@@ -19,6 +19,9 @@ of the list comes from the agent, so it is not the same for all of them. Command
 
 Drag files into the chat, paste them, or use the paperclip (**Ctrl+U**). Pictures can have up to 10 MB each.
 
+Pictures that an agent looks at show small below the line that says so. A click opens one large, and the arrow keys go to the next.
+Messages that wait for their turn are faint until the pointer is over them.
+
 ## Write by voice
 
 The microphone beside the paperclip, or **Ctrl+Shift+Y**, writes down what you say. A second click ends it, and you can still

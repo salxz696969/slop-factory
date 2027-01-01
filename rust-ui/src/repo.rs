@@ -393,13 +393,13 @@ impl App {
     /// Whether the active project has a Git remote URL.
     #[cfg(test)]
     pub fn has_repo_remote(&self) -> bool {
-        let folder = self.view_folder();
+        let folder = self.repo_folder();
         !folder.is_empty() && self.repo.folder == folder && self.repo.inspected && self.repo.has_remote
     }
 
     /// Inspects the active folder's Git remote (local git only, no network calls).
     pub fn inspect_repo(&mut self) {
-        let folder = self.view_folder();
+        let folder = self.repo_folder();
         if folder.is_empty() || !self.connected {
             return;
         }
@@ -411,7 +411,8 @@ impl App {
 
     /// Loads overview and Kanban board data when opening or refreshing the Repo panel.
     pub fn load_repo_view(&mut self) {
-        let folder = self.view_folder();
+        self.load_repos();
+        let folder = self.repo_folder();
         if folder.is_empty() || !self.connected {
             return;
         }
@@ -428,7 +429,7 @@ impl App {
     }
 
     pub fn load_repo_board(&mut self, board_id: Option<String>) {
-        let folder = self.view_folder();
+        let folder = self.repo_folder();
         if folder.is_empty() || !self.connected {
             return;
         }
@@ -438,7 +439,7 @@ impl App {
     }
 
     pub fn load_repo_settings(&mut self) {
-        let folder = self.view_folder();
+        let folder = self.repo_folder();
         if folder.is_empty() || !self.connected {
             return;
         }
@@ -703,7 +704,7 @@ impl App {
                     self.repo.pr_comment.clear();
                     self.say("Pull request updated.");
                     if let Some(num) = self.repo.selected_pr.as_ref().and_then(|p| p["number"].as_u64()) {
-                        let cwd = self.view_folder();
+                        let cwd = self.repo_folder();
                         self.ask("forge.prDetail", json!({ "cwd": cwd, "number": num }), Topic::RepoPrDetail);
                     }
                     self.load_repo_view();
@@ -712,7 +713,7 @@ impl App {
                     self.repo.issue_comment.clear();
                     self.say("Issue updated.");
                     if let Some(num) = self.repo.selected_issue.as_ref().and_then(|i| i["number"].as_u64()) {
-                        let cwd = self.view_folder();
+                        let cwd = self.repo_folder();
                         self.ask("forge.issueDetail", json!({ "cwd": cwd, "number": num }), Topic::RepoIssueDetail);
                     }
                     self.load_repo_view();
@@ -729,10 +730,18 @@ impl App {
     // -----------------------------------------------------------------------
 
     pub fn repo_view(&mut self, ui: &mut Ui, area: Rect) {
-        if !self.has_git() {
+        if self.viewers.repos.is_none() && !self.has_git() {
+            return crate::light::loading(ui, area, "Loading…");
+        }
+        if self.is_without_git() {
             return self.no_git_page(ui, area);
         }
-        let folder = self.view_folder();
+        let area = self.repo_choice(ui, area);
+        if let Some(why) = self.repo_problem() {
+            crate::mascot::state(ui, area, Scene::Folder, "Git can’t read this repo", why);
+            return;
+        }
+        let folder = self.repo_folder();
         if self.repo.folder != folder && !folder.is_empty() && self.connected {
             self.inspect_repo();
             self.load_repo_view();
@@ -931,7 +940,7 @@ impl App {
         }
 
         if let Some(op) = sync_op {
-            let cwd = self.view_folder();
+            let cwd = self.repo_folder();
             self.repo.busy = Some(format!("Running git {op}…"));
             self.ask("forge.fetch", json!({ "cwd": cwd, "op": op }), Topic::RepoAction("sync"));
         }
@@ -1280,7 +1289,7 @@ impl App {
                 if self.repo.readme_path.as_deref() != Some(readme.as_str()) {
                     self.repo.readme_path = Some(readme.clone());
                     self.repo.readme = None;
-                    let payload = json!({ "cwd": self.view_folder(), "relativePath": readme });
+                    let payload = json!({ "cwd": self.repo_folder(), "relativePath": readme });
                     self.ask("projects.readFile", payload, Topic::RepoReadme(readme.clone()));
                 }
                 let file_name = readme.rsplit('/').next().unwrap_or(&readme).to_owned();
@@ -1323,7 +1332,7 @@ impl App {
             self.say("Copied the clone address");
         }
         if let Some(op) = sync {
-            let cwd = self.view_folder();
+            let cwd = self.repo_folder();
             self.repo.busy = Some(format!("Running git {op}…"));
             self.ask("forge.fetch", json!({ "cwd": cwd, "op": op }), Topic::RepoAction("sync"));
         }
@@ -1407,7 +1416,7 @@ impl App {
                     && !self.repo.new_column_name.trim().is_empty()
                 {
                     add_col_action = Some(json!({
-                        "cwd": self.view_folder(),
+                        "cwd": self.repo_folder(),
                         "boardId": "local",
                         "source": "local",
                         "op": "addColumn",
@@ -1443,7 +1452,7 @@ impl App {
                             && ghost_icon_btn(ui, icons::TRASH_2, "Delete card", false).clicked()
                         {
                             delete_action = Some(json!({
-                                "cwd": self.view_folder(),
+                                "cwd": self.repo_folder(),
                                 "boardId": "local",
                                 "source": "local",
                                 "op": "deleteCard",
@@ -1473,7 +1482,7 @@ impl App {
                                 continue;
                             }
                             if dot_btn(ui, col.color, &col.name).clicked() {
-                                move_action = Some(build_move_payload(&self.view_folder(), &board, &card, &col.id));
+                                move_action = Some(build_move_payload(&self.repo_folder(), &board, &card, &col.id));
                                 self.repo.selected_card = Some((col.id.clone(), card.clone()));
                             }
                         }
@@ -1561,7 +1570,7 @@ impl App {
                                                 && !self.repo.new_card_title.trim().is_empty()
                                             {
                                                 create_action = Some(json!({
-                                                    "cwd": self.view_folder(),
+                                                    "cwd": self.repo_folder(),
                                                     "boardId": board.id,
                                                     "source": board.source,
                                                     "fieldId": board.field_id,
@@ -1668,7 +1677,7 @@ impl App {
                                                                 .clicked()
                                                         {
                                                             move_action = Some(build_move_payload(
-                                                                &self.view_folder(),
+                                                                &self.repo_folder(),
                                                                 &board,
                                                                 card,
                                                                 &board.columns[idx - 1].id,
@@ -1684,7 +1693,7 @@ impl App {
                                                             .clicked()
                                                         {
                                                             move_action = Some(build_move_payload(
-                                                                &self.view_folder(),
+                                                                &self.repo_folder(),
                                                                 &board,
                                                                 card,
                                                                 &board.columns[idx + 1].id,
@@ -1824,7 +1833,7 @@ impl App {
                                     && !self.repo.new_pr_title.trim().is_empty()
                                 {
                                     pr_action = Some(json!({
-                                        "cwd": self.view_folder(),
+                                        "cwd": self.repo_folder(),
                                         "op": "create",
                                         "title": self.repo.new_pr_title.trim(),
                                         "body": self.repo.new_pr_body.trim(),
@@ -1933,7 +1942,7 @@ impl App {
                                 ui.set_width(ui.available_width());
                                 ui.horizontal_wrapped(|ui| {
                                     let merge = |method: &str| {
-                                        Some(json!({ "cwd": self.view_folder(), "op": "merge", "number": number, "method": method }))
+                                        Some(json!({ "cwd": self.repo_folder(), "op": "merge", "number": number, "method": method }))
                                     };
                                     if action_btn(ui, Some(icons::GIT_MERGE), "Squash and merge", true).clicked() {
                                         pr_action = merge("squash");
@@ -1943,12 +1952,12 @@ impl App {
                                     }
                                     if action_btn(ui, Some(icons::CHECK), "Approve", false).clicked() {
                                         pr_action =
-                                            Some(json!({ "cwd": self.view_folder(), "op": "approve", "number": number }));
+                                            Some(json!({ "cwd": self.repo_folder(), "op": "approve", "number": number }));
                                     }
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         if action_btn(ui, Some(icons::GIT_PULL_REQUEST_CLOSED), "Close", false).clicked() {
                                             pr_action =
-                                                Some(json!({ "cwd": self.view_folder(), "op": "close", "number": number }));
+                                                Some(json!({ "cwd": self.repo_folder(), "op": "close", "number": number }));
                                         }
                                     });
                                 });
@@ -1957,7 +1966,7 @@ impl App {
                     );
                     if checkout {
                         pr_action = Some(json!({
-                            "cwd": self.view_folder(),
+                            "cwd": self.repo_folder(),
                             "op": "checkout",
                             "number": number,
                             "branch": branch,
@@ -1985,7 +1994,7 @@ impl App {
                             right_row(ui, |ui| {
                                 if action_btn(ui, None, "Comment", true).clicked() && !self.repo.pr_comment.trim().is_empty() {
                                     pr_action = Some(json!({
-                                        "cwd": self.view_folder(),
+                                        "cwd": self.repo_folder(),
                                         "op": "comment",
                                         "number": number,
                                         "body": self.repo.pr_comment.trim(),
@@ -2067,7 +2076,7 @@ impl App {
         }
 
         if let Some(num) = open_pr {
-            let cwd = self.view_folder();
+            let cwd = self.repo_folder();
             self.repo.pr_loading = true;
             self.ask("forge.prDetail", json!({ "cwd": cwd, "number": num }), Topic::RepoPrDetail);
         }
@@ -2251,21 +2260,21 @@ impl App {
             self.repo.ci_jobs.clear();
         }
         if let Some(run_id) = load_jobs {
-            let cwd = self.view_folder();
+            let cwd = self.repo_folder();
             self.repo.selected_run_id = Some(run_id.clone());
             self.repo.ci_jobs.clear();
             self.repo.ci_jobs_loading = true;
             self.ask("forge.ciJobs", json!({ "cwd": cwd, "runId": run_id }), Topic::RepoCiJobs);
         }
         if let Some((job_id, name)) = load_log {
-            let cwd = self.view_folder();
+            let cwd = self.repo_folder();
             self.repo.selected_job_id = Some(job_id.clone());
             self.repo.selected_job_name = name;
             self.repo.ci_log_loading = true;
             self.ask("forge.ciLog", json!({ "cwd": cwd, "jobId": job_id }), Topic::RepoCiLog);
         }
         if let Some((op, run_id)) = ci_op {
-            let cwd = self.view_folder();
+            let cwd = self.repo_folder();
             self.repo.busy = Some("Triggering CI action…".into());
             self.ask("forge.ciAction", json!({ "cwd": cwd, "op": op, "runId": run_id }), Topic::RepoAction("ci"));
         }
@@ -2338,7 +2347,7 @@ impl App {
                                 && !self.repo.new_issue_title.trim().is_empty()
                             {
                                 issue_action = Some(json!({
-                                    "cwd": self.view_folder(),
+                                    "cwd": self.repo_folder(),
                                     "op": "create",
                                     "title": self.repo.new_issue_title.trim(),
                                     "body": self.repo.new_issue_body.trim(),
@@ -2438,7 +2447,7 @@ impl App {
                                     && !self.repo.issue_comment.trim().is_empty()
                                 {
                                     issue_action = Some(json!({
-                                        "cwd": self.view_folder(),
+                                        "cwd": self.repo_folder(),
                                         "op": "comment",
                                         "number": number,
                                         "body": self.repo.issue_comment.trim(),
@@ -2451,7 +2460,7 @@ impl App {
                                 };
                                 if action_btn(ui, Some(toggle_icon), toggle_label, false).clicked() {
                                     issue_action =
-                                        Some(json!({ "cwd": self.view_folder(), "op": toggle_op, "number": number }));
+                                        Some(json!({ "cwd": self.repo_folder(), "op": toggle_op, "number": number }));
                                 }
                             });
                         });
@@ -2548,7 +2557,7 @@ impl App {
         }
 
         if let Some(num) = open_issue {
-            let cwd = self.view_folder();
+            let cwd = self.repo_folder();
             self.repo.issue_loading = true;
             self.ask("forge.issueDetail", json!({ "cwd": cwd, "number": num }), Topic::RepoIssueDetail);
         }
@@ -2611,7 +2620,7 @@ impl App {
                     });
                     if action_btn(ui, Some(icons::SAVE), "Save general settings", true).clicked() {
                         update_payload = Some(json!({
-                            "cwd": self.view_folder(),
+                            "cwd": self.repo_folder(),
                             "op": "general",
                             "description": self.repo.set_description,
                             "defaultBranch": self.repo.set_default_branch,
@@ -2656,7 +2665,7 @@ impl App {
                     }
                     if action_btn(ui, Some(icons::SHIELD_CHECK), "Save branch protection", true).clicked() {
                         update_payload = Some(json!({
-                            "cwd": self.view_folder(),
+                            "cwd": self.repo_folder(),
                             "op": "protection",
                             "branch": self.repo.set_default_branch,
                             "enabled": self.repo.prot_enabled,
@@ -2695,7 +2704,7 @@ impl App {
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         if ghost_icon_btn(ui, icons::TRASH_2, "Delete variable", false).clicked() {
                                             update_payload = Some(json!({
-                                                "cwd": self.view_folder(),
+                                                "cwd": self.repo_folder(),
                                                 "op": "deleteVariable",
                                                 "name": name,
                                             }));
@@ -2718,7 +2727,7 @@ impl App {
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         if ghost_icon_btn(ui, icons::TRASH_2, "Delete secret", false).clicked() {
                                             update_payload = Some(json!({
-                                                "cwd": self.view_folder(),
+                                                "cwd": self.repo_folder(),
                                                 "op": "deleteSecret",
                                                 "name": name,
                                             }));
@@ -2749,7 +2758,7 @@ impl App {
                                 "setVariable"
                             };
                             update_payload = Some(json!({
-                                "cwd": self.view_folder(),
+                                "cwd": self.repo_folder(),
                                 "op": op,
                                 "name": self.repo.new_var_name.trim(),
                                 "value": self.repo.new_var_value,

@@ -405,6 +405,44 @@ pub mod tests {
                 app.show_tool_servers(false);
                 app.sheet = None;
             }),
+            // Work with pictures that the agent looked at, and two messages that wait.
+            ("looked", |app| {
+                let mut sequence = 1;
+                let mut read = |event: serde_json::Value| {
+                    sequence += 1;
+                    let change = serde_json::json!({ "kind": "event", "sequence": sequence, "event": event });
+                    let _ = app.conversation.apply(change);
+                };
+                let run = |id: &str, ordinal: u8, status: &str| {
+                    serde_json::json!({ "type": "run.updated", "payload": {
+                    "id": id, "ordinal": ordinal, "status": status, "userMessageId": format!("m-{id}"),
+                    "startedAt": chrono::Utc::now().to_rfc3339() } })
+                };
+                read(run("live", 7, "running"));
+                for (place, name) in ["home.png", "cart.png", "phone.jpg"].into_iter().enumerate() {
+                    read(serde_json::json!({ "type": "turn-item.updated", "payload": {
+                        "id": format!("look{place}"), "runId": "live", "ordinal": 50 + place, "type": "dynamic_tool",
+                        "status": "completed", "toolName": "Read", "title": format!("Read {name}"), "outputPictures": 1,
+                        "input": { "file_path": format!("/code/bakery/{name}") } } }));
+                }
+                for (ordinal, text) in [(8, "Also make the button larger"), (9, "And then run the tests again")] {
+                    let id = format!("wait{ordinal}");
+                    read(run(&id, ordinal, "queued"));
+                    read(serde_json::json!({ "type": "message.updated", "payload": {
+                        "id": format!("m-{id}"), "role": "user", "text": text } }));
+                }
+                let colors = [(70, 110, 200), (200, 130, 70), (80, 160, 120)];
+                for ((place, name), (r, g, b)) in ["home.png", "cart.png", "phone.jpg"].iter().enumerate().zip(colors) {
+                    let picture = egui::ColorImage::filled([480, 300], egui::Color32::from_rgb(r, g, b));
+                    let key = format!("{}look{place}/0/{name}", crate::pictures::SMALL);
+                    app.pictures.replace(&app.ctx.clone(), &key, picture);
+                }
+            }),
+            // A folder of projects without a repository of its own, and its list.
+            ("repos", |app| {
+                app.open_view(View::Changes);
+                crate::repos::tests::fill(app);
+            }),
             ("dictating", |app| app.show_dictation(true)),
             ("shell", |app| {
                 app.show_dictation(false);
@@ -518,6 +556,17 @@ pub mod tests {
             let mut camera = Camera::default();
             camera.take(&ctx, size, scale, 3, |ui| app.window(ui));
             go(&mut app);
+            // `CLICK=x,y` shows what opens there.
+            if let Some((x, y)) = var("CLICK").as_deref().and_then(|at| at.split_once(',')) {
+                camera.take(&ctx, size, scale, 3, |ui| app.window(ui));
+                let pos = egui::pos2(x.parse().unwrap_or(0.0), y.parse().unwrap_or(0.0));
+                camera.events.push(egui::Event::PointerMoved(pos));
+                camera.take(&ctx, size, scale, 1, |ui| app.window(ui));
+                for pressed in [true, false] {
+                    let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);
+                    camera.events.push(egui::Event::PointerButton { pos, button, pressed, modifiers });
+                }
+            }
             if name == "pet" {
                 // Far down on the page of the look, by `DOWN` points.
                 let down = var("DOWN").and_then(|it| it.parse().ok()).unwrap_or(2300.0);

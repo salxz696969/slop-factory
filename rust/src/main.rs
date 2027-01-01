@@ -32,6 +32,7 @@ mod pressure;
 mod previews;
 mod registry;
 mod removals;
+mod repositories;
 mod reservations;
 mod review;
 mod rpc;
@@ -105,6 +106,7 @@ fn modules(
     files::register(registry);
     forge::register(registry);
     search::register(registry);
+    repositories::register(registry);
     review::register(registry);
     branches::register(registry);
     git_actions::register(registry);

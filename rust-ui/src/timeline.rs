@@ -10,7 +10,7 @@ use crate::minimap::Turn;
 use crate::model::{Conversation, Item, Run};
 use crate::motion;
 use crate::peek::Keyed;
-use crate::pictures::Picture;
+use crate::pictures::{Picture, SMALL};
 use crate::reader::Hint;
 use crate::replies::{small_button, split_reference};
 use crate::safe;
@@ -56,6 +56,63 @@ fn pictures_of(text: &str, home: &str) -> Vec<(String, String)> {
     files.collect()
 }
 
+/// What a call of an agent looked at.
+#[derive(Debug, PartialEq)]
+enum Seen {
+    /// The server kept this many pictures with the call.
+    Kept(u64),
+    /// Only the file is known.
+    File(String),
+}
+
+fn seen(item: &Item) -> Option<Seen> {
+    if item.kind != "dynamic_tool" {
+        return None;
+    }
+    if let Some(count) = item.more.get("outputPictures").and_then(Value::as_u64).filter(|count| *count > 0) {
+        return Some(Seen::Kept(count));
+    }
+    let name = item.field("toolName").to_ascii_lowercase();
+    let reads = name.starts_with("read") || name.starts_with("view") || name == "imageview";
+    if !reads || item.status != "completed" {
+        return None;
+    }
+    let path = read_path(item)?;
+    (crate::viewers::is_picture(path) && !path.starts_with("//") && !path.starts_with("\\\\"))
+        .then(|| Seen::File(path.to_owned()))
+}
+
+fn read_path(item: &Item) -> Option<&str> {
+    let input = item.more.get("input")?;
+    ["file_path", "filePath", "path", "Path", "AbsolutePath"].iter().find_map(|name| input[*name].as_str())
+}
+
+/// What a tool gave back, with words in the place of its pictures. Those are shown by themselves.
+pub fn without_pictures(full: &mut Value) {
+    let output = &full["output"];
+    let blocks = match (output, &output["content"]) {
+        (Value::Array(blocks), _) | (_, Value::Array(blocks)) => blocks.as_slice(),
+        _ => std::slice::from_ref(output),
+    };
+    if !blocks.iter().any(|block| block["type"] == "image") {
+        return;
+    }
+    let words = blocks.iter().filter_map(|block| {
+        let size = &block["file"]["dimensions"];
+        match (block["type"] == "image", size["originalWidth"].as_u64(), size["originalHeight"].as_u64()) {
+            (true, Some(wide), Some(high)) => Some(format!("{wide} × {high}")),
+            (true, ..) => None,
+            _ => block["text"].as_str().map(str::to_owned),
+        }
+    });
+    let words = words.collect::<Vec<_>>().join("\n\n");
+    full["output"] = if words.is_empty() { "Picture".into() } else { words.into() };
+}
+
+/// The size of a picture under a line of work, and the space between two.
+const SEEN: Vec2 = vec2(96.0, 64.0);
+const SEEN_GAP: f32 = 6.0;
+
 /// A message of the person that is longer than this starts shortened.
 const LONG: f32 = 206.0;
 /// But only when opening it shows at least twice as much.
@@ -98,7 +155,11 @@ pub enum Row {
         item: usize,
         inset: bool,
     },
-    /// What a tool call did, below its line.
+    /// The pictures that these calls looked at, below their line.
+    Seen {
+        items: Vec<usize>,
+        inset: bool,
+    },
     /// What an opened entry holds, and whether that entry stands further in.
     Detail(usize, bool),
     Text(usize),
@@ -119,6 +180,8 @@ pub enum Row {
 pub struct Timeline {
     /// Only the addresses are kept. Stepping to an offscreen photo loads it on demand.
     pub gallery: Vec<(String, Value)>,
+    /// The pictures under lines of work that were drawn last, which stay loaded.
+    strip: HashSet<String>,
     pub opened: HashSet<String>,
     /// The texts near the screen, each with its version and its width.
     documents: HashMap<String, (u64, f32, Document)>,
@@ -280,6 +343,7 @@ impl Row {
             Row::Fold { run, .. } => (4, run),
             Row::Group { key, .. } => (5, key),
             Row::Live { .. } => (6, ""),
+            Row::Seen { items: calls, .. } => (8, &items[calls[0]].id),
             Row::Approval => (7, ""),
             Row::Queue => (9, ""),
         }
@@ -489,6 +553,12 @@ fn turn(
 }
 
 fn work(open: &Conversation, entries: &[usize], opened: &HashSet<String>, inset: bool, rows: &mut Vec<Row>) {
+    let strip = |calls: &[usize], inset: bool, rows: &mut Vec<Row>| {
+        let items: Vec<usize> = calls.iter().filter(|place| seen(&open.items[**place]).is_some()).copied().collect();
+        if !items.is_empty() {
+            rows.push(Row::Seen { items, inset });
+        }
+    };
     let mut at = 0;
     while at < entries.len() {
         let place = entries[at];
@@ -506,11 +576,17 @@ fn work(open: &Conversation, entries: &[usize], opened: &HashSet<String>, inset:
                 let is_open = opened.contains(&key);
                 rows.push(Row::Group { key, items: calls.to_vec(), open: is_open });
                 if is_open {
-                    calls.iter().for_each(|place| entry(open, *place, opened, true, rows));
+                    for place in calls {
+                        entry(open, *place, opened, true, rows);
+                        strip(&[*place], true, rows);
+                    }
+                } else {
+                    strip(calls, inset, rows);
                 }
             } else {
                 let shown = running.map_or(calls[0], |running| calls[running]);
                 entry(open, shown, opened, inset, rows);
+                strip(calls, inset, rows);
             }
             continue;
         }
@@ -720,7 +796,7 @@ const DELIVERY: f32 = 16.0;
 
 /// The space above a row, by what is before it.
 fn space(before: Option<&Row>, row: &Row) -> f32 {
-    let is_work = |row: &Row| matches!(row, Row::Group { .. } | Row::Entry { .. } | Row::Detail(..));
+    let is_work = |row: &Row| matches!(row, Row::Group { .. } | Row::Entry { .. } | Row::Detail(..) | Row::Seen { .. });
     let Some(before) = before else { return 24.0 };
     match (before, row) {
         (Row::Person(_), Row::Fold { .. } | Row::Live { .. }) => 16.25,
@@ -1181,10 +1257,11 @@ impl App {
 
     /// Pictures that are far from the screen are loaded again when they come near.
     fn forget_far_pictures(&mut self, rows: &[Row], near: &[bool]) {
+        let drawn = std::mem::take(&mut self.timeline.strip);
         if self.pictures.count() <= MOST_PICTURES {
             return;
         }
-        let mut kept: HashSet<String> = HashSet::new();
+        let mut kept = drawn;
         for item in rows.iter().zip(near).filter(|(_, near)| **near).filter_map(|(row, _)| row.varies()) {
             kept.extend(self.files_of(item).iter().flatten().map(picture_key));
             let id = &self.conversation.items[item].id;
@@ -1325,6 +1402,67 @@ impl App {
             }
         }
         known
+    }
+
+    /// The pictures that these calls looked at, by their key, each with how to ask for it. What is gone is left out.
+    fn pictures_seen(&self, items: &[usize]) -> Vec<(String, Value)> {
+        let mut all = Vec::new();
+        for item in items {
+            let item = &self.conversation.items[*item];
+            match seen(item) {
+                Some(Seen::Kept(count)) => {
+                    let name = read_path(item).and_then(|path| path.rsplit(['/', '\\']).next()).unwrap_or("Picture");
+                    all.extend((0..count).map(|index| {
+                        let resource = json!({
+                            "_tag": "tool-output-image", "threadId": self.open, "itemId": item.id, "index": index
+                        });
+                        (format!("{}/{index}/{name}", item.id), resource)
+                    }));
+                }
+                Some(Seen::File(path)) => {
+                    let at_home = path.strip_prefix("~/").map(|rest| format!("{}/{rest}", self.config.home));
+                    let path = at_home.unwrap_or(path);
+                    let resource = json!({ "_tag": "media-file", "threadId": self.open, "path": path });
+                    all.push((format!("{}/{path}", item.id), resource));
+                }
+                None => {}
+            }
+        }
+        all.retain(|(key, _)| !matches!(self.pictures.get(&format!("{SMALL}{key}")), Some(Picture::Broken(_))));
+        all
+    }
+
+    /// Draws small what an agent looked at, in one row. A click makes one large, and the arrows then go to the others.
+    fn show_seen(&mut self, ui: &Ui, items: &[usize], rect: Rect) {
+        let all = self.pictures_seen(items);
+        let fit = (((rect.width() + SEEN_GAP) / (SEEN.x + SEEN_GAP)) as usize).max(1);
+        for (number, (key, resource)) in all.iter().take(fit).enumerate() {
+            let left = rect.left() + number as f32 * (SEEN.x + SEEN_GAP);
+            let place = Rect::from_min_size(pos2(left, rect.top() + 4.0), SEEN);
+            let small = format!("{SMALL}{key}");
+            self.load_picture(small.clone(), resource.clone());
+            crate::attach::thumbnail(ui, place, 8.0, self.pictures.get(&small));
+            self.timeline.strip.insert(small);
+            let more = all.len() - number - 1;
+            if number + 1 == fit && more > 0 {
+                theme::fill(ui.painter(), place, 8.0, Color32::from_black_alpha(150));
+                let words = body(Color32::WHITE).weight(600.0).lay(ui.painter(), &format!("+{more}"), SEEN.x);
+                ui.painter().galley(place.center() - words.size() / 2.0, words, Color32::WHITE);
+            }
+            theme::outline(ui.painter(), place, 8.0, tint(theme::text(), 0.12));
+            let name = key.rsplit(['/', '\\']).next().unwrap_or_default();
+            let response = ui
+                .interact(place, ui.scope_id().with(("seen", key)), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .hint(name);
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+            if response.clicked() {
+                let large = |key: &str| format!("{ATTACHED}{key}");
+                self.load_picture(large(key), resource.clone());
+                self.timeline.gallery = all.iter().map(|(key, how)| (large(key), how.clone())).collect();
+                self.enlarged = Some((large(key), false));
+            }
+        }
     }
 
     /// Draws the pictures of a reply where its text left room for them. A click makes one large.
@@ -1544,6 +1682,8 @@ impl App {
             }
             Row::Fold { .. } => 35.75,
             Row::Live { .. } | Row::Group { .. } | Row::Entry { .. } => 28.0,
+            Row::Seen { items, .. } if self.pictures_seen(items).is_empty() => 0.0,
+            Row::Seen { .. } => SEEN.y + 10.0,
             Row::Detail(item, inset) if self.conversation.items[*item].kind == "reasoning" => {
                 let done = if self.conversation.items[*item].is_running() { 0.0 } else { 24.0 };
                 self.thought_text(ui, *item, *inset, width).size().y + 12.0 + done
@@ -1844,6 +1984,10 @@ impl App {
                 if self.work_line(ui, rect, &id, icon, (&text, &code), answer.as_deref(), at, true, live, end) {
                     self.toggle(&id);
                 }
+            }
+            Row::Seen { items, inset } => {
+                let left = rect.left() + if *inset { 48.0 } else { 32.0 };
+                self.show_seen(ui, items, rect.with_min_x(left));
             }
             Row::Detail(item, inset) if self.conversation.items[*item].kind == "reasoning" => {
                 // It hangs from the icon of its line on a thin line.
@@ -2773,6 +2917,56 @@ mod tests {
             output.platform_output.cursor_icon == egui::CursorIcon::PointingHand
         });
         assert!(hands.count() >= 9);
+    }
+
+    #[test]
+    fn pictures_that_an_agent_looked_at_stand_below_their_line() {
+        let read = |path: &str| json!({ "toolName": "Read", "title": "Read", "input": { "file_path": path } });
+        let mut kept = read("/w/one.png");
+        kept["outputPictures"] = json!(2);
+        let calls = [
+            ("command_execution", json!({ "input": "ls" })),
+            ("dynamic_tool", kept),
+            ("dynamic_tool", read("/w/app.rs")),
+            ("dynamic_tool", read("/w/two.jpg")),
+            ("dynamic_tool", read("//server/three.jpg")),
+        ];
+        let (mut app, mut wire) = crate::app::fake::window();
+        theme::install(&app.ctx);
+        app.conversation = conversation("running", &calls);
+        app.conversation.loaded = true;
+        let mut opened = HashSet::new();
+        let strip = |items: &[usize], inset| Row::Seen { items: items.to_vec(), inset };
+        assert_eq!(rows(&app.conversation, &opened)[1], strip(&[1, 3], false));
+        opened.insert("group:i0".into());
+        let all = rows(&app.conversation, &opened);
+        assert!(all.contains(&strip(&[1], true)) && all.contains(&strip(&[3], true)), "{all:?}");
+
+        draw_at(&mut app, 0.0, vec![]);
+        let asked: Vec<Value> = (0..3).map(|_| wire.asked("assets.createUrl").1["resource"].clone()).collect();
+        assert_eq!((&asked[0]["_tag"], &asked[0]["itemId"]), (&json!("tool-output-image"), &json!("i1")));
+        assert_eq!(asked[1]["index"], 1);
+        assert_eq!((&asked[2]["_tag"], &asked[2]["path"]), (&json!("media-file"), &json!("/w/two.jpg")));
+        // A picture that is gone takes no room.
+        assert_eq!(app.pictures_seen(&[1, 3]).len(), 3);
+        app.pictures.fail(&format!("{SMALL}i3//w/two.jpg"), "Gone.".into());
+        assert_eq!(app.pictures_seen(&[3]), []);
+    }
+
+    #[test]
+    fn the_text_of_a_picture_is_not_shown() {
+        let size = json!({ "originalWidth": 1400, "originalHeight": 900 });
+        let file = json!({ "base64": "AAAA", "type": "image/png", "dimensions": size });
+        let mut read = json!({ "output": { "type": "image", "file": file } });
+        without_pictures(&mut read);
+        assert_eq!(read["output"], "1400 × 900");
+        let blocks = json!([{ "type": "text", "text": "Done" }, { "type": "image", "data": "AAAA" }]);
+        let mut shot = json!({ "output": { "content": blocks } });
+        without_pictures(&mut shot);
+        assert_eq!(shot["output"], "Done");
+        let mut words = json!({ "output": "plain" });
+        without_pictures(&mut words);
+        assert_eq!(words["output"], "plain");
     }
 
     #[test]

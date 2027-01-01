@@ -2048,6 +2048,12 @@ impl App {
             let goal = place as f32 * row_height;
             let top = corner.y + crate::motion::ahead(ui.ctx(), id, goal, crate::motion::FOLD, settles);
             crate::motion::passing(ui, id, (true, settles), (crate::motion::COLORS, 4.0), |ui, down| {
+                // They are not sent yet, so they stand back until the pointer is over them.
+                let row = Rect::from_min_size(pos2(corner.x, top + down), vec2(width, row_height));
+                let near = ui.rect_contains_pointer(row);
+                let near =
+                    crate::motion::toward(ui.ctx(), id.with("near"), f32::from(u8::from(near)), crate::motion::COLORS);
+                ui.multiply_opacity(0.5 + 0.5 * near);
                 let painter = ui.painter().clone();
                 let top = top + down;
                 let right = corner.x + width;

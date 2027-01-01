@@ -55,6 +55,7 @@ pub const METHODS: &[(&str, &[&str])] = &[
             "review.getBranchCommits",
             "review.getDiffFileContents",
             "review.getDiffPreview",
+            "review.getRepositories",
             "workflows.getDefinition",
             "workspace.layoutCommands",
             "workspace.listFolders",
@@ -221,6 +222,7 @@ pub const METHODS: &[(&str, &[&str])] = &[
             "workflows.counts",
             "workflows.get",
             "workflows.subscribe",
+            "review.getThreadEdits",
         ],
     ),
     (
@@ -551,6 +553,6 @@ mod tests {
         let count = all.len();
         all.sort();
         all.dedup();
-        assert_eq!((all.len(), count), (285, 285));
+        assert_eq!((all.len(), count), (287, 287));
     }
 }
