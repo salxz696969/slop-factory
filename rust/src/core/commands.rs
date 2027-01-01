@@ -532,19 +532,28 @@ fn mark_withdrawn(tx: &Transaction, thread: &str, message: &str) -> Result<(), F
         return Ok(());
     };
     let intent = row["inputIntent"].as_str().unwrap_or_default();
-    let unread = row["status"] == "pending"
-        && matches!(intent, "steer" | "promoted_queued_to_steer");
+    let unread =
+        row["status"] == "pending" && matches!(intent, "steer" | "promoted_queued_to_steer");
     if row["threadId"] != thread || !unread {
         return Err("The agent already read it.".into());
     }
     let now = time::now();
-    merge(&mut row, &json!({ "status": "withdrawn", "completedAt": now, "updatedAt": now }));
+    merge(
+        &mut row,
+        &json!({ "status": "withdrawn", "completedAt": now, "updatedAt": now }),
+    );
     let meta = json!({
         "providerInstanceId": row["providerInstanceId"],
         "runId": row["runId"],
         "nodeId": row["nodeId"],
     });
-    events::append(tx, thread, None, vec![Event::new("turn-item.updated", row, meta)]).map(|_| ())
+    events::append(
+        tx,
+        thread,
+        None,
+        vec![Event::new("turn-item.updated", row, meta)],
+    )
+    .map(|_| ())
 }
 
 async fn stop(app: &App, thread: &str, run: &str) {
@@ -1080,7 +1089,9 @@ impl Deciding<'_> {
                 if row["threadId"] != self.thread["id"] || !unread {
                     return Ok(Err("The agent already read it.".to_owned()));
                 }
-                return Ok(Ok(vec![Then::Withdraw { message: message.to_owned() }]));
+                return Ok(Ok(vec![Then::Withdraw {
+                    message: message.to_owned(),
+                }]));
             }
             "runtime-request.respond" | "thread.user-input.dismiss" => return self.respond(),
             kind if kind.starts_with("queue") => return self.queue(kind),

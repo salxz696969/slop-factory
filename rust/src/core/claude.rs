@@ -1058,7 +1058,11 @@ impl Session {
         if state.stopping || state.steers.iter().any(|steer| steer.recall.is_some()) {
             return;
         }
-        for steer in state.steers.iter_mut().filter(|steer| steer.again && !steer.forget) {
+        for steer in state
+            .steers
+            .iter_mut()
+            .filter(|steer| steer.again && !steer.forget)
+        {
             steer.again = false;
             steer.sent["uuid"] = json!(time::uuid());
             steer.sent["priority"] = json!("now");
@@ -1079,7 +1083,11 @@ impl Session {
         let (sender, receiver) = tokio::sync::oneshot::channel();
         {
             let mut state = self.state.lock().await;
-            let Some(place) = state.steers.iter().position(|steer| steer.message == message) else {
+            let Some(place) = state
+                .steers
+                .iter()
+                .position(|steer| steer.message == message)
+            else {
                 // Gone while the turn runs means Claude already took it. Otherwise it never had it.
                 let running = state.turn.is_some() && !state.stopping;
                 return Ok(!running);
@@ -1116,7 +1124,11 @@ impl Session {
     /// is still here is left for the usual recall, which sends it again if Claude did give it back.
     async fn settle_wait(&self, message: &str) -> Result<bool, Failure> {
         let mut state = self.state.lock().await;
-        let Some(place) = state.steers.iter().position(|steer| steer.message == message) else {
+        let Some(place) = state
+            .steers
+            .iter()
+            .position(|steer| steer.message == message)
+        else {
             return Ok(true);
         };
         if state.steers[place].answer.is_some() {

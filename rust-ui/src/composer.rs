@@ -446,9 +446,8 @@ impl App {
         }
         let mut taken = area.bottom() - frame.top();
         let edits = question.is_none() && self.stored.editing.contains_key(&key);
-        let taking = question.is_none()
-            && !edits
-            && self.composer.taking.as_ref().is_some_and(|taking| taking.draft == key);
+        let taking =
+            question.is_none() && !edits && self.composer.taking.as_ref().is_some_and(|taking| taking.draft == key);
         let answers = question.is_none() && !edits;
         let replies = answers && self.stored.replies.contains_key(&key);
         let limited = answers && self.conversation.limit().is_some();
@@ -1010,9 +1009,10 @@ impl App {
     /// Asks the agent to drop the steer. `next` is sent only after that succeeds.
     fn drop_taken_steer(&mut self, next: Option<String>) {
         let Some(taking) = self.composer.taking.clone() else { return };
-        let pending = self.topics.values().any(|asked| {
-            matches!(&asked.topic, Topic::SteerBack { message, .. } if message == &taking.message)
-        });
+        let pending = self
+            .topics
+            .values()
+            .any(|asked| matches!(&asked.topic, Topic::SteerBack { message, .. } if message == &taking.message));
         if pending {
             self.composer.taking = None;
             return;
@@ -1078,9 +1078,10 @@ impl App {
         let key = self.draft_key();
         let text = self.stored.draft(&self.box_key()).to_owned();
         // The same words again leave the steer where it is. That needs no answer from the server.
-        let same = self.composer.taking.as_ref().is_some_and(|taking| {
-            taking.draft == key && self.box_key() == key && text.trim() == taking.text.trim()
-        });
+        let same =
+            self.composer.taking.as_ref().is_some_and(|taking| {
+                taking.draft == key && self.box_key() == key && text.trim() == taking.text.trim()
+            });
         if same {
             self.end_take();
             return;

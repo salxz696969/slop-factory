@@ -68,6 +68,14 @@ impl App {
             return;
         }
         let text = self.stored.draft(key);
+        // The whole steer is selected. Up and Down leave that selection where it is.
+        if self.composer.taking.as_ref().is_some_and(|taking| taking.draft == key && taking.text == text) {
+            let arrow = |event: &Event| is_press(event, Key::ArrowUp) || is_press(event, Key::ArrowDown);
+            if ui.input(|input| input.events.iter().any(arrow)) {
+                ui.input_mut(|input| input.events.retain(|event| !arrow(event)));
+            }
+            return;
+        }
         let shown = self.composer.recalled.as_ref().filter(|it| it.draft == key && it.text == text);
         let shown = shown.map(|it| it.item.clone());
         if shown.is_none() && !text.is_empty() {
@@ -118,9 +126,12 @@ impl App {
         if self.composer.taking.as_ref().is_some_and(|taking| taking.draft == key) {
             return false;
         }
-        let found = self.conversation.items.iter().rev().find(|item| {
-            crate::folds::is_unread(item) && !self.conversation.is_taken_back(item)
-        });
+        let found = self
+            .conversation
+            .items
+            .iter()
+            .rev()
+            .find(|item| crate::folds::is_unread(item) && !self.conversation.is_taken_back(item));
         let Some(item) = found else { return false };
         let Some(message) = item.message_id.clone() else { return false };
         let text = crate::replies::split_reference(&item.text).1;
@@ -241,10 +252,7 @@ mod tests {
         }
         assert_eq!(draft, "");
         let (_, command) = wire.command();
-        assert_eq!(
-            (command["type"].as_str(), command["messageId"].as_str()),
-            (Some("steer.withdraw"), Some("ms")),
-        );
+        assert_eq!((command["type"].as_str(), command["messageId"].as_str()), (Some("steer.withdraw"), Some("ms")),);
         assert_eq!(command["threadId"].as_str(), Some("a"));
     }
 
@@ -278,6 +286,6 @@ mod tests {
         app.conversation.runs.insert("q".into(), serde_json::from_value(run).unwrap());
         app.conversation.messages.insert("w".into(), "waits".into());
         assert_eq!(press(&mut app, Key::ArrowUp, Modifiers::NONE), "stop that");
-        assert!(app.stored.editing.get("a").is_none());
+        assert!(!app.stored.editing.contains_key("a"));
     }
 }
