@@ -631,41 +631,20 @@ const tell = (what, payload) => void command(what, payload).catch(() => {});
 const provider = (id) => config.providers.find((one) => one.instanceId === id);
 const isClaude = (id) => provider(id)?.driver === "claudeAgent";
 
-/** Brand colors for the marks. Claude keeps `var(--claude)`, the orange it already has. */
-const LOGO_COLOR = {
-  codex: "#10a37f",
-  cursor: "#00b8db",
-  gemini: "#4285f4",
-  copilot: "#3fb950",
-  opencode: "#5b9bbd",
-  qwen: "#4c6fff",
-  kimi: "#1783ff",
-  cline: "#22c55e",
-  kilo: "#8eacc4",
-  droid: "#ff6a3d",
-  kiro: "#ff9900",
-  auggie: "#8b5cf6",
-  vibe: "#fa520f",
-  junie: "#fe315d",
-  goose: "#f5a524",
-  grok: "var(--t1)",
-};
-
 const logo = (id, size = 16) => {
   const driver = provider(id)?.driver;
-  // Google keeps the four-color sparkle. Gemini CLI uses its own mark, tinted below.
+  // Google's own mark is the four-color sparkle. The others use the company mark as drawn.
   if (driver === "antigravity") {
     return `<img class="brand" style="--s:${size}px" src="/phone/gemini.svg" width="${size}" height="${size}" alt="">`;
   }
   const sign = { claudeAgent: "\ue001", codex: "\ue000", cursor: "\ue002" }[driver];
   if (sign) {
-    const color = driver === "claudeAgent" ? "var(--claude)" : LOGO_COLOR[driver];
+    const color = driver === "claudeAgent" ? "var(--claude)" : "var(--t1)";
     return `<span class="brand" style="--s:${size}px;color:${color}">${sign}</span>`;
   }
-  const color = LOGO_COLOR[driver];
-  if (!color) return `<span class="muted">${icon("bot", size)}</span>`;
+  if (!driver || driver === "acp") return `<span class="muted">${icon("bot", size)}</span>`;
   const mask = `url(/phone/agents/${driver}.svg)`;
-  return `<span class="brand mark" style="--s:${size}px;color:${color};--m:${mask}"></span>`;
+  return `<span class="brand mark" style="--s:${size}px;color:var(--t1);--m:${mask}"></span>`;
 };
 
 function providerShortName(id) {
