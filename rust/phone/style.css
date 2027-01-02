@@ -2707,9 +2707,27 @@ img.brand {
   color: var(--t2);
 }
 
-/* Read aloud, the same bar as the desktop player (rust-ui/src/speech.rs). */
+/* Read aloud floats just under the header, as the desktop player (rust-ui/src/speech.rs). */
+#speech {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--bar-h) + var(--safe-t) + 10px);
+  z-index: 6;
+  width: min(360px, calc(100% - 24px));
+  transform: translateX(-50%);
+}
+#thread:has(#speech:not([hidden])) .talk {
+  padding-top: calc(var(--bar-h) + var(--safe-t) + 106px);
+  scroll-padding-top: calc(var(--bar-h) + var(--safe-t) + 106px);
+}
 .speech-card {
+  margin: 0;
   padding: 12px 16px 8px;
+  background: var(--sheet);
+  border-radius: 12px;
+  box-shadow:
+    0 8px 28px rgb(0 0 0 / calc(0.5 * var(--dim))),
+    inset 0 0 0 1px var(--line-2);
 }
 .speech-line {
   display: flex;

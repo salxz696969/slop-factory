@@ -2239,6 +2239,7 @@ function dock() {
     }
   }
 
+  let speechHtml = "";
   if (speech.key && speech.chunks.length) {
     const count = speech.chunks.length;
     const place = count <= 1 ? 100 : (speech.index / (count - 1)) * 100;
@@ -2247,7 +2248,7 @@ function dock() {
     const playMark = speech.paused
       ? `<svg class="speech-mark play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2c0-1 1.1-1.6 2-1.1l9.2 5.8c.8.5.8 1.7 0 2.2L10 17.9c-.9.5-2-.1-2-1.1z"/></svg>`
       : `<svg class="speech-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.8 5h3.4v14H6.8zm7 0h3.4v14h-3.4z"/></svg>`;
-    const speechCard = `<div class="dock-card speech-card">
+    speechHtml = `<div class="speech-card">
       <div class="speech-line">
         <span class="speech-time num">${speech.index + 1}</span>
         <button type="button" class="speech-track tap" data-do="speech-seek" aria-label="Reading progress">
@@ -2265,12 +2266,20 @@ function dock() {
         <button type="button" class="speech-ic tap" data-do="speech-stop" aria-label="Close player">${icon("x", 16)}</button>
       </div>
     </div>`;
-    html = speechCard + html;
   }
+  const speechHost = $("speech");
+  const speechMoved = speechHost && speechHost.hidden === !!speechHtml;
+  fill(speechHost, speechHtml);
+  if (speechHost) speechHost.hidden = !speechHtml;
 
   fill($("dock"), summary + html);
   refresh("mainbox");
   measureStack();
+  // The bar sits over the top of the thread. Keep a pinned transcript on the latest line.
+  if (speechMoved && main?.stick) {
+    const talk = $("talk");
+    if (talk) talk.scrollTop = talk.scrollHeight;
+  }
 }
 
 function questionCard(open, request) {
