@@ -530,6 +530,8 @@ impl Choice {
         let mut colors = Palette::of(if dark { theme.dark } else { theme.light }, dark);
         // These are the exact grounds of that window. The rest stays readable on them.
         if theme.id == "yours" && dark {
+            colors.on_primary = Color32::WHITE;
+            colors.primary_hover = mix(colors.primary, 0.86, Color32::BLACK);
             colors.message = rgb(0x004f99);
             colors.composer = rgb(0x282828);
             colors.composer_hover = rgb(0x414141);
@@ -876,6 +878,8 @@ mod tests {
         assert_eq!(serde_json::from_str::<Choice>(bare).unwrap(), Choice::yours());
         let colors = Choice::yours().palette(true);
         assert_eq!((colors.message, colors.composer, colors.canvas), (rgb(0x004f99), rgb(0x282828), rgb(0x0a0a0d)));
+        assert_eq!(colors.on_primary, Color32::WHITE);
+        assert_eq!(for_phone(&Choice::yours())["dark"]["on"].as_str(), Some("#ffffff"));
         assert!(Choice::yours().old_chrome && !Choice::default().old_chrome);
         let meters: Vec<_> = ["ram", "cpu", "gpu", "network", "disk"].map(str::to_owned).into();
         assert_eq!(Choice::yours().stats, meters);
