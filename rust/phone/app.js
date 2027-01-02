@@ -458,6 +458,13 @@ let lastBadge;
 
 if (hasPush) {
   navigator.serviceWorker.addEventListener("message", ({ data }) => {
+    if (data?.type === "openUsage") {
+      hideIdeas();
+      closeLightbox();
+      if (isBtwOpen()) collapseBtw();
+      sheet("usage", true);
+      return;
+    }
     if (data?.type !== "openThread" || !data.threadId) return;
     hideIdeas();
     closeSheet();
@@ -6004,7 +6011,9 @@ $("door").onsubmit = async (event) => {
 /* ---------- Boot ---------- */
 
 async function begin() {
-  const fromQuery = new URLSearchParams(location.search).get("thread");
+  const params = new URLSearchParams(location.search);
+  const fromQuery = params.get("thread");
+  const openUsage = params.get("usage") === "1";
   const place = fromQuery || history.state?.thread;
   const code = location.pathname === "/pair" ? codeIn(location.hash) : "";
   history.replaceState(null, "", "/");
@@ -6018,6 +6027,7 @@ async function begin() {
     .catch(() => undefined);
   if (session?.authenticated === false) return door(problem);
   if (place) openThread(place);
+  else if (openUsage) sheet("usage", true);
   net.start();
 }
 void begin();

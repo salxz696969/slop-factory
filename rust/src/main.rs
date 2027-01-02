@@ -249,7 +249,7 @@ pub use backup::put_in_place;
 pub use core::for_new_thread;
 pub use core::provide_cli;
 pub use phone_page::{provide_bar_colors, provide_look, provide_update};
-pub use phone_push::notify_phone;
+pub use phone_push::{notify_phone, notify_phone_usage};
 
 /// Copies a data folder. The original is only read.
 pub fn import(from: &Path, to: &Path) -> Result<(), Failure> {

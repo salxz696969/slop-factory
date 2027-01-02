@@ -2,7 +2,7 @@
 //! inside, the fonts and the pictures are there once.
 
 use crate::app::App;
-use crate::notices::Notices;
+use crate::notices::{Clicked, Notices};
 use crate::stored::Stored;
 use crate::tab_drag::{ActiveCrossDrag, PendingDrop, TabTransfer};
 use crate::theme::{self, icons, sm};
@@ -161,32 +161,76 @@ impl Windows {
         self.noted = now;
     }
 
-    /// Tells the person about threads while the app is not in front, and opens the one whose notification was clicked.
+    /// Tells the person about threads and 5-hour or weekly usage limit resets, and opens what was clicked.
     pub fn notify(&mut self, ctx: &egui::Context) {
         let mut in_app = self.main.is_in_front(ViewportId::ROOT);
+        let mut seeing_usage = in_app && self.main.sheet == Some(crate::pages::Sheet::Usage);
         let mut seen: Vec<String> = self.main.thread_in_front(ViewportId::ROOT).into_iter().collect();
         for extra in &self.extras {
             let app = extra.app.lock().unwrap_or_else(PoisonError::into_inner);
-            in_app |= app.is_in_front(extra.id);
+            let front = app.is_in_front(extra.id);
+            in_app |= front;
+            seeing_usage |= front && app.sheet == Some(crate::pages::Sheet::Usage);
             seen.extend(app.thread_in_front(extra.id));
         }
         let news = self.notices.follow(&self.main.shell, in_app, &seen, ctx);
+        if seeing_usage {
+            self.notices.hide_limits();
+        }
+        let limit_news =
+            self.notices.follow_limits(&self.main.config.providers, &self.main.shell, self.main.now, in_app, ctx);
+        if let Some(wait) = self.notices.next_limit_reset(self.main.now) {
+            ctx.request_repaint_after(wait);
+        }
+        if !limit_news.is_empty() && in_app && !seeing_usage {
+            self.say_in_front(limit_news.join(" · "));
+        }
         if let Some((thread, _)) = news.first() {
             let asks = |id: &String| {
                 self.main.shell.threads.get(id).is_some_and(|it| it.group() == crate::model::Group::Input)
             };
             crate::sounds::tell(asks(thread) || news.iter().any(|(id, _)| asks(id)));
+        } else if !limit_news.is_empty() && !seeing_usage {
+            crate::sounds::tell(false);
         }
         self.talk(&news, ctx);
-        while let Some((thread, asked, choice)) = self.notices.clicked() {
-            let request = self.main.shell.threads.get(&thread).and_then(|it| it.pending_runtime_request.as_ref());
-            let still_asks = request.is_some_and(|request| request.id == asked && !asked.is_empty());
-            match choice {
-                Choice::Allow if still_asks => self.main.decide_for(&thread, &asked, "accept"),
-                Choice::No if still_asks => self.main.decide_for(&thread, &asked, "decline"),
-                // Also when it was answered elsewhere: the person sees what became of it.
-                _ => self.show_clicked(ctx, &thread),
+        while let Some(clicked) = self.notices.clicked() {
+            match clicked {
+                Clicked::Thread { id: thread, asked, choice } => {
+                    let request =
+                        self.main.shell.threads.get(&thread).and_then(|it| it.pending_runtime_request.as_ref());
+                    let still_asks = request.is_some_and(|request| request.id == asked && !asked.is_empty());
+                    match choice {
+                        Choice::Allow if still_asks => self.main.decide_for(&thread, &asked, "accept"),
+                        Choice::No if still_asks => self.main.decide_for(&thread, &asked, "decline"),
+                        // Also when it was answered elsewhere: the person sees what became of it.
+                        _ => self.show_clicked(ctx, &thread),
+                    }
+                }
+                Clicked::Usage => self.show_usage_clicked(ctx),
             }
+        }
+    }
+
+    fn say_in_front(&mut self, words: String) {
+        let front = self
+            .extras
+            .iter()
+            .find(|extra| extra.app.lock().unwrap_or_else(PoisonError::into_inner).is_in_front(extra.id));
+        match front {
+            Some(extra) => extra.app.lock().unwrap_or_else(PoisonError::into_inner).say(words),
+            None => self.main.say(words),
+        }
+    }
+
+    fn show_usage_clicked(&mut self, ctx: &egui::Context) {
+        let front = self
+            .extras
+            .iter()
+            .find(|extra| extra.app.lock().unwrap_or_else(PoisonError::into_inner).is_in_front(extra.id));
+        match front {
+            Some(extra) => extra.app.lock().unwrap_or_else(PoisonError::into_inner).come_with_usage(ctx, extra.id),
+            None => self.main.come_with_usage(ctx, ViewportId::ROOT),
         }
     }
 

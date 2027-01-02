@@ -43,6 +43,23 @@ pub fn notify_phone(
     }
 }
 
+pub fn notify_phone_usage(
+    tag: &str,
+    title: &str,
+    message: &str,
+    counts: Arc<HashMap<String, usize>>,
+) {
+    if let Some(queue) = QUEUE.get() {
+        let title: String = title.chars().take(120).collect();
+        let data = json!({"tag": tag, "open": "usage", "title": title, "body": message});
+        let _ = queue.try_send(Notice {
+            project: String::new(),
+            data,
+            counts,
+        });
+    }
+}
+
 impl Notice {
     fn for_phone(&self, muted: &HashSet<String>) -> Option<String> {
         if muted.contains(&self.project) {

@@ -1,11 +1,23 @@
-//! Notifications of Windows: a thread is finished or needs the person, and nobody looks at it.
+//! Notifications of Windows: a thread is finished or needs the person, or a 5-hour or weekly usage limit reset.
 
 use crate::app::{App, Page};
+use crate::clock;
 use crate::model::{Group, Shell, Status, Thread};
 use crate::webview::notices::{self, Choice, Notice};
 use eframe::egui::{Context, ViewportId};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, mpsc};
+use std::time::Duration;
+
+/// Minimum reported usage (%) for a window to count as having been used before a reset.
+const LIMIT_USED_MIN: f64 = 0.5;
+/// Minimum forward jump in `resetsAt` (ms) that proves a new limit window started, not clock jitter.
+const LIMIT_SHIFT_MS: i64 = 10 * 60 * 1000;
+/// Minimum drop in usage (%) that proves a reset or refresh without waiting for `resetsAt`.
+const LIMIT_DROP_MIN: f64 = 10.0;
+/// Deduplication window (ms) after notifying for a limit reset.
+const LIMIT_COOLDOWN_MS: i64 = 60 * 1000;
 
 /// What a thread needs from the person: words for it, and a key that is another one for the next request.
 fn need(thread: &Thread) -> Option<(&'static str, String)> {
@@ -45,14 +57,176 @@ struct Known {
     finished: Option<i64>,
 }
 
-/// The thread of a notification, the request that it asked about, and what the person did with it.
-pub type Clicked = (String, String, Choice);
+/// What a click on a notification asks to open or answer.
+pub enum Clicked {
+    Thread { id: String, asked: String, choice: Choice },
+    Usage,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum LimitKind {
+    Session,
+    Weekly,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct LimitKey {
+    instance_id: String,
+    /// Pool name when an account has more than one (e.g. "Gemini Models"), else empty.
+    group: String,
+    kind: LimitKind,
+}
+
+struct LimitSample {
+    key: LimitKey,
+    account: String,
+    email: String,
+    used: f64,
+    resets_at: Option<i64>,
+}
+
+struct KnownLimit {
+    account: String,
+    email: String,
+    used: f64,
+    resets_at: Option<i64>,
+    notified_reset: Option<i64>,
+    notified_at: Option<i64>,
+}
+
+struct LimitNotice {
+    key: String,
+    title: &'static str,
+    text: String,
+    from: String,
+    who: String,
+}
+
+fn pick_limits<'a>(windows: &[&'a Value]) -> [(LimitKind, Option<&'a Value>); 2] {
+    let session = windows.iter().copied().find(|window| window["kind"] == "session");
+    // Claude also has weekly limits for one model. This is the general one.
+    let weekly = windows
+        .iter()
+        .copied()
+        .find(|window| window["id"] == "seven_day")
+        .or_else(|| windows.iter().copied().find(|window| window["kind"] == "weekly"));
+    [(LimitKind::Session, session), (LimitKind::Weekly, weekly)]
+}
+
+fn limit_samples(providers: &[Value]) -> Vec<LimitSample> {
+    let mut out = Vec::new();
+    for provider in providers.iter().filter(|provider| provider["enabled"] == true) {
+        let Some(instance_id) = provider["instanceId"].as_str().filter(|id| !id.is_empty()) else { continue };
+        let windows: Vec<&Value> = provider["usageLimits"]["windows"].as_array().into_iter().flatten().collect();
+        if windows.is_empty() {
+            continue;
+        }
+        let account = provider["displayName"].as_str().unwrap_or(instance_id);
+        let email = provider["auth"]["email"].as_str().map(str::trim).unwrap_or_default();
+        let mut names: Vec<&str> = Vec::new();
+        for window in &windows {
+            if let Some(name) = window["group"].as_str().map(str::trim).filter(|name| !name.is_empty())
+                && !names.contains(&name)
+            {
+                names.push(name);
+            }
+        }
+        let mut push = |group: &str, slice: &[&Value]| {
+            for (kind, window) in pick_limits(slice) {
+                let Some(window) = window else { continue };
+                let used = window["usedPercent"].as_f64().unwrap_or(0.0).clamp(0.0, 100.0);
+                let resets_at = window["resetsAt"].as_str().and_then(clock::parse);
+                out.push(LimitSample {
+                    key: LimitKey { instance_id: instance_id.to_owned(), group: group.to_owned(), kind },
+                    account: account.to_owned(),
+                    email: email.to_owned(),
+                    used,
+                    resets_at,
+                });
+            }
+        };
+        if names.len() > 1 {
+            for name in names {
+                let group_windows: Vec<&Value> = windows
+                    .iter()
+                    .copied()
+                    .filter(|window| window["group"].as_str().map(str::trim) == Some(name))
+                    .collect();
+                push(name, &group_windows);
+            }
+        } else {
+            push("", &windows);
+        }
+    }
+    out
+}
+
+fn update_limit(before: Option<KnownLimit>, sample: &LimitSample, now: i64) -> (bool, KnownLimit) {
+    let Some(mut known) = before.filter(|known| known.email == sample.email) else {
+        return (
+            false,
+            KnownLimit {
+                account: sample.account.clone(),
+                email: sample.email.clone(),
+                used: sample.used,
+                resets_at: sample.resets_at.filter(|at| *at > now),
+                notified_reset: None,
+                notified_at: None,
+            },
+        );
+    };
+    known.account.clone_from(&sample.account);
+    if let Some(done_at) = known.notified_reset {
+        if sample.resets_at.is_some_and(|at| (at - done_at).abs() < LIMIT_SHIFT_MS) {
+            return (false, known);
+        }
+        known.used = sample.used;
+        known.resets_at = sample.resets_at.filter(|at| *at > now);
+        known.notified_reset = None;
+        return (false, known);
+    }
+    let cooling = known.notified_at.is_some_and(|at| now - at < LIMIT_COOLDOWN_MS);
+    let was_used = known.used >= LIMIT_USED_MIN;
+    let expired = known.resets_at.is_some_and(|at| at <= now);
+    let cleared = sample.used <= 0.01;
+    let dropped = known.used - sample.used >= LIMIT_DROP_MIN;
+    let shifted = known.resets_at.zip(sample.resets_at).is_some_and(|(old, new)| new - old >= LIMIT_SHIFT_MS);
+    if was_used && !cooling && (expired || cleared || dropped || shifted) {
+        let still_old = expired
+            && sample.resets_at.is_some_and(|at| known.resets_at.is_some_and(|old| (at - old).abs() < LIMIT_SHIFT_MS));
+        if still_old {
+            known.notified_reset = known.resets_at;
+            known.used = 0.0;
+            known.resets_at = None;
+        } else {
+            known.used = sample.used;
+            known.resets_at = sample.resets_at.filter(|at| *at > now);
+        }
+        known.notified_at = Some(now);
+        return (true, known);
+    }
+    known.used = sample.used;
+    known.resets_at = sample.resets_at.filter(|at| *at > now);
+    (false, known)
+}
+
+fn unread_counts(shell: &Shell) -> Arc<HashMap<String, usize>> {
+    let mut counts = HashMap::new();
+    for thread in shell.threads.values().filter(|thread| thread.is_listed()) {
+        if thread.group() == Group::Input || (thread.group() == Group::Done && thread.is_unread()) {
+            *counts.entry(thread.project_id.clone()).or_insert(0usize) += 1;
+        }
+    }
+    Arc::new(counts)
+}
 
 pub struct Notices {
     /// The state of the list that was looked at last.
     changes: Option<u64>,
     known: HashMap<String, Known>,
     shown: HashSet<String>,
+    known_limits: HashMap<LimitKey, KnownLimit>,
+    shown_limits: HashSet<String>,
     send: mpsc::Sender<Clicked>,
     clicks: mpsc::Receiver<Clicked>,
     registered: bool,
@@ -61,8 +235,8 @@ pub struct Notices {
 impl Default for Notices {
     fn default() -> Self {
         let (send, clicks) = mpsc::channel();
-        let (known, shown) = Default::default();
-        Notices { changes: None, known, shown, send, clicks, registered: false }
+        let (known, shown, known_limits, shown_limits) = Default::default();
+        Notices { changes: None, known, shown, known_limits, shown_limits, send, clicks, registered: false }
     }
 }
 
@@ -111,13 +285,7 @@ impl Notices {
         });
         let news = self.news(shell);
         if !news.is_empty() {
-            let mut counts = HashMap::new();
-            for thread in shell.threads.values().filter(|thread| thread.is_listed()) {
-                if thread.group() == Group::Input || (thread.group() == Group::Done && thread.is_unread()) {
-                    *counts.entry(thread.project_id.clone()).or_insert(0usize) += 1;
-                }
-            }
-            let counts = Arc::new(counts);
+            let counts = unread_counts(shell);
             for (id, message) in &news {
                 if let Some(thread) = shell.threads.get(id) {
                     slop_factory_server::notify_phone(id, &thread.project_id, &thread.title, message, counts.clone());
@@ -140,7 +308,7 @@ impl Notices {
             let (send, ctx, clicked) = (self.send.clone(), ctx.clone(), id.clone());
             let notice = Notice { key: &id, title, text: &thread.title, from, asks };
             let shown = notices::show(&notice, move |choice| {
-                let _ = send.send((clicked.clone(), asked.clone(), choice));
+                let _ = send.send(Clicked::Thread { id: clicked.clone(), asked: asked.clone(), choice });
                 ctx.request_repaint_of(ViewportId::ROOT);
             });
             match shown {
@@ -149,6 +317,153 @@ impl Notices {
             }
         }
         news
+    }
+
+    fn limit_news(&mut self, providers: &[Value], now: i64) -> Vec<LimitNotice> {
+        let enabled: HashSet<&str> = providers
+            .iter()
+            .filter(|provider| provider["enabled"] == true)
+            .filter_map(|provider| provider["instanceId"].as_str())
+            .collect();
+        self.known_limits.retain(|key, _| enabled.contains(key.instance_id.as_str()));
+
+        struct Fired {
+            instance_id: String,
+            group: String,
+            account: String,
+            email: String,
+            session: bool,
+            weekly: bool,
+        }
+        let mut fired: Vec<Fired> = Vec::new();
+        let mut record = |instance_id: &str, group: &str, account: &str, email: &str, kind: LimitKind| {
+            let pos = fired.iter().position(|it| it.instance_id == instance_id && it.group == group);
+            let entry = match pos {
+                Some(index) => &mut fired[index],
+                None => {
+                    fired.push(Fired {
+                        instance_id: instance_id.to_owned(),
+                        group: group.to_owned(),
+                        account: account.to_owned(),
+                        email: email.to_owned(),
+                        session: false,
+                        weekly: false,
+                    });
+                    fired.last_mut().expect("pushed above")
+                }
+            };
+            match kind {
+                LimitKind::Session => entry.session = true,
+                LimitKind::Weekly => entry.weekly = true,
+            }
+        };
+
+        let mut seen = HashSet::new();
+        for sample in limit_samples(providers) {
+            seen.insert(sample.key.clone());
+            let before = self.known_limits.remove(&sample.key);
+            let (reset, next) = update_limit(before, &sample, now);
+            if reset {
+                record(&sample.key.instance_id, &sample.key.group, &sample.account, &sample.email, sample.key.kind);
+            }
+            self.known_limits.insert(sample.key, next);
+        }
+
+        // Also fire timers for enabled accounts whose limits are temporarily unavailable.
+        let mut missing: Vec<LimitKey> = self.known_limits.keys().filter(|key| !seen.contains(*key)).cloned().collect();
+        missing.sort_by(|a, b| (&a.instance_id, &a.group).cmp(&(&b.instance_id, &b.group)));
+        for key in missing {
+            let Some(known) = self.known_limits.get_mut(&key) else { continue };
+            let cooling = known.notified_at.is_some_and(|at| now - at < LIMIT_COOLDOWN_MS);
+            if known.notified_reset.is_none()
+                && known.used >= LIMIT_USED_MIN
+                && !cooling
+                && known.resets_at.is_some_and(|at| at <= now)
+            {
+                known.notified_reset = known.resets_at;
+                known.used = 0.0;
+                known.resets_at = None;
+                known.notified_at = Some(now);
+                record(&key.instance_id, &key.group, &known.account, &known.email, key.kind);
+            }
+        }
+
+        let mut out = Vec::new();
+        for it in fired {
+            let (slug, title) = match (it.session, it.weekly) {
+                (true, true) => ("both", "5-hour and weekly limits reset"),
+                (true, false) => ("5h", "5-hour limit reset"),
+                (false, true) => ("weekly", "Weekly limit reset"),
+                (false, false) => continue,
+            };
+            let key = format!("limit:{}:{}:{slug}", it.instance_id, it.group);
+            let text = if it.group.is_empty() { it.account.clone() } else { format!("{} · {}", it.account, it.group) };
+            let has_email = !it.email.is_empty() && it.email != it.account;
+            let from = if has_email { it.email.clone() } else { "Usage".to_owned() };
+            let label = if has_email { format!("{} ({})", it.account, it.email) } else { it.account };
+            let who = if it.group.is_empty() { label } else { format!("{label} · {}", it.group) };
+            out.push(LimitNotice { key, title, text, from, who });
+        }
+        out
+    }
+
+    /// Hides any shown limit reset notifications, e.g. when the person opens the usage page.
+    pub fn hide_limits(&mut self) {
+        for key in self.shown_limits.drain() {
+            notices::hide(&key);
+        }
+    }
+
+    /// Tells the person when a 5-hour or weekly usage limit resets or refreshes. Returns lines for an in-app toast.
+    pub fn follow_limits(
+        &mut self,
+        providers: &[Value],
+        shell: &Shell,
+        now: i64,
+        in_app: bool,
+        ctx: &Context,
+    ) -> Vec<String> {
+        let resets = self.limit_news(providers, now);
+        if resets.is_empty() {
+            return Vec::new();
+        }
+        let counts = unread_counts(shell);
+        for reset in &resets {
+            slop_factory_server::notify_phone_usage(&reset.key, &reset.who, reset.title, counts.clone());
+        }
+        let lines: Vec<String> = resets.iter().map(|reset| format!("{}: {}", reset.who, reset.title)).collect();
+        if in_app {
+            return lines;
+        }
+        for reset in resets {
+            if !std::mem::replace(&mut self.registered, true) {
+                register();
+            }
+            let (send, ctx) = (self.send.clone(), ctx.clone());
+            let notice =
+                Notice { key: &reset.key, title: reset.title, text: &reset.text, from: &reset.from, asks: false };
+            let shown = notices::show(&notice, move |_| {
+                let _ = send.send(Clicked::Usage);
+                ctx.request_repaint_of(ViewportId::ROOT);
+            });
+            match shown {
+                Ok(()) => drop(self.shown_limits.insert(reset.key)),
+                Err(problem) => eprintln!("The notification was not shown: {problem}"),
+            }
+        }
+        lines
+    }
+
+    /// How long until the next known 5-hour or weekly limit resets, so a minimized window wakes on time.
+    pub fn next_limit_reset(&self, now: i64) -> Option<Duration> {
+        let earliest = self
+            .known_limits
+            .values()
+            .filter(|it| it.notified_reset.is_none() && it.used >= LIMIT_USED_MIN)
+            .filter_map(|it| it.resets_at)
+            .filter(|at| *at > now)
+            .min()?;
+        Some(Duration::from_millis((earliest - now).max(1) as u64))
     }
 
     pub fn clicked(&mut self) -> Option<Clicked> {
@@ -195,6 +510,15 @@ impl App {
     pub fn come_with(&mut self, ctx: &Context, window: ViewportId, thread: &str) {
         self.sheet = None;
         self.go_to_thread(thread);
+        if let Some(window) = self.browser.window() {
+            crate::webview::notices::bring_to_front(window);
+        }
+        ctx.request_repaint_of(window);
+    }
+
+    /// Brings the window to the front with the usage page open.
+    pub fn come_with_usage(&mut self, ctx: &Context, window: ViewportId) {
+        self.open_sheet(crate::pages::Sheet::Usage);
         if let Some(window) = self.browser.window() {
             crate::webview::notices::bring_to_front(window);
         }
@@ -391,5 +715,126 @@ mod tests {
         windows.notify(&ctx);
         assert!(!wire.has_asked("orchestration.dispatchCommand", "runtime-request.respond"));
         assert_eq!(windows.first().open.as_deref(), Some("b"));
+    }
+
+    fn provider_with(id: &str, name: &str, email: &str, windows: Value) -> Value {
+        json!({
+            "instanceId": id, "displayName": name, "enabled": true,
+            "auth": { "email": email },
+            "usageLimits": { "windows": windows },
+        })
+    }
+
+    #[test]
+    fn five_hour_and_weekly_resets_notify_once_and_open_usage_on_click() {
+        clear();
+        let (mut app, _wire) = fake::window();
+        let ctx = app.ctx.clone();
+        look(&ctx, false);
+        let t0 = clock::parse("2027-01-01T10:00:00.000Z").unwrap();
+        let five_h = "2027-01-01T11:00:00.000Z";
+        let weekly = "2027-01-04T10:00:00.000Z";
+        let t_5h = clock::parse(five_h).unwrap();
+        let t_week = clock::parse(weekly).unwrap();
+        app.now = t0;
+        app.config.providers = vec![provider_with(
+            "claude",
+            "Claude",
+            "a@example.com",
+            json!([
+                { "id": "five_hour", "kind": "session", "label": "Session", "usedPercent": 80.0, "resetsAt": five_h },
+                { "id": "seven_day", "kind": "weekly", "label": "Weekly", "usedPercent": 45.0, "resetsAt": weekly },
+            ]),
+        )];
+        let mut windows = Windows::new(app);
+        // Baseline does not notify.
+        windows.notify(&ctx);
+        assert_eq!(titles(), []);
+
+        // 5-hour reset timestamp arrives while provider still shows stale 80%.
+        windows.first().now = t_5h;
+        windows.notify(&ctx);
+        assert_eq!(titles(), [is("limit:claude::5h", "5-hour limit reset")]);
+
+        // Stale payload again and then provider rolling over to 0% do not notify a second time.
+        windows.first().now = t_5h + 1_000;
+        windows.notify(&ctx);
+        assert_eq!(titles().len(), 1);
+        windows.first().config.providers[0]["usageLimits"]["windows"][0] =
+            json!({ "id": "five_hour", "kind": "session", "label": "Session", "usedPercent": 0.0 });
+        windows.first().now = t_5h + 120_000;
+        windows.notify(&ctx);
+        assert_eq!(titles().len(), 1);
+
+        // Clicking opens the Usage page and clears the shown limit notifications.
+        click("limit:claude::5h", Choice::Open);
+        windows.notify(&ctx);
+        assert_eq!(windows.first().sheet, Some(crate::pages::Sheet::Usage));
+        look(&ctx, true);
+        windows.notify(&ctx);
+        assert_eq!(titles(), []);
+
+        // Weekly reset arrives later while not in the app.
+        look(&ctx, false);
+        windows.first().sheet = None;
+        windows.first().now = t_week;
+        windows.notify(&ctx);
+        assert_eq!(titles(), [is("limit:claude::weekly", "Weekly limit reset")]);
+    }
+
+    #[test]
+    fn early_refresh_and_google_pools_notify_while_unused_and_account_switches_stay_quiet() {
+        clear();
+        let (app, _wire) = fake::window();
+        let ctx = app.ctx.clone();
+        let mut all = Notices::default();
+        let t0 = clock::parse("2027-01-01T10:00:00.000Z").unwrap();
+        let future = "2027-01-01T15:00:00.000Z";
+        let providers = vec![
+            provider_with(
+                "google",
+                "Google Antigravity",
+                "g@example.com",
+                json!([
+                    { "id": "gemini-5h", "kind": "session", "group": "Gemini Models", "usedPercent": 60.0, "resetsAt": future },
+                    { "id": "gemini-weekly", "kind": "weekly", "group": "Gemini Models", "usedPercent": 0.0, "resetsAt": future },
+                    { "id": "3p-5h", "kind": "session", "group": "Claude and GPT models", "usedPercent": 40.0, "resetsAt": future },
+                ]),
+            ),
+            provider_with(
+                "codex",
+                "Codex",
+                "first@example.com",
+                json!([{ "id": "primary", "kind": "session", "usedPercent": 90.0, "resetsAt": future }]),
+            ),
+        ];
+        assert!(all.follow_limits(&providers, &app.shell, t0, false, &ctx).is_empty());
+
+        // Early refresh on Gemini 5h (reset credit / quota refresh) notifies; unused weekly does not; switching Codex email does not.
+        let mut next = providers.clone();
+        next[0]["usageLimits"]["windows"][0]["usedPercent"] = json!(0.0);
+        next[1]["auth"]["email"] = json!("second@example.com");
+        next[1]["usageLimits"]["windows"][0]["usedPercent"] = json!(0.0);
+        let lines = all.follow_limits(&next, &app.shell, t0 + 60_000, false, &ctx);
+        assert_eq!(lines, ["Google Antigravity (g@example.com) · Gemini Models: 5-hour limit reset"]);
+        assert_eq!(titles(), [is("limit:google:Gemini Models:5h", "5-hour limit reset")]);
+
+        // Simultaneous 5-hour and weekly reset combines into one notification.
+        clear();
+        let mut both = vec![provider_with(
+            "claude",
+            "Claude",
+            "",
+            json!([
+                { "id": "five_hour", "kind": "session", "usedPercent": 50.0, "resetsAt": future },
+                { "id": "seven_day", "kind": "weekly", "usedPercent": 70.0, "resetsAt": future },
+            ]),
+        )];
+        assert!(all.follow_limits(&both, &app.shell, t0, true, &ctx).is_empty());
+        both[0]["usageLimits"]["windows"][0]["usedPercent"] = json!(0.0);
+        both[0]["usageLimits"]["windows"][1]["usedPercent"] = json!(0.0);
+        let lines = all.follow_limits(&both, &app.shell, t0 + 60_000, true, &ctx);
+        assert_eq!(lines, ["Claude: 5-hour and weekly limits reset"]);
+        assert_eq!(titles(), [], "in-app returns toast lines without OS notification");
     }
 }

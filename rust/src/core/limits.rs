@@ -494,6 +494,48 @@ pub fn after_look(before: &Value, now: Value) -> Value {
     }
 }
 
+/// How long after a known `resetsAt` to wait before polling so the provider has rolled over.
+const RESET_GRACE_MS: i64 = 3_000;
+
+/// Minimum used percent for a window to count as having been used before a reset.
+const USED_MIN: f64 = 0.5;
+
+/// Reset times (ms) of used 5-hour or weekly windows for an enabled provider.
+fn reset_windows(provider: &Value) -> impl Iterator<Item = i64> + '_ {
+    let enabled = provider["enabled"] == true;
+    provider["usageLimits"]["windows"]
+        .as_array()
+        .filter(|_| enabled)
+        .into_iter()
+        .flatten()
+        .filter(|window| {
+            matches!(window["kind"].as_str(), Some("session" | "weekly"))
+                && window["usedPercent"].as_f64().unwrap_or(0.0) >= USED_MIN
+        })
+        .filter_map(|window| window["resetsAt"].as_str().and_then(time::millis))
+}
+
+/// The latest 5-hour or weekly reset timestamp that has already passed for this account.
+pub fn due_reset_at(provider: &Value, now: i64) -> Option<i64> {
+    reset_windows(provider).filter(|at| *at <= now).max()
+}
+
+/// How long to wait before the next periodic look, waking early right after a 5-hour or weekly reset.
+pub fn next_wait(providers: &[Value], now: i64, limit: Duration) -> Duration {
+    let earliest = providers
+        .iter()
+        .flat_map(reset_windows)
+        .filter(|at| *at > now)
+        .min();
+    match earliest {
+        Some(at) => {
+            let ms = (at - now).saturating_add(RESET_GRACE_MS).max(1) as u64;
+            Duration::from_millis(ms).min(limit)
+        }
+        None => limit,
+    }
+}
+
 /// Whether to look at this account again after `PAUSE`. As `refreshOnInterval`: Codex says itself
 /// what changed, as long as it works.
 pub fn looks_again(provider: &Value) -> bool {
@@ -719,5 +761,34 @@ mod tests {
         assert_eq!(windows[3]["group"], "Claude and GPT models");
         assert!((windows[3]["usedPercent"].as_f64().unwrap() - 75.0).abs() < 1e-6);
         assert_eq!(of_google(None)["unavailable"]["reason"], "probeFailed");
+    }
+
+    #[test]
+    fn wakes_early_for_upcoming_five_hour_and_weekly_resets() {
+        let now = time::millis("2027-01-01T12:00:00.000Z").unwrap();
+        let codex = json!({
+            "enabled": true,
+            "driver": "codex",
+            "usageLimits": { "windows": [
+                { "id": "primary", "kind": "session", "usedPercent": 40.0, "resetsAt": "2027-01-01T12:01:00.000Z" },
+                { "id": "secondary", "kind": "weekly", "usedPercent": 10.0, "resetsAt": "2027-01-03T12:00:00.000Z" }
+            ]}
+        });
+        let unused = json!({
+            "enabled": true,
+            "driver": "claudeAgent",
+            "usageLimits": { "windows": [
+                { "id": "five_hour", "kind": "session", "usedPercent": 0.0, "resetsAt": "2027-01-01T12:00:10.000Z" }
+            ]}
+        });
+        assert_eq!(
+            next_wait(&[codex.clone(), unused], now, PAUSE),
+            Duration::from_secs(63)
+        );
+        assert_eq!(due_reset_at(&codex, now), None);
+        let after = time::millis("2027-01-01T12:01:00.000Z").unwrap();
+        assert_eq!(due_reset_at(&codex, after), Some(after));
+        // Once passed, next_wait falls back to PAUSE instead of tight-looping.
+        assert_eq!(next_wait(&[codex], after, PAUSE), PAUSE);
     }
 }

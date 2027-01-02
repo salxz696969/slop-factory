@@ -561,10 +561,12 @@ program: agents went on after the program was ended by force. Version 10 repaire
 
 ## Notifications
 
-`notices.rs` compares the thread list with what it was, once for all windows, in `Windows::logic`, which also runs while the window is minimized.
-Windows shows a notification when a thread is finished, asks something, failed or reached a limit, unless that thread is on the screen in the
-window that has the keyboard. It goes away when the thread is opened, goes on or is archived. A click opens the thread. Helpers, side
-chats, archived threads and replies that the person stopped say nothing.
+`notices.rs` compares the thread list and usage limits with what they were, once for all windows, in `Windows::logic`,
+which also runs while the window is minimized. Windows shows a notification when a thread is finished, asks something,
+failed or reached a limit, or when an account's 5-hour or weekly usage limit resets or refreshes, while the app is not
+in front (in-app, limit resets show a toast unless the Usage page is open, and paired phones receive a push alert that
+opens Usage). Thread notices go away when the thread is opened, goes on or is archived; limit notices clear when Usage
+opens, and a click opens Usage. Helpers, side chats, archived threads and replies that the person stopped say nothing.
 
 - There is no switch in the settings: Windows has one for each app, under the name "Slop Factory" that `register` writes into the registry.
 - A click is heard only while the program runs and keeps the notification (`SHOWN`), so they are all taken away when it ends.

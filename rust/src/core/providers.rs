@@ -183,17 +183,53 @@ pub fn claude_usage(app: &App, account: &str, response: &Value) {
     }
 }
 
-/// Looks at some accounts again from time to time, as long as a window is open.
+/// Looks at some accounts again from time to time, and right after a 5-hour or weekly reset, as
+/// long as a window is open.
 pub async fn keep_looking(app: App) {
+    let mut last_full = Instant::now();
+    let mut checked_resets: HashMap<String, i64> = HashMap::new();
     loop {
-        tokio::time::sleep(limits::PAUSE).await;
-        if app.config.has_windows() {
-            let seen = app.shared::<super::Core>().providers.list();
-            let due = seen.iter().filter(|one| limits::looks_again(one));
-            let due: Vec<String> = due.map(|one| text(one, "instanceId").to_owned()).collect();
+        let seen = app.shared::<super::Core>().providers.list();
+        let remaining = limits::PAUSE.saturating_sub(last_full.elapsed());
+        let wait = limits::next_wait(&seen, time::now_ms(), remaining);
+        tokio::time::sleep(wait).await;
+        if !app.config.has_windows() {
+            if last_full.elapsed() >= limits::PAUSE {
+                last_full = Instant::now();
+            }
+            continue;
+        }
+        let seen = app.shared::<super::Core>().providers.list();
+        let now = time::now_ms();
+        let mut reset_due = Vec::new();
+        for one in &seen {
+            let id = text(one, "instanceId");
+            if let Some(at) = limits::due_reset_at(one, now)
+                && checked_resets.get(id).copied() != Some(at)
+            {
+                checked_resets.insert(id.to_owned(), at);
+                reset_due.push(id.to_owned());
+            }
+        }
+        if last_full.elapsed() >= limits::PAUSE {
+            last_full = Instant::now();
+            let due: Vec<String> = seen
+                .iter()
+                .filter(|one| limits::looks_again(one))
+                .map(|one| text(one, "instanceId").to_owned())
+                .collect();
+            let only_limits: Vec<String> = reset_due
+                .into_iter()
+                .filter(|id| !due.contains(id))
+                .collect();
             if !due.is_empty() {
                 look_at(&app, |account| due.contains(&account.id), false).await;
             }
+            if !only_limits.is_empty() {
+                look_at(&app, |account| only_limits.contains(&account.id), true).await;
+            }
+        } else if !reset_due.is_empty() {
+            look_at(&app, |account| reset_due.contains(&account.id), true).await;
         }
     }
 }
