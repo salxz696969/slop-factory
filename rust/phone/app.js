@@ -4878,8 +4878,7 @@ function lightboxSlide(item, current) {
   const mark = current ? " current" : "";
   if (!item) return `<div class="lb-slide${mark}"></div>`;
   if (item.failed) return `<div class="lb-slide${mark}">${lightboxBroken(item)}</div>`;
-  const zoomed = item.zoomed ? ' class="zoomed"' : "";
-  return `<div class="lb-slide${mark}"><img src="${esc(item.src)}" alt="${esc(item.name)}" draggable="false"${zoomed}></div>`;
+  return `<div class="lb-slide${mark}"><img src="${esc(item.src)}" alt="${esc(item.name)}" draggable="false"></div>`;
 }
 
 /** Gives each photo the width of the screen and reports that width. The row is translated in pixels from there. */
@@ -5020,14 +5019,139 @@ function renderLightbox() {
     </header>`;
   if (!$("lightbox").hidden) placeLightboxTrack(0, "none");
   const photo = $("lightbox").querySelector(".lb-slide.current img");
+  if (photo && current.zoom && current.zoom.scale > 1) paintLightboxZoom(photo, current.zoom, false);
   if (photo && !photo.complete) photo.addEventListener("load", placeLightboxArrows, { once: true });
   else placeLightboxArrows();
 }
 
-// The row follows the finger, then eases to the next photo or back. A pull down still closes. A double tap zooms.
+const LB_ZOOM_MIN = 1;
+const LB_ZOOM_MAX = 4;
+
+function lightboxPhoto() {
+  return $("lightbox")?.querySelector(".lb-slide.current img") ?? null;
+}
+
+/** Where the photo sits before zoom, and the screen it may pan inside. */
+function lightboxView(img) {
+  const slide = img.parentElement;
+  const box = slide.getBoundingClientRect();
+  const screen = img.closest(".lb-stage").getBoundingClientRect();
+  const style = getComputedStyle(slide);
+  const padL = parseFloat(style.paddingLeft) || 0;
+  const padR = parseFloat(style.paddingRight) || 0;
+  const padT = parseFloat(style.paddingTop) || 0;
+  const padB = parseFloat(style.paddingBottom) || 0;
+  return {
+    cx: box.left + padL + (box.width - padL - padR) / 2,
+    cy: box.top + padT + (box.height - padT - padB) / 2,
+    left: screen.left,
+    right: screen.right,
+    top: screen.top,
+    bottom: screen.bottom,
+  };
+}
+
+function lightboxZoomOf(item) {
+  if (!item.zoom) item.zoom = { scale: 1, x: 0, y: 0 };
+  return item.zoom;
+}
+
+/** Keeps a zoomed photo on the screen. At normal size the pan goes back to zero. */
+function clampLightboxZoom(img, zoom) {
+  zoom.scale = Math.min(LB_ZOOM_MAX, Math.max(LB_ZOOM_MIN, zoom.scale));
+  if (zoom.scale === 1) {
+    zoom.x = 0;
+    zoom.y = 0;
+    return;
+  }
+  const view = lightboxView(img);
+  const halfW = (img.offsetWidth * zoom.scale) / 2;
+  const halfH = (img.offsetHeight * zoom.scale) / 2;
+  const wide = halfW * 2 > view.right - view.left;
+  const tall = halfH * 2 > view.bottom - view.top;
+  if (!wide) zoom.x = 0;
+  else zoom.x = Math.min(view.left - view.cx + halfW, Math.max(view.right - view.cx - halfW, zoom.x));
+  if (!tall) zoom.y = 0;
+  else zoom.y = Math.min(view.top - view.cy + halfH, Math.max(view.bottom - view.cy - halfH, zoom.y));
+}
+
+function paintLightboxZoom(img, zoom, animate) {
+  img.classList.toggle("lb-zoom-anim", animate && !reducedMotion.matches);
+  const flat = zoom.scale === 1 && zoom.x === 0 && zoom.y === 0;
+  img.style.transform = flat ? "" : `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})`;
+  for (const button of img.closest(".lb-stage")?.querySelectorAll(".lb-nav") ?? []) button.hidden = zoom.scale > 1;
+  if (zoom.scale === 1) placeLightboxArrows();
+}
+
+/** Zooms around the finger, so the point under it stays under it. */
+function moveLightboxZoom(img, zoom, scale, px, py) {
+  const view = lightboxView(img);
+  const next = Math.min(LB_ZOOM_MAX, Math.max(LB_ZOOM_MIN, scale));
+  const ox = (px - view.cx - zoom.x) / zoom.scale;
+  const oy = (py - view.cy - zoom.y) / zoom.scale;
+  zoom.scale = next;
+  zoom.x = px - view.cx - ox * next;
+  zoom.y = py - view.cy - oy * next;
+  clampLightboxZoom(img, zoom);
+}
+
+function fingerSpan(touches) {
+  const a = touches[0];
+  const b = touches[1];
+  return {
+    dist: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1,
+    x: (a.clientX + b.clientX) / 2,
+    y: (a.clientY + b.clientY) / 2,
+  };
+}
+
+// Pinch and a double tap zoom the photo. One finger pans while it is zoomed.
+// At the normal size a sideways drag still changes photos, and a pull down still closes.
 (() => {
   const el = $("lightbox");
-  let lastTap = 0;
+  let lastTap = null;
+  let pinch = null;
+  let ignoreClick = false;
+  let fromMouse = false;
+  const currentItem = () => lightbox?.items[lightbox.index] ?? null;
+
+  const beginPinch = (touches) => {
+    const photo = lightboxPhoto();
+    const item = currentItem();
+    if (!photo || !item) return;
+    if (lbDrag) {
+      lbDrag = null;
+      placeLightboxTrack(0, "none");
+    }
+    lastTap = null;
+    photo.classList.remove("lb-zoom-anim");
+    const zoom = lightboxZoomOf(item);
+    const view = lightboxView(photo);
+    const fingers = fingerSpan(touches);
+    pinch = {
+      dist: fingers.dist,
+      scale: zoom.scale,
+      ox: (fingers.x - view.cx - zoom.x) / zoom.scale,
+      oy: (fingers.y - view.cy - zoom.y) / zoom.scale,
+    };
+    ignoreClick = true;
+  };
+
+  const applyPinch = (touches) => {
+    const photo = lightboxPhoto();
+    const item = currentItem();
+    if (!pinch || !photo || !item) return;
+    const fingers = fingerSpan(touches);
+    const zoom = lightboxZoomOf(item);
+    const view = lightboxView(photo);
+    const scale = Math.min(LB_ZOOM_MAX, Math.max(LB_ZOOM_MIN, pinch.scale * (fingers.dist / pinch.dist)));
+    zoom.scale = scale;
+    zoom.x = fingers.x - view.cx - pinch.ox * scale;
+    zoom.y = fingers.y - view.cy - pinch.oy * scale;
+    clampLightboxZoom(photo, zoom);
+    paintLightboxZoom(photo, zoom, false);
+  };
+
   const release = (dx, dy, vx, axis) => {
     if (!lightbox) return;
     if (axis) lbDragged = true;
@@ -5045,23 +5169,42 @@ function renderLightbox() {
     if (next || prev) glideLightbox(next ? -width : width, () => commitLightbox(next ? 1 : -1));
     else glideLightbox(0, () => {});
   };
+
+  const zoomAt = (x, y, scale) => {
+    const photo = lightboxPhoto();
+    const item = currentItem();
+    if (!photo || !item) return;
+    moveLightboxZoom(photo, lightboxZoomOf(item), scale, x, y);
+    paintLightboxZoom(photo, item.zoom, true);
+    ignoreClick = true;
+  };
+
+  const rememberTap = (touch) => {
+    const now = touch.timeStamp ?? 0;
+    if (lastTap && now - lastTap.t < 400 && Math.hypot(touch.x - lastTap.x, touch.y - lastTap.y) < 48) {
+      lastTap = null;
+      return true;
+    }
+    lastTap = { t: now, x: touch.x, y: touch.y };
+    return false;
+  };
+
+  el.addEventListener("pointerdown", (event) => {
+    fromMouse = event.pointerType === "mouse";
+  });
   el.addEventListener("click", (event) => {
-    if (lbDragged) {
+    if (lbDragged || ignoreClick) {
       lbDragged = false;
+      ignoreClick = false;
       event.stopPropagation();
       return;
     }
     if (event.target.closest("button, a, .lb-bar")) return;
     if (event.target.tagName === "IMG" && lightbox) {
-      const now = Date.now();
-      if (now - lastTap < 300) {
-        lastTap = 0;
-        const cur = lightbox.items[lightbox.index];
-        if (cur) {
-          cur.zoomed = !cur.zoomed;
-          event.target.classList.toggle("zoomed", cur.zoomed);
-        }
-      } else lastTap = now;
+      if (fromMouse && event.detail === 2) {
+        const scale = (currentItem()?.zoom?.scale ?? 1) > 1 ? 1 : 2;
+        zoomAt(event.clientX, event.clientY, scale);
+      }
       return;
     }
     closeLightbox();
@@ -5069,17 +5212,17 @@ function renderLightbox() {
   el.addEventListener(
     "touchstart",
     (event) => {
-      if (lbSettle) return;
-      if (event.touches.length !== 1) {
-        if (lbDrag) {
-          const state = lbDrag;
-          lbDrag = null;
-          release(state.dx, state.dy, 0, state.axis);
-        }
+      if (event.touches.length >= 2) {
+        if (lbSettle) return;
+        beginPinch(event.touches);
+        event.preventDefault();
         return;
       }
+      if (lbSettle || pinch) return;
       if (event.target.closest("button, a, .lb-bar")) return;
+      lightboxPhoto()?.classList.remove("lb-zoom-anim");
       const t = event.touches[0];
+      const zoom = currentItem()?.zoom;
       lbDrag = {
         x: t.clientX,
         y: t.clientY,
@@ -5089,13 +5232,22 @@ function renderLightbox() {
         lastT: event.timeStamp,
         vx: 0,
         axis: "",
+        panning: (zoom?.scale ?? 1) > 1,
+        originX: zoom?.x ?? 0,
+        originY: zoom?.y ?? 0,
       };
     },
-    { passive: true },
+    { passive: false },
   );
   el.addEventListener(
     "touchmove",
     (event) => {
+      if (event.touches.length >= 2) {
+        if (!pinch && !lbSettle) beginPinch(event.touches);
+        event.preventDefault();
+        applyPinch(event.touches);
+        return;
+      }
       if (!lbDrag || !lightbox || event.touches.length !== 1) return;
       const t = event.touches[0];
       const state = lbDrag;
@@ -5105,6 +5257,19 @@ function renderLightbox() {
       state.vx = state.vx * 0.4 + ((t.clientX - state.lastX) / dt) * 0.6;
       state.lastX = t.clientX;
       state.lastT = event.timeStamp;
+      if (state.panning) {
+        if (Math.hypot(state.dx, state.dy) < 1) return;
+        event.preventDefault();
+        const photo = lightboxPhoto();
+        const item = currentItem();
+        if (!photo || !item) return;
+        const zoom = lightboxZoomOf(item);
+        zoom.x = state.originX + state.dx;
+        zoom.y = state.originY + state.dy;
+        clampLightboxZoom(photo, zoom);
+        paintLightboxZoom(photo, zoom, false);
+        return;
+      }
       if (!state.axis) {
         if (Math.abs(state.dx) < 10 && Math.abs(state.dy) < 10) return;
         state.axis = Math.abs(state.dx) > Math.abs(state.dy) ? "x" : "y";
@@ -5117,16 +5282,81 @@ function renderLightbox() {
     { passive: false },
   );
   const finish = (event) => {
+    if (pinch) {
+      if (event.touches.length >= 2) return;
+      if (event.touches.length === 1) {
+        const t = event.touches[0];
+        const zoom = currentItem()?.zoom;
+        pinch = null;
+        lbDrag = {
+          x: t.clientX,
+          y: t.clientY,
+          dx: 0,
+          dy: 0,
+          lastX: t.clientX,
+          lastT: event.timeStamp,
+          vx: 0,
+          axis: "",
+          panning: (zoom?.scale ?? 1) > 1,
+          originX: zoom?.x ?? 0,
+          originY: zoom?.y ?? 0,
+        };
+        return;
+      }
+      pinch = null;
+      const photo = lightboxPhoto();
+      const item = currentItem();
+      if (photo && item?.zoom && item.zoom.scale < 1.04) {
+        item.zoom.scale = 1;
+        item.zoom.x = 0;
+        item.zoom.y = 0;
+        paintLightboxZoom(photo, item.zoom, true);
+      }
+      ignoreClick = true;
+      return;
+    }
     if (!lbDrag) return;
     const state = lbDrag;
     lbDrag = null;
+    const moved = Math.hypot(state.dx, state.dy);
+    if (state.panning) {
+      if (moved < 10 && event.target.tagName === "IMG") {
+        const photo = lightboxPhoto();
+        const item = currentItem();
+        if (photo && item) {
+          const zoom = lightboxZoomOf(item);
+          zoom.x = state.originX;
+          zoom.y = state.originY;
+          paintLightboxZoom(photo, zoom, false);
+        }
+        const t = event.changedTouches[0];
+        if (t && rememberTap({ timeStamp: event.timeStamp, x: t.clientX, y: t.clientY })) zoomAt(t.clientX, t.clientY, 1);
+      } else ignoreClick = true;
+      return;
+    }
     if (event.changedTouches.length !== 1 && !state.axis) return;
+    if (!state.axis && moved < 10 && event.target.tagName === "IMG") {
+      const t = event.changedTouches[0];
+      if (t && rememberTap({ timeStamp: event.timeStamp, x: t.clientX, y: t.clientY })) {
+        zoomAt(t.clientX, t.clientY, 2);
+        return;
+      }
+    }
     release(state.dx, state.dy, state.vx, state.axis);
   };
-  el.addEventListener("touchend", finish, { passive: true });
-  el.addEventListener("touchcancel", finish, { passive: true });
+  el.addEventListener("touchend", finish);
+  el.addEventListener("touchcancel", finish);
+  for (const name of ["gesturestart", "gesturechange"]) {
+    el.addEventListener(name, (event) => event.preventDefault());
+  }
   addEventListener("resize", () => {
-    if (!lightbox || lbSettle || lbDrag) return;
+    if (!lightbox || lbSettle || lbDrag || pinch) return;
+    const photo = lightboxPhoto();
+    const item = currentItem();
+    if (photo && item?.zoom) {
+      clampLightboxZoom(photo, item.zoom);
+      paintLightboxZoom(photo, item.zoom, false);
+    }
     placeLightboxTrack(0, "none");
     placeLightboxArrows();
   });
