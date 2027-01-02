@@ -1,23 +1,24 @@
-//! The pet that walks on the message box or below the list of agents. `assets/pets.txt` has the drawings, all of them
+//! The pet that walks on the message box or below the list of agents. The Pets pack has the drawings, all of them
 //! made for our own apps. Each animal is one drawing, and a hat is the piece that differs from the one without it.
 
 use crate::motion;
 use crate::theme::{self, rgb, tint};
 use eframe::egui::{self, Color32, Id, Painter, Pos2, Rect, Ui, Vec2, pos2, vec2};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::sync::LazyLock;
 use std::time::Duration;
 
 const FRAME: &str = "-6 -14 112 112";
 
-pub struct Kind {
-    pub id: &'static str,
-    pub name: &'static str,
+#[derive(Clone)]
+struct Kind {
+    id: String,
+    name: String,
     /// It hangs in the air instead of walking.
     flies: bool,
-    base: &'static str,
+    base: String,
     /// A hat takes the place of this part of the drawing.
-    hats: BTreeMap<&'static str, (usize, usize, &'static str)>,
+    hats: BTreeMap<String, (usize, usize, String)>,
 }
 
 pub const HATS: [(&str, &str); 14] = [
@@ -40,9 +41,11 @@ pub const HATS: [(&str, &str); 14] = [
 /// The one that is there until the person chooses another.
 pub const USUAL: &str = "sat";
 
-pub static KINDS: LazyLock<Vec<Kind>> = LazyLock::new(|| read(include_str!("../assets/pets.txt")));
+thread_local! {
+    static CATALOG: RefCell<Option<(u64, Vec<Kind>)>> = const { RefCell::new(None) };
+}
 
-fn read(text: &'static str) -> Vec<Kind> {
+fn read(text: &str) -> Vec<Kind> {
     let mut kinds: Vec<Kind> = Vec::new();
     let mut lines = text.lines();
     while let Some(line) = lines.next() {
@@ -50,7 +53,13 @@ fn read(text: &'static str) -> Vec<Kind> {
             let mut parts = head.split('|');
             let (Some(id), Some(name), Some(base)) = (parts.next(), parts.next(), lines.next()) else { break };
             let flies = parts.next() == Some("flies");
-            kinds.push(Kind { id, name, flies, base, hats: BTreeMap::new() });
+            kinds.push(Kind {
+                id: id.to_owned(),
+                name: name.to_owned(),
+                flies,
+                base: base.to_owned(),
+                hats: BTreeMap::new(),
+            });
         } else if let (Some(hat), Some(kind)) = (line.strip_prefix("- "), kinds.last_mut()) {
             let mut parts = hat.splitn(4, '|');
             let (Some(id), Some(from), Some(to), Some(piece)) =
@@ -59,15 +68,41 @@ fn read(text: &'static str) -> Vec<Kind> {
                 break;
             };
             if let (Ok(from), Ok(to)) = (from.parse(), to.parse()) {
-                kind.hats.insert(id, (from, to, piece));
+                kind.hats.insert(id.to_owned(), (from, to, piece.to_owned()));
             }
         }
     }
     kinds
 }
 
-pub fn kind(id: &str) -> &'static Kind {
-    KINDS.iter().find(|kind| kind.id == id).unwrap_or(&KINDS[0])
+fn with_kinds<T>(use_it: impl FnOnce(&[Kind]) -> T) -> T {
+    CATALOG.with(|catalog| {
+        let generation = crate::packs::generation();
+        let mut catalog = catalog.borrow_mut();
+        if catalog.as_ref().is_none_or(|cached| cached.0 != generation) {
+            *catalog = Some((generation, read(&crate::packs::text("pets", "pets.txt"))));
+        }
+        use_it(&catalog.as_ref().unwrap().1)
+    })
+}
+
+/// The id and the name of each animal that is installed.
+pub fn list() -> Vec<(String, String)> {
+    with_kinds(|kinds| kinds.iter().map(|kind| (kind.id.clone(), kind.name.clone())).collect())
+}
+
+fn facts(id: &str) -> (bool, String) {
+    with_kinds(|kinds| {
+        let kind = kinds.iter().find(|kind| kind.id == id).or(kinds.first());
+        kind.map(|kind| (kind.flies, kind.name.clone())).unwrap_or((false, String::new()))
+    })
+}
+
+fn drawing_for(id: &str, hat: &str, awake: bool) -> String {
+    with_kinds(|kinds| {
+        let kind = kinds.iter().find(|kind| kind.id == id).or(kinds.first());
+        kind.map(|kind| kind.drawing(hat, awake)).unwrap_or_default()
+    })
 }
 
 impl Kind {
@@ -119,10 +154,10 @@ fn pose(painter: &Painter, center: Pos2, side: f32, (kind, hat, awake): (&str, &
     let ctx = painter.ctx();
     let dots = ctx.pixels_per_point();
     let pixels = (side * dots).round().max(1.0) as u32;
-    let id = Id::unique(("pet", kind, hat, awake, pixels));
+    let id = Id::unique(("pet", kind, hat, awake, pixels, crate::packs::generation()));
     let known: Option<Option<egui::TextureHandle>> = ctx.data(|data| data.get_temp(id));
     let texture = known.unwrap_or_else(|| {
-        let drawing = self::kind(kind).drawing(hat, awake);
+        let drawing = drawing_for(kind, hat, awake);
         let image = crate::file_icons::render_svg(FRAME, &drawing, pixels);
         let made = image.map(|image| ctx.load_texture("pet", image, egui::TextureOptions::LINEAR));
         ctx.data_mut(|data| data.insert_temp(id, made.clone()));
@@ -222,7 +257,10 @@ pub const SIDE: f32 = 44.0;
 /// changes, as with each new message. The person can pat it, and carry it to another place. Between its walks it rests,
 /// and so does the window; without the person there it stays where it is.
 pub fn on_floor(ui: &Ui, floor: Rect, kind: &str, hat: &str, mood: Mood, steps: usize) {
-    let own = self::kind(kind);
+    if with_kinds(|kinds| kinds.is_empty()) {
+        return;
+    }
+    let (flies, name) = facts(kind);
     let id = ui.scope_id().with("pet");
     let time = ui.input(|input| input.time);
     let known = ui.data(|data| data.get_temp::<Spot>(id));
@@ -255,7 +293,7 @@ pub fn on_floor(ui: &Ui, floor: Rect, kind: &str, hat: &str, mood: Mood, steps: 
         // It begins and ends its walk with both feet on the floor.
         let part = (age.min(takes - age) / 0.3).clamp(0.0, 1.0);
         let step = (age * 9.0).sin();
-        (up, stands.leans) = if own.flies {
+        (up, stands.leans) = if flies {
             ((6.0 + 2.0 * (age * 3.0).sin()) * part, if stands.turned { -0.1 } else { 0.1 } * part)
         } else {
             (step.abs() * 3.5 * part, step * 0.075 * part)
@@ -269,7 +307,9 @@ pub fn on_floor(ui: &Ui, floor: Rect, kind: &str, hat: &str, mood: Mood, steps: 
     let mut center = feet - vec2(0.0, SIDE / 2.0);
     let hit = Rect::from_center_size(center, Vec2::splat(SIDE - 6.0));
     let response = ui.interact(hit, id, egui::Sense::CLICK | egui::Sense::DRAG).on_hover_cursor(egui::CursorIcon::Grab);
-    crate::keyboard::named(ui, &response, &format!("Pat the {}", own.name.to_lowercase()));
+    let called = name.to_lowercase();
+    let called = if called.is_empty() { "pet".to_owned() } else { called };
+    crate::keyboard::named(ui, &response, &format!("Pat the {called}"));
     if let Some(pointer) = response.interact_pointer_pos().filter(|_| response.dragged()) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         center = pointer + vec2(0.0, SIDE * 0.2);
@@ -314,8 +354,20 @@ mod tests {
 
     #[test]
     fn every_pet_can_be_drawn_with_every_hat_awake_and_asleep() {
-        assert_eq!(KINDS.len(), 23);
-        for kind in KINDS.iter() {
+        let kinds = with_kinds(|kinds| {
+            kinds
+                .iter()
+                .map(|kind| Kind {
+                    id: kind.id.clone(),
+                    name: kind.name.clone(),
+                    flies: kind.flies,
+                    base: kind.base.clone(),
+                    hats: kind.hats.clone(),
+                })
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(kinds.len(), 23);
+        for kind in kinds.iter() {
             assert_eq!(kind.hats.len(), HATS.len() - 1, "{}", kind.id);
             for (hat, _) in HATS {
                 for awake in [true, false] {

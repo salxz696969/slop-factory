@@ -378,7 +378,7 @@ pub struct Choice {
     pub mascot: bool,
     pub pets: bool,
     pub pet_place: PetPlace,
-    /// One of `pets::KINDS`.
+    /// One of the installed pets, or `pets::USUAL` when that pack is in.
     pub pet: String,
     /// It is worn after good work.
     pub hat: String,
@@ -431,7 +431,10 @@ impl<'de> Deserialize<'de> for Choice {
             pets: part(&kept, "pets", usual.pets),
             pet_place: part(&kept, "pet_place", usual.pet_place),
             pet: Some(part(&kept, "pet", usual.pet))
-                .filter(|pet| crate::pets::KINDS.iter().any(|kind| kind.id == pet))
+                .filter(|pet| {
+                    let known = crate::pets::list();
+                    known.is_empty() || known.iter().any(|(id, _)| id == pet)
+                })
                 .unwrap_or_else(|| crate::pets::USUAL.into()),
             hat: part(&kept, "hat", usual.hat),
             typing: part(&kept, "typing", usual.typing),

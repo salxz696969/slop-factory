@@ -85,6 +85,7 @@ mod notices;
 mod occurrences;
 mod order;
 mod outside;
+mod packs;
 mod page_host;
 mod pages;
 mod palette;

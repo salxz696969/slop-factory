@@ -1,6 +1,6 @@
 //! The picture behind the window. The chat has it below a thin layer of the color of the page, and the strips beside it
 //! have it blurred, as seen through glass. Words must be read on every part of it, so the pictures are made darker or
-//! lighter first, and the layer is as thick as the theme needs.
+//! lighter first, and the layer is as thick as the theme needs. The files are the Wallpapers pack.
 
 use crate::look;
 use crate::theme::{self, tint};
@@ -30,16 +30,6 @@ pub const SCENES: [(&str, &str); 18] = [
     ("dune", "Desert night"),
 ];
 
-macro_rules! files {
-    ($($name:literal)*) => { [$(($name, include_bytes!(concat!("../assets/scenes/", $name, ".webp")).as_slice())),*] };
-}
-
-static FILES: [(&str, &[u8]); 41] = files!(
-    "rain" "train" "orbit" "angkor" "aurora" "fire" "snow" "sea" "camp" "petals" "rice" "galaxy" "city" "koi"
-    "lantern" "balloon" "dune" "sky00" "sky01" "sky02" "sky03" "sky04" "sky05" "sky06" "sky07" "sky08" "sky09" "sky10"
-    "sky11" "sky12" "sky13" "sky14" "sky15" "sky16" "sky17" "sky18" "sky19" "sky20" "sky21" "sky22" "sky23"
-);
-
 /// Every picture is this much wider than high.
 const SHAPE: f32 = 1.6;
 /// The brightest part of a picture on a dark window and the darkest one on a light window.
@@ -54,8 +44,8 @@ const PANE: f32 = 0.5;
 const SKY: Duration = Duration::from_secs(600);
 
 fn file(name: &str) -> Option<RgbImage> {
-    let (_, bytes) = FILES.iter().find(|(known, _)| *known == name)?;
-    Some(image::load_from_memory(bytes).ok()?.into_rgb8())
+    let bytes = crate::packs::open("wallpapers", &format!("{name}.webp"))?;
+    Some(image::load_from_memory(&bytes).ok()?.into_rgb8())
 }
 
 /// The picture, and the sky as it is `slot` times ten minutes after midnight.
@@ -98,6 +88,7 @@ struct Shown {
     name: String,
     slot: u32,
     dark: bool,
+    generation: u64,
     textures: Option<(TextureHandle, TextureHandle)>,
 }
 
@@ -116,10 +107,11 @@ fn textures(ctx: &egui::Context) -> Option<(TextureHandle, TextureHandle)> {
     let name = look::chosen()?.scene?;
     let dark = look::is_dark();
     let slot = if name == "sky" { slot() } else { 0 };
+    let generation = crate::packs::generation();
     let id = egui::Id::unique("scene");
     let known = ctx.data(|data| data.get_temp::<Shown>(id));
     if let Some(shown) = known
-        && (shown.name.as_str(), shown.slot, shown.dark) == (name.as_str(), slot, dark)
+        && (shown.name.as_str(), shown.slot, shown.dark, shown.generation) == (name.as_str(), slot, dark, generation)
     {
         return shown.textures;
     }
@@ -130,7 +122,9 @@ fn textures(ctx: &egui::Context) -> Option<(TextureHandle, TextureHandle)> {
         let load = |name: &str, image: &RgbImage| ctx.load_texture(name, image_of(image), TextureOptions::LINEAR);
         (load("scene", &picture), load("scene blurred", &blurred))
     });
-    ctx.data_mut(|data| data.insert_temp(id, Shown { name, slot, dark, textures: textures.clone() }));
+    ctx.data_mut(|data| {
+        data.insert_temp(id, Shown { name, slot, dark, generation, textures: textures.clone() });
+    });
     textures
 }
 
@@ -271,9 +265,10 @@ mod tests {
     #[test]
     fn every_scene_has_its_picture() {
         for (name, _) in SCENES.iter().skip(1) {
-            assert!(FILES.iter().any(|(known, _)| known == name), "{name}");
+            assert!(crate::packs::open("wallpapers", &format!("{name}.webp")).is_some(), "{name}");
         }
-        assert_eq!(FILES.iter().filter(|(name, _)| name.starts_with("sky")).count(), 24);
+        let skies = (0..24).filter(|hour| crate::packs::open("wallpapers", &format!("sky{hour:02}.webp")).is_some());
+        assert_eq!(skies.count(), 24);
         assert!(picture("rain", 0).is_some() && picture("sky", 143).is_some());
     }
 

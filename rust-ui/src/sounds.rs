@@ -1,6 +1,6 @@
-//! The small sounds: keys while one types, and two that say that an agent is done or needs the person. The files of
-//! `assets/keys` hold a sound every 0.3 seconds: down on the five rows of a keyboard, Enter, Backspace and Space, then
-//! up on any key, Enter, Backspace and Space.
+//! The small sounds: keys while one types, and two that say that an agent is done or needs the person. The key files
+//! are the Keyboard sounds pack. Each holds a sound every 0.3 seconds: down on the five rows of a keyboard, Enter,
+//! Backspace and Space, then up on any key, Enter, Backspace and Space. The two chimes are made here, with no file.
 
 use crate::look;
 use eframe::egui::{Event, InputState, Key};
@@ -149,15 +149,6 @@ mod machine {
     /// The computer can rest again when nothing was heard for this long.
     const IDLE: Duration = Duration::from_secs(20);
 
-    macro_rules! files {
-        ($($name:literal)*) => { [$(($name, include_bytes!(concat!("../assets/keys/", $name, ".mp3")).as_slice())),*] };
-    }
-
-    static FILES: [(&str, &[u8]); 18] = files!(
-        "alpaca" "blackink" "bluealps" "boxnavy" "boxwhite" "buckling" "cream" "gatred" "holypanda" "mxblack" "mxblue"
-        "mxbrown" "mxred" "oreo" "purple" "redink" "topre" "turquoise"
-    );
-
     /// The samples of a sound with one channel, and how many of them make a second.
     #[derive(Clone)]
     pub struct Heard {
@@ -217,8 +208,8 @@ mod machine {
 
     /// The twelve sounds of a switch.
     pub fn read(switch: &str) -> Vec<Heard> {
-        let Some((_, bytes)) = FILES.iter().find(|(id, _)| *id == switch) else { return Vec::new() };
-        let Ok(sound) = Decoder::try_from(std::io::Cursor::new(*bytes)) else { return Vec::new() };
+        let Some(bytes) = crate::packs::open("sounds", &format!("{switch}.mp3")) else { return Vec::new() };
+        let Ok(sound) = Decoder::try_from(std::io::Cursor::new(bytes)) else { return Vec::new() };
         let (rate, channels) = (sound.sample_rate(), usize::from(sound.channels().get()));
         let samples: Vec<f32> = sound.step_by(channels).collect();
         // Some readers put a little silence before the first sound.

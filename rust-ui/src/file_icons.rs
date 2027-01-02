@@ -1,60 +1,80 @@
-//! Material Icon Theme for files and folders. `assets/file-icons.txt` holds the drawings
-//! and which file gets which; `tools/file-icons.mjs` writes it.
+//! Material Icon Theme for files and folders. The File icons pack holds the drawings and which file gets which.
+//! `tools/file-icons.mjs` writes that file. Without the pack, a file is a plain sheet and a folder is a plain folder.
 
 use crate::theme::{self, icons};
 use eframe::egui::{self, Color32, ColorImage, Painter, Pos2, Rect, vec2};
+use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::LazyLock;
 
 #[derive(Default)]
 struct Icons {
-    rules: HashMap<(&'static str, &'static str), &'static str>,
-    drawings: HashMap<&'static str, &'static str>,
+    rules: HashMap<(String, String), String>,
+    drawings: HashMap<String, String>,
 }
 
-static ICONS: LazyLock<Icons> = LazyLock::new(|| {
+thread_local! {
+    static CACHE: RefCell<Option<(u64, Icons)>> = const { RefCell::new(None) };
+}
+
+fn parse(text: &str) -> Icons {
     let mut icons = Icons::default();
-    for line in include_str!("../assets/file-icons.txt").lines() {
+    for line in text.lines() {
         let mut parts = line.splitn(3, '\t');
         let (Some(table), Some(key), Some(value)) = (parts.next(), parts.next(), parts.next()) else { continue };
         if table == "drawing" {
-            icons.drawings.insert(key, value);
+            icons.drawings.insert(key.to_owned(), value.to_owned());
         } else {
-            icons.rules.insert((table, key), value);
+            icons.rules.insert((table.to_owned(), key.to_owned()), value.to_owned());
         }
     }
     icons
-});
-
-fn rule(table: &str, key: &str) -> Option<&'static str> {
-    ICONS.rules.get(&(table, key)).copied()
 }
 
-fn icon_of(path: &str) -> &'static str {
-    let path = path.replace('\\', "/").to_lowercase();
-    let (parent, name) = path.rsplit_once('/').unwrap_or(("", &path));
-    let parent = parent.rsplit('/').next().unwrap_or_default();
-    rule("name", &format!("{parent}/{name}"))
-        .or_else(|| rule("name", name))
-        // A compound extension takes precedence over its last segment.
-        .or_else(|| {
-            name.match_indices('.').find_map(|(dot, _)| {
-                let end = &name[dot + 1..];
-                rule("end", &format!("{parent}/{end}")).or_else(|| rule("end", end))
+fn with_icons<T>(use_it: impl FnOnce(&Icons) -> T) -> T {
+    CACHE.with(|cache| {
+        let generation = crate::packs::generation();
+        let mut cache = cache.borrow_mut();
+        if cache.as_ref().is_none_or(|cached| cached.0 != generation) {
+            *cache = Some((generation, parse(&crate::packs::text("icons", "file-icons.txt"))));
+        }
+        use_it(&cache.as_ref().unwrap().1)
+    })
+}
+
+fn rule(icons: &Icons, table: &str, key: &str) -> Option<String> {
+    icons.rules.get(&(table.to_owned(), key.to_owned())).cloned()
+}
+
+fn icon_of(path: &str) -> String {
+    with_icons(|icons| {
+        let path = path.replace('\\', "/").to_lowercase();
+        let (parent, name) = path.rsplit_once('/').unwrap_or(("", &path));
+        let parent = parent.rsplit('/').next().unwrap_or_default();
+        rule(icons, "name", &format!("{parent}/{name}"))
+            .or_else(|| rule(icons, "name", name))
+            // A compound extension takes precedence over its last segment.
+            .or_else(|| {
+                name.match_indices('.').find_map(|(dot, _)| {
+                    let end = &name[dot + 1..];
+                    rule(icons, "end", &format!("{parent}/{end}")).or_else(|| rule(icons, "end", end))
+                })
             })
-        })
-        .unwrap_or_else(|| ICONS.rules[&("default", "file")])
+            .unwrap_or_else(|| rule(icons, "default", "file").unwrap_or_else(|| "file".into()))
+    })
 }
 
-fn folder_icon(path: &str, open: bool) -> &'static str {
-    let table = if open { "folder-open" } else { "folder" };
-    let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_lowercase();
-    rule(table, &name).unwrap_or_else(|| ICONS.rules[&("default", table)])
+fn folder_icon(path: &str, open: bool) -> String {
+    with_icons(|icons| {
+        let table = if open { "folder-open" } else { "folder" };
+        let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_lowercase();
+        rule(icons, table, &name).unwrap_or_else(|| rule(icons, "default", table).unwrap_or_else(|| table.into()))
+    })
 }
 
 /// Whether there is more than the plain sheet of paper for this file.
 pub fn is_known(path: &str) -> bool {
-    icon_of(path) != ICONS.rules[&("default", "file")]
+    let icon = icon_of(path);
+    with_icons(|icons| icon != rule(icons, "default", "file").unwrap_or_else(|| "file".into()))
 }
 
 /// A name of a file in the language, for the head of a block of code.
@@ -82,7 +102,7 @@ pub fn file_of_language(language: &str) -> String {
 }
 
 fn picture(icon: &str, side: u32) -> Option<ColorImage> {
-    render(ICONS.drawings.get(icon)?, side)
+    with_icons(|icons| icons.drawings.get(icon).and_then(|svg| render(svg, side)))
 }
 
 fn render(svg: &str, side: u32) -> Option<ColorImage> {
@@ -97,14 +117,14 @@ fn render(svg: &str, side: u32) -> Option<ColorImage> {
 /// Draws the icon of the file with its top left corner at `at`. Each drawing is made once per size.
 pub fn draw(painter: &Painter, at: Pos2, side: f32, path: &str) {
     let icon = icon_of(path);
-    if !draw_once(painter, at, side, ("material", icon), Color32::WHITE, |pixels| picture(icon, pixels)) {
+    if !draw_once(painter, at, side, ("material", &icon), Color32::WHITE, |pixels| picture(&icon, pixels)) {
         icons::FILE.at(painter, at, side, theme::muted());
     }
 }
 
 pub fn draw_folder(painter: &Painter, at: Pos2, side: f32, path: &str, open: bool) {
     let icon = folder_icon(path, open);
-    if !draw_once(painter, at, side, ("material", icon), Color32::WHITE, |pixels| picture(icon, pixels)) {
+    if !draw_once(painter, at, side, ("material", &icon), Color32::WHITE, |pixels| picture(&icon, pixels)) {
         let fallback = if open { icons::FOLDER_OPEN } else { icons::FOLDER };
         fallback.at(painter, at, side, theme::muted());
     }
@@ -157,7 +177,7 @@ fn draw_once(
     let ctx = painter.ctx();
     let dots = ctx.pixels_per_point();
     let pixels = (side * dots).round().max(1.0) as u32;
-    let id = egui::Id::unique(("file icon", name.0, name.1, pixels));
+    let id = egui::Id::unique(("file icon", name.0, name.1, pixels, crate::packs::generation()));
     let known: Option<Option<egui::TextureHandle>> = ctx.data(|data| data.get_temp(id));
     let texture = known.unwrap_or_else(|| {
         let made = make(pixels).map(|image| ctx.load_texture("icon", image, egui::TextureOptions::LINEAR));
@@ -194,8 +214,10 @@ mod tests {
 
     #[test]
     fn every_icon_can_be_drawn() {
-        for icon in ICONS.drawings.keys() {
-            let image = picture(icon, 16).unwrap_or_else(|| panic!("{icon} is broken"));
+        let names = with_icons(|icons| icons.drawings.keys().cloned().collect::<Vec<_>>());
+        assert!(names.len() > 20);
+        for icon in names {
+            let image = picture(&icon, 16).unwrap_or_else(|| panic!("{icon} is broken"));
             assert!(image.pixels().iter().any(|pixel| pixel.a() > 60), "{icon} is empty");
         }
     }

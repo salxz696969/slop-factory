@@ -1,20 +1,26 @@
 //! The page "Appearance" of the settings. What is chosen there is worn at once, by all windows.
+//! Colors and the window stay in the program. Pictures, keyboard sounds, file icons, and pets are packs.
 
 use crate::app::App;
 use crate::key;
 use crate::look::{self, Choice, Corners, Layout, Mode, Palette, THEMES};
 use crate::mascot::{self, Scene};
 use crate::motion;
+use crate::packs::{self, Pack};
 use crate::pages::{Sheet, switch};
 use crate::reader::Hint;
 use crate::theme::{self, Icon, icons, sm, tint, xs};
 use crate::{pets, scene, sounds};
 use eframe::egui::{self, Color32, CornerRadius, Painter, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 use serde_json::{Value, json};
+use std::time::Duration;
 
 const GAP: f32 = 12.0;
 /// The height of the name below the picture of a theme.
 const NAME: f32 = 34.0;
+/// The old window, and the window after it. Both are empty, so the picture is of the chrome.
+const CLASSIC: &[u8] = include_bytes!("../assets/look/classic.png");
+const CURRENT: &[u8] = include_bytes!("../assets/look/current.png");
 
 /// A small window in the colors of a theme.
 pub fn window(painter: &Painter, rect: Rect, colors: &Palette, bend: f32) {
@@ -153,7 +159,7 @@ fn options() -> Value {
         "mode": ["dark", "light", "system"],
         "corners": ["theme", "square", "sharp", "round", "soft"],
         "scene": scenes, "glass": either, "mascot": either, "pets": either, "pet_place": ["chat", "sidebar"],
-        "pet": ids(pets::KINDS.iter().map(|kind| kind.id).collect()),
+        "pet": ids(pets::list().iter().map(|(id, _)| id.as_str()).collect()),
         "hat": ids(pets::HATS.iter().map(|(id, _)| *id).collect()),
         "typing": typing, "sound_done": either, "sound_asks": either,
         "project_bars": either, "effort_bars": either, "context_ring": either, "old_chrome": either,
@@ -166,6 +172,78 @@ fn flip(all: &mut Vec<String>, id: &str) {
         Some(place) => drop(all.remove(place)),
         None => all.push(id.to_owned()),
     }
+}
+
+/// A photograph fitted into `rect`, cropped from the middle.
+fn still(ui: &Ui, rect: Rect, name: &str, bytes: &[u8]) {
+    let id = egui::Id::unique(("look still", name));
+    let texture = ui.ctx().data(|data| data.get_temp::<egui::TextureHandle>(id)).or_else(|| {
+        let image = image::load_from_memory(bytes).ok()?.to_rgba8();
+        let color =
+            egui::ColorImage::from_rgba_unmultiplied([image.width() as usize, image.height() as usize], image.as_raw());
+        let texture = ui.ctx().load_texture(name, color, egui::TextureOptions::LINEAR);
+        ui.ctx().data_mut(|data| data.insert_temp(id, texture.clone()));
+        Some(texture)
+    });
+    let Some(texture) = texture else {
+        theme::fill(ui.painter(), rect, 8.0, theme::canvas());
+        return;
+    };
+    let size = texture.resolution_vec2();
+    let shape = rect.width() / rect.height() / (size.x / size.y.max(1.0));
+    let cut = Rect::from_center_size(pos2(0.5, 0.5), vec2(shape.min(1.0), (1.0 / shape).min(1.0)));
+    let round = CornerRadius::same(8);
+    egui::Image::new((texture.id(), rect.size())).uv(cut).corner_radius(round).paint_at(ui, rect);
+}
+
+fn meter(painter: &Painter, rect: Rect, share: f32) {
+    theme::fill(painter, rect, 3.0, theme::border());
+    let full = rect.with_max_x(rect.left() + rect.width() * share.clamp(0.0, 1.0));
+    if full.width() > 1.0 {
+        theme::fill(painter, full, 3.0, theme::focus_line());
+    }
+}
+
+/// The card of one pack. The bools are Download and Uninstall.
+fn addon(ui: &Ui, painter: &Painter, left: f32, y: f32, width: f32, pack: &Pack) -> (f32, bool, bool) {
+    let status = packs::status(pack.id);
+    let working = status.as_ref().is_some_and(|status| status.error.is_none());
+    let extra = if status.is_some() { 28.0 } else { 0.0 };
+    let card = Rect::from_min_size(pos2(left, y), vec2(width, 78.0 + extra));
+    theme::fill(painter, card, 12.0, theme::popup_card());
+    sm(theme::text()).weight(580.0).label(ui, pos2(left + 16.0, y + 14.0), pack.name);
+    xs(theme::muted()).within(painter, pos2(left + 16.0, y + 38.0), pack.about, width - 168.0);
+    let mut get = false;
+    let mut remove = false;
+    if working {
+        let status = status.unwrap();
+        let words = format!("Downloading {} of {}", status.got, status.size.max(1));
+        xs(theme::muted()).label(ui, pos2(left + 16.0, y + 62.0), &words);
+        let share = status.got as f32 / status.size.max(1) as f32;
+        meter(painter, Rect::from_min_size(pos2(left + 16.0, y + 84.0), vec2(width - 32.0, 6.0)), share);
+    } else {
+        if let Some(status) = status.filter(|status| status.error.is_some()) {
+            xs(theme::muted()).within(
+                painter,
+                pos2(left + 16.0, y + 62.0),
+                status.error.as_deref().unwrap_or(""),
+                width - 32.0,
+            );
+        }
+        let words = if packs::installed(pack.id) { "Uninstall" } else { "Download" };
+        let galley = sm(theme::text()).weight(580.0).lay(painter, words, 120.0);
+        let rect = Rect::from_min_size(
+            pos2(card.right() - galley.size().x - 28.0, y + 24.0),
+            vec2(galley.size().x + 16.0, 30.0),
+        );
+        let response = ui.interact(rect, ui.scope_id().with(("pack", pack.id, words)), Sense::click());
+        key::key(ui, &response, rect, 8.0, theme::popup_control());
+        painter.galley(pos2(rect.left() + 8.0, rect.center().y - galley.size().y / 2.0), galley, theme::text());
+        if response.clicked() {
+            if packs::installed(pack.id) { remove = true } else { get = true }
+        }
+    }
+    (card.bottom() + GAP, get, remove)
 }
 
 impl App {
@@ -238,6 +316,9 @@ impl App {
             let small = width < 560.0;
             let painter = ui.painter().clone();
             let mut y = corner.y + 14.0;
+            if packs::working() {
+                ui.ctx().request_repaint_after(Duration::from_millis(200));
+            }
 
             let (shuffle, end) =
                 action(ui, left + width, y - 4.0, icons::SHUFFLE, "Surprise me", "Another theme and picture");
@@ -251,17 +332,31 @@ impl App {
                 }
             }
             y = head(ui, left, y, "Window");
-            let strip = Rect::from_min_size(pos2(left, y), vec2(width, 52.0));
-            theme::fill(&painter, strip, 12.0, theme::popup_card());
-            sm(theme::text()).weight(580.0).label(ui, pos2(left + 16.0, y + 16.0), "Classic");
-            if switch(ui, pos2(strip.right() - 46.0, y + 17.0), "Classic", next.old_chrome).clicked() {
-                if next.old_chrome {
-                    next.old_chrome = false;
-                } else {
-                    next = Choice::yours();
+            let high = 132.0;
+            let place = row(left, y, width, if small { 1 } else { 2 }, high + NAME);
+            for (number, (classic, words, bytes)) in
+                [(true, "Classic", CLASSIC), (false, "Current", CURRENT)].into_iter().enumerate()
+            {
+                let rect = place(number);
+                let on = next.old_chrome == classic;
+                if tile(ui, rect, words, on).clicked() && !on {
+                    if classic {
+                        next = Choice::yours();
+                    } else {
+                        next.old_chrome = false;
+                    }
                 }
+                let shot = Rect::from_min_max(rect.min + vec2(8.0, 8.0), pos2(rect.right() - 8.0, rect.top() + high));
+                still(ui, shot, words, bytes);
+                name(&painter, rect, words, on);
             }
-            y += 52.0 + 32.0;
+            y = place(1).bottom() + 8.0;
+            xs(theme::muted()).label(
+                ui,
+                pos2(left, y),
+                "Classic puts the old window back. Current keeps the switches below.",
+            );
+            y += 22.0 + 24.0;
 
             y = head(ui, left, y, "Layout");
             let place = row(left, y, width, 2, 96.0 + NAME);
@@ -292,7 +387,13 @@ impl App {
             }
             y = place(crate::meters::STATS.len() - 1).bottom() + 32.0;
 
-            y = head(ui, left, y, "Theme");
+            y = head(ui, left, y, "Colors");
+            xs(theme::muted()).label(
+                ui,
+                pos2(left, y),
+                "A color is only colors. Pictures, sounds, and icons are separate.",
+            );
+            y += 28.0;
             let dark = next.is_dark(ui.ctx().system_theme() != Some(egui::Theme::Light));
             let count = if small { 2 } else { 4 };
             let high = 100.0;
@@ -353,29 +454,6 @@ impl App {
             y += 52.0 + 32.0;
 
             y = head(ui, left, y, "Background");
-            let count = if small { 3 } else { 5 };
-            let place = row(left, y, width, count, 84.0 + NAME);
-            let none = std::iter::once(("", "No hat"));
-            for (number, (id, words)) in none.chain(crate::scene::SCENES).enumerate() {
-                let rect = place(number);
-                let on = next.scene.as_deref().unwrap_or_default() == id;
-                if tile(ui, rect, words, on).clicked() {
-                    next.scene = (!id.is_empty()).then(|| id.to_owned());
-                }
-                let shown = Rect::from_min_max(rect.min + vec2(4.0, 4.0), pos2(rect.right() - 4.0, rect.top() + 84.0));
-                let round = CornerRadius::same(theme::bend(shown, 9.0) as u8);
-                match (ui.is_rect_visible(rect) && !id.is_empty()).then(|| crate::scene::small(ui.ctx(), id)).flatten()
-                {
-                    Some(picture) => {
-                        let shape = shown.width() / shown.height() / 1.6;
-                        let cut = Rect::from_center_size(pos2(0.5, 0.5), vec2(shape.min(1.0), (1.0 / shape).min(1.0)));
-                        egui::Image::new((picture.id(), shown.size())).uv(cut).corner_radius(round).paint_at(ui, shown);
-                    }
-                    None => _ = painter.rect_filled(shown, round, theme::canvas()),
-                }
-                name(&painter, rect, words, on);
-            }
-            y = place(crate::scene::SCENES.len()).bottom() + GAP;
             let strip = Rect::from_min_size(pos2(left, y), vec2(width, 52.0));
             theme::fill(&painter, strip, 12.0, theme::popup_card());
             sm(theme::text()).weight(580.0).label(ui, pos2(left + 16.0, y + 16.0), "Glass");
@@ -433,72 +511,157 @@ impl App {
             }
             y = place(4).bottom() + 32.0;
 
-            y = head(ui, left, y, "Pet");
-            let place = row(left, y, width, 3, 44.0);
-            let places = [
-                (false, next.pet_place, "Off"),
-                (true, crate::look::PetPlace::Chat, "In the chat"),
-                (true, crate::look::PetPlace::Sidebar, "In the sidebar"),
-            ];
-            for (number, (pets, walks, words)) in places.into_iter().enumerate() {
-                let rect = place(number);
-                let on = next.pets == pets && (!pets || next.pet_place == walks);
-                if tile(ui, rect, words, on).clicked() {
-                    (next.pets, next.pet_place) = (pets, walks);
+            y = head(ui, left, y, "Downloads");
+            if let Some(pack) = packs::pack("wallpapers") {
+                let (bottom, get, remove) = addon(ui, &painter, left, y, width, pack);
+                y = bottom;
+                if get {
+                    packs::download(pack.id);
                 }
-                name(&painter, rect.with_max_y(rect.center().y + NAME / 2.0), words, on);
+                if remove {
+                    let _ = packs::uninstall(pack.id);
+                    next.scene = None;
+                }
             }
-            y = place(2).bottom() + GAP;
-            let count = if small { 4 } else { 8 };
-            let place = row(left, y, width, count, 62.0 + NAME);
-            for (number, (id, words)) in crate::pets::KINDS.iter().map(|kind| (kind.id, kind.name)).enumerate() {
-                let rect = place(number);
-                let on = next.pets && next.pet == id;
-                if tile(ui, rect, words, on).clicked() {
-                    (next.pets, next.pet) = (true, id.to_owned());
+            if packs::installed("wallpapers") {
+                let count = if small { 3 } else { 5 };
+                let place = row(left, y, width, count, 84.0 + NAME);
+                let none = std::iter::once(("", "None"));
+                for (number, (id, words)) in none.chain(crate::scene::SCENES).enumerate() {
+                    let rect = place(number);
+                    let on = next.scene.as_deref().unwrap_or_default() == id;
+                    if tile(ui, rect, words, on).clicked() {
+                        next.scene = (!id.is_empty()).then(|| id.to_owned());
+                    }
+                    let shown =
+                        Rect::from_min_max(rect.min + vec2(4.0, 4.0), pos2(rect.right() - 4.0, rect.top() + 84.0));
+                    let round = CornerRadius::same(theme::bend(shown, 9.0) as u8);
+                    match (ui.is_rect_visible(rect) && !id.is_empty())
+                        .then(|| crate::scene::small(ui.ctx(), id))
+                        .flatten()
+                    {
+                        Some(picture) => {
+                            let shape = shown.width() / shown.height() / 1.6;
+                            let cut =
+                                Rect::from_center_size(pos2(0.5, 0.5), vec2(shape.min(1.0), (1.0 / shape).min(1.0)));
+                            egui::Image::new((picture.id(), shown.size()))
+                                .uv(cut)
+                                .corner_radius(round)
+                                .paint_at(ui, shown);
+                        }
+                        None => _ = painter.rect_filled(shown, round, theme::canvas()),
+                    }
+                    name(&painter, rect, words, on);
                 }
-                let middle = pos2(rect.center().x, rect.top() + 38.0);
-                if ui.is_rect_visible(rect) {
-                    crate::pets::paint(&painter, middle, 48.0, id, "");
-                }
-                name(&painter, rect, words, on);
+                y = place(crate::scene::SCENES.len()).bottom() + 32.0;
             }
-            y = place(crate::pets::KINDS.len() - 1).bottom() + 32.0;
-
-            y = head(ui, left, y, "Hat for good work");
-            let worn = next.pet.clone();
-            let place = row(left, y, width, if small { 4 } else { 7 }, 62.0 + NAME);
-            for (number, (id, words)) in crate::pets::HATS.into_iter().enumerate() {
-                let rect = place(number);
-                let on = next.hat == id;
-                if tile(ui, rect, words, on).clicked() {
-                    next.hat = id.to_owned();
+            if let Some(pack) = packs::pack("sounds") {
+                let (bottom, get, remove) = addon(ui, &painter, left, y, width, pack);
+                y = bottom;
+                if get {
+                    packs::download(pack.id);
                 }
-                if ui.is_rect_visible(rect) {
-                    crate::pets::paint(&painter, pos2(rect.center().x, rect.top() + 38.0), 48.0, &worn, id);
+                if remove {
+                    let _ = packs::uninstall(pack.id);
+                    next.typing = None;
                 }
-                name(&painter, rect, words, on);
             }
-            y = place(crate::pets::HATS.len() - 1).bottom() + 32.0;
-
-            y = head(ui, left, y, "Typing sound");
-            let place = row(left, y, width, if small { 2 } else { 4 }, 52.0);
-            let none = std::iter::once(("", "None", ""));
-            let switches = crate::sounds::SWITCHES.iter().map(|(id, name, feel, _)| (*id, *name, *feel));
-            for (number, (id, words, feel)) in none.chain(switches).enumerate() {
-                let rect = place(number);
-                let on = next.typing.as_deref().unwrap_or_default() == id;
-                if tile(ui, rect, words, on).clicked() {
-                    next.typing = (!id.is_empty()).then(|| id.to_owned());
-                    crate::sounds::sample(id);
+            if packs::installed("sounds") {
+                let place = row(left, y, width, if small { 2 } else { 4 }, 52.0);
+                let none = std::iter::once(("", "None", ""));
+                let switches = crate::sounds::SWITCHES.iter().map(|(id, name, feel, _)| (*id, *name, *feel));
+                for (number, (id, words, feel)) in none.chain(switches).enumerate() {
+                    let rect = place(number);
+                    let on = next.typing.as_deref().unwrap_or_default() == id;
+                    if tile(ui, rect, words, on).clicked() {
+                        next.typing = (!id.is_empty()).then(|| id.to_owned());
+                        crate::sounds::sample(id);
+                    }
+                    let color = if on { theme::text() } else { theme::muted() };
+                    let top = rect.top() + if feel.is_empty() { 16.0 } else { 8.0 };
+                    let look = sm(color).weight(if on { 730.0 } else { 560.0 });
+                    look.within(&painter, pos2(rect.left() + 14.0, top), words, rect.width() - 24.0);
+                    xs(theme::muted()).within(
+                        &painter,
+                        pos2(rect.left() + 14.0, top + 20.0),
+                        feel,
+                        rect.width() - 24.0,
+                    );
                 }
-                let color = if on { theme::text() } else { theme::muted() };
-                let top = rect.top() + if feel.is_empty() { 16.0 } else { 8.0 };
-                let look = sm(color).weight(if on { 730.0 } else { 560.0 });
-                look.within(&painter, pos2(rect.left() + 14.0, top), words, rect.width() - 24.0);
-                xs(theme::muted()).within(&painter, pos2(rect.left() + 14.0, top + 20.0), feel, rect.width() - 24.0);
+                y = place(crate::sounds::SWITCHES.len()).bottom() + 32.0;
             }
-            y = place(crate::sounds::SWITCHES.len()).bottom() + 32.0;
+            if let Some(pack) = packs::pack("icons") {
+                let (bottom, get, remove) = addon(ui, &painter, left, y, width, pack);
+                y = bottom + 20.0;
+                if get {
+                    packs::download(pack.id);
+                }
+                if remove {
+                    let _ = packs::uninstall(pack.id);
+                }
+            }
+            if let Some(pack) = packs::pack("pets") {
+                let (bottom, get, remove) = addon(ui, &painter, left, y, width, pack);
+                y = bottom;
+                if get {
+                    packs::download(pack.id);
+                }
+                if remove {
+                    let _ = packs::uninstall(pack.id);
+                    next.pets = false;
+                }
+            }
+            if packs::installed("pets") {
+                y = head(ui, left, y, "Pet");
+                let place = row(left, y, width, 3, 44.0);
+                let places = [
+                    (false, next.pet_place, "Off"),
+                    (true, crate::look::PetPlace::Chat, "In the chat"),
+                    (true, crate::look::PetPlace::Sidebar, "In the sidebar"),
+                ];
+                for (number, (pets_on, walks, words)) in places.into_iter().enumerate() {
+                    let rect = place(number);
+                    let on = next.pets == pets_on && (!pets_on || next.pet_place == walks);
+                    if tile(ui, rect, words, on).clicked() {
+                        (next.pets, next.pet_place) = (pets_on, walks);
+                    }
+                    name(&painter, rect.with_max_y(rect.center().y + NAME / 2.0), words, on);
+                }
+                y = place(2).bottom() + GAP;
+                let animals = pets::list();
+                let count = if small { 4 } else { 8 };
+                let place = row(left, y, width, count, 62.0 + NAME);
+                for (number, (id, words)) in animals.iter().enumerate() {
+                    let rect = place(number);
+                    let on = next.pets && next.pet == *id;
+                    if tile(ui, rect, words, on).clicked() {
+                        (next.pets, next.pet) = (true, id.clone());
+                    }
+                    let middle = pos2(rect.center().x, rect.top() + 38.0);
+                    if ui.is_rect_visible(rect) {
+                        crate::pets::paint(&painter, middle, 48.0, id, "");
+                    }
+                    name(&painter, rect, words, on);
+                }
+                if !animals.is_empty() {
+                    y = place(animals.len() - 1).bottom() + 32.0;
+                }
+                y = head(ui, left, y, "Hat for good work");
+                let worn = next.pet.clone();
+                let place = row(left, y, width, if small { 4 } else { 7 }, 62.0 + NAME);
+                for (number, (id, words)) in crate::pets::HATS.into_iter().enumerate() {
+                    let rect = place(number);
+                    let on = next.hat == id;
+                    if tile(ui, rect, words, on).clicked() {
+                        next.hat = id.to_owned();
+                    }
+                    if ui.is_rect_visible(rect) {
+                        crate::pets::paint(&painter, pos2(rect.center().x, rect.top() + 38.0), 48.0, &worn, id);
+                    }
+                    name(&painter, rect, words, on);
+                }
+                y = place(crate::pets::HATS.len() - 1).bottom() + 32.0;
+            }
 
             y = head(ui, left, y, "Other sounds");
             let card = Rect::from_min_size(pos2(left, y), vec2(width, 96.0));
