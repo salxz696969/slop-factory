@@ -286,28 +286,19 @@ fn project_preview(painter: &Painter, rect: Rect, colors: &Palette, on: bool) {
     let painter = painter.with_clip_rect(rect);
     let ink = theme::PROJECT_COLORS[11].1;
     let page = colors.canvas;
-    let (strip, band, front, line) = if on {
-        (
-            theme::mix(ink, 0.24, page),
-            theme::mix(ink, 0.16, page),
-            theme::mix(ink, 0.45, page),
-            theme::mix(ink, 0.35, page),
-        )
-    } else {
-        (colors.ground, page, colors.control_rest, colors.border)
-    };
-    painter.rect_filled(rect, 8.0, page);
-    let high = rect.height();
-    painter.rect_filled(Rect::from_min_size(rect.min, vec2(28.0, high)), 0.0, strip);
-    painter.circle_filled(rect.min + vec2(14.0, 18.0), 6.0, ink);
-    painter.circle_filled(rect.min + vec2(14.0, 38.0), 6.0, theme::mix(colors.text, 0.22, strip));
-    let band_rect = Rect::from_min_max(rect.min + vec2(28.0, 0.0), pos2(rect.right(), rect.top() + 20.0));
-    painter.rect_filled(band_rect, 0.0, band);
-    painter.hline(band_rect.x_range(), band_rect.bottom(), Stroke::new(1.0, line));
-    let open = Rect::from_min_size(band_rect.min + vec2(6.0, 4.0), vec2(52.0, 12.0));
-    painter.rect_filled(open, 4.0, front);
-    let shut = Rect::from_min_size(pos2(open.right() + 4.0, open.top()), vec2(36.0, 12.0));
-    painter.rect_filled(shut, 4.0, theme::mix(colors.text, 0.1, band));
+    let ground = if on { theme::mix(ink, 0.16, page) } else { colors.ground };
+    painter.rect_filled(rect, 8.0, ground);
+    let strip = if on { theme::mix(ink, 0.28, page) } else { theme::mix(colors.text, 0.08, colors.ground) };
+    painter.rect_filled(Rect::from_min_size(rect.min, vec2(34.0, rect.height())), 0.0, strip);
+    let dot = if on { ink } else { theme::mix(colors.text, 0.4, strip) };
+    painter.circle_filled(rect.min + vec2(17.0, rect.height() * 0.32), 7.0, dot);
+    painter.circle_filled(rect.min + vec2(17.0, rect.height() * 0.68), 7.0, theme::mix(colors.text, 0.18, strip));
+    let open_fill = if on { theme::mix(ink, 0.55, page) } else { theme::mix(colors.text, 0.18, page) };
+    let shut_fill = if on { theme::mix(ink, 0.14, page) } else { theme::mix(colors.text, 0.07, page) };
+    let open = Rect::from_min_size(rect.min + vec2(42.0, 12.0), vec2(56.0, rect.height() - 24.0));
+    let shut = Rect::from_min_size(pos2(open.right() + 6.0, open.top()), vec2(42.0, open.height()));
+    painter.rect_filled(open, 6.0, open_fill);
+    painter.rect_filled(shut, 6.0, shut_fill);
 }
 
 /// The effort beside the model name: bars, or the word.
