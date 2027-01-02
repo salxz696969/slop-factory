@@ -2240,19 +2240,29 @@ function dock() {
   }
 
   if (speech.key && speech.chunks.length) {
-    const pct = Math.round(((speech.index + 1) / speech.chunks.length) * 100);
-    const rate = `${S.speechRate || 1}x`;
-    const playIcon = speech.paused ? icon("play", 15) : icon("pause", 15);
+    const count = speech.chunks.length;
+    const place = count <= 1 ? 100 : (speech.index / (count - 1)) * 100;
+    const speed = S.speechRate || 1;
+    const rate = `${Number.isInteger(speed) ? speed : speed}×`;
+    const playMark = speech.paused
+      ? `<svg class="speech-mark play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2c0-1 1.1-1.6 2-1.1l9.2 5.8c.8.5.8 1.7 0 2.2L10 17.9c-.9.5-2-.1-2-1.1z"/></svg>`
+      : `<svg class="speech-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.8 5h3.4v14H6.8zm7 0h3.4v14h-3.4z"/></svg>`;
     const speechCard = `<div class="dock-card speech-card">
-      <div class="speech-track"><i style="transform:scaleX(${pct / 100})"></i></div>
+      <div class="speech-line">
+        <span class="speech-time num">${speech.index + 1}</span>
+        <button type="button" class="speech-track tap" data-do="speech-seek" aria-label="Reading progress">
+          <i></i><b style="width:${place}%"></b><s style="left:${place}%"></s>
+        </button>
+        <span class="speech-time num">${count}</span>
+      </div>
       <div class="speech-bar">
         <button type="button" class="speech-rate tap num" data-do="speech-rate" aria-label="Playback speed ${esc(rate)}">${esc(rate)}</button>
         <div class="speech-ctrls">
-          <button type="button" class="speech-ic tap" data-do="speech-prev" aria-label="Previous sentence"${speech.index <= 0 ? " disabled" : ""}>${icon("skip-back", 16)}</button>
-          <button type="button" class="speech-play tap" data-do="speech-toggle" aria-label="${speech.paused ? "Resume reading" : "Pause reading"}">${playIcon}</button>
-          <button type="button" class="speech-ic tap" data-do="speech-next" aria-label="Next sentence"${speech.index + 1 >= speech.chunks.length ? " disabled" : ""}>${icon("skip-forward", 16)}</button>
+          <button type="button" class="speech-ic tap" data-do="speech-prev" aria-label="Previous sentence"${speech.index <= 0 ? " disabled" : ""}>${icon("rotate-ccw", 22)}</button>
+          <button type="button" class="speech-play tap" data-do="speech-toggle" aria-label="${speech.paused ? "Resume reading" : "Pause reading"}">${playMark}</button>
+          <button type="button" class="speech-ic tap" data-do="speech-next" aria-label="Next sentence"${speech.index + 1 >= speech.chunks.length ? " disabled" : ""}>${icon("rotate-cw", 22)}</button>
         </div>
-        <button type="button" class="speech-ic tap" data-do="speech-stop" aria-label="Close player">${icon("x", 18)}</button>
+        <button type="button" class="speech-ic tap" data-do="speech-stop" aria-label="Close player">${icon("x", 16)}</button>
       </div>
     </div>`;
     html = speechCard + html;
@@ -4538,6 +4548,13 @@ const DO = {
   "speech-next": () => stepSpeech(1),
   "speech-toggle": () => pauseOrResumeSpeech(),
   "speech-stop": () => stopSpeech(),
+  "speech-seek"(_, button) {
+    const count = speech.chunks.length;
+    if (count < 2) return;
+    const ratio = Number(button.dataset.at);
+    const index = Math.round((Number.isFinite(ratio) ? ratio : 0) * (count - 1));
+    stepSpeech(index - speech.index);
+  },
   "copy-code"(_, button) {
     const code = button.closest("figure.code")?.querySelector("pre code");
     if (!code) return;
@@ -5489,6 +5506,11 @@ $("app").addEventListener("mousedown", (event) => {
 $("app").addEventListener("click", (event) => {
   const button = event.target.closest("button");
   if (button && !button.disabled) {
+    if (button.dataset.do === "speech-seek") {
+      const box = button.getBoundingClientRect();
+      const ratio = box.width ? (event.clientX - box.left) / box.width : 0;
+      button.dataset.at = String(Math.min(1, Math.max(0, ratio)));
+    }
     for (const [name, value] of Object.entries(button.dataset)) {
       if (TAPS[name]) return void TAPS[name](value, button);
     }
