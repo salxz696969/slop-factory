@@ -4857,6 +4857,8 @@ function settleModel(element, from) {
 let lightbox = null;
 /** A swipe in progress, or 0. A second swipe waits until this one eases into place. */
 let lbSettle = 0;
+/** Bumps on each dismiss paint, so a snap-back does not clear a newer drag. */
+let lbDismissToken = 0;
 let lbDrag = null;
 /** The next click is the end of a swipe, so it must not zoom or close. */
 let lbDragged = false;
@@ -4933,19 +4935,115 @@ function openLightbox(items, index = 0) {
   });
 }
 
-function closeLightbox() {
+function closeLightbox(skipFade) {
   if (!lightbox) return;
   lightbox = null;
   lbSettle = 0;
   lbDrag = null;
   const el = $("lightbox");
+  if (skipFade || reducedMotion.matches) {
+    el.classList.remove("on");
+    el.hidden = true;
+    el.innerHTML = "";
+    return;
+  }
   el.classList.remove("on");
   setTimeout(() => {
     if (!lightbox) {
       el.hidden = true;
       el.innerHTML = "";
     }
-  }, reducedMotion.matches ? 0 : 180);
+  }, 180);
+}
+
+/** How far a downward drag has pulled the photo off its rest, for the Photos-style dismiss. */
+function lightboxPull(dx, dy, height) {
+  const drop = Math.max(0, dy);
+  const fade = Math.min(1, drop / (height * 0.55));
+  const scale = 1 - Math.min(0.2, (drop / height) * 0.32);
+  const radius = Math.min(22, drop * 0.06);
+  return { fade, scale, radius };
+}
+
+function lightboxShouldClose(dx, dy, vy, height) {
+  const flung = dy > 40 && vy > 0.5;
+  const far = dy > Math.max(96, height * 0.16);
+  return (flung || far) && dy > Math.abs(dx) * 0.6;
+}
+
+/** Moves the open photo with the finger. The black behind it fades and the photo shrinks, as in Photos. */
+function paintLightboxDismiss(dx, dy, animate) {
+  const root = $("lightbox");
+  const slide = root.querySelector(".lb-slide.current");
+  if (!slide) return;
+  const token = ++lbDismissToken;
+  const height = root.clientHeight || 1;
+  const pull = lightboxPull(dx, dy, height);
+  const motion = animate && !reducedMotion.matches;
+  const ease = "320ms cubic-bezier(0.22, 1, 0.36, 1)";
+  const home = animate && dx === 0 && dy === 0;
+  slide.style.transition = motion ? `transform ${ease}` : "none";
+  slide.style.transform = home ? "translate3d(0, 0, 0) scale(1)" : `translate3d(${dx}px, ${dy}px, 0) scale(${pull.scale})`;
+  const photo = slide.querySelector("img");
+  if (photo) {
+    photo.style.transition = motion ? `border-radius ${ease}` : "none";
+    photo.style.borderRadius = home ? "0px" : `${pull.radius}px`;
+  }
+  const backdrop = root.querySelector(".lb-backdrop");
+  if (backdrop) {
+    backdrop.style.transition = motion ? `opacity ${ease}` : "none";
+    backdrop.style.opacity = String(0.96 * (1 - (home ? 0 : pull.fade)));
+  }
+  for (const node of root.querySelectorAll(".lb-bar, .lb-nav")) {
+    node.style.transition = motion ? `opacity ${ease}` : "none";
+    node.style.opacity = String(home ? 1 : Math.max(0, 1 - pull.fade * 1.5));
+  }
+  if (!home) return;
+  setTimeout(() => {
+    if (token !== lbDismissToken) return;
+    slide.style.transition = "";
+    if (photo) {
+      photo.style.transition = "";
+      photo.style.borderRadius = "";
+    }
+    if (backdrop) backdrop.style.transition = "";
+    for (const node of root.querySelectorAll(".lb-bar, .lb-nav")) node.style.transition = "";
+  }, motion ? 360 : 0);
+}
+
+/** Carries the photo off the bottom, then removes the preview. The page is already showing through. */
+function flyLightboxOff(dx, dy, vy) {
+  if (reducedMotion.matches) {
+    closeLightbox(true);
+    return;
+  }
+  const root = $("lightbox");
+  const slide = root.querySelector(".lb-slide.current");
+  if (!slide) {
+    closeLightbox(true);
+    return;
+  }
+  lbSettle = 1;
+  const height = root.clientHeight || 800;
+  const ms = 260;
+  const endY = Math.max(dy, 0) + height * 0.75 + Math.max(0, vy) * 160;
+  slide.style.transition = `transform ${ms}ms cubic-bezier(0.4, 0, 1, 1)`;
+  slide.style.transform = `translate3d(${dx}px, ${endY}px, 0) scale(0.84)`;
+  const photo = slide.querySelector("img");
+  if (photo) {
+    photo.style.transition = `border-radius ${ms}ms linear`;
+    photo.style.borderRadius = "22px";
+  }
+  const backdrop = root.querySelector(".lb-backdrop");
+  if (backdrop) {
+    backdrop.style.transition = `opacity ${ms}ms linear`;
+    backdrop.style.opacity = "0";
+  }
+  for (const node of root.querySelectorAll(".lb-bar, .lb-nav")) {
+    node.style.transition = "opacity 120ms linear";
+    node.style.opacity = "0";
+  }
+  setTimeout(() => closeLightbox(true), ms);
 }
 
 function commitLightbox(delta) {
@@ -4998,23 +5096,16 @@ function renderLightbox() {
   if (!lightbox) return;
   const { items, index } = lightbox;
   const current = items[index];
-  const count = items.length > 1 ? `<span class="lb-count num">${index + 1} / ${items.length}</span>` : "";
   const nav =
     items.length > 1
       ? `<button type="button" class="lb-nav prev tap" data-lb-prev="1" aria-label="Previous photo">${icon("chevron-left", 24)}</button><button type="button" class="lb-nav next tap" data-lb-next="1" aria-label="Next photo">${icon("chevron-right", 24)}</button>`
       : "";
-  const openBtn = !current.src.startsWith("blob:")
-    ? `<a class="lb-btn tap" href="${esc(current.src)}" target="_blank" rel="noopener noreferrer" aria-label="Open in default app">${icon("external-link", 18)}</a>`
-    : "";
   const slides =
     items.length > 1
       ? `${lightboxSlide(lightboxItem(-1), false)}${lightboxSlide(current, true)}${lightboxSlide(lightboxItem(1), false)}`
       : lightboxSlide(current, true);
-  $("lightbox").innerHTML = `<div class="lb-stage"><div class="lb-track">${slides}</div>${nav}</div>
+  $("lightbox").innerHTML = `<div class="lb-backdrop"></div><div class="lb-stage"><div class="lb-track">${slides}</div>${nav}</div>
     <header class="lb-bar">
-      <span class="lb-name cut">${esc(current.name)}</span>
-      ${count}
-      ${openBtn}
       <button type="button" class="lb-btn tap" data-lb-close="1" aria-label="Close preview">${icon("x", 20)}</button>
     </header>`;
   if (!$("lightbox").hidden) placeLightboxTrack(0, "none");
@@ -5122,6 +5213,7 @@ function fingerSpan(touches) {
     if (lbDrag) {
       lbDrag = null;
       placeLightboxTrack(0, "none");
+      paintLightboxDismiss(0, 0, false);
     }
     lastTap = null;
     photo.classList.remove("lb-zoom-anim");
@@ -5152,11 +5244,13 @@ function fingerSpan(touches) {
     paintLightboxZoom(photo, zoom, false);
   };
 
-  const release = (dx, dy, vx, axis) => {
+  const release = (dx, dy, vx, vy, axis) => {
     if (!lightbox) return;
     if (axis) lbDragged = true;
     if (axis === "y") {
-      if (dy > 90 && dy > Math.abs(dx) * 1.5) closeLightbox();
+      const height = el.clientHeight || 1;
+      if (lightboxShouldClose(dx, dy, vy, height)) flyLightboxOff(dx, dy, vy);
+      else paintLightboxDismiss(0, 0, true);
       return;
     }
     if (axis !== "x" || lightbox.items.length < 2) {
@@ -5229,8 +5323,10 @@ function fingerSpan(touches) {
         dx: 0,
         dy: 0,
         lastX: t.clientX,
+        lastY: t.clientY,
         lastT: event.timeStamp,
         vx: 0,
+        vy: 0,
         axis: "",
         panning: (zoom?.scale ?? 1) > 1,
         originX: zoom?.x ?? 0,
@@ -5255,7 +5351,9 @@ function fingerSpan(touches) {
       state.dy = t.clientY - state.y;
       const dt = Math.max(1, event.timeStamp - state.lastT);
       state.vx = state.vx * 0.4 + ((t.clientX - state.lastX) / dt) * 0.6;
+      state.vy = state.vy * 0.4 + ((t.clientY - state.lastY) / dt) * 0.6;
       state.lastX = t.clientX;
+      state.lastY = t.clientY;
       state.lastT = event.timeStamp;
       if (state.panning) {
         if (Math.hypot(state.dx, state.dy) < 1) return;
@@ -5273,6 +5371,11 @@ function fingerSpan(touches) {
       if (!state.axis) {
         if (Math.abs(state.dx) < 10 && Math.abs(state.dy) < 10) return;
         state.axis = Math.abs(state.dx) > Math.abs(state.dy) ? "x" : "y";
+      }
+      if (state.axis === "y") {
+        event.preventDefault();
+        paintLightboxDismiss(state.dx, state.dy, false);
+        return;
       }
       if (state.axis === "x" && lightbox.items.length > 1) {
         event.preventDefault();
@@ -5294,8 +5397,10 @@ function fingerSpan(touches) {
           dx: 0,
           dy: 0,
           lastX: t.clientX,
+          lastY: t.clientY,
           lastT: event.timeStamp,
           vx: 0,
+          vy: 0,
           axis: "",
           panning: (zoom?.scale ?? 1) > 1,
           originX: zoom?.x ?? 0,
@@ -5342,7 +5447,7 @@ function fingerSpan(touches) {
         return;
       }
     }
-    release(state.dx, state.dy, state.vx, state.axis);
+    release(state.dx, state.dy, state.vx, state.vy, state.axis);
   };
   el.addEventListener("touchend", finish);
   el.addEventListener("touchcancel", finish);
