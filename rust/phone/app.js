@@ -24,6 +24,10 @@ const uuid = () =>
 const icon = (name, size = 18) =>
   `<svg class="i" style="--s:${size}px" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] ?? ICONS.zap}</svg>`;
 
+/** The Slop Factory picture, the same one the phone keeps on its home screen. */
+const appMark = (size) =>
+  `<img class="app-mark" src="/phone/icon-192.png" width="${size}" height="${size}" alt="">`;
+
 /** Your window is on: the phone from before the separate tiles and the mascot. */
 const oldPhone = () => document.documentElement.classList.contains("old");
 
@@ -3816,7 +3820,7 @@ const SHEETS = {
           <span class="subtle" style="font-size:14px">${esc(notifyStatusText())}</span>
         </button>
         <button type="button" class="list-row" data-do="desktopUpdate">
-          <span class="row-ic">${icon("factory", 16)}</span>
+          <span class="row-ic">${appMark(18)}</span>
           <span class="grow cut">Desktop app</span>
           ${deskStatus}
           <span class="subtle">${icon("chevron-right", 16)}</span>
@@ -3844,7 +3848,7 @@ const SHEETS = {
     const bar = meter ? meter.bar : busy ? '<div class="indeterminate"><i></i></div>' : "";
     return `${sheetHead("Desktop app")}<div class="body">
       <div class="update-hero">
-        <span class="u-ic">${icon("factory", 30)}</span>
+        <span class="u-ic">${appMark(64)}</span>
         <h3 class="num">${esc(heading)}</h3>
         <p role="status">${esc(desktop ? status : "Connecting…")}</p>
         ${bar}
@@ -3997,7 +4001,7 @@ const SHEETS = {
       .join("");
 
     const g3 = row("menu-shelve", archived ? "archive-restore" : "archive", archived ? "Take out of Archive" : "Move to Archive");
-    const g4 = `<button type="button" class="list-row" data-do="desktopUpdate"><span class="row-ic">${icon("factory", 16)}</span><span class="grow cut">Desktop app</span>${desktopStatusHtml()}<span class="subtle">${icon("chevron-right", 16)}</span></button>`;
+    const g4 = `<button type="button" class="list-row" data-do="desktopUpdate"><span class="row-ic">${appMark(18)}</span><span class="grow cut">Desktop app</span>${desktopStatusHtml()}<span class="subtle">${icon("chevron-right", 16)}</span></button>`;
 
     return `${GRIP}<div class="menu-head"><button type="button" class="icon-btn plain tap" data-do="close" aria-label="Close">${icon("x", 20)}</button><b>${esc(thread.title || "New thread")}</b><small>${badge(thread.projectId, 14)}<span class="cut">${esc(nameOf(thread.projectId))}${prov ? ` · ${esc(prov)}` : ""}</span></small></div>
     <div class="body">

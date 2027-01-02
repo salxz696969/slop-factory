@@ -3783,12 +3783,20 @@ img.brand {
 .update-hero .u-ic {
   width: 64px;
   height: 64px;
-  border-radius: 18px;
-  background: var(--s2);
-  box-shadow: inset 0 0 0 var(--hair) var(--line-2);
-  display: grid;
-  place-items: center;
-  color: var(--t1);
+  border-radius: 14px;
+  overflow: hidden;
+  display: block;
+}
+.app-mark {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.list-row .row-ic .app-mark {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
 }
 .update-hero h3 {
   margin: 4px 0 0;
