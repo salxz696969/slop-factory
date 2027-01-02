@@ -1,5 +1,5 @@
 //! The page "Appearance" of the settings. What is chosen there is worn at once, by all windows.
-//! Each switch is its own. Pictures, keyboard sounds, file icons, and pets are packs.
+//! Each choice is its own. Pictures, keyboard sounds, file icons, and pets are packs.
 
 use crate::app::App;
 use crate::key;
@@ -7,7 +7,7 @@ use crate::look::{self, Choice, Corners, Layout, Mode, Palette, THEMES};
 use crate::mascot::{self, Scene};
 use crate::motion;
 use crate::packs::{self, Pack};
-use crate::pages::{Sheet, switch};
+use crate::pages::Sheet;
 use crate::reader::Hint;
 use crate::theme::{self, Icon, icons, sm, tint, xs};
 use crate::{pets, scene, sounds};
@@ -189,30 +189,33 @@ fn bend_of(choice: &Choice) -> f32 {
     }
 }
 
-/// A switch with a picture of what it changes. Gives the bottom of the row, and whether it was pressed.
+/// Two pictures of one choice. The first is the one that is on when `on` is true.
+/// Gives the bottom of the row, and which one was picked.
 #[allow(clippy::too_many_arguments)]
-fn choice_row(
+fn pair_of(
     ui: &Ui,
     painter: &Painter,
     left: f32,
     y: f32,
     width: f32,
-    words: &str,
     on: bool,
-    draw: impl FnOnce(&Painter, Rect),
-) -> (f32, bool) {
-    let sample = if width < 560.0 { vec2(120.0, 64.0) } else { vec2(168.0, 72.0) };
-    let strip = Rect::from_min_size(pos2(left, y), vec2(width, sample.y + 20.0));
-    theme::fill(painter, strip, 12.0, theme::popup_card());
-    let shown = Rect::from_min_size(strip.min + vec2(10.0, 10.0), sample);
-    draw(painter, shown);
-    painter.rect_stroke(shown, 8.0, Stroke::new(1.0, theme::border()), egui::StrokeKind::Inside);
-    let room = (strip.right() - 62.0 - shown.right() - 16.0).max(40.0);
-    let galley = sm(theme::text()).weight(580.0).lay(painter, words, room);
-    let at = pos2(shown.right() + 16.0, strip.center().y - galley.size().y / 2.0);
-    painter.galley(at, galley, theme::text());
-    let pressed = switch(ui, pos2(strip.right() - 46.0, strip.center().y - 9.0), words, on).clicked();
-    (strip.bottom(), pressed)
+    first: &str,
+    second: &str,
+    draw: impl Fn(&Painter, Rect, bool),
+) -> (f32, Option<bool>) {
+    let high = if width < 560.0 { 64.0 } else { 72.0 };
+    let place = row(left, y, width, 2, high + NAME);
+    let mut picked = None;
+    for (number, (words, chosen, state)) in [(first, on, true), (second, !on, false)].into_iter().enumerate() {
+        let rect = place(number);
+        if tile(ui, rect, words, chosen).clicked() {
+            picked = Some(state);
+        }
+        let sample = Rect::from_min_max(rect.min + vec2(8.0, 8.0), pos2(rect.right() - 8.0, rect.top() + high));
+        draw(painter, sample, state);
+        name(painter, rect, words, chosen);
+    }
+    (place(0).bottom(), picked)
 }
 
 /// The white arrow on the blue send button.
@@ -553,7 +556,7 @@ impl App {
                 next = next.shuffled(self.now.unsigned_abs());
             }
             if next != Choice::yours() && !small {
-                let (back, _) = action(ui, end - 10.0, y - 4.0, icons::REFRESH_CW, "Reset", "Every switch, as it was");
+                let (back, _) = action(ui, end - 10.0, y - 4.0, icons::REFRESH_CW, "Reset", "Every choice, as it was");
                 if back.clicked() {
                     next = Choice::yours();
                 }
@@ -561,12 +564,12 @@ impl App {
             let system_dark = ui.ctx().system_theme() != Some(egui::Theme::Light);
             y = head(ui, left, y, "Bars");
             let colors = next.palette(next.is_dark(system_dark));
-            let classic = next.old_chrome;
-            let (bottom, pressed) = choice_row(ui, &painter, left, y, width, "Classic", classic, |painter, rect| {
-                bars_preview(painter, rect, &colors, classic);
-            });
-            if pressed {
-                next.old_chrome ^= true;
+            let (bottom, picked) =
+                pair_of(ui, &painter, left, y, width, next.old_chrome, "Classic", "Standard", |painter, rect, old| {
+                    bars_preview(painter, rect, &colors, old);
+                });
+            if let Some(old) = picked {
+                next.old_chrome = old;
             }
             y = bottom + 8.0;
             xs(theme::muted()).label(
@@ -680,40 +683,39 @@ impl App {
 
             y = head(ui, left, y, "Background");
             let colors = next.palette(next.is_dark(system_dark));
-            let glass = next.glass;
-            let (bottom, pressed) = choice_row(ui, &painter, left, y, width, "Glass", glass, |painter, rect| {
-                glass_preview(painter, rect, &colors, glass);
-            });
-            if pressed {
-                next.glass ^= true;
+            let (bottom, picked) =
+                pair_of(ui, &painter, left, y, width, next.glass, "Glass", "Solid", |painter, rect, glass| {
+                    glass_preview(painter, rect, &colors, glass);
+                });
+            if let Some(glass) = picked {
+                next.glass = glass;
             }
             y = bottom + GAP;
-            let project = next.project_bars;
-            let (bottom, pressed) =
-                choice_row(ui, &painter, left, y, width, "Project color", project, |painter, rect| {
-                    project_preview(painter, rect, &colors, project);
+            let (bottom, picked) =
+                pair_of(ui, &painter, left, y, width, next.project_bars, "Color", "Gray", |painter, rect, color| {
+                    project_preview(painter, rect, &colors, color);
                 });
-            if pressed {
-                next.project_bars ^= true;
+            if let Some(color) = picked {
+                next.project_bars = color;
             }
             y = bottom + 32.0;
 
             y = head(ui, left, y, "Message box");
             let colors = next.palette(next.is_dark(system_dark));
-            let effort = next.effort_bars;
-            let (bottom, pressed) = choice_row(ui, &painter, left, y, width, "Effort bars", effort, |painter, rect| {
-                effort_preview(painter, rect, &colors, effort);
-            });
-            if pressed {
-                next.effort_bars ^= true;
+            let (bottom, picked) =
+                pair_of(ui, &painter, left, y, width, next.effort_bars, "Bars", "Word", |painter, rect, bars| {
+                    effort_preview(painter, rect, &colors, bars);
+                });
+            if let Some(bars) = picked {
+                next.effort_bars = bars;
             }
             y = bottom + GAP;
-            let ring = next.context_ring;
-            let (bottom, pressed) = choice_row(ui, &painter, left, y, width, "Context ring", ring, |painter, rect| {
-                ring_preview(painter, rect, &colors, ring);
-            });
-            if pressed {
-                next.context_ring ^= true;
+            let (bottom, picked) =
+                pair_of(ui, &painter, left, y, width, next.context_ring, "Ring", "Plain", |painter, rect, ring| {
+                    ring_preview(painter, rect, &colors, ring);
+                });
+            if let Some(ring) = picked {
+                next.context_ring = ring;
             }
             y = bottom + 32.0;
 
@@ -892,38 +894,46 @@ impl App {
             }
 
             y = head(ui, left, y, "Other sounds");
-            let card = Rect::from_min_size(pos2(left, y), vec2(width, 96.0));
-            theme::fill(&painter, card, 12.0, theme::popup_card());
-            theme::rule(&painter, card.left() + 16.0, card.right() - 16.0, card.top() + 48.0, theme::border());
             let colors = next.palette(next.is_dark(system_dark));
-            let sounds = [
-                ("An agent is done", crate::sounds::Sound::Done, &mut next.sound_done),
-                ("An agent needs you", crate::sounds::Sound::Asks, &mut next.sound_asks),
+            let chimes = [
+                ("An agent is done", crate::sounds::Sound::Done, next.sound_done),
+                ("An agent needs you", crate::sounds::Sound::Asks, next.sound_asks),
             ];
-            for (number, (words, sound, on)) in sounds.into_iter().enumerate() {
-                let top = card.top() + number as f32 * 48.0;
-                let well = Rect::from_min_size(pos2(left + 12.0, top + 8.0), vec2(44.0, 32.0));
-                sound_preview(&painter, well, *on, &colors);
-                sm(theme::text()).weight(580.0).label(ui, pos2(left + 68.0, top + 14.0), words);
-                if switch(ui, pos2(card.right() - 46.0, top + 15.0), words, *on).clicked() {
-                    *on ^= true;
-                    if *on {
-                        crate::sounds::play(sound);
+            let mut heard = None;
+            for (number, (words, sound, on)) in chimes.into_iter().enumerate() {
+                sm(theme::text()).weight(580.0).label(ui, pos2(left, y), words);
+                y += 24.0;
+                let (bottom, picked) = pair_of(ui, &painter, left, y, width, on, "On", "Off", |painter, rect, on| {
+                    sound_preview(painter, rect, on, &colors);
+                });
+                if let Some(on) = picked {
+                    if number == 0 {
+                        next.sound_done = on;
+                    } else {
+                        next.sound_asks = on;
+                    }
+                    if on {
+                        heard = Some(sound);
                     }
                 }
+                y = bottom + GAP;
             }
-            y = card.bottom() + 32.0;
+            if let Some(sound) = heard {
+                crate::sounds::play(sound);
+            }
+            y += 32.0 - GAP;
 
             y = head(ui, left, y, "Company");
-            let card = Rect::from_min_size(pos2(left, y), vec2(width, 76.0));
-            theme::fill(&painter, card, 12.0, theme::popup_card());
-            let face = if next.mascot { Scene::Hello } else { Scene::Sleep };
-            mascot::paint(ui, card.min + vec2(46.0, 40.0), 62.0, face);
-            sm(theme::text()).weight(580.0).label(ui, pos2(left + 88.0, y + 29.0), "Stack");
-            if switch(ui, pos2(card.right() - 46.0, card.top() + 29.0), "Stack", next.mascot).clicked() {
-                next.mascot ^= true;
+            sm(theme::text()).weight(580.0).label(ui, pos2(left, y), "Stack");
+            y += 24.0;
+            let (bottom, picked) = pair_of(ui, &painter, left, y, width, next.mascot, "On", "Off", |_, rect, on| {
+                let face = if on { Scene::Hello } else { Scene::Sleep };
+                mascot::paint(ui, rect.center(), rect.height().min(62.0), face);
+            });
+            if let Some(on) = picked {
+                next.mascot = on;
             }
-            let end = pos2(area.right() - 16.0, card.bottom() + 28.0);
+            let end = pos2(area.right() - 16.0, bottom + 28.0);
             ui.allocate_rect(Rect::from_min_max(corner, end), Sense::hover());
         });
         self.wear(next);
