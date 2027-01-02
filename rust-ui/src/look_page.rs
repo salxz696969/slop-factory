@@ -11,7 +11,7 @@ use crate::pages::Sheet;
 use crate::reader::Hint;
 use crate::theme::{self, Icon, icons, sm, tint, xs};
 use crate::{pets, scene, sounds};
-use eframe::egui::{self, Color32, CornerRadius, Painter, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
+use eframe::egui::{self, Color32, CornerRadius, Painter, Pos2, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -192,10 +192,19 @@ fn shot(ctx: &egui::Context, png: &'static [u8]) -> egui::TextureHandle {
 /// The whole picture.
 const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
-/// Draws one real screenshot. `view` and `marks` are fractions of that picture: x, y, width, height.
-/// The marks stay bright and get a ring. The rest is dimmed, so only the change stands out.
+/// Draws one real screenshot. `view`, `marks`, and `circles` are fractions of that picture.
+/// A mark is x, y, width, height. A circle is x, y, and a radius as a fraction of the picture's width.
+/// Those spots stay bright and get a blue edge. The rest is dimmed, so only the change stands out.
 /// The picture keeps the shape of the pixels. It is never stretched to fill the tile.
-fn photo(ui: &Ui, painter: &Painter, rect: Rect, png: &'static [u8], view: [f32; 4], marks: &[[f32; 4]]) {
+fn photo(
+    ui: &Ui,
+    painter: &Painter,
+    rect: Rect,
+    png: &'static [u8],
+    view: [f32; 4],
+    marks: &[[f32; 4]],
+    circles: &[[f32; 3]],
+) {
     let texture = shot(ui.ctx(), png);
     let size = texture.resolution();
     let shape = (view[2] * size[0] as f32) / (view[3] * size[1] as f32).max(0.001);
@@ -205,21 +214,57 @@ fn photo(ui: &Ui, painter: &Painter, rect: Rect, png: &'static [u8], view: [f32;
     painter.image(texture.id(), shown, uv, Color32::WHITE);
     painter.rect_filled(shown, 0.0, Color32::from_black_alpha(72));
     let ink = Color32::from_rgb(37, 99, 235);
+    let wash = Color32::from_rgba_unmultiplied(37, 99, 235, 36);
+    let at = |x: f32, y: f32| {
+        shown.min + vec2((x - view[0]) / view[2] * shown.width(), (y - view[1]) / view[3] * shown.height())
+    };
     for mark in marks {
-        let x = (mark[0] - view[0]) / view[2];
-        let y = (mark[1] - view[1]) / view[3];
         let place = Rect::from_min_size(
-            shown.min + vec2(x * shown.width(), y * shown.height()),
+            at(mark[0], mark[1]),
             vec2(mark[2] / view[2] * shown.width(), mark[3] / view[3] * shown.height()),
         );
         let place = shown.intersect(place);
         if place.width() < 2.0 || place.height() < 2.0 {
             continue;
         }
+        let round = (place.width().min(place.height()) * 0.22).clamp(2.0, 8.0);
         painter.with_clip_rect(place).image(texture.id(), shown, uv, Color32::WHITE);
-        painter.rect_filled(place, 5.0, Color32::from_rgba_unmultiplied(37, 99, 235, 36));
-        painter.rect_stroke(place, 5.0, Stroke::new(2.0, ink), egui::StrokeKind::Inside);
+        painter.rect_filled(place, round, wash);
+        painter.rect_stroke(place, round, Stroke::new(2.0, ink), egui::StrokeKind::Inside);
     }
+    for circle in circles {
+        let center = at(circle[0], circle[1]);
+        let radius = circle[2] / view[2] * shown.width();
+        if radius < 2.0 {
+            continue;
+        }
+        bright_circle(&painter, &texture, shown, uv, center, radius);
+        painter.circle_filled(center, radius, wash);
+        painter.circle_stroke(center, radius, Stroke::new(2.0, ink));
+    }
+}
+
+/// Puts the picture back, bright, inside a circle. A square clip would light the corners too.
+fn bright_circle(painter: &Painter, texture: &egui::TextureHandle, shown: Rect, uv: Rect, center: Pos2, radius: f32) {
+    let mut mesh = egui::Mesh::with_texture(texture.id());
+    let uv_at = |place: Pos2| {
+        pos2(
+            uv.min.x + (place.x - shown.left()) / shown.width() * uv.width(),
+            uv.min.y + (place.y - shown.top()) / shown.height() * uv.height(),
+        )
+    };
+    let origin = mesh.vertices.len() as u32;
+    mesh.vertices.push(egui::epaint::Vertex { pos: center, uv: uv_at(center), color: Color32::WHITE });
+    let steps = 28;
+    for step in 0..=steps {
+        let angle = step as f32 / steps as f32 * std::f32::consts::TAU;
+        let place = center + vec2(angle.cos(), angle.sin()) * radius;
+        mesh.vertices.push(egui::epaint::Vertex { pos: place, uv: uv_at(place), color: Color32::WHITE });
+    }
+    for step in 0..steps {
+        mesh.add_triangle(origin, origin + 1 + step, origin + 2 + step);
+    }
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 /// A rect of this width/height, centered in `bounds` and no larger than it.
@@ -541,7 +586,6 @@ impl App {
             }
             let system_dark = ui.ctx().system_theme() != Some(egui::Theme::Light);
             y = head(ui, left, y, "Frame");
-            let chrome = [[0.10, 0.02, 0.30, 0.96], [0.42, 0.00, 0.52, 0.15], [0.42, 0.82, 0.56, 0.18]];
             let (bottom, picked) = pair_of(
                 ui,
                 &painter,
@@ -553,12 +597,34 @@ impl App {
                 "Standard",
                 shot_high(width, WHOLE),
                 |ui, painter, rect, old| {
-                    let png: &[u8] = if old {
-                        include_bytes!("../assets/look/chrome-classic.png")
+                    // Measured on the 1000 by 620 shots. Classic keeps the send button a circle,
+                    // and the meters sit under the chat. Standard's meters sit at the foot of the list.
+                    if old {
+                        photo(
+                            ui,
+                            painter,
+                            rect,
+                            include_bytes!("../assets/look/chrome-classic.png"),
+                            WHOLE,
+                            &[[0.07, 0.08, 0.33, 0.84], [0.42, 0.01, 0.55, 0.07], [0.41, 0.925, 0.59, 0.07]],
+                            &[[0.924, 0.837, 0.020]],
+                        );
                     } else {
-                        include_bytes!("../assets/look/window.png")
-                    };
-                    photo(ui, painter, rect, png, WHOLE, &chrome);
+                        photo(
+                            ui,
+                            painter,
+                            rect,
+                            include_bytes!("../assets/look/window.png"),
+                            WHOLE,
+                            &[
+                                [0.07, 0.08, 0.335, 0.76],
+                                [0.42, 0.015, 0.55, 0.09],
+                                [0.07, 0.88, 0.33, 0.10],
+                                [0.898, 0.888, 0.058, 0.078],
+                            ],
+                            &[],
+                        );
+                    }
                 },
             );
             if let Some(old) = picked {
@@ -591,7 +657,8 @@ impl App {
                         sample,
                         include_bytes!("../assets/look/window.png"),
                         WHOLE,
-                        &[[0.00, 0.00, 0.42, 1.00]],
+                        &[[0.00, 0.00, 0.400, 1.00]],
+                        &[],
                     );
                 } else {
                     photo(
@@ -600,7 +667,8 @@ impl App {
                         sample,
                         include_bytes!("../assets/look/studio.png"),
                         WHOLE,
-                        &[[0.00, 0.00, 0.78, 0.14], [0.00, 0.14, 0.30, 0.86]],
+                        &[[0.00, 0.00, 1.00, 0.074], [0.00, 0.076, 0.250, 0.924]],
+                        &[],
                     );
                 }
                 name(&painter, rect, words, on);
@@ -685,7 +753,7 @@ impl App {
             y = place(2).bottom() + 32.0;
 
             y = head(ui, left, y, "Background");
-            let glass_marks = [[0.42, 0.74, 0.56, 0.25]];
+            let glass_marks = [[0.42, 0.10, 0.56, 0.88]];
             let (bottom, picked) = pair_of(
                 ui,
                 &painter,
@@ -702,7 +770,7 @@ impl App {
                     } else {
                         include_bytes!("../assets/look/solid.png")
                     };
-                    photo(ui, painter, rect, png, WHOLE, &glass_marks);
+                    photo(ui, painter, rect, png, WHOLE, &glass_marks, &[]);
                 },
             );
             if let Some(glass) = picked {
@@ -711,7 +779,7 @@ impl App {
             y = bottom + 32.0;
 
             y = head(ui, left, y, "Project tabs");
-            let tabs = [[0.00, 0.00, 1.00, 0.10]];
+            let tabs = [[0.00, 0.00, 1.00, 0.078]];
             let (bottom, picked) = pair_of(
                 ui,
                 &painter,
@@ -728,7 +796,7 @@ impl App {
                     } else {
                         include_bytes!("../assets/look/gray.png")
                     };
-                    photo(ui, painter, rect, png, [0.0, 0.0, 1.0, 200.0 / 620.0], &tabs);
+                    photo(ui, painter, rect, png, [0.0, 0.0, 1.0, 200.0 / 620.0], &tabs, &[]);
                 },
             );
             if let Some(color) = picked {
@@ -738,7 +806,6 @@ impl App {
 
             y = head(ui, left, y, "Message box");
             let chip = [0.62, 0.78, 0.36, 0.22];
-            let effort = [[0.69, 0.89, 0.15, 0.06]];
             let (bottom, picked) = pair_of(
                 ui,
                 &painter,
@@ -755,7 +822,10 @@ impl App {
                     } else {
                         include_bytes!("../assets/look/word.png")
                     };
-                    photo(ui, painter, rect, png, chip, &effort);
+                    // The four bars and the word "High" sit in different places. The name stays dim.
+                    let mark: [[f32; 4]; 1] =
+                        if bars { [[0.801, 0.903, 0.032, 0.039]] } else { [[0.793, 0.906, 0.040, 0.039]] };
+                    photo(ui, painter, rect, png, chip, &mark, &[]);
                 },
             );
             if let Some(bars) = picked {
@@ -763,7 +833,6 @@ impl App {
             }
             y = bottom + GAP;
             let chip = [0.62, 0.78, 0.36, 0.22];
-            let ring_mark = [[0.70, 0.88, 0.16, 0.07]];
             let (bottom, picked) = pair_of(
                 ui,
                 &painter,
@@ -780,7 +849,9 @@ impl App {
                     } else {
                         include_bytes!("../assets/look/plain.png")
                     };
-                    photo(ui, painter, rect, png, chip, &ring_mark);
+                    // Plain has no ring, and the bars slide into where it was. The circle sits in that gap.
+                    let circle: [[f32; 3]; 1] = if ring { [[0.853, 0.923, 0.016]] } else { [[0.868, 0.923, 0.011]] };
+                    photo(ui, painter, rect, png, chip, &[], &circle);
                 },
             );
             if let Some(ring) = picked {
