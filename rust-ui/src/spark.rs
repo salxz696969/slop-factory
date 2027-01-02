@@ -37,13 +37,17 @@ pub fn color_of(icon: Icon) -> Color32 {
     }
 }
 
-/// What the agent does, in a word that means nothing. Some come from a factory.
-const WORDS: [&str; 40] = [
+/// What the agent does, in a word that means nothing. Some come from Claude Code and some from a factory.
+const WORDS: [&str; 60] = [
     "Assembling",
     "Baking",
     "Bolting",
+    "Booping",
     "Brewing",
     "Buffing",
+    "Cerebrating",
+    "Channelling",
+    "Churning",
     "Cogitating",
     "Concocting",
     "Conjuring",
@@ -51,40 +55,56 @@ const WORDS: [&str; 40] = [
     "Crafting",
     "Cranking",
     "Crunching",
+    "Crystallizing",
+    "Deliberating",
+    "Distilling",
     "Doodling",
     "Fermenting",
     "Fiddling",
     "Finagling",
     "Forging",
+    "Germinating",
     "Greasing",
     "Hammering",
     "Hatching",
+    "Hustling",
+    "Ideating",
+    "Incubating",
     "Juggling",
     "Kneading",
+    "Manifesting",
     "Marinating",
+    "Meandering",
     "Moseying",
     "Mulling",
     "Noodling",
     "Percolating",
+    "Perusing",
     "Pondering",
+    "Puttering",
     "Puzzling",
+    "Riffing",
     "Riveting",
     "Ruminating",
     "Scheming",
+    "Schlepping",
     "Shucking",
     "Simmering",
     "Smelting",
+    "Spelunking",
     "Stewing",
+    "Sussing",
+    "Synthesizing",
     "Tinkering",
+    "Transmuting",
     "Welding",
-    "Whirring",
     "Wrangling",
 ];
 
 /// So long one word stays, in seconds.
-const WORD_STAYS: i64 = 24;
+const WORD_STAYS: i64 = 8;
 /// One picture of the star.
-const STEP: f64 = 0.12;
+const STEP: f64 = 0.10;
 
 /// The color of the star and the word. It stays the same whatever the agent does.
 pub fn accent(driver: &str) -> Color32 {
@@ -95,8 +115,23 @@ pub fn accent(driver: &str) -> Color32 {
 pub fn word(run: &str, seconds: i64) -> &'static str {
     let first = run.bytes().fold(0_usize, |sum, byte| sum.wrapping_mul(31).wrapping_add(byte.into()));
     let turn = usize::try_from(seconds.max(0) / WORD_STAYS).unwrap_or(0);
-    // 7 shares no factor with 40, so all words come before one comes again.
+    // 7 shares no factor with 60, so all words come before one comes again.
     WORDS[(first % WORDS.len() + turn * 7) % WORDS.len()]
+}
+
+/// Formats live output tokens in the style of Claude Code (`↓ 420 tokens`, `↓ 1.4k tokens`).
+pub fn tokens(count: i64) -> Option<String> {
+    if count <= 0 {
+        return None;
+    }
+    let formatted = match count {
+        1 => "1 token".to_owned(),
+        2..1_000 => format!("{count} tokens"),
+        1_000..100_000 => format!("{:.1}k tokens", count as f64 / 1_000.0),
+        100_000..1_000_000 => format!("{}k tokens", (count + 500) / 1_000),
+        _ => format!("{:.1}M tokens", count as f64 / 1_000_000.0),
+    };
+    Some(format!("↓ {formatted}"))
 }
 
 /// The star of a picture: how many arms, how long they are and how thick.
@@ -112,12 +147,16 @@ fn picture(time: f64) -> usize {
 
 fn draw_star(painter: &Painter, center: Pos2, radius: f32, picture: usize, color: Color32) {
     let (arms, long, thick) = STARS[picture];
+    let scale = (radius / 6.5).clamp(0.55, 1.5);
+    let thick = thick * scale;
     if arms == 0 {
-        painter.circle_filled(center, radius * 0.24, color);
+        painter.circle_filled(center, radius * 0.28, color);
         return;
     }
+    // Gentle twist across frames so the bloom feels alive, like Claude Code's morphing asterisk.
+    let twist = picture as f32 * 0.16;
     for arm in 0..arms {
-        let angle = TAU * (arm as f32 / arms as f32 - 0.25);
+        let angle = TAU * (arm as f32 / arms as f32 - 0.25) + twist;
         let end = center + vec2(angle.cos(), angle.sin()) * radius * long;
         painter.line_segment([center, end], Stroke::new(thick, color));
         painter.circle_filled(end, thick / 2.0, color);
@@ -129,18 +168,33 @@ pub fn star(painter: &Painter, center: Pos2, color: Color32) {
     draw_star(painter, center, 6.5, 4, color);
 }
 
+/// The star of work that goes on, at a chosen radius. It moves only while someone can see it.
+pub fn moving_star_sized(ui: &Ui, center: Pos2, radius: f32, color: Color32) {
+    let hidden = ui.input(|input| {
+        let window = input.viewport();
+        window.minimized == Some(true) || window.occluded == Some(true)
+    });
+    if hidden || motion::still(ui.ctx()) {
+        draw_star(ui.painter(), center, radius, 4, color);
+        return;
+    }
+    draw_star(ui.painter(), center, radius, picture(ui.input(|input| input.time)), color);
+    ui.ctx().request_repaint_after(Duration::from_secs_f64(STEP));
+}
+
 /// The star of work that goes on. It moves only while someone can see it.
 pub fn moving_star(ui: &Ui, center: Pos2, color: Color32) {
-    if motion::still(ui.ctx()) {
-        return star(ui.painter(), center, color);
-    }
-    draw_star(ui.painter(), center, 6.5, picture(ui.input(|input| input.time)), color);
-    ui.ctx().request_repaint_after(Duration::from_secs_f64(STEP));
+    moving_star_sized(ui, center, 6.5, color);
 }
 
 /// The word beside the star, with the light over it. Gives its width.
 pub fn moving_word(ui: &Ui, at: Pos2, look: Type, words: &str) -> f32 {
-    let galley = look.lay(ui.painter(), words, f32::INFINITY);
+    moving_word_within(ui, at, look, words, f32::INFINITY)
+}
+
+/// Like `moving_word`, clipped to a single line within `max_width`. Gives its width.
+pub fn moving_word_within(ui: &Ui, at: Pos2, look: Type, words: &str, max_width: f32) -> f32 {
+    let galley = look.lay(ui.painter(), words, max_width);
     ui.painter().galley(at, galley.clone(), look.color);
     if !motion::still(ui.ctx()) {
         crate::light::over(ui, at, &galley, theme::text());
@@ -200,10 +254,23 @@ mod tests {
 
     #[test]
     fn a_run_goes_through_all_words() {
-        let seen: std::collections::HashSet<_> = (0..40).map(|turn| word("r", turn * WORD_STAYS)).collect();
+        let seen: std::collections::HashSet<_> =
+            (0..WORDS.len() as i64).map(|turn| word("r", turn * WORD_STAYS)).collect();
         assert_eq!(seen.len(), WORDS.len());
         assert_eq!(word("r", 0), word("r", WORD_STAYS - 1));
         assert_eq!(word("r", -5), word("r", 0));
+    }
+
+    #[test]
+    fn tokens_format_like_claude_code() {
+        assert_eq!(tokens(0), None);
+        assert_eq!(tokens(-10), None);
+        assert_eq!(tokens(1).as_deref(), Some("↓ 1 token"));
+        assert_eq!(tokens(420).as_deref(), Some("↓ 420 tokens"));
+        assert_eq!(tokens(1_420).as_deref(), Some("↓ 1.4k tokens"));
+        assert_eq!(tokens(12_600).as_deref(), Some("↓ 12.6k tokens"));
+        assert_eq!(tokens(125_400).as_deref(), Some("↓ 125k tokens"));
+        assert_eq!(tokens(1_250_000).as_deref(), Some("↓ 1.2M tokens"));
     }
 
     #[test]

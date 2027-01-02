@@ -141,8 +141,10 @@ pub enum Row {
     Live {
         run: String,
         since: Option<i64>,
-        /// Nothing else on the screen shows what the agent does.
-        thinks: bool,
+        /// What the agent is doing right now, across all providers.
+        phase: &'static str,
+        /// Optional live sub-line under the spinner: active todo, command, progress, or latest thought.
+        detail: Option<String>,
     },
     /// Several tool calls in one line.
     Group {
@@ -476,12 +478,9 @@ fn turn(
         // What the agent has not read yet stands at the end and does not part the work above.
         let (unread, read): (Vec<usize>, Vec<usize>) = rest.iter().partition(|place| waits(place));
         work(open, &read, opened, false, rows);
-        let busy = |place: &usize| {
-            let item = item(place);
-            item.streaming || (item.is_running() && item.kind != "user_message")
-        };
-        let thinks = !rest.iter().any(busy);
-        rows.push(Row::Live { run: run.id.clone(), since: run.started_at.or(run.requested_at), thinks });
+        let phase = live_phase(open, &read);
+        let detail = live_detail(open, &read, opened, rows.last());
+        rows.push(Row::Live { run: run.id.clone(), since: run.started_at.or(run.requested_at), phase, detail });
         rows.extend(unread.into_iter().map(Row::Person));
         return;
     }
@@ -624,6 +623,110 @@ fn short_path(path: &str, root: &str) -> String {
 fn first_line(text: &str) -> String {
     let line = text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
     line.replace("**", "").trim_start_matches(['#', ' ']).to_owned()
+}
+
+fn last_line(text: &str) -> String {
+    let line = text.lines().rev().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
+    line.replace("**", "").trim_start_matches(['#', ' ']).to_owned()
+}
+
+/// The active phase shown in parentheses beside the live spinner, uniform across all providers.
+fn live_phase(open: &Conversation, entries: &[usize]) -> &'static str {
+    let active = entries.iter().rev().map(|place| &open.items[*place]).find(|item| {
+        item.is_running() && !matches!(item.kind.as_str(), "user_message" | "todo_list" | "approval_request")
+    });
+    if let Some(item) = active {
+        return match item.kind.as_str() {
+            "command_execution" => "running command",
+            "file_change" if item.field("operation") == "create" => "creating",
+            "file_change" => "editing",
+            "file_search" => "searching",
+            "web_search" => "searching web",
+            "dynamic_tool" => match item.field("toolName") {
+                "Read" => "reading",
+                "Grep" | "Glob" => "searching",
+                "Edit" | "Write" | "NotebookEdit" => "editing",
+                "WebFetch" | "WebSearch" => "searching web",
+                _ => "using tool",
+            },
+            "subagent" => "subagent",
+            "compaction" => "compacting",
+            "reasoning" => "thinking",
+            "assistant_message" => "writing",
+            _ => "working",
+        };
+    }
+    if entries.iter().any(|place| {
+        let item = &open.items[*place];
+        item.streaming && item.kind == "assistant_message"
+    }) {
+        return "writing";
+    }
+    "thinking"
+}
+
+/// One compact live sub-line under the spinner (`⎿ …`), without repeating the row directly above it.
+fn live_detail(
+    open: &Conversation,
+    entries: &[usize],
+    opened: &HashSet<String>,
+    above: Option<&Row>,
+) -> Option<String> {
+    let above_item = match above {
+        Some(Row::Entry { item, .. } | Row::Detail(item, _)) => Some(*item),
+        _ => None,
+    };
+    // 1. Active or next step in the run's task list.
+    if let Some(&place) = entries.iter().rev().find(|place| open.items[**place].kind == "todo_list")
+        && above_item != Some(place)
+    {
+        let steps =
+            open.items[place].more.get("steps").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        let total = steps.len();
+        let done = steps.iter().filter(|step| step["status"] == "completed").count();
+        if total > 0 && done < total {
+            let active = steps.iter().find(|step| step["status"] == "in_progress");
+            let next = active.or_else(|| steps.iter().find(|step| step["status"] != "completed"));
+            if let Some(step) = next {
+                let words = step["text"].as_str().or(step["step"].as_str()).unwrap_or_default().trim();
+                if !words.is_empty() {
+                    let prefix = if active.is_some() { "→" } else { "Next:" };
+                    return Some(format!("{prefix} {words} ({done}/{total})"));
+                }
+            }
+        }
+    }
+    // 2. Actual command when a running shell command shows only its description on the line above.
+    if let Some(&place) = entries
+        .iter()
+        .rev()
+        .find(|place| open.items[**place].kind == "command_execution" && open.items[**place].is_running())
+    {
+        let entry = &open.items[place];
+        let desc = entry.field("description").trim();
+        let cmd = first_line(entry.field("input"));
+        if !desc.is_empty() && !cmd.is_empty() && cmd != desc {
+            return Some(format!("$ {cmd}"));
+        }
+    }
+    // 3. Running progress tally while earlier tool calls in a streak are hidden behind the active call.
+    let tools: Vec<usize> = entries.iter().copied().filter(|place| is_tool(&open.items[*place])).collect();
+    if tools.len() >= 2 && tools.iter().any(|place| open.items[*place].is_running()) {
+        return Some(summary(open, &tools).1);
+    }
+    // 4. Latest thought line, if not already expanded or shown verbatim right above.
+    if let Some(&place) = entries.iter().rev().find(|place| {
+        let item = &open.items[**place];
+        item.kind == "reasoning" && !item.text.trim().is_empty() && !opened.contains(&item.id)
+    }) {
+        let entry = &open.items[place];
+        let excerpt = last_line(&entry.text);
+        let repeated = above_item == Some(place) && excerpt == first_line(&entry.text);
+        if !excerpt.is_empty() && !repeated {
+            return Some(excerpt);
+        }
+    }
+    None
 }
 
 /// The words and the picture of one entry.
@@ -1683,7 +1786,8 @@ impl App {
                 shown + 24.0 + 28.0 + media + quote
             }
             Row::Fold { .. } => 35.75,
-            Row::Live { .. } | Row::Group { .. } | Row::Entry { .. } => 28.0,
+            Row::Live { detail: Some(_), .. } => 48.0,
+            Row::Live { detail: None, .. } | Row::Group { .. } | Row::Entry { .. } => 28.0,
             Row::Seen { items, .. } if self.pictures_seen(items).is_empty() => 0.0,
             Row::Seen { .. } => SEEN.y + 10.0,
             Row::Detail(item, inset) if self.conversation.items[*item].kind == "reasoning" => {
@@ -1904,8 +2008,8 @@ impl App {
         crate::spark::accent(&driver.unwrap_or_default())
     }
 
-    /// The star, a word for what the agent does, and for how long it has done so.
-    fn live_line(&self, ui: &Ui, rect: Rect, run: &str, since: Option<i64>, thinks: bool) {
+    /// The star, a word for what the agent does, live tokens, phase, and an optional `⎿` detail line.
+    fn live_line(&self, ui: &Ui, rect: Rect, run: &str, since: Option<i64>, phase: &str, detail: Option<&str>) {
         if !ui.is_rect_visible(rect) {
             return;
         }
@@ -1913,27 +2017,44 @@ impl App {
         let seconds = since.map_or(0, |since| (self.now - since).max(0) / 1000);
         let took = if seconds == 0 { "0s".to_owned() } else { clock::took(seconds * 1000) };
         let look = |color| body(color).weight(600.0);
-        let (end, about) = if self.conversation.open_request().is_some() {
+        let waiting = self.conversation.open_request().is_some();
+        let (end, about) = if waiting {
             crate::spark::star(ui.painter(), star, theme::warning_text());
             let end = look(theme::warning_text()).label(ui, line, "Waiting for you").rect.width();
             (end, format!("({took})"))
         } else if run.is_empty() {
-            crate::spark::moving_star(ui, star, self.accent());
-            return;
+            let accent = self.accent();
+            crate::spark::moving_star(ui, star, accent);
+            let end = crate::spark::moving_word(ui, line, look(accent), "Starting…");
+            (end, format!("({took})"))
         } else {
             let accent = self.accent();
             crate::spark::moving_star(ui, star, accent);
             let word = format!("{}…", crate::spark::word(run, seconds));
             let end = crate::spark::moving_word(ui, line, look(accent), &word);
-            let mut about = format!("({took}");
-            if thinks {
-                about.push_str(" · thinking");
+            let mut parts = vec![took];
+            if let Some(tokens) = crate::spark::tokens(self.conversation.live_output_tokens(run)) {
+                parts.push(tokens);
             }
-            about.push(')');
-            (end, about)
+            if !phase.is_empty() {
+                parts.push(phase.to_owned());
+            }
+            (end, format!("({})", parts.join(" · ")))
         };
         let room = (rect.width() - 32.0 - end - 8.0).max(20.0);
         body(theme::muted()).fit(ui, line + vec2(end + 8.0, 0.0), &about, room);
+        if !waiting
+            && !run.is_empty()
+            && let Some(detail) = detail
+        {
+            let painter = ui.painter();
+            let elbow = pos2(rect.left() + 14.0, rect.top() + 37.5);
+            let stroke = egui::Stroke::new(1.2, tint(theme::muted(), 0.45));
+            painter.line_segment([pos2(elbow.x, rect.top() + 24.0), elbow], stroke);
+            painter.line_segment([elbow, pos2(rect.left() + 24.0, elbow.y)], stroke);
+            let sub_room = (rect.width() - 38.0).max(20.0);
+            sm(theme::muted()).fit(ui, pos2(rect.left() + 32.0, rect.top() + 28.0), detail, sub_room);
+        }
     }
 
     fn draw(&mut self, ui: &mut Ui, row: &Row, rect: Rect) {
@@ -1957,7 +2078,7 @@ impl App {
                     self.toggle(run);
                 }
             }
-            Row::Live { run, since, thinks } => self.live_line(ui, rect, run, *since, *thinks),
+            Row::Live { run, since, phase, detail } => self.live_line(ui, rect, run, *since, phase, detail.as_deref()),
             Row::Group { key, items, .. } => {
                 let (icon, text) = summary(&self.conversation, items);
                 let at = self.conversation.items[items[0]].started_at;
@@ -2520,10 +2641,45 @@ mod tests {
         let all = rows(&tools("running"), &HashSet::new());
         // What it does now stands below all that it did.
         assert_eq!(all.len(), 4);
-        assert!(matches!(all[3], Row::Live { thinks: true, .. }), "{all:?}");
-        let kinds = [("user_message", json!({ "text": "go" })), ("command_execution", json!({ "status": "running" }))];
+        assert!(matches!(all[3], Row::Live { phase: "thinking", .. }), "{all:?}");
+        let kinds = [
+            ("user_message", json!({ "text": "go" })),
+            ("command_execution", json!({ "status": "running", "description": "Run tests", "input": "cargo test" })),
+        ];
         let all = rows(&conversation("running", &kinds), &HashSet::new());
-        assert!(matches!(all.last(), Some(Row::Live { thinks: false, .. })), "{all:?}");
+        assert!(
+            matches!(all.last(), Some(Row::Live { phase: "running command", detail: Some(detail), .. }) if detail == "$ cargo test"),
+            "{all:?}"
+        );
+        // Active todo step shows in the sub-line when another step stands above the spinner.
+        let todo_kinds = [
+            ("user_message", json!({ "text": "go" })),
+            (
+                "todo_list",
+                json!({ "status": "completed", "steps": [
+                    { "status": "completed", "text": "Inspect code" },
+                    { "status": "in_progress", "text": "Add live spinner" },
+                    { "status": "pending", "text": "Run tests" }
+                ]}),
+            ),
+            ("dynamic_tool", json!({ "status": "running", "toolName": "Read", "title": "Read spark.rs" })),
+        ];
+        let all = rows(&conversation("running", &todo_kinds), &HashSet::new());
+        assert!(
+            matches!(all.last(), Some(Row::Live { phase: "reading", detail: Some(detail), .. }) if detail == "→ Add live spinner (1/3)"),
+            "{all:?}"
+        );
+        // Multi-tool streak shows the progress tally under the spinner while earlier calls are hidden.
+        let streak = [
+            ("user_message", json!({ "text": "go" })),
+            ("dynamic_tool", json!({ "status": "completed", "toolName": "Read", "title": "Read a.rs" })),
+            ("file_change", json!({ "status": "running", "fileName": "/w/a.rs", "operation": "edit" })),
+        ];
+        let all = rows(&conversation("running", &streak), &HashSet::new());
+        assert!(
+            matches!(all.last(), Some(Row::Live { phase: "editing", detail: Some(detail), .. }) if detail == "Read 1 file and changed 1 file"),
+            "{all:?}"
+        );
     }
 
     #[test]

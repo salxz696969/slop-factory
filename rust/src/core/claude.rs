@@ -1440,6 +1440,21 @@ impl Active {
                 events.extend(self.counted(&message["usage"]));
                 events
             }
+            "message_delta" => {
+                let output = event["usage"]["output_tokens"].as_i64().unwrap_or(0);
+                if output <= 0 || !self.usage.is_object() {
+                    return Vec::new();
+                }
+                let input = self.usage["inputTokens"].as_i64().unwrap_or(0);
+                self.usage["outputTokens"] = json!(output);
+                self.usage["usedTokens"] = json!(input + output);
+                self.usage["updatedAt"] = json!(time::now());
+                let mut fields = json!({ "tokenUsage": self.usage });
+                if let Some(model) = &self.model {
+                    fields["model"] = json!(model);
+                }
+                vec![self.turn.record(&fields)]
+            }
             "content_block_start" => {
                 let block = &event["content_block"];
                 // Each kind has its own numbers, as in the original.
@@ -2019,5 +2034,54 @@ mod tests {
             patch(&extra).unwrap(),
             "--- a.txt\n+++ a.txt\n@@ -1,1 +1,1 @@\n-a\n+b\n"
         );
+    }
+
+    #[test]
+    fn message_delta_updates_live_output_tokens() {
+        let turn = Turn {
+            thread: "t".into(),
+            run: "r".into(),
+            run_ordinal: 1,
+            attempt: "a".into(),
+            node: "n".into(),
+            driver: "claudeAgent",
+            instance: "i".into(),
+            provider_thread: "pt".into(),
+            session: "s".into(),
+            cwd: "/w".into(),
+            started_at: "2026-01-01T00:00:00.000Z".into(),
+            ordinal: 1,
+            native: "nt".into(),
+        };
+        let mut active = Active {
+            turn,
+            mode: Mode::Whole,
+            window: 200_000,
+            limit: None,
+            message: String::new(),
+            streamed: HashSet::new(),
+            blocks: HashMap::new(),
+            counts: HashMap::new(),
+            tools: HashMap::new(),
+            model: None,
+            usage: Value::Null,
+            last_message: None,
+            said: Vec::new(),
+            limited: false,
+            resets: None,
+            todo: None,
+        };
+        let start = active.piece(&json!({
+            "type": "message_start",
+            "message": { "id": "m1", "model": "claude-sonnet-4-6", "usage": { "input_tokens": 1000, "output_tokens": 2 } }
+        }));
+        assert_eq!(start[0].payload["tokenUsage"]["outputTokens"], 2);
+        let delta = active.piece(&json!({
+            "type": "message_delta",
+            "usage": { "output_tokens": 450 }
+        }));
+        assert_eq!(delta.len(), 1);
+        assert_eq!(delta[0].payload["tokenUsage"]["outputTokens"], 450);
+        assert_eq!(delta[0].payload["tokenUsage"]["usedTokens"], 1450);
     }
 }

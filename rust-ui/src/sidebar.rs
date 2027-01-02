@@ -1225,7 +1225,7 @@ impl App {
         let title = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + 32.0));
         let renames = self.rename_field(ui, title, &thread.id);
         let on_button = if renames { false } else { self.old_title(ui, &painter, rect, thread, color, hovered) };
-        self.old_account(&painter, rect, thread);
+        self.old_account(ui, &painter, rect, thread);
         if renames {
             return;
         }
@@ -1342,7 +1342,7 @@ impl App {
         on_button
     }
 
-    fn old_account(&self, painter: &egui::Painter, rect: Rect, thread: &Thread) {
+    fn old_account(&self, ui: &Ui, painter: &egui::Painter, rect: Rect, thread: &Thread) {
         let mut x = rect.left() + 10.0;
         let line = rect.top() + 30.0;
         if thread.reason().is_none() {
@@ -1358,11 +1358,11 @@ impl App {
                 x += xs(theme::muted()).at(painter, pos2(x, line), "·") + 6.0;
             }
         }
-        self.old_line(painter, pos2(x, line), (rect.right() - x - 8.0).max(20.0), thread);
+        self.old_line(ui, painter, pos2(x, line), (rect.right() - x - 8.0).max(20.0), thread);
     }
 
     /// The short state on the second line of an old tab: a badge or an icon, then a few words.
-    fn old_line(&self, painter: &egui::Painter, at: Pos2, width: f32, thread: &Thread) {
+    fn old_line(&self, ui: &Ui, painter: &egui::Painter, at: Pos2, width: f32, thread: &Thread) {
         let status = thread.status();
         let center = at + vec2(7.0, 8.0);
         let round = |ink: Color32, sign: &str| {
@@ -1370,7 +1370,6 @@ impl App {
             let sign = xs(theme::surface()).size(10.0, 10.0).weight(800.0).lay(painter, sign, 20.0);
             painter.galley(center - sign.size() / 2.0, sign, theme::surface());
         };
-        let since = thread.activity_run_started_at.or(thread.latest_run_started_at);
         let room = (width - 18.0).max(20.0);
         let (text, ink) = match status {
             Status::Ready => {
@@ -1418,10 +1417,9 @@ impl App {
                 (word.to_owned(), theme::muted())
             }
             Status::Preparing | Status::Working => {
-                icons::CIRCLE_DASHED.draw(painter, center, 14.0, theme::info_text());
-                let name = if status == Status::Working { "Working" } else { "Preparing" };
-                let since = since.map(|since| format!(" {}", clock::running(since, self.now)));
-                (format!("{name}{}", since.unwrap_or_default()), theme::info_text())
+                crate::spark::moving_star_sized(ui, center, 5.0, theme::info_text());
+                self.live_sidebar_line(ui, at + vec2(18.0, 0.0), room, weighed(xs(theme::info_text()), 500.0), thread);
+                return;
             }
         };
         weighed(xs(ink), 500.0).within(painter, at + vec2(18.0, 0.0), &text, room);
@@ -1462,7 +1460,7 @@ impl App {
         let before = ui.opacity();
         ui.multiply_opacity(if faded { 0.6 } else { 1.0 });
         if studio {
-            self.state_sign(&painter, rect.min + vec2(15.0, 18.0), thread);
+            self.state_sign(ui, rect.min + vec2(15.0, 18.0), thread);
         }
         let left = rect.left() + if studio { SHORT_WORDS } else { WORDS };
         let right = rect.right() - 10.0;
@@ -1542,11 +1540,15 @@ impl App {
             painter.circle_filled(rect.min + at, 3.5, theme::focus_line());
         }
         if studio {
-            let (_, words) = self.standing(thread);
             let room = right - left - if unread { 14.0 } else { 0.0 };
-            xs(theme::muted()).within(&painter, pos2(left, rect.top() + 28.0), &words, room);
+            if matches!(thread.status(), Status::Working | Status::Preparing) {
+                self.live_sidebar_line(ui, pos2(left, rect.top() + 28.0), room, xs(theme::muted()), thread);
+            } else {
+                let (_, words) = self.standing(thread);
+                xs(theme::muted()).within(&painter, pos2(left, rect.top() + 28.0), &words, room);
+            }
         } else {
-            self.row_status(&painter, pos2(left, rect.top() + 29.0), right - left, thread);
+            self.row_status(ui, pos2(left, rect.top() + 29.0), right - left, thread);
         }
         ui.set_opacity(before);
         if self.can_answer(thread) {
@@ -1704,31 +1706,57 @@ impl App {
         }
     }
 
-    fn row_status(&self, painter: &egui::Painter, at: Pos2, width: f32, thread: &Thread) {
+    /// The live verb and elapsed time for a running thread in the sidebar, synced with its conversation.
+    fn live_sidebar_words(&self, thread: &Thread) -> (String, String) {
+        let since = thread.activity_run_started_at.or(thread.latest_run_started_at);
+        let seconds = since.map_or(0, |since| (self.now - since).max(0) / 1000);
+        let word = if thread.status() == Status::Preparing {
+            "Preparing…".to_owned()
+        } else {
+            let run = thread.active_run_id.as_deref().or(thread.latest_run_id.as_deref()).unwrap_or(&thread.id);
+            format!("{}…", crate::spark::word(run, seconds))
+        };
+        let elapsed = since.map(|since| clock::running(since, self.now)).unwrap_or_default();
+        (word, elapsed)
+    }
+
+    /// Draws the shimmering live verb and elapsed timer on one sidebar line, keeping its existing text style.
+    fn live_sidebar_line(&self, ui: &Ui, at: Pos2, width: f32, look: theme::Type, thread: &Thread) {
+        let (word, elapsed) = self.live_sidebar_words(thread);
+        let end = crate::spark::moving_word_within(ui, at, look, &word, width);
+        let room = width - end - 5.0;
+        if !elapsed.is_empty() && room > 14.0 {
+            look.within(ui.painter(), pos2(at.x + end + 5.0, at.y), &elapsed, room);
+        }
+    }
+
+    fn row_status(&self, ui: &Ui, at: Pos2, width: f32, thread: &Thread) {
         let (sign, words) = self.standing(thread);
         let mut left = at.x;
         if let Some(color) = sign {
-            dot(painter, pos2(left + 4.0, at.y + 8.5), color, thread);
-            left += 14.0;
+            dot(ui, pos2(left + 4.5, at.y + 8.5), color, thread);
+            left += 15.0;
         }
-        xs(theme::muted()).size(12.5, 17.0).within(painter, pos2(left, at.y), &words, at.x + width - left);
+        let room = (at.x + width - left).max(20.0);
+        if matches!(thread.status(), Status::Working | Status::Preparing) {
+            self.live_sidebar_line(ui, pos2(left, at.y), room, xs(theme::muted()).size(12.5, 17.0), thread);
+        } else {
+            xs(theme::muted()).size(12.5, 17.0).within(ui.painter(), pos2(left, at.y), &words, room);
+        }
     }
 
     /// The sign before a short row. An agent that is done has one too: green until its words were read.
-    fn state_sign(&self, painter: &egui::Painter, center: Pos2, thread: &Thread) {
+    fn state_sign(&self, ui: &Ui, center: Pos2, thread: &Thread) {
         let rests = if thread.is_unread() { theme::success() } else { tint(theme::muted(), 0.45) };
-        dot(painter, center, self.standing(thread).0.unwrap_or(rests), thread);
+        dot(ui, center, self.standing(thread).0.unwrap_or(rests), thread);
     }
 }
 
-fn dot(painter: &egui::Painter, center: Pos2, color: Color32, thread: &Thread) {
+fn dot(ui: &Ui, center: Pos2, color: Color32, thread: &Thread) {
     if matches!(thread.status(), Status::Working | Status::Preparing) {
-        // It does not turn: the window would have to be drawn all the time for it.
-        painter.circle_stroke(center, 3.5, egui::Stroke::new(2.0, tint(color, 0.35)));
-        let arc = (0..=10).map(|step| center + egui::Vec2::angled(step as f32 * 0.24 - 1.6) * 3.5).collect();
-        painter.line(arc, egui::Stroke::new(2.0, color));
+        crate::spark::moving_star_sized(ui, center, 4.8, color);
     } else {
-        painter.circle_filled(center, 4.0, color);
+        ui.painter().circle_filled(center, 4.0, color);
     }
 }
 
@@ -1914,5 +1942,26 @@ mod tests {
         assert_eq!((from, to), (band.after(), band.after() + band.below * band.share));
         assert!(top < from, "{top} should come out from under the open thread at {from}");
         assert_eq!(band.height(), OLD_HEAD + 2.0 * OLD_ROW + OLD_ROW * 0.5 + 4.0);
+    }
+
+    #[test]
+    fn a_running_thread_in_the_sidebar_uses_the_synced_live_word() {
+        let mut app = with_threads(2);
+        app.now = 25_000;
+        let running = app.shell.threads.get_mut("t1").unwrap();
+        running.status = "running".into();
+        running.active_run_id = Some("run-7".into());
+        running.activity_run_started_at = Some(10_000);
+        let thread = running.clone();
+        let (word, elapsed) = app.live_sidebar_words(&thread);
+        assert_eq!(word, format!("{}…", crate::spark::word("run-7", 15)));
+        assert_eq!(elapsed, "15s");
+        // Drawing the sidebar with a running thread requests the next animation frame.
+        let screen_rect = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1400.0, 900.0)));
+        let input = RawInput { screen_rect, time: Some(1.0), ..RawInput::default() };
+        let mut output = app.ctx.clone().run_ui(input, |ui| app.window(ui));
+        output.textures_delta.clear();
+        let delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        assert!(delay <= std::time::Duration::from_millis(120), "{delay:?}");
     }
 }

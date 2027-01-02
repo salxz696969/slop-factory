@@ -582,6 +582,8 @@ pub struct Conversation {
     /// What those messages name by their links.
     pub records: HashMap<String, Vec<Value>>,
     pub usage: Option<(i64, i64)>,
+    /// Output tokens reported for the live provider turn: `(turn_id, committed_steps, current_step)`.
+    turn_output: Option<(String, i64, i64)>,
     pub history: Option<String>,
     /// Snapshots of the folder and the conversation after each turn, and of what they are parts of.
     checkpoints: Vec<Value>,
@@ -670,6 +672,7 @@ impl Conversation {
         self.checkpoints = list(projection["checkpoints"].take());
         self.scopes = list(projection["checkpointScopes"].take());
         self.usage = None;
+        self.turn_output = None;
         self.messages.clear();
         self.records.clear();
         if let Value::Array(messages) = projection["messages"].take() {
@@ -714,6 +717,75 @@ impl Conversation {
         if let (Some(used), Some(most)) = (usage["usedTokens"].as_i64(), usage["maxTokens"].as_i64()) {
             self.usage = Some((used, most));
         }
+        let id = turn["id"].as_str().unwrap_or_default();
+        let status = turn["status"].as_str().unwrap_or_default();
+        let live = status.is_empty() || matches!(status, "preparing" | "starting" | "running" | "waiting");
+        if !live {
+            if self.turn_output.as_ref().is_some_and(|(known, ..)| known == id) {
+                self.turn_output = None;
+            }
+            return;
+        }
+        let output = usage["outputTokens"].as_i64().unwrap_or(0).max(0);
+        let reasoning = usage["reasoningOutputTokens"].as_i64().unwrap_or(0).max(0);
+        let step = output.max(reasoning);
+        if step <= 0 || id.is_empty() {
+            return;
+        }
+        match &mut self.turn_output {
+            Some((known, committed, current)) if known == id => {
+                if step >= *current {
+                    *current = step;
+                } else {
+                    *committed += *current;
+                    *current = step;
+                }
+            }
+            slot => *slot = Some((id.to_owned(), 0, step)),
+        }
+    }
+
+    /// Output tokens generated so far in a live run: the greater of server-reported output tokens and a live estimate
+    /// from streamed text, thoughts, and tool inputs so every provider ticks up smoothly while working.
+    pub fn live_output_tokens(&self, run_id: &str) -> i64 {
+        let reported = if self.runs.get(run_id).is_some_and(Run::is_live) {
+            self.turn_output.as_ref().map_or(0, |(_, committed, current)| committed + current)
+        } else {
+            0
+        };
+        let mut chars: usize = 0;
+        for item in &self.items {
+            if item.run_id.as_deref() != Some(run_id) {
+                continue;
+            }
+            match item.kind.as_str() {
+                "assistant_message" | "reasoning" => chars += item.text.len(),
+                "command_execution" | "file_change" | "file_search" | "web_search" | "dynamic_tool" | "subagent" => {
+                    let mut counted = false;
+                    for key in ["input", "command", "patch", "diff", "content"] {
+                        if let Some(value) = item.more.get(key) {
+                            match value {
+                                Value::String(text) if !text.is_empty() => {
+                                    chars += text.len();
+                                    counted = true;
+                                }
+                                Value::Object(_) | Value::Array(_) => {
+                                    chars += value.to_string().len();
+                                    counted = true;
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    if !counted && let Some(title) = &item.title {
+                        chars += title.len();
+                    }
+                }
+                _ => {}
+            }
+        }
+        let estimated = if chars > 0 { chars.div_ceil(4) as i64 } else { 0 };
+        reported.max(estimated)
     }
 
     fn event(&mut self, kind: &str, payload: Value) {
@@ -964,5 +1036,31 @@ mod tests {
         assert!(open.apply(piece(9, "c")).is_err());
         assert!(open.apply(piece(1, "z")).is_ok());
         assert_eq!(open.items[0].text, "az");
+    }
+
+    #[test]
+    fn live_output_tokens_combine_server_usage_and_streamed_text() {
+        let mut open = Conversation::default();
+        open.runs.insert("r".into(), Run { id: "r".into(), status: "running".into(), ..Run::default() });
+        open.put(Item {
+            id: "a".into(),
+            run_id: Some("r".into()),
+            kind: "assistant_message".into(),
+            text: "x".repeat(400),
+            ..Item::default()
+        });
+        // Without provider usage yet, streamed characters estimate output tokens.
+        assert_eq!(open.live_output_tokens("r"), 100);
+        // Server-reported output tokens take precedence when higher.
+        open.count(&json!({ "id": "pt1", "status": "running", "tokenUsage": { "outputTokens": 350, "usedTokens": 1350, "maxTokens": 200000 } }));
+        assert_eq!(open.live_output_tokens("r"), 350);
+        // A second step inside the same turn (outputTokens drops back to 12) accumulates across steps.
+        open.count(&json!({ "id": "pt1", "status": "running", "tokenUsage": { "outputTokens": 12, "usedTokens": 1800, "maxTokens": 200000 } }));
+        assert_eq!(open.live_output_tokens("r"), 362);
+        open.count(&json!({ "id": "pt1", "status": "running", "tokenUsage": { "outputTokens": 200, "usedTokens": 2000, "maxTokens": 200000 } }));
+        assert_eq!(open.live_output_tokens("r"), 550);
+        // Reasoning-only updates (e.g. Gemini/ACP thinking tokens) count too.
+        open.count(&json!({ "id": "pt2", "status": "running", "tokenUsage": { "outputTokens": 0, "reasoningOutputTokens": 600 } }));
+        assert_eq!(open.live_output_tokens("r"), 600);
     }
 }
