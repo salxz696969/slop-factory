@@ -194,34 +194,51 @@ const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
 /// Draws one real screenshot. `view` and `marks` are fractions of that picture: x, y, width, height.
 /// The marks stay bright and get a ring. The rest is dimmed, so only the change stands out.
+/// The picture keeps the shape of the pixels. It is never stretched to fill the tile.
 fn photo(ui: &Ui, painter: &Painter, rect: Rect, png: &'static [u8], view: [f32; 4], marks: &[[f32; 4]]) {
     let texture = shot(ui.ctx(), png);
+    let size = texture.resolution();
+    let shape = (view[2] * size[0] as f32) / (view[3] * size[1] as f32).max(0.001);
+    let shown = fit_inside(rect, shape);
     let uv = Rect::from_min_max(pos2(view[0], view[1]), pos2(view[0] + view[2], view[1] + view[3]));
-    let painter = painter.with_clip_rect(rect);
-    painter.image(texture.id(), rect, uv, Color32::WHITE);
-    painter.rect_filled(rect, 0.0, Color32::from_black_alpha(72));
+    let painter = painter.with_clip_rect(shown);
+    painter.image(texture.id(), shown, uv, Color32::WHITE);
+    painter.rect_filled(shown, 0.0, Color32::from_black_alpha(72));
     let ink = Color32::from_rgb(37, 99, 235);
     for mark in marks {
         let x = (mark[0] - view[0]) / view[2];
         let y = (mark[1] - view[1]) / view[3];
         let place = Rect::from_min_size(
-            rect.min + vec2(x * rect.width(), y * rect.height()),
-            vec2(mark[2] / view[2] * rect.width(), mark[3] / view[3] * rect.height()),
+            shown.min + vec2(x * shown.width(), y * shown.height()),
+            vec2(mark[2] / view[2] * shown.width(), mark[3] / view[3] * shown.height()),
         );
-        let place = rect.intersect(place);
+        let place = shown.intersect(place);
         if place.width() < 2.0 || place.height() < 2.0 {
             continue;
         }
-        painter.with_clip_rect(place).image(texture.id(), rect, uv, Color32::WHITE);
+        painter.with_clip_rect(place).image(texture.id(), shown, uv, Color32::WHITE);
         painter.rect_filled(place, 5.0, Color32::from_rgba_unmultiplied(37, 99, 235, 36));
         painter.rect_stroke(place, 5.0, Stroke::new(2.0, ink), egui::StrokeKind::Inside);
     }
 }
 
-/// How tall a picture is when a tile is this wide and the picture has this shape.
-fn shot_high(width: f32, shape: f32) -> f32 {
-    let tile = ((width - GAP) / 2.0 - 16.0).max(80.0);
-    (tile / shape).clamp(88.0, 220.0)
+/// A rect of this width/height, centered in `bounds` and no larger than it.
+fn fit_inside(bounds: Rect, shape: f32) -> Rect {
+    let shape = if shape.is_finite() && shape > 0.0 { shape } else { 1.0 };
+    let (width, height) = if bounds.height() > 1.0 && bounds.width() / bounds.height() > shape {
+        (bounds.height() * shape, bounds.height())
+    } else {
+        (bounds.width(), bounds.width() / shape)
+    };
+    Rect::from_center_size(bounds.center(), vec2(width.max(1.0), height.max(1.0)))
+}
+
+/// How far the picture reaches below the top of the tile.
+/// The 8 is the padding above it. `view` is a fraction of a 1000 by 620 window, and the height follows those pixels.
+fn shot_high(width: f32, view: [f32; 4]) -> f32 {
+    let picture = ((width - GAP) / 2.0 - 16.0).max(1.0);
+    let shape = (view[2] * 1000.0) / (view[3] * 620.0).max(0.001);
+    8.0 + picture / shape
 }
 
 /// A speaker, lit while the chime is on.
@@ -445,7 +462,7 @@ impl App {
                 next.old_chrome,
                 "Classic",
                 "Standard",
-                shot_high(width, 1000.0 / 620.0),
+                shot_high(width, WHOLE),
                 |ui, painter, rect, old| {
                     let png: &[u8] = if old {
                         include_bytes!("../assets/look/chrome-classic.png")
@@ -467,7 +484,7 @@ impl App {
             y += 22.0 + 24.0;
 
             y = head(ui, left, y, "Layout");
-            let high = shot_high(width, 1000.0 / 620.0);
+            let high = shot_high(width, WHOLE);
             let place = row(left, y, width, 2, high + NAME);
             for (number, (kind, words)) in
                 [(Layout::Messages, "Messages"), (Layout::Studio, "Studio")].into_iter().enumerate()
@@ -594,7 +611,7 @@ impl App {
                 next.glass,
                 "Glass",
                 "Solid",
-                shot_high(width, 1000.0 / 620.0),
+                shot_high(width, WHOLE),
                 |ui, painter, rect, glass| {
                     let png: &[u8] = if glass {
                         include_bytes!("../assets/look/glass.png")
@@ -618,7 +635,7 @@ impl App {
                 next.project_bars,
                 "Color",
                 "Gray",
-                shot_high(width, 1000.0 / 200.0),
+                shot_high(width, [0.0, 0.0, 1.0, 200.0 / 620.0]),
                 |ui, painter, rect, color| {
                     let png: &[u8] = if color {
                         include_bytes!("../assets/look/color.png")
@@ -645,7 +662,7 @@ impl App {
                 next.effort_bars,
                 "Bars",
                 "Word",
-                shot_high(width, 0.36 / 0.22),
+                shot_high(width, chip),
                 |ui, painter, rect, bars| {
                     let png: &[u8] = if bars {
                         include_bytes!("../assets/look/window.png")
@@ -670,7 +687,7 @@ impl App {
                 next.context_ring,
                 "Ring",
                 "Plain",
-                shot_high(width, 0.36 / 0.22),
+                shot_high(width, chip),
                 |ui, painter, rect, ring| {
                     let png: &[u8] = if ring {
                         include_bytes!("../assets/look/window.png")
@@ -953,5 +970,21 @@ mod tests {
             assert!(THEMES.iter().any(|theme| theme.id == other.theme));
             assert_eq!((other.mode, other.corners), (Mode::Light, Corners::Sharp));
         }
+    }
+
+    #[test]
+    fn a_picture_keeps_its_shape() {
+        let width = 760.0;
+        for view in [WHOLE, [0.0, 0.0, 1.0, 200.0 / 620.0], [0.62, 0.78, 0.36, 0.22]] {
+            let high = shot_high(width, view);
+            let shown_w = (width - GAP) / 2.0 - 16.0;
+            let shown = shown_w / (high - 8.0);
+            let real = (view[2] * 1000.0) / (view[3] * 620.0);
+            assert!((shown - real).abs() < 0.001, "{shown} vs {real}");
+        }
+        let bounds = Rect::from_min_size(pos2(0.0, 0.0), vec2(268.0, 80.0));
+        let fitted = fit_inside(bounds, 5.0);
+        assert!((fitted.width() / fitted.height() - 5.0).abs() < 0.001);
+        assert!(fitted.width() <= bounds.width() + 0.1 && fitted.height() <= bounds.height() + 0.1);
     }
 }
