@@ -1,5 +1,5 @@
 //! The page "Appearance" of the settings. What is chosen there is worn at once, by all windows.
-//! Colors and the window stay in the program. Pictures, keyboard sounds, file icons, and pets are packs.
+//! Each switch is its own. Pictures, keyboard sounds, file icons, and pets are packs.
 
 use crate::app::App;
 use crate::key;
@@ -18,9 +18,6 @@ use std::time::Duration;
 const GAP: f32 = 12.0;
 /// The height of the name below the picture of a theme.
 const NAME: f32 = 34.0;
-/// The old window, and the window after it. Both are empty, so the picture is of the chrome.
-const CLASSIC: &[u8] = include_bytes!("../assets/look/classic.png");
-const CURRENT: &[u8] = include_bytes!("../assets/look/current.png");
 
 /// A small window in the colors of a theme.
 pub fn window(painter: &Painter, rect: Rect, colors: &Palette, bend: f32) {
@@ -174,28 +171,6 @@ fn flip(all: &mut Vec<String>, id: &str) {
     }
 }
 
-/// A photograph fitted into `rect`, cropped from the middle.
-fn still(ui: &Ui, rect: Rect, name: &str, bytes: &[u8]) {
-    let id = egui::Id::unique(("look still", name));
-    let texture = ui.ctx().data(|data| data.get_temp::<egui::TextureHandle>(id)).or_else(|| {
-        let image = image::load_from_memory(bytes).ok()?.to_rgba8();
-        let color =
-            egui::ColorImage::from_rgba_unmultiplied([image.width() as usize, image.height() as usize], image.as_raw());
-        let texture = ui.ctx().load_texture(name, color, egui::TextureOptions::LINEAR);
-        ui.ctx().data_mut(|data| data.insert_temp(id, texture.clone()));
-        Some(texture)
-    });
-    let Some(texture) = texture else {
-        theme::fill(ui.painter(), rect, 8.0, theme::canvas());
-        return;
-    };
-    let size = texture.resolution_vec2();
-    let shape = rect.width() / rect.height() / (size.x / size.y.max(1.0));
-    let cut = Rect::from_center_size(pos2(0.5, 0.5), vec2(shape.min(1.0), (1.0 / shape).min(1.0)));
-    let round = CornerRadius::same(8);
-    egui::Image::new((texture.id(), rect.size())).uv(cut).corner_radius(round).paint_at(ui, rect);
-}
-
 fn meter(painter: &Painter, rect: Rect, share: f32) {
     theme::fill(painter, rect, 3.0, theme::border());
     let full = rect.with_max_x(rect.left() + rect.width() * share.clamp(0.0, 1.0));
@@ -326,35 +301,23 @@ impl App {
                 next = next.shuffled(self.now.unsigned_abs());
             }
             if next != Choice::yours() && !small {
-                let (back, _) = action(ui, end - 10.0, y - 4.0, icons::REFRESH_CW, "Reset", "The classic window");
+                let (back, _) = action(ui, end - 10.0, y - 4.0, icons::REFRESH_CW, "Reset", "Every switch, as it was");
                 if back.clicked() {
                     next = Choice::yours();
                 }
             }
-            y = head(ui, left, y, "Window");
-            let high = 132.0;
-            let place = row(left, y, width, if small { 1 } else { 2 }, high + NAME);
-            for (number, (classic, words, bytes)) in
-                [(true, "Classic", CLASSIC), (false, "Current", CURRENT)].into_iter().enumerate()
-            {
-                let rect = place(number);
-                let on = next.old_chrome == classic;
-                if tile(ui, rect, words, on).clicked() && !on {
-                    if classic {
-                        next = Choice::yours();
-                    } else {
-                        next.old_chrome = false;
-                    }
-                }
-                let shot = Rect::from_min_max(rect.min + vec2(8.0, 8.0), pos2(rect.right() - 8.0, rect.top() + high));
-                still(ui, shot, words, bytes);
-                name(&painter, rect, words, on);
+            y = head(ui, left, y, "Bars");
+            let strip = Rect::from_min_size(pos2(left, y), vec2(width, 52.0));
+            theme::fill(&painter, strip, 12.0, theme::popup_card());
+            sm(theme::text()).weight(580.0).label(ui, pos2(left + 16.0, y + 16.0), "Classic");
+            if switch(ui, pos2(strip.right() - 46.0, y + 17.0), "Classic", next.old_chrome).clicked() {
+                next.old_chrome ^= true;
             }
-            y = place(1).bottom() + 8.0;
+            y += 52.0 + 8.0;
             xs(theme::muted()).label(
                 ui,
                 pos2(left, y),
-                "Classic puts the old window back. Current keeps the switches below.",
+                "The heading, the thread list, the send button, and the bar under the chat.",
             );
             y += 22.0 + 24.0;
 
