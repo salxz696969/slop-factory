@@ -304,7 +304,7 @@ pub const THEMES: [Theme; 17] = [
     },
     Theme {
         id: "yours",
-        name: "Your colors",
+        name: "Blue Hour",
         // The one dark window from before there was a list of themes. Light is that blue on a light page.
         dark: side(0x08080b, 0x0a0a0d, 0xffffff, 0x0285ff, 0x5f82d8),
         light: side(0xe7e9f0, 0xf7f8fb, 0x12141c, 0x0169cc, 0x5f82d8),
@@ -598,7 +598,7 @@ pub fn for_phone(choice: &Choice) -> serde_json::Value {
     };
     // The page knows no square corners.
     let corners = if choice.bend() == Corners::Square { Corners::Sharp } else { choice.bend() };
-    // `old` is the phone from before the separate tiles and glass keys, on with Your window.
+    // `old` is the phone from before the separate tiles and glass keys, on with Classic.
     serde_json::json!({
         "mode": choice.mode, "corners": corners, "mascot": choice.mascot, "old": choice.old_chrome,
         "dark": side(true), "light": side(false),

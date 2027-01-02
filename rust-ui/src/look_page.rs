@@ -534,13 +534,13 @@ impl App {
                 next = next.shuffled(self.now.unsigned_abs());
             }
             if next != Choice::yours() && !small {
-                let (back, _) = action(ui, end - 10.0, y - 4.0, icons::REFRESH_CW, "Reset", "Every choice, as it was");
+                let (back, _) = action(ui, end - 10.0, y - 4.0, icons::REFRESH_CW, "Reset", "The original look");
                 if back.clicked() {
                     next = Choice::yours();
                 }
             }
             let system_dark = ui.ctx().system_theme() != Some(egui::Theme::Light);
-            y = head(ui, left, y, "Bars");
+            y = head(ui, left, y, "Frame");
             let chrome = [[0.10, 0.02, 0.30, 0.96], [0.42, 0.00, 0.52, 0.15], [0.42, 0.82, 0.56, 0.18]];
             let (bottom, picked) = pair_of(
                 ui,
@@ -628,13 +628,8 @@ impl App {
             let dark = next.is_dark(system_dark);
             let count = if small { 2 } else { 4 };
             let high = 100.0;
-            let mut themes: Vec<&look::Theme> = THEMES.iter().collect();
-            if let Some(place) = themes.iter().position(|theme| theme.id == "yours") {
-                let theme = themes.remove(place);
-                themes.insert(0, theme);
-            }
             let place = row(left, y, width, count, high + NAME);
-            for (number, theme) in themes.iter().enumerate() {
+            for (number, theme) in THEMES.iter().enumerate() {
                 let rect = place(number);
                 let on = next.theme == theme.id;
                 if tile(ui, rect, theme.name, on).clicked() {
@@ -644,7 +639,7 @@ impl App {
                 window(&painter, rect.with_max_y(rect.top() + high), &shown.palette(dark), bend_of(&shown));
                 name(&painter, rect, theme.name, on);
             }
-            y = place(themes.len() - 1).bottom() + 32.0;
+            y = place(THEMES.len() - 1).bottom() + 32.0;
 
             y = head(ui, left, y, "Light or dark");
             let high = if small { 64.0 } else { 86.0 };
@@ -713,7 +708,9 @@ impl App {
             if let Some(glass) = picked {
                 next.glass = glass;
             }
-            y = bottom + GAP;
+            y = bottom + 32.0;
+
+            y = head(ui, left, y, "Project tabs");
             let tabs = [[0.00, 0.00, 1.00, 0.10]];
             let (bottom, picked) = pair_of(
                 ui,
@@ -996,9 +993,7 @@ impl App {
             }
             y += 32.0 - GAP;
 
-            y = head(ui, left, y, "Company");
-            sm(theme::text()).weight(580.0).label(ui, pos2(left, y), "Stack");
-            y += 24.0;
+            y = head(ui, left, y, "Stack");
             let (bottom, picked) =
                 pair_of(ui, &painter, left, y, width, next.mascot, "On", "Off", 72.0, |_, _, rect, on| {
                     let face = if on { Scene::Hello } else { Scene::Sleep };
