@@ -42,6 +42,8 @@ const ORDER: [Group; 3] = [Group::Input, Group::Working, Group::Done];
 const OLD_ORDER: [Group; 4] = [Group::Done, Group::Input, Group::Working, Group::Archive];
 const OLD_HEAD: f32 = 36.0;
 const OLD_ROW: f32 = 56.0;
+/// The rows of a group that opens or closes move at most this far.
+const OLD_TRAVEL: f32 = 40.0;
 const OLD_PROJECT_HEAD: f32 = 34.0;
 const OLD_GAP: f32 = 10.0;
 const OLD_GROUP_GAP: f32 = 6.0;
@@ -95,17 +97,6 @@ fn turn_old_group(ctx: &egui::Context, project: &str, group: Group) {
     });
 }
 
-fn band_height(rows: usize) -> f32 {
-    if rows == 0 { OLD_HEAD } else { OLD_HEAD + rows as f32 * OLD_ROW + 4.0 }
-}
-
-/// How tall a group is while it folds. `share` is 0 when shut and 1 when open, on the same curve as the other folds.
-fn band_span(all: usize, kept: usize, share: f32) -> f32 {
-    let shut = band_height(kept);
-    let full = band_height(all);
-    shut + (full - shut) * share
-}
-
 /// The fold of one group. It starts where the group already is, so a group that begins open does not play on arrival.
 fn old_group_share(ctx: &egui::Context, project: &str, group: Group, closed: bool) -> f32 {
     let goal = f32::from(u8::from(!closed));
@@ -134,12 +125,57 @@ fn old_card_ink(accent: Option<Color32>, active: bool) -> (Color32, Color32) {
 struct OldBand {
     group: Group,
     threads: Vec<Thread>,
+    /// Every thread while the group is opening, and only the ones that stay once it is shut.
     shown: Vec<Thread>,
     closed: bool,
-    /// Threads that stay on the card while this group is shut.
-    kept: usize,
+    /// The open thread among `shown`. Its row stays while the others fold under it.
+    selected: Option<usize>,
+    /// Shut, with Ctrl+Tab on a row here, so that row and the open thread both stay.
+    stacked: bool,
+    /// How tall the rows above and below the open thread are. A long group folds by at most one list.
+    above: f32,
+    below: f32,
     /// 0 while shut, 1 while open, and the fold between those.
     share: f32,
+}
+
+impl OldBand {
+    /// Where the open thread begins, below the head.
+    fn kept_y(&self) -> f32 {
+        self.above * self.share
+    }
+
+    /// Where the rows below the open thread begin.
+    fn after(&self) -> f32 {
+        if self.stacked {
+            return self.shown.len() as f32 * OLD_ROW;
+        }
+        self.kept_y() + if self.selected.is_some() { OLD_ROW } else { 0.0 }
+    }
+
+    fn height(&self) -> f32 {
+        let body = self.after() + self.below * self.share;
+        if body == 0.0 { OLD_HEAD } else { OLD_HEAD + body + 4.0 }
+    }
+
+    /// Where a row stands below the head, and the part of the panel that shows it.
+    /// While the group opens, the rows come out from under what is above them.
+    fn place(&self, number: usize) -> (f32, f32, f32) {
+        let natural = number as f32 * OLD_ROW;
+        if self.stacked {
+            return (natural, 0.0, self.after());
+        }
+        let behind = |span: f32| (1.0 - self.share) * span.min(OLD_TRAVEL);
+        match self.selected {
+            Some(kept) if number == kept => (self.kept_y(), self.kept_y(), self.after()),
+            Some(kept) if number < kept => (natural - behind(self.above), 0.0, self.kept_y()),
+            _ => {
+                let first = self.selected.map_or(0.0, |kept| (kept + 1) as f32 * OLD_ROW);
+                let end = self.after() + self.below * self.share;
+                (self.after() + natural - first - behind(self.below), self.after(), end)
+            }
+        }
+    }
 }
 
 /// One project card in the old list.
@@ -806,7 +842,7 @@ impl App {
             self.old_home_card(ui, list);
             return;
         }
-        let cards: Vec<OldCard> = projects.iter().map(|project| self.old_card(ui.ctx(), project)).collect();
+        let cards: Vec<OldCard> = projects.iter().map(|project| self.old_card(ui, project)).collect();
         let total: f32 = cards.iter().map(|card| card.height + OLD_GAP).sum();
         let (canvas, _) = ui.allocate_exact_size(vec2(list.width(), total.max(1.0)), Sense::hover());
         let wide = (canvas.width() - 10.0).max(40.0);
@@ -820,13 +856,13 @@ impl App {
         }
     }
 
-    fn old_card(&self, ctx: &egui::Context, project: &str) -> OldCard {
+    fn old_card(&self, ui: &Ui, project: &str) -> OldCard {
         let active = self.project_id().as_deref() == Some(project);
         let (outside, _) = self.outside_of(project);
         let open = self.open.clone();
         let bands = OLD_ORDER
             .into_iter()
-            .filter_map(|group| self.band_of(ctx, project, group, active, &outside, open.as_deref()))
+            .filter_map(|group| self.band_of(ui, project, group, active, &outside, open.as_deref()))
             .collect::<Vec<_>>();
         let empty = bands.iter().all(|band| band.threads.is_empty());
         let closed = self.stored.projects_closed.contains(project);
@@ -855,14 +891,14 @@ impl App {
         if empty {
             return OLD_PROJECT_HEAD + if self.shell.loaded { OLD_EMPTY } else { 0.0 };
         }
-        let bodies: f32 = bands.iter().map(|band| band_span(band.threads.len(), band.kept, band.share)).sum();
+        let bodies: f32 = bands.iter().map(OldBand::height).sum();
         let gaps = bands.len().saturating_sub(1) as f32 * OLD_GROUP_GAP;
         OLD_PROJECT_HEAD + bodies + gaps + OLD_PAD
     }
 
     fn band_of(
         &self,
-        ctx: &egui::Context,
+        ui: &Ui,
         project: &str,
         group: Group,
         active: bool,
@@ -881,15 +917,20 @@ impl App {
         if !active && threads.is_empty() {
             return None;
         }
-        let closed = old_group_closed(ctx, project, group);
-        let kept = threads.iter().filter(|thread| self.stays(thread, open)).count();
-        let share = old_group_share(ctx, project, group, closed);
-        let shown = if closed {
-            threads.iter().filter(|thread| self.stays(thread, open)).cloned().collect()
-        } else {
-            threads.clone()
-        };
-        Some(OldBand { group, threads, shown, closed, kept, share })
+        let closed = old_group_closed(ui.ctx(), project, group);
+        let share = old_group_share(ui.ctx(), project, group, closed);
+        // Shut shows only the open thread. While it moves, every row is there and the clip does the hiding.
+        let folded = share == 0.0;
+        let shown: Vec<Thread> = threads.iter().filter(|thread| self.stays(thread, open) || !folded).cloned().collect();
+        let selected = shown
+            .iter()
+            .position(|thread| open == Some(thread.id.as_str()))
+            .or_else(|| shown.iter().position(|thread| self.is_marked(&thread.id)));
+        let stacked = folded && shown.iter().any(|thread| self.is_marked(&thread.id));
+        let most = if share < 1.0 { ui.clip_rect().height() } else { f32::INFINITY };
+        let above = (selected.unwrap_or(0) as f32 * OLD_ROW).min(most);
+        let below = ((shown.len() - selected.map_or(0, |kept| kept + 1)) as f32 * OLD_ROW).min(most);
+        Some(OldBand { group, threads, shown, closed, selected, stacked, above, below, share })
     }
 
     fn old_accent(&self, project: &str) -> Option<Color32> {
@@ -926,7 +967,7 @@ impl App {
         let width = card.width() - 10.0;
         let project = block.project.clone();
         for band in block.bands {
-            let height = band_span(band.threads.len(), band.kept, band.share);
+            let height = band.height();
             self.draw_old_band(ui, pos2(card.left() + 5.0, y), width, &project, band);
             y += height + OLD_GROUP_GAP;
         }
@@ -1022,14 +1063,14 @@ impl App {
     }
 
     fn draw_old_band(&mut self, ui: &mut Ui, at: Pos2, width: f32, project: &str, band: OldBand) {
-        let height = band_span(band.threads.len(), band.kept, band.share);
+        let height = band.height();
         let panel = Rect::from_min_size(at, vec2(width, height));
         let (icon, color) = old_look(band.group);
         let painter = ui.painter().clone();
         let selected = band.shown.iter().any(|thread| self.is_thread_in_main(&thread.id));
         let (fill, line) = if selected { (0.18, 0.65) } else { (0.09, 0.25) };
         theme::fill(&painter, panel, 10.0, tint(color, fill));
-        let bare = band.threads.is_empty();
+        let bare = band.shown.is_empty();
         let head = if bare { panel } else { panel.with_max_y(panel.top() + OLD_HEAD) };
         let response = ui.interact(head, ui.scope_id().with(("old group", project, band.group)), Sense::click());
         if response.hovered() {
@@ -1071,37 +1112,39 @@ impl App {
         self.old_rows(ui, panel, &band, color);
     }
 
-    /// The thread tabs of one group. Past the shut part they fade in on the same fold as the height.
+    /// The thread tabs of one group. The open thread stays, and the others come out from under it.
     fn old_rows(&mut self, ui: &mut Ui, panel: Rect, band: &OldBand, color: Color32) {
-        let threads = if band.share > 0.0 { &band.threads } else { &band.shown };
-        if threads.is_empty() {
+        if band.shown.is_empty() {
             return;
         }
         let clip = ui.clip_rect();
-        ui.set_clip_rect(clip.intersect(panel));
-        let opacity = ui.opacity();
+        let begin = panel.top() + OLD_HEAD;
+        // A row that has opened may leave its part of the panel. One that is still moving stays under what is above it.
+        let within = |from: f32, to: f32| {
+            let moves = band.share == 1.0 || from >= to;
+            if moves && band.share > 0.0 {
+                clip
+            } else {
+                clip.intersect(clip.with_min_y(begin + from).with_max_y(begin + to))
+            }
+        };
         let row_width = panel.width() - 8.0;
-        let mut top = panel.top() + OLD_HEAD + 1.0;
-        for (index, thread) in threads.iter().enumerate() {
-            let row = Rect::from_min_size(pos2(panel.left() + 4.0, top), vec2(row_width, 54.0));
-            top += OLD_ROW;
-            if row.top() >= panel.bottom() {
-                break;
-            }
-            let fades = band.share < 1.0 && index >= band.kept;
-            if fades {
-                ui.set_opacity(opacity * band.share);
-            }
+        for (place, thread) in band.shown.iter().enumerate() {
+            let kept = band.stacked || band.selected == Some(place);
+            let (top, from, to) = band.place(place);
+            let row = Rect::from_min_size(pos2(panel.left() + 4.0, begin + top + 1.0), vec2(row_width, 54.0));
             self.reveal(ui, row, thread);
-            if ui.is_rect_visible(row) {
+            ui.set_clip_rect(if kept { clip } else { within(from, to) });
+            if ui.clip_rect().is_positive() && ui.is_rect_visible(row) {
                 self.status.drawn.thread_rows = true;
+                let opacity = ui.opacity();
+                if !kept {
+                    ui.multiply_opacity(band.share);
+                }
                 self.old_tab(ui, row, thread, color);
-            }
-            if fades {
                 ui.set_opacity(opacity);
             }
         }
-        ui.set_opacity(opacity);
         ui.set_clip_rect(clip);
     }
 
@@ -1841,5 +1884,35 @@ mod tests {
         let row = crate::tabs::TABS + SHORT_TOOLS + 34.0 + OLD_PROJECT_HEAD + OLD_HEAD + 1.0 + OLD_ROW;
         mouse.click(&mut app, pos2(80.0, row + 20.0), 0.5);
         assert_eq!(app.open.as_deref(), Some("t1"));
+    }
+
+    #[test]
+    fn an_old_group_folds_around_its_open_thread() {
+        let app = with_threads(1);
+        let model = app.shell.threads["a"].clone();
+        let thread = |id: &str| Thread { id: id.into(), ..model.clone() };
+        let shown: Vec<Thread> = (0..4).map(|number| thread(&format!("t{number}"))).collect();
+        let mut band = OldBand {
+            group: Group::Done,
+            threads: shown.clone(),
+            shown,
+            closed: false,
+            selected: Some(2),
+            stacked: false,
+            above: 2.0 * OLD_ROW,
+            below: OLD_ROW,
+            share: 1.0,
+        };
+        assert_eq!(band.height(), OLD_HEAD + 4.0 * OLD_ROW + 4.0);
+        assert_eq!(band.place(2).0, 2.0 * OLD_ROW);
+        band.share = 0.5;
+        // The open thread moves up with the rows above it, instead of staying on the third line until the panel cuts it off.
+        assert_eq!(band.place(2).0, OLD_ROW);
+        assert_eq!(band.place(0).0, -OLD_TRAVEL * 0.5);
+        assert_eq!((band.place(0).1, band.place(0).2), (0.0, OLD_ROW));
+        let (top, from, to) = band.place(3);
+        assert_eq!((from, to), (band.after(), band.after() + band.below * band.share));
+        assert!(top < from, "{top} should come out from under the open thread at {from}");
+        assert_eq!(band.height(), OLD_HEAD + 2.0 * OLD_ROW + OLD_ROW * 0.5 + 4.0);
     }
 }

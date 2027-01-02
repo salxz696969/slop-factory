@@ -3738,11 +3738,25 @@ function openThreadMenu(id) {
   if (net.connected) void readDesktop(false);
 }
 
-/** Asks again every few seconds while an update that this phone started is under way. */
+/** Asks again while an update that this phone started is under way, and while its sheet is open. */
 function watchDesktop() {
   clearTimeout(updateWatch);
-  if (updateFrom === undefined) return;
-  updateWatch = setTimeout(() => void readDesktop(), 2500);
+  if (updateFrom === undefined && kind !== "desktopUpdate") return;
+  // Often enough that the bar moves with the file, and rarely once it is only waiting.
+  const wait = desktop?.stage === "loading" ? 400 : 2500;
+  updateWatch = setTimeout(() => void readDesktop(), wait);
+}
+
+/** Where the download is, in the same words as the desktop window. Nothing while it is not a known fraction. */
+function updateMeter() {
+  const size = Number(desktop?.size);
+  if (desktop?.stage !== "loading" || !(size > 0)) return null;
+  const got = Math.max(0, Math.min(size, Number(desktop.received) || 0));
+  const share = got / size;
+  const pct = Math.round(share * 100);
+  const label = `Downloading: ${Math.floor(got / 1_000_000)} of ${Math.floor(size / 1_000_000)} MB`;
+  const bar = `<div class="update-bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="${esc(label)}"><div class="track"><i style="transform:scaleX(${share})"></i></div></div>`;
+  return { label, bar };
 }
 
 const SHEETS = {
@@ -3797,20 +3811,24 @@ const SHEETS = {
     const arrow = desktop?.target ? ` → v${desktop.target}` : "";
     const heading = cur ? `${cur}${arrow}` : "Desktop app";
     // A message from before can say the app is up to date while a newer version waits; the offer wins then.
-    const status = desktop?.busy
-      ? desktop.message || "Installing…"
-      : desktop?.target
-        ? `Version ${desktop.target} is ready to install.`
-        : desktop?.message || (desktop?.available === false ? "Up to date." : "Checking for updates…");
+    const meter = updateMeter();
+    const status = meter
+      ? meter.label
+      : desktop?.busy
+        ? desktop.message || "Installing…"
+        : desktop?.target
+          ? `Version ${desktop.target} is ready to install.`
+          : desktop?.message || (desktop?.available === false ? "Up to date." : "Checking for updates…");
     const busy = !!desktop?.busy;
-    const btnLabel = busy ? "Installing…" : desktop?.target ? `Update to ${desktop.target}` : "Check and install";
+    const btnLabel = meter ? "Downloading…" : busy ? "Installing…" : desktop?.target ? `Update to ${desktop.target}` : "Check and install";
     const disabled = busy || desktop?.available === false;
+    const bar = meter ? meter.bar : busy ? '<div class="indeterminate"><i></i></div>' : "";
     return `${sheetHead("Desktop app")}<div class="body">
       <div class="update-hero">
         <span class="u-ic">${icon("factory", 30)}</span>
         <h3 class="num">${esc(heading)}</h3>
         <p role="status">${esc(desktop ? status : "Connecting…")}</p>
-        ${busy ? '<div class="indeterminate"><i></i></div>' : ""}
+        ${bar}
       </div>
       <button type="button" class="full-primary tap" data-do="installDesktop"${disabled ? " disabled" : ""}>${esc(btnLabel)}</button>
       <p class="sheet-note" style="text-align:center;margin-top:12px">Restarts the laptop app once active threads finish. Your phone reconnects automatically.</p>

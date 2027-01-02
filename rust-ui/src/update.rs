@@ -184,9 +184,26 @@ impl Updates {
             _ if state.quick => "Checking for updates…",
             _ => state.said.as_deref().or(state.last_restart.as_deref()).unwrap_or_default(),
         };
+        // The phone draws a bar from these. `received` moves only while the file is coming in.
+        let stage = if state.closing {
+            "restarting"
+        } else {
+            match state.stage {
+                Stage::Loading(_) => "loading",
+                Stage::Ready => "ready",
+                Stage::Rest => "rest",
+            }
+        };
+        let received = match state.stage {
+            Stage::Loading(done) => Some(done),
+            _ => None,
+        };
         serde_json::json!({
             "available": state.able, "version": RELEASE, "busy": busy, "message": message,
-            "target": state.offer.as_ref().map(|offer| offer.number.to_string())
+            "target": state.offer.as_ref().map(|offer| offer.number.to_string()),
+            "stage": stage,
+            "received": received,
+            "size": state.offer.as_ref().map(|offer| offer.size),
         })
     }
 
@@ -1040,6 +1057,24 @@ mod tests {
         assert_eq!(updates.remote(true)["busy"], true);
         assert!(!updates.state().quick);
         assert!(!updates.state().force);
+    }
+
+    #[test]
+    fn the_phone_hears_how_far_the_download_is() {
+        let updates = Updates::default();
+        let offer = Offer { number: Number(5, 145), address: String::new(), sha: String::new(), size: 80_000_000 };
+        *lock(&updates.shared) = State {
+            able: true,
+            wanted: true,
+            offer: Some(offer),
+            stage: Stage::Loading(20_000_000),
+            ..State::default()
+        };
+        let status = updates.remote(false);
+        assert_eq!(status["stage"], "loading");
+        assert_eq!(status["received"].as_u64(), Some(20_000_000));
+        assert_eq!(status["size"].as_u64(), Some(80_000_000));
+        assert_eq!(status["message"], "Downloading the update…");
     }
 
     #[test]
