@@ -5035,7 +5035,8 @@ img.brand {
   border-radius: var(--r-sm);
   background: var(--blue);
   color: #fff;
-  box-shadow: inset 0 0 0 1px var(--line-2);
+  /* Grayed blue, so the edge sits on the message instead of a pale line. */
+  box-shadow: inset 0 0 0 1px #7f97bc;
 }
 :root.old #tabs,
 :root.old #to-bottom {
