@@ -694,7 +694,8 @@ impl App {
         let rect = crate::bar::square(left, top, 28.0);
         let response = ui.interact(rect, ui.scope_id().with("update"), Sense::click());
         let (fill, color) = match (state.offer.is_some(), response.hovered()) {
-            (true, _) => (theme::primary(), theme::on_primary()),
+            // The arrow stays white on the blue key, the same as the send button.
+            (true, _) => (theme::primary(), Color32::WHITE),
             (false, true) => (theme::hover(), theme::text()),
             (false, false) => (Color32::TRANSPARENT, theme::muted()),
         };
@@ -716,7 +717,7 @@ impl App {
         match (&state.offer, state.stage) {
             (Some(offer), Stage::Loading(done)) if state.wanted => {
                 let share = done as f32 / offer.size.max(1) as f32 * 100.0;
-                crate::limits::ring_in(ui.painter(), rect.center(), share, theme::on_primary());
+                crate::limits::ring_in(ui.painter(), rect.center(), share, Color32::WHITE);
             }
             _ if looks => icons::REFRESH_CW.draw(ui.painter(), rect.center(), 16.0, color),
             _ => icons::DOWNLOAD.draw(ui.painter(), rect.center(), 16.0, color),
