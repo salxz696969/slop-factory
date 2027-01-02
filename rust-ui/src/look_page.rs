@@ -179,6 +179,267 @@ fn meter(painter: &Painter, rect: Rect, share: f32) {
     }
 }
 
+/// How round a small window is, from the corners that are chosen.
+fn bend_of(choice: &Choice) -> f32 {
+    match choice.bend() {
+        Corners::Square => 0.0,
+        Corners::Sharp => 0.3,
+        Corners::Round | Corners::Theme => 1.0,
+        Corners::Soft => 1.35,
+    }
+}
+
+/// A switch with a picture of what it changes. Gives the bottom of the row, and whether it was pressed.
+#[allow(clippy::too_many_arguments)]
+fn choice_row(
+    ui: &Ui,
+    painter: &Painter,
+    left: f32,
+    y: f32,
+    width: f32,
+    words: &str,
+    on: bool,
+    draw: impl FnOnce(&Painter, Rect),
+) -> (f32, bool) {
+    let sample = if width < 560.0 { vec2(120.0, 64.0) } else { vec2(168.0, 72.0) };
+    let strip = Rect::from_min_size(pos2(left, y), vec2(width, sample.y + 20.0));
+    theme::fill(painter, strip, 12.0, theme::popup_card());
+    let shown = Rect::from_min_size(strip.min + vec2(10.0, 10.0), sample);
+    draw(painter, shown);
+    painter.rect_stroke(shown, 8.0, Stroke::new(1.0, theme::border()), egui::StrokeKind::Inside);
+    let room = (strip.right() - 62.0 - shown.right() - 16.0).max(40.0);
+    let galley = sm(theme::text()).weight(580.0).lay(painter, words, room);
+    let at = pos2(shown.right() + 16.0, strip.center().y - galley.size().y / 2.0);
+    painter.galley(at, galley, theme::text());
+    let pressed = switch(ui, pos2(strip.right() - 46.0, strip.center().y - 9.0), words, on).clicked();
+    (strip.bottom(), pressed)
+}
+
+/// The white arrow on the blue send button.
+fn send_arrow(painter: &Painter, center: egui::Pos2, color: Color32) {
+    painter.circle_filled(center, 5.5, color);
+    let back = center + vec2(-1.6, 0.0);
+    let tip = center + vec2(2.6, 0.0);
+    painter.add(egui::Shape::convex_polygon(
+        vec![back + vec2(0.0, -2.2), tip, back + vec2(0.0, 2.2)],
+        Color32::WHITE,
+        egui::Stroke::NONE,
+    ));
+}
+
+/// The heading, the thread list, the send button, and the bar under the chat.
+fn bars_preview(painter: &Painter, rect: Rect, colors: &Palette, old: bool) {
+    let painter = painter.with_clip_rect(rect);
+    let fill = |place: Rect, round: f32, color: Color32| painter.rect_filled(place, round, color);
+    let at = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(rect.min + vec2(x, y), vec2(w, h));
+    fill(rect, 8.0, colors.canvas);
+    let (wide, high) = (rect.width(), rect.height());
+    if old {
+        fill(at(0.0, 0.0, 48.0, high), 0.0, colors.ground);
+        for row in 0..3 {
+            let y = 8.0 + row as f32 * ((high - 16.0) / 3.0);
+            let color = if row == 0 { colors.control_rest } else { theme::mix(colors.text, 0.14, colors.ground) };
+            fill(at(6.0, y, 36.0, 11.0), 3.0, color);
+        }
+        let foot = 10.0;
+        fill(at(48.0, high - foot, wide - 48.0, foot), 0.0, colors.surface);
+        painter.hline(at(48.0, 0.0, wide, 1.0).x_range(), rect.bottom() - foot, Stroke::new(1.0, colors.border));
+        for (place, color) in [colors.success, colors.warning].into_iter().enumerate() {
+            fill(at(56.0 + place as f32 * 18.0, high - foot + 3.0, 10.0, 4.0), 2.0, color);
+        }
+        let box_top = high - foot - 18.0;
+        fill(at(54.0, box_top, wide - 60.0, 14.0), 3.0, colors.composer);
+        send_arrow(&painter, rect.min + vec2(wide - 16.0, box_top + 7.0), colors.primary);
+    } else {
+        fill(at(0.0, 0.0, wide, 16.0), 0.0, colors.ground);
+        fill(at(8.0, 4.0, 44.0, 8.0), 3.0, colors.canvas);
+        let ink = theme::mix(colors.text, 0.35, colors.canvas);
+        fill(at(10.0, 24.0, (wide - 20.0) * 0.55, 4.0), 2.0, ink);
+        fill(at(10.0, 32.0, (wide - 20.0) * 0.36, 4.0), 2.0, theme::mix(colors.text, 0.18, colors.canvas));
+        fill(at(8.0, high - 20.0, wide - 16.0, 14.0), 7.0, colors.composer);
+        send_arrow(&painter, rect.min + vec2(wide - 20.0, high - 13.0), colors.primary);
+    }
+}
+
+/// A card over a picture: frosted when Glass is on, flat when it is off.
+fn glass_preview(painter: &Painter, rect: Rect, colors: &Palette, glass: bool) {
+    let painter = painter.with_clip_rect(rect);
+    let wash = theme::mix(colors.second, 0.42, colors.canvas);
+    painter.rect_filled(rect, 8.0, wash);
+    for (y, part) in [(16.0, 0.62), (28.0, 0.4), (40.0, 0.5)] {
+        let line = Rect::from_min_size(rect.min + vec2(12.0, y), vec2((rect.width() - 24.0) * part, 5.0));
+        painter.rect_filled(line, 2.5, theme::mix(colors.text, 0.22, wash));
+    }
+    let card = Rect::from_min_max(rect.min + vec2(36.0, 10.0), rect.max - vec2(8.0, 10.0));
+    if glass {
+        let milk = if colors.dark { 0.22 } else { 0.62 };
+        painter.rect_filled(card, 8.0, theme::mix(Color32::WHITE, milk, wash));
+        let edge = theme::mix(Color32::WHITE, 0.72, colors.border);
+        painter.rect_stroke(card, 8.0, Stroke::new(1.2, edge), egui::StrokeKind::Inside);
+    } else {
+        painter.rect_filled(card, 8.0, colors.panel);
+    }
+}
+
+/// Project tabs in the project's color, or the flat gray.
+fn project_preview(painter: &Painter, rect: Rect, colors: &Palette, on: bool) {
+    let painter = painter.with_clip_rect(rect);
+    let ink = theme::PROJECT_COLORS[11].1;
+    let page = colors.canvas;
+    let (strip, band, front, line) = if on {
+        (
+            theme::mix(ink, 0.24, page),
+            theme::mix(ink, 0.16, page),
+            theme::mix(ink, 0.45, page),
+            theme::mix(ink, 0.35, page),
+        )
+    } else {
+        (colors.ground, page, colors.control_rest, colors.border)
+    };
+    painter.rect_filled(rect, 8.0, page);
+    let high = rect.height();
+    painter.rect_filled(Rect::from_min_size(rect.min, vec2(28.0, high)), 0.0, strip);
+    painter.circle_filled(rect.min + vec2(14.0, 18.0), 6.0, ink);
+    painter.circle_filled(rect.min + vec2(14.0, 38.0), 6.0, theme::mix(colors.text, 0.22, strip));
+    let band_rect = Rect::from_min_max(rect.min + vec2(28.0, 0.0), pos2(rect.right(), rect.top() + 20.0));
+    painter.rect_filled(band_rect, 0.0, band);
+    painter.hline(band_rect.x_range(), band_rect.bottom(), Stroke::new(1.0, line));
+    let open = Rect::from_min_size(band_rect.min + vec2(6.0, 4.0), vec2(52.0, 12.0));
+    painter.rect_filled(open, 4.0, front);
+    let shut = Rect::from_min_size(pos2(open.right() + 4.0, open.top()), vec2(36.0, 12.0));
+    painter.rect_filled(shut, 4.0, theme::mix(colors.text, 0.1, band));
+}
+
+/// The effort beside the model name: bars, or the word.
+fn effort_preview(painter: &Painter, rect: Rect, colors: &Palette, bars: bool) {
+    let painter = painter.with_clip_rect(rect);
+    painter.rect_filled(rect, 8.0, colors.canvas);
+    let button = Rect::from_center_size(rect.center(), vec2((rect.width() - 16.0).max(40.0), 28.0));
+    painter.rect_filled(button, 8.0, colors.composer);
+    painter.circle_filled(button.min + vec2(16.0, 14.0), 6.0, colors.second);
+    let name = sm(colors.text).weight(500.0).lay(&painter, "Opus", 64.0);
+    let after = name.size().x;
+    painter.galley(button.min + vec2(28.0, 4.0), name, colors.text);
+    if bars {
+        for level in 0..4 {
+            let high = 4.0 + 8.0 * (level as f32 + 1.0) / 4.0;
+            let left = button.left() + 36.0 + after + level as f32 * 7.0;
+            let bar = Rect::from_min_max(pos2(left, button.top() + 20.0 - high), pos2(left + 3.0, button.top() + 20.0));
+            let color = if level < 3 { colors.text } else { theme::mix(colors.text, 0.24, colors.composer) };
+            painter.rect_filled(bar, 1.5, color);
+        }
+    } else {
+        let word = sm(colors.muted).weight(500.0).lay(&painter, "high", 48.0);
+        painter.galley(button.min + vec2(34.0 + after, 4.0), word, colors.muted);
+    }
+}
+
+/// The ring of used context at the end of the model button, or the button without it.
+fn ring_preview(painter: &Painter, rect: Rect, colors: &Palette, on: bool) {
+    let painter = painter.with_clip_rect(rect);
+    painter.rect_filled(rect, 8.0, colors.canvas);
+    let wide = if on { rect.width() - 16.0 } else { (rect.width() - 16.0) * 0.72 };
+    let button = Rect::from_center_size(rect.center(), vec2(wide.max(40.0), 28.0));
+    painter.rect_filled(button, 8.0, colors.composer);
+    painter.circle_filled(button.min + vec2(16.0, 14.0), 6.0, colors.second);
+    let name = sm(colors.text).weight(500.0).lay(&painter, "Opus", 64.0);
+    painter.galley(button.min + vec2(28.0, 4.0), name, colors.text);
+    if on {
+        let center = pos2(button.right() - 16.0, button.center().y);
+        let quiet = theme::mix(colors.muted, 0.35, colors.composer);
+        painter.circle_stroke(center, 9.0, Stroke::new(1.6, quiet));
+        let arc = (0..=16).map(|step| {
+            let turn = step as f32 / 16.0 * 0.42 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+            center + egui::Vec2::angled(turn) * 9.0
+        });
+        painter.line(arc.collect(), Stroke::new(1.6, colors.success));
+        let number = xs(colors.text).size(9.0, 11.0).weight(600.0).lay(&painter, "42", 20.0);
+        painter.galley(center - number.size() / 2.0, number, colors.text);
+    }
+}
+
+/// A speaker, lit while the chime is on.
+fn sound_preview(painter: &Painter, rect: Rect, on: bool, colors: &Palette) {
+    let ground = if on { theme::mix(colors.primary, 0.18, colors.canvas) } else { colors.canvas };
+    painter.rect_filled(rect, 8.0, ground);
+    let icon = if on { icons::VOLUME_2 } else { icons::VOLUME_X };
+    icon.draw(painter, rect.center(), 18.0, if on { colors.primary } else { colors.muted });
+}
+
+/// One reading on the bar under the chat, as a sample. Gives how wide it is.
+fn paint_meter(painter: &Painter, id: &str, x: f32, line: f32, colors: &Palette) -> f32 {
+    let (icon, label, text, fill): (Icon, Option<&str>, &str, Option<f32>) = match id {
+        "five" => (icons::GAUGE, Some("5h"), "72%", Some(0.72)),
+        "week" => (icons::GAUGE, Some("7d"), "40%", Some(0.40)),
+        "context" => (icons::MESSAGES_SQUARE, None, "24%", Some(0.24)),
+        "cost" => (icons::COINS, None, "$12", None),
+        "tokens" => (icons::HASH, None, "3.4M", None),
+        "agents" => (icons::BOT, None, "2", None),
+        "ram" => (icons::MEMORY_STICK, None, "61%", Some(0.61)),
+        "cpu" => (icons::CPU, None, "35%", Some(0.35)),
+        "gpu" => (icons::GPU, None, "8%", Some(0.08)),
+        "network" => (icons::WIFI, None, "1.2", Some(0.22)),
+        "disk" => (icons::HARD_DRIVE, None, "5%", Some(0.05)),
+        _ => return 0.0,
+    };
+    let mut at = x;
+    if let Some(label) = label {
+        at += xs(colors.muted).weight(600.0).at(painter, pos2(at, line), label) + 4.0;
+    } else {
+        icon.draw(painter, pos2(at + 7.0, line + 8.0), 14.0, colors.muted);
+        at += 18.0;
+    }
+    if let Some(fill) = fill {
+        let color = if fill > 0.6 { colors.warning } else { colors.success };
+        let track = Rect::from_min_size(pos2(at, line + 1.0), vec2(4.0, 14.0));
+        painter.rect_filled(track, 2.0, theme::mix(colors.muted, 0.28, colors.surface));
+        let high = (14.0 * fill).max(2.0);
+        painter.rect_filled(track.with_min_y(track.bottom() - high), 2.0, color);
+        at += 8.0;
+    }
+    at + xs(colors.text).weight(600.0).at(painter, pos2(at, line), text) - x
+}
+
+/// The bar under the chat, with the meters that are on. Gives where the next row starts.
+fn bar_preview(ui: &Ui, painter: &Painter, left: f32, y: f32, width: f32, stats: &[String], colors: &Palette) -> f32 {
+    let ids: Vec<&str> =
+        crate::meters::STATS.iter().map(|(id, _)| *id).filter(|id| stats.iter().any(|one| one == id)).collect();
+    let mut ghost = painter.clone();
+    ghost.set_invisible();
+    let widths: Vec<f32> = ids.iter().map(|id| paint_meter(&ghost, id, 0.0, 0.0, colors)).collect();
+    let gap = 16.0;
+    let room = width - 24.0;
+    let mut rows = 1usize;
+    let mut used = 0.0;
+    for wide in &widths {
+        if used > 0.0 && used + gap + *wide > room {
+            rows += 1;
+            used = *wide;
+        } else {
+            used = if used == 0.0 { *wide } else { used + gap + *wide };
+        }
+    }
+    let high = if ids.is_empty() { 40.0 } else { 12.0 + rows as f32 * 26.0 + 8.0 };
+    let strip = Rect::from_min_size(pos2(left, y), vec2(width, high));
+    painter.rect_filled(strip, 10.0, colors.surface);
+    painter.hline(strip.x_range(), strip.top() + 0.5, Stroke::new(1.0, colors.border));
+    if ids.is_empty() {
+        xs(colors.muted).label(ui, pos2(left + 14.0, strip.top() + 12.0), "The bar is empty.");
+        return strip.bottom() + 10.0;
+    }
+    let mut x = left + 12.0;
+    let mut row = 0.0;
+    for (id, wide) in ids.into_iter().zip(widths) {
+        if x > left + 12.0 && x + wide > strip.right() - 12.0 {
+            row += 1.0;
+            x = left + 12.0;
+        }
+        paint_meter(painter, id, x, strip.top() + 10.0 + row * 26.0, colors);
+        x += wide + gap;
+    }
+    strip.bottom() + 10.0
+}
+
 /// The card of one pack. The bools are Download and Uninstall.
 fn addon(ui: &Ui, painter: &Painter, left: f32, y: f32, width: f32, pack: &Pack) -> (f32, bool, bool) {
     let status = packs::status(pack.id);
@@ -306,14 +567,17 @@ impl App {
                     next = Choice::yours();
                 }
             }
+            let system_dark = ui.ctx().system_theme() != Some(egui::Theme::Light);
             y = head(ui, left, y, "Bars");
-            let strip = Rect::from_min_size(pos2(left, y), vec2(width, 52.0));
-            theme::fill(&painter, strip, 12.0, theme::popup_card());
-            sm(theme::text()).weight(580.0).label(ui, pos2(left + 16.0, y + 16.0), "Classic");
-            if switch(ui, pos2(strip.right() - 46.0, y + 17.0), "Classic", next.old_chrome).clicked() {
+            let colors = next.palette(next.is_dark(system_dark));
+            let classic = next.old_chrome;
+            let (bottom, pressed) = choice_row(ui, &painter, left, y, width, "Classic", classic, |painter, rect| {
+                bars_preview(painter, rect, &colors, classic);
+            });
+            if pressed {
                 next.old_chrome ^= true;
             }
-            y += 52.0 + 8.0;
+            y = bottom + 8.0;
             xs(theme::muted()).label(
                 ui,
                 pos2(left, y),
@@ -342,6 +606,8 @@ impl App {
             y = place(0).bottom() + 32.0;
 
             y = head(ui, left, y, "Bottom bar");
+            let colors = next.palette(next.is_dark(system_dark));
+            y = bar_preview(ui, &painter, left, y, width, &next.stats, &colors);
             let place = row(left, y, width, if small { 2 } else { 4 }, 38.0);
             for (number, (id, words)) in crate::meters::STATS.into_iter().enumerate() {
                 if crate::pages::pill(ui, place(number), words, next.stats.iter().any(|it| it == id)).clicked() {
@@ -357,7 +623,7 @@ impl App {
                 "A color is only colors. Pictures, sounds, and icons are separate.",
             );
             y += 28.0;
-            let dark = next.is_dark(ui.ctx().system_theme() != Some(egui::Theme::Light));
+            let dark = next.is_dark(system_dark);
             let count = if small { 2 } else { 4 };
             let high = 100.0;
             let mut themes: Vec<&look::Theme> = THEMES.iter().collect();
@@ -373,26 +639,17 @@ impl App {
                     next.theme = theme.id.into();
                 }
                 let shown = Choice { theme: theme.id.into(), ..next.clone() };
-                let bend = match shown.bend() {
-                    Corners::Square => 0.0,
-                    Corners::Sharp => 0.3,
-                    Corners::Round | Corners::Theme => 1.0,
-                    Corners::Soft => 1.35,
-                };
-                window(&painter, rect.with_max_y(rect.top() + high), &shown.palette(dark), bend);
+                window(&painter, rect.with_max_y(rect.top() + high), &shown.palette(dark), bend_of(&shown));
                 name(&painter, rect, theme.name, on);
             }
             y = place(themes.len() - 1).bottom() + 32.0;
 
             y = head(ui, left, y, "Light or dark");
-            let place = row(left, y, width, 3, 52.0);
-            for (number, (mode, words, icon)) in [
-                (Mode::Dark, "Dark", icons::MOON),
-                (Mode::Light, "Light", icons::SUN),
-                (Mode::System, "Auto", icons::MONITOR),
-            ]
-            .into_iter()
-            .enumerate()
+            let high = if small { 64.0 } else { 86.0 };
+            let place = row(left, y, width, 3, high + NAME);
+            let bend = bend_of(&next);
+            for (number, (mode, words)) in
+                [(Mode::Dark, "Dark"), (Mode::Light, "Light"), (Mode::System, "Auto")].into_iter().enumerate()
             {
                 let rect = place(number);
                 let on = next.mode == mode;
@@ -403,54 +660,71 @@ impl App {
                 if response.clicked() {
                     next.mode = mode;
                 }
+                let picture =
+                    Rect::from_min_max(rect.min + vec2(8.0, 8.0), pos2(rect.right() - 8.0, rect.top() + high));
+                let mark = match mode {
+                    Mode::Dark => {
+                        window(&painter, picture, &next.palette(true), bend);
+                        icons::MOON
+                    }
+                    Mode::Light => {
+                        window(&painter, picture, &next.palette(false), bend);
+                        icons::SUN
+                    }
+                    Mode::System => {
+                        let mid = picture.center().x;
+                        window(&painter, picture.with_max_x(mid - 1.0), &next.palette(true), bend);
+                        window(&painter, picture.with_min_x(mid + 1.0), &next.palette(false), bend);
+                        icons::MONITOR
+                    }
+                };
                 let color = if on { theme::text() } else { theme::muted() };
-                let galley = sm(color).weight(if on { 730.0 } else { 560.0 }).lay(&painter, words, 100.0);
-                let start = rect.center().x - (galley.size().x + 26.0) / 2.0;
-                icon.draw(
-                    &painter,
-                    pos2(start + 9.0, rect.center().y),
-                    18.0,
-                    if on { theme::focus_line() } else { color },
-                );
-                painter.galley(pos2(start + 26.0, rect.center().y - galley.size().y / 2.0), galley, color);
+                let galley = sm(color).weight(if on { 730.0 } else { 560.0 }).lay(&painter, words, rect.width() - 36.0);
+                let start = rect.center().x - (galley.size().x + 22.0) / 2.0;
+                let band = rect.bottom() - NAME / 2.0;
+                mark.draw(&painter, pos2(start + 8.0, band), 15.0, if on { theme::focus_line() } else { color });
+                painter.galley(pos2(start + 22.0, band - galley.size().y / 2.0), galley, color);
             }
-            y += 52.0 + 32.0;
+            y = place(2).bottom() + 32.0;
 
             y = head(ui, left, y, "Background");
-            let strip = Rect::from_min_size(pos2(left, y), vec2(width, 52.0));
-            theme::fill(&painter, strip, 12.0, theme::popup_card());
-            sm(theme::text()).weight(580.0).label(ui, pos2(left + 16.0, y + 16.0), "Glass");
-            if switch(ui, pos2(strip.right() - 46.0, y + 17.0), "Glass", next.glass).clicked() {
+            let colors = next.palette(next.is_dark(system_dark));
+            let glass = next.glass;
+            let (bottom, pressed) = choice_row(ui, &painter, left, y, width, "Glass", glass, |painter, rect| {
+                glass_preview(painter, rect, &colors, glass);
+            });
+            if pressed {
                 next.glass ^= true;
             }
-            y += 52.0 + GAP;
-            let strip = Rect::from_min_size(pos2(left, y), vec2(width, 52.0));
-            theme::fill(&painter, strip, 12.0, theme::popup_card());
-            sm(theme::text()).weight(580.0).label(ui, pos2(left + 16.0, y + 16.0), "Project color");
-            if switch(ui, pos2(strip.right() - 46.0, y + 17.0), "Project color", next.project_bars).clicked() {
+            y = bottom + GAP;
+            let project = next.project_bars;
+            let (bottom, pressed) =
+                choice_row(ui, &painter, left, y, width, "Project color", project, |painter, rect| {
+                    project_preview(painter, rect, &colors, project);
+                });
+            if pressed {
                 next.project_bars ^= true;
             }
-            y += 52.0 + 32.0;
+            y = bottom + 32.0;
 
             y = head(ui, left, y, "Message box");
-            let box_rows = [("Effort bars", next.effort_bars), ("Context ring", next.context_ring)];
-            let mut picked = None;
-            for (number, (words, on)) in box_rows.into_iter().enumerate() {
-                let top = y + number as f32 * (52.0 + GAP);
-                let strip = Rect::from_min_size(pos2(left, top), vec2(width, 52.0));
-                theme::fill(&painter, strip, 12.0, theme::popup_card());
-                sm(theme::text()).weight(580.0).label(ui, pos2(left + 16.0, top + 16.0), words);
-                if switch(ui, pos2(strip.right() - 46.0, top + 17.0), words, on).clicked() {
-                    picked = Some(number);
-                }
-            }
-            if picked == Some(0) {
+            let colors = next.palette(next.is_dark(system_dark));
+            let effort = next.effort_bars;
+            let (bottom, pressed) = choice_row(ui, &painter, left, y, width, "Effort bars", effort, |painter, rect| {
+                effort_preview(painter, rect, &colors, effort);
+            });
+            if pressed {
                 next.effort_bars ^= true;
             }
-            if picked == Some(1) {
+            y = bottom + GAP;
+            let ring = next.context_ring;
+            let (bottom, pressed) = choice_row(ui, &painter, left, y, width, "Context ring", ring, |painter, rect| {
+                ring_preview(painter, rect, &colors, ring);
+            });
+            if pressed {
                 next.context_ring ^= true;
             }
-            y += 2.0 * 52.0 + GAP + 32.0;
+            y = bottom + 32.0;
 
             y = head(ui, left, y, "Corners");
             let all = [
@@ -630,13 +904,16 @@ impl App {
             let card = Rect::from_min_size(pos2(left, y), vec2(width, 96.0));
             theme::fill(&painter, card, 12.0, theme::popup_card());
             theme::rule(&painter, card.left() + 16.0, card.right() - 16.0, card.top() + 48.0, theme::border());
+            let colors = next.palette(next.is_dark(system_dark));
             let sounds = [
                 ("An agent is done", crate::sounds::Sound::Done, &mut next.sound_done),
                 ("An agent needs you", crate::sounds::Sound::Asks, &mut next.sound_asks),
             ];
             for (number, (words, sound, on)) in sounds.into_iter().enumerate() {
                 let top = card.top() + number as f32 * 48.0;
-                sm(theme::text()).weight(580.0).label(ui, pos2(left + 16.0, top + 14.0), words);
+                let well = Rect::from_min_size(pos2(left + 12.0, top + 8.0), vec2(44.0, 32.0));
+                sound_preview(&painter, well, *on, &colors);
+                sm(theme::text()).weight(580.0).label(ui, pos2(left + 68.0, top + 14.0), words);
                 if switch(ui, pos2(card.right() - 46.0, top + 15.0), words, *on).clicked() {
                     *on ^= true;
                     if *on {
