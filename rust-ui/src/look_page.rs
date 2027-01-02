@@ -323,36 +323,125 @@ fn bar_preview(ui: &Ui, painter: &Painter, left: f32, y: f32, width: f32, stats:
     strip.bottom() + 10.0
 }
 
+/// A few real examples, so a pack can be judged before it is downloaded.
+fn examples(ui: &Ui, painter: &Painter, area: Rect, id: &str) {
+    match id {
+        "wallpapers" => pictures(
+            ui,
+            area,
+            &[
+                include_bytes!("../assets/scenes/koi.webp"),
+                include_bytes!("../assets/scenes/aurora.webp"),
+                include_bytes!("../assets/scenes/lantern.webp"),
+                include_bytes!("../assets/scenes/city.webp"),
+            ],
+        ),
+        "sounds" => keys(painter, area),
+        "icons" => drawings(ui, painter, area, include_str!("../assets/look/icon-samples.txt"), true),
+        "pets" => drawings(ui, painter, area, include_str!("../assets/look/pet-samples.txt"), false),
+        _ => {}
+    }
+}
+
+/// `wide` over `high` samples across `area`, centered as one row.
+fn samples(area: Rect, count: usize, shape: f32, mut draw: impl FnMut(usize, Rect)) {
+    let gap = 8.0;
+    let count_f = count.max(1) as f32;
+    let each = ((area.width() - gap * (count_f - 1.0)) / count_f).max(1.0);
+    let high = (each / shape).min(area.height()).max(1.0);
+    let wide = (high * shape).min(each);
+    let y = area.top() + (area.height() - high) / 2.0;
+    let row = count_f * wide + gap * (count_f - 1.0);
+    let x = area.left() + (area.width() - row).max(0.0) / 2.0;
+    for number in 0..count {
+        let rect = Rect::from_min_size(pos2(x + number as f32 * (wide + gap), y), vec2(wide, high));
+        draw(number, rect);
+    }
+}
+
+fn pictures(ui: &Ui, area: Rect, files: &[&'static [u8]]) {
+    samples(area, files.len(), 1.6, |number, rect| {
+        let texture = shot(ui.ctx(), files[number]);
+        let size = texture.resolution();
+        let shown = fit_inside(rect, size[0] as f32 / (size[1] as f32).max(1.0));
+        let round = CornerRadius::same(theme::bend(shown, 8.0) as u8);
+        egui::Image::new((texture.id(), shown.size())).corner_radius(round).paint_at(ui, shown);
+    });
+}
+
+fn keys(painter: &Painter, area: Rect) {
+    let names = [("Cream", "Linear"), ("MX Blue", "Clicky"), ("Panda", "Tactile"), ("Topre", "Tactile")];
+    samples(area, names.len(), 1.45, |number, rect| {
+        theme::fill(painter, rect, 8.0, theme::canvas());
+        let (name, feel) = names[number];
+        let look = sm(theme::text()).weight(580.0);
+        let words = look.lay(painter, name, rect.width() - 8.0);
+        let name_high = words.size().y;
+        let at = pos2(rect.center().x - words.size().x / 2.0, rect.center().y - name_high - 1.0);
+        painter.galley(at, words, theme::text());
+        let small = xs(theme::muted()).lay(painter, feel, rect.width() - 8.0);
+        painter.galley(pos2(rect.center().x - small.size().x / 2.0, at.y + name_high + 2.0), small, theme::muted());
+    });
+}
+
+/// Icons are whole SVG documents. Pets are the inside of the animal drawing.
+fn drawings(ui: &Ui, painter: &Painter, area: Rect, text: &'static str, document: bool) {
+    let lines: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
+    samples(area, lines.len(), 1.0, |number, rect| {
+        theme::fill(painter, rect, 8.0, theme::canvas());
+        let body = lines[number];
+        let inset = rect.shrink(6.0);
+        let dots = ui.pixels_per_point();
+        let pixels = (inset.width().min(inset.height()) * dots).round().max(1.0) as u32;
+        let id = egui::Id::unique(("pack example", document, body.as_ptr() as usize, pixels));
+        let known: Option<Option<egui::TextureHandle>> = ui.ctx().data(|data| data.get_temp(id));
+        let texture = known.unwrap_or_else(|| {
+            let image = if document {
+                crate::file_icons::render_document(body, pixels)
+            } else {
+                crate::file_icons::render_svg("-6 -14 112 112", body, pixels)
+            };
+            let made = image.map(|image| ui.ctx().load_texture("pack example", image, egui::TextureOptions::LINEAR));
+            ui.ctx().data_mut(|data| data.insert_temp(id, made.clone()));
+            made
+        });
+        if let Some(texture) = texture {
+            let side = pixels as f32 / dots;
+            let shown = Rect::from_center_size(inset.center(), vec2(side, side));
+            painter.image(texture.id(), shown, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        }
+    });
+}
+
 /// The card of one pack. The bools are Download and Uninstall.
 fn addon(ui: &Ui, painter: &Painter, left: f32, y: f32, width: f32, pack: &Pack) -> (f32, bool, bool) {
     let status = packs::status(pack.id);
     let working = status.as_ref().is_some_and(|status| status.error.is_none());
-    let extra = if status.is_some() { 28.0 } else { 0.0 };
-    let card = Rect::from_min_size(pos2(left, y), vec2(width, 78.0 + extra));
+    let problem = status.as_ref().and_then(|status| status.error.clone());
+    let row = 64.0;
+    let preview = y + 68.0 + if problem.is_some() { 20.0 } else { 0.0 };
+    let height = preview - y + row + 14.0 + if working { 36.0 } else { 0.0 };
+    let card = Rect::from_min_size(pos2(left, y), vec2(width, height));
     theme::fill(painter, card, 12.0, theme::popup_card());
     sm(theme::text()).weight(580.0).label(ui, pos2(left + 16.0, y + 14.0), pack.name);
     xs(theme::muted()).within(painter, pos2(left + 16.0, y + 38.0), pack.about, width - 168.0);
+    if let Some(problem) = &problem {
+        xs(theme::muted()).within(painter, pos2(left + 16.0, y + 64.0), problem, width - 32.0);
+    }
+    examples(ui, painter, Rect::from_min_size(pos2(left + 16.0, preview), vec2(width - 32.0, row)), pack.id);
     let mut get = false;
     let mut remove = false;
     if working {
         let status = status.unwrap();
         let words = format!("Downloading {} of {}", status.got, status.size.max(1));
-        xs(theme::muted()).label(ui, pos2(left + 16.0, y + 62.0), &words);
+        xs(theme::muted()).label(ui, pos2(left + 16.0, preview + row + 8.0), &words);
         let share = status.got as f32 / status.size.max(1) as f32;
-        meter(painter, Rect::from_min_size(pos2(left + 16.0, y + 84.0), vec2(width - 32.0, 6.0)), share);
+        meter(painter, Rect::from_min_size(pos2(left + 16.0, preview + row + 26.0), vec2(width - 32.0, 6.0)), share);
     } else {
-        if let Some(status) = status.filter(|status| status.error.is_some()) {
-            xs(theme::muted()).within(
-                painter,
-                pos2(left + 16.0, y + 62.0),
-                status.error.as_deref().unwrap_or(""),
-                width - 32.0,
-            );
-        }
         let words = if packs::installed(pack.id) { "Uninstall" } else { "Download" };
         let galley = sm(theme::text()).weight(580.0).lay(painter, words, 120.0);
         let rect = Rect::from_min_size(
-            pos2(card.right() - galley.size().x - 28.0, y + 24.0),
+            pos2(card.right() - galley.size().x - 28.0, y + 20.0),
             vec2(galley.size().x + 16.0, 30.0),
         );
         let response = ui.interact(rect, ui.scope_id().with(("pack", pack.id, words)), Sense::click());
@@ -986,5 +1075,13 @@ mod tests {
         let fitted = fit_inside(bounds, 5.0);
         assert!((fitted.width() / fitted.height() - 5.0).abs() < 0.001);
         assert!(fitted.width() <= bounds.width() + 0.1 && fitted.height() <= bounds.height() + 0.1);
+    }
+
+    #[test]
+    fn a_pack_preview_has_four_examples() {
+        assert!(image::load_from_memory(include_bytes!("../assets/scenes/koi.webp")).is_ok());
+        let icons = include_str!("../assets/look/icon-samples.txt").lines().filter(|line| !line.is_empty());
+        let pets = include_str!("../assets/look/pet-samples.txt").lines().filter(|line| !line.is_empty());
+        assert_eq!((icons.count(), pets.count()), (4, 4));
     }
 }
