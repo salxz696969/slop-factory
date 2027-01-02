@@ -437,6 +437,7 @@ impl Process {
         use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
         let mut system = sysinfo::System::new();
         // A program can start another one while the first ones end.
+        let mut marked = Vec::new();
         for _ in 0..3 {
             let details = ProcessRefreshKind::nothing().with_exe(UpdateKind::Always);
             system.refresh_processes_specifics(ProcessesToUpdate::All, true, details);
@@ -453,18 +454,25 @@ impl Process {
                 system
                     .process(Pid::from_u32(pid))
                     .and_then(|process| process.exe())
-                    .is_some_and(has_window)
+                    .is_some_and(|exe| has_window(exe) && !console_host(exe))
             });
             let mut any = false;
             for pid in below {
                 if let Some(process) = system.process(Pid::from_u32(pid)) {
-                    any |= process.kill();
+                    let started = process.start_time();
+                    if process.kill() {
+                        any = true;
+                        if marked.iter().all(|(id, _)| *id != pid) {
+                            marked.push((pid, started));
+                        }
+                    }
                 }
             }
-            if !any || self.wait(Duration::from_millis(50)) {
+            if !any || gone(&mut system, &marked, Duration::from_millis(50)) {
                 break;
             }
         }
+        gone(&mut system, &marked, GRACE);
         self.wait(GRACE);
     }
 }
@@ -474,6 +482,29 @@ struct Entry {
     pid: u32,
     parent: u32,
     started: u64,
+}
+
+/// True once every process we ended has left. Windows gives that number to a new process, and a
+/// later start time is that other process.
+#[cfg(windows)]
+fn gone(system: &mut sysinfo::System, marked: &[(u32, u64)], limit: Duration) -> bool {
+    use sysinfo::{Pid, ProcessesToUpdate};
+    let start = Instant::now();
+    loop {
+        system.refresh_processes(ProcessesToUpdate::All, true);
+        let alive = marked.iter().any(|(pid, started)| {
+            system
+                .process(Pid::from_u32(*pid))
+                .is_some_and(|process| process.start_time() == *started)
+        });
+        if !alive {
+            return true;
+        }
+        if start.elapsed() > limit {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// A process and all below it. Windows gives the number of an ended process to a new one, so a
@@ -492,6 +523,15 @@ fn tree(list: &[Entry], root: u32, leave: impl Fn(u32) -> bool) -> Vec<u32> {
         }));
     }
     found
+}
+
+/// `conhost` and `OpenConsole` are the terminal's own window, not an editor the user opened.
+#[cfg(windows)]
+fn console_host(program: &Path) -> bool {
+    let Some(name) = program.file_stem().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    name.eq_ignore_ascii_case("conhost") || name.eq_ignore_ascii_case("openconsole")
 }
 
 /// Whether a Windows program is an app with windows, which its file says.
@@ -616,5 +656,15 @@ mod tests {
         }
         std::fs::remove_file(&file).unwrap();
         assert!(!has_window(&file));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn tells_a_console_host_from_another_program() {
+        assert!(console_host(Path::new(r"C:\Windows\System32\conhost.exe")));
+        assert!(console_host(Path::new(
+            r"C:\Windows\System32\OpenConsole.exe"
+        )));
+        assert!(!console_host(Path::new(r"C:\Windows\notepad.exe")));
     }
 }

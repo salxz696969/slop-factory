@@ -82,11 +82,27 @@ async fn until(out: &mut Receiver<String>, wanted: &str) -> String {
     all
 }
 
+/// Names of the same processes that are still running. A reused process number does not count.
 #[cfg(windows)]
-fn is_alive(pid: u64) -> bool {
-    let mut system = sysinfo::System::new();
-    system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-    system.process(sysinfo::Pid::from(pid as usize)).is_some()
+async fn windows_still(family: &[(u32, Option<u64>)]) -> Vec<String> {
+    let end = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        let mut system = sysinfo::System::new();
+        system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+        let left: Vec<String> = family
+            .iter()
+            .filter_map(|(pid, started)| {
+                let process = system.process(sysinfo::Pid::from_u32(*pid))?;
+                started
+                    .is_none_or(|started| process.start_time() == started)
+                    .then(|| format!("{} ({pid})", process.name().to_string_lossy()))
+            })
+            .collect();
+        if left.is_empty() || std::time::Instant::now() >= end {
+            return left;
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
 }
 
 #[cfg(unix)]
@@ -520,16 +536,23 @@ async fn a_windows_shell_starts_types_and_takes_its_programs_along() {
     let shell = lock(&slot.state).session.as_ref().unwrap().pid().unwrap();
     let mut system = sysinfo::System::new();
     system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-    let mut family = vec![shell];
+    let mut family = vec![(
+        shell,
+        system
+            .process(sysinfo::Pid::from_u32(shell))
+            .map(|process| process.start_time()),
+    )];
     for (pid, process) in system.processes() {
         let parents = std::iter::successors(process.parent(), |pid| system.process(*pid)?.parent());
         if parents.take(5).any(|pid| pid.as_u32() == shell) {
-            family.push(pid.as_u32());
+            family.push((pid.as_u32(), Some(process.start_time())));
         }
     }
-    assert!(family.len() >= 3, "{family:?}");
+    // The `cmd /c` that started the inner program may already have ended.
+    assert!(family.len() >= 2, "{family:?}");
     lab.call("terminal.close", json!({})).await.unwrap();
-    assert!(family.iter().all(|pid| !is_alive((*pid).into())));
+    let left = windows_still(&family).await;
+    assert!(left.is_empty(), "{left:?}");
     let saved = std::fs::read_to_string(lab.terminals.file(&slot.key)).unwrap();
     assert!(saved.contains("inslop-factory"));
 }
