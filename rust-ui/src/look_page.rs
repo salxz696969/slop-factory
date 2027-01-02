@@ -49,49 +49,6 @@ pub fn window(painter: &Painter, rect: Rect, colors: &Palette, bend: f32) {
     one(cap, 4.0, colors.primary);
 }
 
-/// A small window with this layout, in the colors that are worn now.
-fn layout(painter: &Painter, rect: Rect, kind: Layout, on: bool) {
-    let ink = |part: f32| tint(theme::text(), part);
-    let one = |x: f32, y: f32, w: f32, h: f32, round: f32, color: Color32| {
-        painter.rect_filled(Rect::from_min_size(rect.min + vec2(x, y), vec2(w, h)), round, color);
-    };
-    let accent = if on { theme::focus_line() } else { ink(0.45) };
-    theme::fill(painter, rect, 8.0, theme::canvas());
-    let (wide, high) = (rect.width(), rect.height());
-    let chat = match kind {
-        Layout::Messages => {
-            one(0.0, 0.0, 22.0, high, 0.0, ink(0.07));
-            for row in 0..3 {
-                one(6.0, 10.0 + row as f32 * 16.0, 10.0, 10.0, 3.0, if row == 0 { accent } else { ink(0.25) });
-            }
-            for row in 0..3 {
-                let y = 10.0 + row as f32 * 24.0;
-                one(34.0, y + 1.0, 44.0, 4.0, 2.0, if row == 0 { accent } else { ink(0.5) });
-                one(34.0, y + 9.0, 62.0, 3.0, 1.5, ink(0.2));
-            }
-            108.0
-        }
-        Layout::Studio => {
-            one(0.0, 0.0, wide, 17.0, 0.0, ink(0.07));
-            for tab in 0..3 {
-                one(8.0 + tab as f32 * 38.0, 4.0, 34.0, 9.0, 3.0, if tab == 0 { accent } else { ink(0.16) });
-            }
-            for row in 0..4 {
-                let y = 26.0 + row as f32 * 14.0;
-                painter.circle_filled(rect.min + vec2(12.0, y + 3.0), 2.5, if row == 0 { accent } else { ink(0.3) });
-                one(19.0, y, 52.0 - (row % 2) as f32 * 12.0, 4.0, 2.0, ink(0.4));
-            }
-            84.0
-        }
-    };
-    let top = if kind == Layout::Studio { 17.0 } else { 0.0 };
-    painter.vline(rect.left() + chat, rect.top() + top..=rect.bottom(), Stroke::new(1.0, theme::border()));
-    let room = wide - chat - 24.0;
-    one(chat + 12.0, top + 12.0, room * 0.7, 4.0, 2.0, ink(0.35));
-    one(chat + 12.0, top + 21.0, room * 0.5, 4.0, 2.0, ink(0.2));
-    one(chat + 12.0, high - 22.0, room, 13.0, 5.0, ink(0.1));
-}
-
 /// Something that can be chosen: its ground, its ring, and that it can be pressed.
 pub fn tile(ui: &Ui, rect: Rect, name: &str, on: bool) -> Response {
     let response = ui.interact(rect, ui.scope_id().with(("look", name)), Sense::click());
@@ -201,9 +158,9 @@ fn pair_of(
     on: bool,
     first: &str,
     second: &str,
-    draw: impl Fn(&Painter, Rect, bool),
+    high: f32,
+    draw: impl Fn(&Ui, &Painter, Rect, bool),
 ) -> (f32, Option<bool>) {
-    let high = if width < 560.0 { 64.0 } else { 72.0 };
     let place = row(left, y, width, 2, high + NAME);
     let mut picked = None;
     for (number, (words, chosen, state)) in [(first, on, true), (second, !on, false)].into_iter().enumerate() {
@@ -212,144 +169,59 @@ fn pair_of(
             picked = Some(state);
         }
         let sample = Rect::from_min_max(rect.min + vec2(8.0, 8.0), pos2(rect.right() - 8.0, rect.top() + high));
-        draw(painter, sample, state);
+        draw(ui, painter, sample, state);
         name(painter, rect, words, chosen);
     }
     (place(0).bottom(), picked)
 }
 
-/// The white arrow on the blue send button.
-fn send_arrow(painter: &Painter, center: egui::Pos2, color: Color32) {
-    painter.circle_filled(center, 5.5, color);
-    let back = center + vec2(-1.6, 0.0);
-    let tip = center + vec2(2.6, 0.0);
-    painter.add(egui::Shape::convex_polygon(
-        vec![back + vec2(0.0, -2.2), tip, back + vec2(0.0, 2.2)],
-        Color32::WHITE,
-        egui::Stroke::NONE,
-    ));
+/// A real window, kept for the pictures on this page.
+fn shot(ctx: &egui::Context, png: &'static [u8]) -> egui::TextureHandle {
+    let id = egui::Id::unique(("look shot", png.as_ptr() as usize));
+    if let Some(texture) = ctx.data(|data| data.get_temp::<egui::TextureHandle>(id)) {
+        return texture;
+    }
+    let image = image::load_from_memory(png).expect("a picture of the window").to_rgba8();
+    let size = [image.width() as usize, image.height() as usize];
+    let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
+    let texture = ctx.load_texture("look shot", color, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
+    texture
 }
 
-/// The heading, the thread list, the send button, and the bar under the chat.
-fn bars_preview(painter: &Painter, rect: Rect, colors: &Palette, old: bool) {
+/// The whole picture.
+const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+
+/// Draws one real screenshot. `view` and `marks` are fractions of that picture: x, y, width, height.
+/// The marks stay bright and get a ring. The rest is dimmed, so only the change stands out.
+fn photo(ui: &Ui, painter: &Painter, rect: Rect, png: &'static [u8], view: [f32; 4], marks: &[[f32; 4]]) {
+    let texture = shot(ui.ctx(), png);
+    let uv = Rect::from_min_max(pos2(view[0], view[1]), pos2(view[0] + view[2], view[1] + view[3]));
     let painter = painter.with_clip_rect(rect);
-    let fill = |place: Rect, round: f32, color: Color32| painter.rect_filled(place, round, color);
-    let at = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(rect.min + vec2(x, y), vec2(w, h));
-    fill(rect, 8.0, colors.canvas);
-    let (wide, high) = (rect.width(), rect.height());
-    if old {
-        fill(at(0.0, 0.0, 48.0, high), 0.0, colors.ground);
-        for row in 0..3 {
-            let y = 8.0 + row as f32 * ((high - 16.0) / 3.0);
-            let color = if row == 0 { colors.control_rest } else { theme::mix(colors.text, 0.14, colors.ground) };
-            fill(at(6.0, y, 36.0, 11.0), 3.0, color);
+    painter.image(texture.id(), rect, uv, Color32::WHITE);
+    painter.rect_filled(rect, 0.0, Color32::from_black_alpha(72));
+    let ink = Color32::from_rgb(37, 99, 235);
+    for mark in marks {
+        let x = (mark[0] - view[0]) / view[2];
+        let y = (mark[1] - view[1]) / view[3];
+        let place = Rect::from_min_size(
+            rect.min + vec2(x * rect.width(), y * rect.height()),
+            vec2(mark[2] / view[2] * rect.width(), mark[3] / view[3] * rect.height()),
+        );
+        let place = rect.intersect(place);
+        if place.width() < 2.0 || place.height() < 2.0 {
+            continue;
         }
-        let foot = 10.0;
-        fill(at(48.0, high - foot, wide - 48.0, foot), 0.0, colors.surface);
-        painter.hline(at(48.0, 0.0, wide, 1.0).x_range(), rect.bottom() - foot, Stroke::new(1.0, colors.border));
-        for (place, color) in [colors.success, colors.warning].into_iter().enumerate() {
-            fill(at(56.0 + place as f32 * 18.0, high - foot + 3.0, 10.0, 4.0), 2.0, color);
-        }
-        let box_top = high - foot - 18.0;
-        fill(at(54.0, box_top, wide - 60.0, 14.0), 3.0, colors.composer);
-        send_arrow(&painter, rect.min + vec2(wide - 16.0, box_top + 7.0), colors.primary);
-    } else {
-        fill(at(0.0, 0.0, wide, 16.0), 0.0, colors.ground);
-        fill(at(8.0, 4.0, 44.0, 8.0), 3.0, colors.canvas);
-        let ink = theme::mix(colors.text, 0.35, colors.canvas);
-        fill(at(10.0, 24.0, (wide - 20.0) * 0.55, 4.0), 2.0, ink);
-        fill(at(10.0, 32.0, (wide - 20.0) * 0.36, 4.0), 2.0, theme::mix(colors.text, 0.18, colors.canvas));
-        fill(at(8.0, high - 20.0, wide - 16.0, 14.0), 7.0, colors.composer);
-        send_arrow(&painter, rect.min + vec2(wide - 20.0, high - 13.0), colors.primary);
+        painter.with_clip_rect(place).image(texture.id(), rect, uv, Color32::WHITE);
+        painter.rect_filled(place, 5.0, Color32::from_rgba_unmultiplied(37, 99, 235, 36));
+        painter.rect_stroke(place, 5.0, Stroke::new(2.0, ink), egui::StrokeKind::Inside);
     }
 }
 
-/// A card over a picture: frosted when Glass is on, flat when it is off.
-fn glass_preview(painter: &Painter, rect: Rect, colors: &Palette, glass: bool) {
-    let painter = painter.with_clip_rect(rect);
-    let wash = theme::mix(colors.second, 0.42, colors.canvas);
-    painter.rect_filled(rect, 8.0, wash);
-    for (y, part) in [(16.0, 0.62), (28.0, 0.4), (40.0, 0.5)] {
-        let line = Rect::from_min_size(rect.min + vec2(12.0, y), vec2((rect.width() - 24.0) * part, 5.0));
-        painter.rect_filled(line, 2.5, theme::mix(colors.text, 0.22, wash));
-    }
-    let card = Rect::from_min_max(rect.min + vec2(36.0, 10.0), rect.max - vec2(8.0, 10.0));
-    if glass {
-        let milk = if colors.dark { 0.22 } else { 0.62 };
-        painter.rect_filled(card, 8.0, theme::mix(Color32::WHITE, milk, wash));
-        let edge = theme::mix(Color32::WHITE, 0.72, colors.border);
-        painter.rect_stroke(card, 8.0, Stroke::new(1.2, edge), egui::StrokeKind::Inside);
-    } else {
-        painter.rect_filled(card, 8.0, colors.panel);
-    }
-}
-
-/// Project tabs in the project's color, or the flat gray.
-fn project_preview(painter: &Painter, rect: Rect, colors: &Palette, on: bool) {
-    let painter = painter.with_clip_rect(rect);
-    let ink = theme::PROJECT_COLORS[11].1;
-    let page = colors.canvas;
-    let ground = if on { theme::mix(ink, 0.16, page) } else { colors.ground };
-    painter.rect_filled(rect, 8.0, ground);
-    let strip = if on { theme::mix(ink, 0.28, page) } else { theme::mix(colors.text, 0.08, colors.ground) };
-    painter.rect_filled(Rect::from_min_size(rect.min, vec2(34.0, rect.height())), 0.0, strip);
-    let dot = if on { ink } else { theme::mix(colors.text, 0.4, strip) };
-    painter.circle_filled(rect.min + vec2(17.0, rect.height() * 0.32), 7.0, dot);
-    painter.circle_filled(rect.min + vec2(17.0, rect.height() * 0.68), 7.0, theme::mix(colors.text, 0.18, strip));
-    let open_fill = if on { theme::mix(ink, 0.55, page) } else { theme::mix(colors.text, 0.18, page) };
-    let shut_fill = if on { theme::mix(ink, 0.14, page) } else { theme::mix(colors.text, 0.07, page) };
-    let open = Rect::from_min_size(rect.min + vec2(42.0, 12.0), vec2(56.0, rect.height() - 24.0));
-    let shut = Rect::from_min_size(pos2(open.right() + 6.0, open.top()), vec2(42.0, open.height()));
-    painter.rect_filled(open, 6.0, open_fill);
-    painter.rect_filled(shut, 6.0, shut_fill);
-}
-
-/// The effort beside the model name: bars, or the word.
-fn effort_preview(painter: &Painter, rect: Rect, colors: &Palette, bars: bool) {
-    let painter = painter.with_clip_rect(rect);
-    painter.rect_filled(rect, 8.0, colors.canvas);
-    let button = Rect::from_center_size(rect.center(), vec2((rect.width() - 16.0).max(40.0), 28.0));
-    painter.rect_filled(button, 8.0, colors.composer);
-    painter.circle_filled(button.min + vec2(16.0, 14.0), 6.0, colors.second);
-    let name = sm(colors.text).weight(500.0).lay(&painter, "Opus", 64.0);
-    let after = name.size().x;
-    painter.galley(button.min + vec2(28.0, 4.0), name, colors.text);
-    if bars {
-        for level in 0..4 {
-            let high = 4.0 + 8.0 * (level as f32 + 1.0) / 4.0;
-            let left = button.left() + 36.0 + after + level as f32 * 7.0;
-            let bar = Rect::from_min_max(pos2(left, button.top() + 20.0 - high), pos2(left + 3.0, button.top() + 20.0));
-            let color = if level < 3 { colors.text } else { theme::mix(colors.text, 0.24, colors.composer) };
-            painter.rect_filled(bar, 1.5, color);
-        }
-    } else {
-        let word = sm(colors.muted).weight(500.0).lay(&painter, "high", 48.0);
-        painter.galley(button.min + vec2(34.0 + after, 4.0), word, colors.muted);
-    }
-}
-
-/// The ring of used context at the end of the model button, or the button without it.
-fn ring_preview(painter: &Painter, rect: Rect, colors: &Palette, on: bool) {
-    let painter = painter.with_clip_rect(rect);
-    painter.rect_filled(rect, 8.0, colors.canvas);
-    let wide = if on { rect.width() - 16.0 } else { (rect.width() - 16.0) * 0.72 };
-    let button = Rect::from_center_size(rect.center(), vec2(wide.max(40.0), 28.0));
-    painter.rect_filled(button, 8.0, colors.composer);
-    painter.circle_filled(button.min + vec2(16.0, 14.0), 6.0, colors.second);
-    let name = sm(colors.text).weight(500.0).lay(&painter, "Opus", 64.0);
-    painter.galley(button.min + vec2(28.0, 4.0), name, colors.text);
-    if on {
-        let center = pos2(button.right() - 16.0, button.center().y);
-        let quiet = theme::mix(colors.muted, 0.35, colors.composer);
-        painter.circle_stroke(center, 9.0, Stroke::new(1.6, quiet));
-        let arc = (0..=16).map(|step| {
-            let turn = step as f32 / 16.0 * 0.42 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
-            center + egui::Vec2::angled(turn) * 9.0
-        });
-        painter.line(arc.collect(), Stroke::new(1.6, colors.success));
-        let number = xs(colors.text).size(9.0, 11.0).weight(600.0).lay(&painter, "42", 20.0);
-        painter.galley(center - number.size() / 2.0, number, colors.text);
-    }
+/// How tall a picture is when a tile is this wide and the picture has this shape.
+fn shot_high(width: f32, shape: f32) -> f32 {
+    let tile = ((width - GAP) / 2.0 - 16.0).max(80.0);
+    (tile / shape).clamp(88.0, 220.0)
 }
 
 /// A speaker, lit while the chime is on.
@@ -563,11 +435,26 @@ impl App {
             }
             let system_dark = ui.ctx().system_theme() != Some(egui::Theme::Light);
             y = head(ui, left, y, "Bars");
-            let colors = next.palette(next.is_dark(system_dark));
-            let (bottom, picked) =
-                pair_of(ui, &painter, left, y, width, next.old_chrome, "Classic", "Standard", |painter, rect, old| {
-                    bars_preview(painter, rect, &colors, old);
-                });
+            let chrome = [[0.10, 0.02, 0.30, 0.96], [0.42, 0.00, 0.52, 0.15], [0.42, 0.82, 0.56, 0.18]];
+            let (bottom, picked) = pair_of(
+                ui,
+                &painter,
+                left,
+                y,
+                width,
+                next.old_chrome,
+                "Classic",
+                "Standard",
+                shot_high(width, 1000.0 / 620.0),
+                |ui, painter, rect, old| {
+                    let png: &[u8] = if old {
+                        include_bytes!("../assets/look/chrome-classic.png")
+                    } else {
+                        include_bytes!("../assets/look/window.png")
+                    };
+                    photo(ui, painter, rect, png, WHOLE, &chrome);
+                },
+            );
             if let Some(old) = picked {
                 next.old_chrome = old;
             }
@@ -580,7 +467,8 @@ impl App {
             y += 22.0 + 24.0;
 
             y = head(ui, left, y, "Layout");
-            let place = row(left, y, width, 2, 96.0 + NAME);
+            let high = shot_high(width, 1000.0 / 620.0);
+            let place = row(left, y, width, 2, high + NAME);
             for (number, (kind, words)) in
                 [(Layout::Messages, "Messages"), (Layout::Studio, "Studio")].into_iter().enumerate()
             {
@@ -589,12 +477,26 @@ impl App {
                 if tile(ui, rect, words, on).clicked() {
                     next.layout = kind;
                 }
-                layout(
-                    &painter,
-                    Rect::from_min_max(rect.min + vec2(10.0, 10.0), pos2(rect.right() - 10.0, rect.top() + 96.0)),
-                    kind,
-                    on,
-                );
+                let sample = Rect::from_min_max(rect.min + vec2(8.0, 8.0), pos2(rect.right() - 8.0, rect.top() + high));
+                if kind == Layout::Messages {
+                    photo(
+                        ui,
+                        &painter,
+                        sample,
+                        include_bytes!("../assets/look/window.png"),
+                        WHOLE,
+                        &[[0.00, 0.00, 0.42, 1.00]],
+                    );
+                } else {
+                    photo(
+                        ui,
+                        &painter,
+                        sample,
+                        include_bytes!("../assets/look/studio.png"),
+                        WHOLE,
+                        &[[0.00, 0.00, 0.78, 0.14], [0.00, 0.14, 0.30, 0.86]],
+                    );
+                }
                 name(&painter, rect, words, on);
             }
             y = place(0).bottom() + 32.0;
@@ -682,38 +584,102 @@ impl App {
             y = place(2).bottom() + 32.0;
 
             y = head(ui, left, y, "Background");
-            let colors = next.palette(next.is_dark(system_dark));
-            let (bottom, picked) =
-                pair_of(ui, &painter, left, y, width, next.glass, "Glass", "Solid", |painter, rect, glass| {
-                    glass_preview(painter, rect, &colors, glass);
-                });
+            let glass_marks = [[0.42, 0.74, 0.56, 0.25]];
+            let (bottom, picked) = pair_of(
+                ui,
+                &painter,
+                left,
+                y,
+                width,
+                next.glass,
+                "Glass",
+                "Solid",
+                shot_high(width, 1000.0 / 620.0),
+                |ui, painter, rect, glass| {
+                    let png: &[u8] = if glass {
+                        include_bytes!("../assets/look/glass.png")
+                    } else {
+                        include_bytes!("../assets/look/solid.png")
+                    };
+                    photo(ui, painter, rect, png, WHOLE, &glass_marks);
+                },
+            );
             if let Some(glass) = picked {
                 next.glass = glass;
             }
             y = bottom + GAP;
-            let (bottom, picked) =
-                pair_of(ui, &painter, left, y, width, next.project_bars, "Color", "Gray", |painter, rect, color| {
-                    project_preview(painter, rect, &colors, color);
-                });
+            let tabs = [[0.00, 0.00, 1.00, 0.10]];
+            let (bottom, picked) = pair_of(
+                ui,
+                &painter,
+                left,
+                y,
+                width,
+                next.project_bars,
+                "Color",
+                "Gray",
+                shot_high(width, 1000.0 / 200.0),
+                |ui, painter, rect, color| {
+                    let png: &[u8] = if color {
+                        include_bytes!("../assets/look/color.png")
+                    } else {
+                        include_bytes!("../assets/look/gray.png")
+                    };
+                    photo(ui, painter, rect, png, [0.0, 0.0, 1.0, 200.0 / 620.0], &tabs);
+                },
+            );
             if let Some(color) = picked {
                 next.project_bars = color;
             }
             y = bottom + 32.0;
 
             y = head(ui, left, y, "Message box");
-            let colors = next.palette(next.is_dark(system_dark));
-            let (bottom, picked) =
-                pair_of(ui, &painter, left, y, width, next.effort_bars, "Bars", "Word", |painter, rect, bars| {
-                    effort_preview(painter, rect, &colors, bars);
-                });
+            let chip = [0.62, 0.78, 0.36, 0.22];
+            let effort = [[0.69, 0.89, 0.15, 0.06]];
+            let (bottom, picked) = pair_of(
+                ui,
+                &painter,
+                left,
+                y,
+                width,
+                next.effort_bars,
+                "Bars",
+                "Word",
+                shot_high(width, 0.36 / 0.22),
+                |ui, painter, rect, bars| {
+                    let png: &[u8] = if bars {
+                        include_bytes!("../assets/look/window.png")
+                    } else {
+                        include_bytes!("../assets/look/word.png")
+                    };
+                    photo(ui, painter, rect, png, chip, &effort);
+                },
+            );
             if let Some(bars) = picked {
                 next.effort_bars = bars;
             }
             y = bottom + GAP;
-            let (bottom, picked) =
-                pair_of(ui, &painter, left, y, width, next.context_ring, "Ring", "Plain", |painter, rect, ring| {
-                    ring_preview(painter, rect, &colors, ring);
-                });
+            let chip = [0.62, 0.78, 0.36, 0.22];
+            let ring_mark = [[0.70, 0.88, 0.16, 0.07]];
+            let (bottom, picked) = pair_of(
+                ui,
+                &painter,
+                left,
+                y,
+                width,
+                next.context_ring,
+                "Ring",
+                "Plain",
+                shot_high(width, 0.36 / 0.22),
+                |ui, painter, rect, ring| {
+                    let png: &[u8] = if ring {
+                        include_bytes!("../assets/look/window.png")
+                    } else {
+                        include_bytes!("../assets/look/plain.png")
+                    };
+                    photo(ui, painter, rect, png, chip, &ring_mark);
+                },
+            );
             if let Some(ring) = picked {
                 next.context_ring = ring;
             }
@@ -903,9 +869,10 @@ impl App {
             for (number, (words, sound, on)) in chimes.into_iter().enumerate() {
                 sm(theme::text()).weight(580.0).label(ui, pos2(left, y), words);
                 y += 24.0;
-                let (bottom, picked) = pair_of(ui, &painter, left, y, width, on, "On", "Off", |painter, rect, on| {
-                    sound_preview(painter, rect, on, &colors);
-                });
+                let (bottom, picked) =
+                    pair_of(ui, &painter, left, y, width, on, "On", "Off", 72.0, |_, painter, rect, on| {
+                        sound_preview(painter, rect, on, &colors);
+                    });
                 if let Some(on) = picked {
                     if number == 0 {
                         next.sound_done = on;
@@ -926,10 +893,11 @@ impl App {
             y = head(ui, left, y, "Company");
             sm(theme::text()).weight(580.0).label(ui, pos2(left, y), "Stack");
             y += 24.0;
-            let (bottom, picked) = pair_of(ui, &painter, left, y, width, next.mascot, "On", "Off", |_, rect, on| {
-                let face = if on { Scene::Hello } else { Scene::Sleep };
-                mascot::paint(ui, rect.center(), rect.height().min(62.0), face);
-            });
+            let (bottom, picked) =
+                pair_of(ui, &painter, left, y, width, next.mascot, "On", "Off", 72.0, |_, _, rect, on| {
+                    let face = if on { Scene::Hello } else { Scene::Sleep };
+                    mascot::paint(ui, rect.center(), rect.height().min(62.0), face);
+                });
             if let Some(on) = picked {
                 next.mascot = on;
             }

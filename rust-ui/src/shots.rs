@@ -628,4 +628,44 @@ pub mod tests {
             save(&picture, &format!("{theme}-{}-{name}{small}", if mode == Mode::Light { "light" } else { "dark" }));
         }
     }
+
+    /// The real window for each appearance pair: `SHOTS=folder cargo test menu_shots -- --ignored --exact`.
+    #[test]
+    #[ignore = "makes pictures to look at"]
+    fn menu_shots() {
+        use crate::look::{Choice, Layout, Mode};
+        let size = Vec2::new(1000.0, 620.0);
+        let base = Choice {
+            theme: "frosted".into(),
+            mode: Mode::Light,
+            scene: None,
+            mascot: false,
+            pets: false,
+            ..Choice::default()
+        };
+        let shots = [
+            ("bars-classic", Choice { old_chrome: true, ..base.clone() }),
+            ("bars-standard", Choice { old_chrome: false, ..base.clone() }),
+            ("layout-messages", Choice { layout: Layout::Messages, ..base.clone() }),
+            ("layout-studio", Choice { layout: Layout::Studio, ..base.clone() }),
+            ("glass-on", Choice { glass: true, scene: Some("koi".into()), ..base.clone() }),
+            ("glass-off", Choice { glass: false, scene: Some("koi".into()), ..base.clone() }),
+            ("project-color", Choice { project_bars: true, layout: Layout::Studio, ..base.clone() }),
+            ("project-gray", Choice { project_bars: false, layout: Layout::Studio, ..base.clone() }),
+            ("effort-bars", Choice { effort_bars: true, ..base.clone() }),
+            ("effort-word", Choice { effort_bars: false, ..base.clone() }),
+            ("ring-on", Choice { context_ring: true, ..base.clone() }),
+            ("ring-off", Choice { context_ring: false, ..base.clone() }),
+        ];
+        for (name, choice) in shots {
+            let (mut app, _wire) = busy();
+            app.conversation.usage = Some((84_000, 200_000));
+            app.stored.look = choice;
+            crate::look::choose(app.stored.look.clone());
+            crate::theme::install(&app.ctx);
+            let ctx = app.ctx.clone();
+            let picture = Camera::default().take(&ctx, size, 1.0, 8, |ui| app.window(ui));
+            save(&picture, name);
+        }
+    }
 }
